@@ -1,7 +1,8 @@
 # DailyNotes 需求规范索引
 
-> **当前设计规范**：[DailyNotes开发规范_V3.131.md](./DailyNotes开发规范_V3.131.md)（2026-11-29，新增 DN-328 最终批次混合布局；DN-001～DN-328）  
-> **上一版本**：[DailyNotes开发规范_V3.130.md](./DailyNotes开发规范_V3.130.md)（2026-11-29，新增 DN-327 四个二级页面整体布局；DN-001～DN-327）  
+> **当前设计规范**：[DailyNotes开发规范_V3.132.md](./DailyNotes开发规范_V3.132.md)（2026-11-29，新增 DN-329 PC 工作台动态布局确认；DN-001～DN-329）  
+> **上一版本**：[DailyNotes开发规范_V3.131.md](./DailyNotes开发规范_V3.131.md)（2026-11-29，新增 DN-328 最终批次混合布局；DN-001～DN-328）  
+> **更早版本**：[DailyNotes开发规范_V3.130.md](./DailyNotes开发规范_V3.130.md)（2026-11-29，新增 DN-327 四个二级页面整体布局；DN-001～DN-327）  
 > **更早版本**：[DailyNotes开发规范_V3.129.md](./DailyNotes开发规范_V3.129.md)（2026-11-29，新增 DN-326 WebDAV 连接设置页面整体布局确认；DN-001～DN-326）  
 > **更早版本**：[DailyNotes开发规范_V3.128.md](./DailyNotes开发规范_V3.128.md)（DN-001～DN-325，保留不删除）  
 > **更早版本**：[DailyNotes开发规范_V3.127.md](./DailyNotes开发规范_V3.127.md)（DN-001～DN-324，保留不删除）  
