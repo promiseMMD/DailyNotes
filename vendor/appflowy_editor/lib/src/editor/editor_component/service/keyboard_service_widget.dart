@@ -409,21 +409,43 @@ class KeyboardServiceWidgetState extends State<KeyboardServiceWidget>
     }
   }
 
+  // Interceptors may be removed while an async input callback is waiting,
+  // including when its owning editor is being replaced or disposed.
+  Future<bool> _interceptInput(
+    String operation,
+    Future<bool> Function(AppFlowyKeyboardServiceInterceptor) dispatch,
+  ) async {
+    final snapshot = List.of(interceptors);
+    bool invalid() =>
+        !mounted ||
+        editorState.isDisposed ||
+        !listEquals(interceptors, snapshot);
+    for (final interceptor in snapshot) {
+      if (invalid()) return true;
+      if (await dispatch(interceptor)) {
+        AppFlowyEditorLog.input.info(
+          'keyboard service $operation - intercepted by interceptor: $interceptor',
+        );
+        return true;
+      }
+    }
+    // A newly added interceptor must also get a chance to guard future input;
+    // don't apply an update that started under a different interceptor set.
+    return invalid();
+  }
+
   NonDeltaTextInputService buildTextInputService() {
     return NonDeltaTextInputService(
       onInsert: (insertion) async {
-        for (final interceptor in interceptors) {
-          final result = await interceptor.interceptInsert(
+        if (await _interceptInput(
+          'onInsert',
+          (interceptor) => interceptor.interceptInsert(
             insertion,
             editorState,
             widget.characterShortcutEvents,
-          );
-          if (result) {
-            AppFlowyEditorLog.input.info(
-              'keyboard service onInsert - intercepted by interceptor: $interceptor',
-            );
-            return false;
-          }
+          ),
+        )) {
+          return false;
         }
 
         await onInsert(
@@ -434,17 +456,14 @@ class KeyboardServiceWidgetState extends State<KeyboardServiceWidget>
         return true;
       },
       onDelete: (deletion) async {
-        for (final interceptor in interceptors) {
-          final result = await interceptor.interceptDelete(
+        if (await _interceptInput(
+          'onDelete',
+          (interceptor) => interceptor.interceptDelete(
             deletion,
             editorState,
-          );
-          if (result) {
-            AppFlowyEditorLog.input.info(
-              'keyboard service onDelete - intercepted by interceptor: $interceptor',
-            );
-            return false;
-          }
+          ),
+        )) {
+          return false;
         }
 
         await onDelete(
@@ -455,18 +474,15 @@ class KeyboardServiceWidgetState extends State<KeyboardServiceWidget>
         return true;
       },
       onReplace: (replacement) async {
-        for (final interceptor in interceptors) {
-          final result = await interceptor.interceptReplace(
+        if (await _interceptInput(
+          'onReplace',
+          (interceptor) => interceptor.interceptReplace(
             replacement,
             editorState,
             widget.characterShortcutEvents,
-          );
-          if (result) {
-            AppFlowyEditorLog.input.info(
-              'keyboard service onReplace - intercepted by interceptor: $interceptor',
-            );
-            return false;
-          }
+          ),
+        )) {
+          return false;
         }
 
         await onReplace(
@@ -477,18 +493,15 @@ class KeyboardServiceWidgetState extends State<KeyboardServiceWidget>
         return true;
       },
       onNonTextUpdate: (nonTextUpdate) async {
-        for (final interceptor in interceptors) {
-          final result = await interceptor.interceptNonTextUpdate(
+        if (await _interceptInput(
+          'onNonTextUpdate',
+          (interceptor) => interceptor.interceptNonTextUpdate(
             nonTextUpdate,
             editorState,
             widget.characterShortcutEvents,
-          );
-          if (result) {
-            AppFlowyEditorLog.input.info(
-              'keyboard service onNonTextUpdate - intercepted by interceptor: $interceptor',
-            );
-            return false;
-          }
+          ),
+        )) {
+          return false;
         }
 
         await onNonTextUpdate(
@@ -499,17 +512,14 @@ class KeyboardServiceWidgetState extends State<KeyboardServiceWidget>
         return true;
       },
       onPerformAction: (action) async {
-        for (final interceptor in interceptors) {
-          final result = await interceptor.interceptPerformAction(
+        if (await _interceptInput(
+          'onPerformAction',
+          (interceptor) => interceptor.interceptPerformAction(
             action,
             editorState,
-          );
-          if (result) {
-            AppFlowyEditorLog.input.info(
-              'keyboard service onPerformAction - intercepted by interceptor: $interceptor',
-            );
-            return;
-          }
+          ),
+        )) {
+          return;
         }
 
         await onPerformAction(
@@ -518,17 +528,14 @@ class KeyboardServiceWidgetState extends State<KeyboardServiceWidget>
         );
       },
       onFloatingCursor: (point) async {
-        for (final interceptor in interceptors) {
-          final result = await interceptor.interceptFloatingCursor(
+        if (await _interceptInput(
+          'onFloatingCursor',
+          (interceptor) => interceptor.interceptFloatingCursor(
             point,
             editorState,
-          );
-          if (result) {
-            AppFlowyEditorLog.input.info(
-              'keyboard service onFloatingCursor - intercepted by interceptor: $interceptor',
-            );
-            return;
-          }
+          ),
+        )) {
+          return;
         }
 
         await onFloatingCursorUpdate(

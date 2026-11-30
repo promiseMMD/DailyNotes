@@ -761,7 +761,7 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get toggleExpand => 'Expand toggle content';
 	@override String get toggleCollapse => 'Collapse toggle content';
 	@override String get toggleSelectionInside => 'Move the cursor or selection outside the content before collapsing it.';
-	@override String get toggleComplexSelection => 'Adjust the selection before adding a line across toggle blocks.';
+	@override String get toggleComplexSelection => 'To protect folded content, expand it and edit blocks separately. If block actions are unavailable, reopen the document.';
 	@override String get outlineShowToggles => 'Show toggle lists';
 	@override String get editorFont => 'Font';
 	@override String get editorFontDefault => 'Default font';

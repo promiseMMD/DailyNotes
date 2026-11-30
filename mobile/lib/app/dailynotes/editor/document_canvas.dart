@@ -4,6 +4,7 @@ import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_files/moodiary_files.dart';
+import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_theme/moodiary_theme.dart';
@@ -17,6 +18,7 @@ import 'document_metadata_save_controller.dart';
 import 'document_outline_navigation.dart';
 import 'document_reading_position.dart';
 import 'document_toggle_block.dart';
+import 'document_toggle_edit_guard.dart';
 import 'document_toggle_model.dart';
 import 'document_toggle_nesting.dart';
 
@@ -72,6 +74,9 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
   DocumentReadingPosition? _readingPosition;
   DocumentBookmarkRebaser? _bookmarkRebaser;
   DocumentToggleController _folds = DocumentToggleController();
+  late DocumentToggleEditGuard _toggleEditGuard;
+  af.AppFlowyKeyboardService? _guardedKeyboard;
+  bool _toggleNoticePending = false;
   StreamSubscription<dynamic>? _toggleTransactions;
 
   @override
@@ -79,6 +84,11 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
     super.initState();
     _restoreDocumentFonts();
     _startReadingPosition();
+    _toggleEditGuard = DocumentToggleEditGuard(
+      folds: _folds,
+      onBlocked: _showToggleEditBlocked,
+    );
+    _scheduleKeyboardGuard(widget.editor);
     widget.editor.selectionNotifier.addListener(_revealSelection);
     _listenToggleTransactions(widget.editor);
     widget.outlineNavigation?.attachFolds(widget.editor, _folds);
@@ -88,6 +98,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
   void didUpdateWidget(covariant DailyNotesDocumentCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.editor, widget.editor)) {
+      _detachKeyboardGuard();
       if (!oldWidget.editor.isDisposed) {
         oldWidget.editor.selectionNotifier.removeListener(_revealSelection);
       }
@@ -95,6 +106,10 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       oldWidget.outlineNavigation?.detachFolds(oldWidget.editor, _folds);
       _folds.dispose();
       _folds = DocumentToggleController();
+      _toggleEditGuard = DocumentToggleEditGuard(
+        folds: _folds,
+        onBlocked: _showToggleEditBlocked,
+      );
       widget.editor.selectionNotifier.addListener(_revealSelection);
       _listenToggleTransactions(widget.editor);
       widget.outlineNavigation?.attachFolds(widget.editor, _folds);
@@ -106,6 +121,9 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       oldWidget.outlineNavigation?.detachFolds(oldWidget.editor, _folds);
       widget.outlineNavigation?.attachFolds(widget.editor, _folds);
     }
+    // The keyboard service can be replaced while the editor itself stays the
+    // same (for example when its editable presentation changes).
+    _scheduleKeyboardGuard(widget.editor);
     if (!identical(oldWidget.editor, widget.editor) ||
         !identical(oldWidget.scrollController, widget.scrollController) ||
         oldWidget.readingPositionIdentity != widget.readingPositionIdentity) {
@@ -126,6 +144,39 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       }
       if (widget.readingPositionIsSaved) _bookmarkRebaser?.documentSaved();
     }
+  }
+
+  void _showToggleEditBlocked() {
+    if (!mounted || _toggleNoticePending) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    _toggleNoticePending = true;
+    messenger
+        .showSnackBar(
+          SnackBar(
+            content: Text(context.l10n.dailynotes.toggleComplexSelection),
+          ),
+        )
+        .closed
+        .whenComplete(() => _toggleNoticePending = false);
+  }
+
+  void _scheduleKeyboardGuard(af.EditorState editor) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(widget.editor, editor) || editor.isDisposed) {
+        return;
+      }
+      final keyboard = editor.service.keyboardService;
+      if (identical(keyboard, _guardedKeyboard)) return;
+      _detachKeyboardGuard();
+      keyboard?.registerInterceptor(_toggleEditGuard);
+      _guardedKeyboard = keyboard;
+    });
+  }
+
+  void _detachKeyboardGuard() {
+    _guardedKeyboard?.unregisterInterceptor(_toggleEditGuard);
+    _guardedKeyboard = null;
   }
 
   void _revealSelection() {
@@ -210,6 +261,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
 
   @override
   void dispose() {
+    _detachKeyboardGuard();
     unawaited(_toggleTransactions?.cancel());
     if (!widget.editor.isDisposed) {
       widget.editor.selectionNotifier.removeListener(_revealSelection);
@@ -305,6 +357,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
           ],
           commandShortcutEvents: [
             documentToggleHeadingBackspace,
+            ..._toggleEditGuard.shortcuts(),
             ...toggleNesting.shortcuts(),
             ...af.standardCommandShortcutEvents,
           ],

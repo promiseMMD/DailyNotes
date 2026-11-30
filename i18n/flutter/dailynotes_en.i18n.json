@@ -195,7 +195,7 @@
   "toggleExpand": "Expand toggle content",
   "toggleCollapse": "Collapse toggle content",
   "toggleSelectionInside": "Move the cursor or selection outside the content before collapsing it.",
-  "toggleComplexSelection": "Adjust the selection before adding a line across toggle blocks.",
+  "toggleComplexSelection": "To protect folded content, expand it and edit blocks separately. If block actions are unavailable, reopen the document.",
   "outlineShowToggles": "Show toggle lists",
   "editorFont": "Font",
   "editorFontDefault": "Default font",

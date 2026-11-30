@@ -2112,8 +2112,8 @@ class Translations$dailynotes$zh {
 	/// zh: '请先将光标或选区移出折叠内容。'
 	String get toggleSelectionInside => '请先将光标或选区移出折叠内容。';
 
-	/// zh: '暂不支持跨折叠区块直接换行，请先调整选区。'
-	String get toggleComplexSelection => '暂不支持跨折叠区块直接换行，请先调整选区。';
+	/// zh: '为保护折叠内容，请展开并分别编辑相关区块；如区块操作不可用，请重新打开文档。'
+	String get toggleComplexSelection => '为保护折叠内容，请展开并分别编辑相关区块；如区块操作不可用，请重新打开文档。';
 
 	/// zh: '显示折叠列表'
 	String get outlineShowToggles => '显示折叠列表';

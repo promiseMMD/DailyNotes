@@ -56,7 +56,7 @@ jobs:
           command -v cargo
           command -v cargo-about
           cargo about --version
-          flutter build apk --flavor dailynotes --release --target-platform android-arm64 --dart-define=DAILYNOTES_PREVIEW=true
+          bash "$GITHUB_WORKSPACE/tool/retry_android_build.sh" flutter build apk --flavor dailynotes --release --target-platform android-arm64 --dart-define=DAILYNOTES_PREVIEW=true
       - name: Verify and package preview
         run: |
           cp mobile/build/app/outputs/flutter-apk/app-dailynotes-release.apk work/DailyNotes-0.1.0-preview-arm64.apk
