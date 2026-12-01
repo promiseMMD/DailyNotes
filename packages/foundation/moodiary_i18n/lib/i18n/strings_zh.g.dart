@@ -1860,11 +1860,38 @@ class Translations$dailynotes$zh {
 	/// zh: '添加表格列'
 	String get editorAddTableColumn => '添加表格列';
 
+	/// zh: '当前行操作'
+	String get editorTableRowActions => '当前行操作';
+
+	/// zh: '当前列操作'
+	String get editorTableColumnActions => '当前列操作';
+
+	/// zh: '在上方插入行'
+	String get editorTableInsertAbove => '在上方插入行';
+
+	/// zh: '在下方插入行'
+	String get editorTableInsertBelow => '在下方插入行';
+
+	/// zh: '在左侧插入列'
+	String get editorTableInsertLeft => '在左侧插入列';
+
+	/// zh: '在右侧插入列'
+	String get editorTableInsertRight => '在右侧插入列';
+
+	/// zh: '删除当前行'
+	String get editorTableDeleteRow => '删除当前行';
+
+	/// zh: '删除当前列'
+	String get editorTableDeleteColumn => '删除当前列';
+
+	/// zh: '表格至少需要保留一行和一列。'
+	String get editorTablePreviewMinimum => '表格至少需要保留一行和一列。';
+
 	/// zh: '表格体验暂不支持换行、跨单元格操作或在边界处删除。'
 	String get editorTablePreviewGuard => '表格体验暂不支持换行、跨单元格操作或在边界处删除。';
 
-	/// zh: '请结束输入并将光标放在表格单元格中，再尝试添加行列。'
-	String get editorTablePreviewActionUnavailable => '请结束输入并将光标放在表格单元格中，再尝试添加行列。';
+	/// zh: '请结束输入并将光标放在表格单元格中，再尝试行列操作。'
+	String get editorTablePreviewActionUnavailable => '请结束输入并将光标放在表格单元格中，再尝试行列操作。';
 
 	/// zh: '表格已达到体验页面的大小上限。'
 	String get editorTablePreviewTooLarge => '表格已达到体验页面的大小上限。';
@@ -2066,6 +2093,30 @@ class Translations$dailynotes$zh {
 
 	/// zh: '复制失败，请重新选择后重试。'
 	String get editorCopyFailed => '复制失败，请重新选择后重试。';
+
+	/// zh: '剪切纯文本'
+	String get editorCutPlainText => '剪切纯文本';
+
+	/// zh: '粘贴纯文本'
+	String get editorPastePlainText => '粘贴纯文本';
+
+	/// zh: '剪贴板操作未完成，请结束输入并重新选择后重试。'
+	String get editorClipboardUnavailable => '剪贴板操作未完成，请结束输入并重新选择后重试。';
+
+	/// zh: '暂不支持剪切带格式的文字。'
+	String get editorClipboardFormatting => '暂不支持剪切带格式的文字。';
+
+	/// zh: '剪贴板中没有可用文字。'
+	String get editorClipboardEmpty => '剪贴板中没有可用文字。';
+
+	/// zh: '无法读写剪贴板，请重试。'
+	String get editorClipboardFailed => '无法读写剪贴板，请重试。';
+
+	/// zh: '暂不支持粘贴该内容或在当前位置粘贴多行文字。'
+	String get editorClipboardUnsupportedText => '暂不支持粘贴该内容或在当前位置粘贴多行文字。';
+
+	/// zh: '操作结果暂时无法确认，请检查体验内容。'
+	String get editorClipboardUncertain => '操作结果暂时无法确认，请检查体验内容。';
 
 	/// zh: '返回排版'
 	String get editorBackToFormat => '返回排版';

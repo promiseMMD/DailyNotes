@@ -222,6 +222,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('rich-floating-format')), findsNothing);
     expect(find.byKey(const ValueKey('rich-floating-copy')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('rich-floating-cut-preview')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('rich-floating-paste-preview')),
+      findsNothing,
+    );
     expect(find.byKey(const ValueKey('rich-toolbar-bold')), findsOneWidget);
     expect(
       tester

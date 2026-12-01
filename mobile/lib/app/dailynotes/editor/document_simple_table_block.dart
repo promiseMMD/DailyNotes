@@ -6,23 +6,26 @@ import 'package:mui/mui.dart';
 
 import 'document_simple_table.dart';
 import 'document_simple_table_palette.dart';
+import 'document_visible_text.dart';
 
 /// Experimental simple-table rendering for the isolated, unsaved preview.
 /// Persisted documents must not use these builders until cell editing and
 /// every supported operation can be validated without losing data.
 Map<String, af.BlockComponentBuilder> simpleTablePreviewBuilders(
   af.EditorState editor,
-  ValueChanged<DocumentSimpleTableEditResult> onFailure,
-) => {
-  DocumentSimpleTableKeys.type: _TableBuilder(editor, onFailure),
+  ValueChanged<DocumentSimpleTableEditResult> onFailure, {
+  required FocusNode focusNode,
+}) => {
+  DocumentSimpleTableKeys.type: _TableBuilder(editor, onFailure, focusNode),
   DocumentSimpleTableKeys.row: _RowBuilder(editor),
   DocumentSimpleTableKeys.cell: _CellBuilder(editor),
 };
 
 class _TableBuilder extends af.BlockComponentBuilder {
-  _TableBuilder(this.editor, this.onFailure);
+  _TableBuilder(this.editor, this.onFailure, this.focusNode);
   final af.EditorState editor;
   final ValueChanged<DocumentSimpleTableEditResult> onFailure;
+  final FocusNode focusNode;
 
   @override
   af.BlockComponentWidget build(af.BlockComponentContext context) =>
@@ -32,6 +35,7 @@ class _TableBuilder extends af.BlockComponentBuilder {
         configuration: configuration,
         editor: editor,
         onFailure: onFailure,
+        focusNode: focusNode,
       );
 
   @override
@@ -46,29 +50,293 @@ class _TableWidget extends af.BlockComponentStatefulWidget {
     required super.configuration,
     required this.editor,
     required this.onFailure,
+    required this.focusNode,
   });
   final af.EditorState editor;
   final ValueChanged<DocumentSimpleTableEditResult> onFailure;
+  final FocusNode focusNode;
 
   @override
   State<_TableWidget> createState() => _TableWidgetState();
 }
 
+enum _AxisAction { before, after, delete }
+
 class _TableWidgetState extends State<_TableWidget>
-    with af.SelectableMixin, af.BlockComponentConfigurable {
+    with
+        WidgetsBindingObserver,
+        af.SelectableMixin,
+        af.BlockComponentConfigurable {
   final _tableKey = GlobalKey();
   final _scroll = ScrollController();
   bool _changing = false;
+  af.Selection? _lastSelection;
+  int _selectionRevision = 0;
+  int _focusRevision = 0;
+  int _lifecycleRevision = 0;
 
   @override
   af.Node get node => widget.node;
   @override
   af.BlockComponentConfiguration get configuration => widget.configuration;
 
+  af.Selection? _snapshot(af.Selection? selection) => selection == null
+      ? null
+      : af.Selection(
+          start: selection.start.copyWith(path: List.of(selection.start.path)),
+          end: selection.end.copyWith(path: List.of(selection.end.path)),
+        );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lastSelection = _snapshot(widget.editor.selection);
+    widget.editor.selectionNotifier.addListener(_selectionChanged);
+    widget.focusNode.addListener(_focusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TableWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.editor, widget.editor)) {
+      oldWidget.editor.selectionNotifier.removeListener(_selectionChanged);
+      _selectionRevision++;
+      _lastSelection = _snapshot(widget.editor.selection);
+      widget.editor.selectionNotifier.addListener(_selectionChanged);
+    }
+    if (!identical(oldWidget.focusNode, widget.focusNode)) {
+      oldWidget.focusNode.removeListener(_focusChanged);
+      _focusRevision++;
+      widget.focusNode.addListener(_focusChanged);
+    }
+  }
+
+  void _selectionChanged() {
+    if (_lastSelection != widget.editor.selection) {
+      _selectionRevision++;
+      _lastSelection = _snapshot(widget.editor.selection);
+    }
+  }
+
+  void _focusChanged() => _focusRevision++;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _lifecycleRevision++;
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.editor.selectionNotifier.removeListener(_selectionChanged);
+    widget.focusNode.removeListener(_focusChanged);
     _scroll.dispose();
     super.dispose();
+  }
+
+  ({int row, int column, af.Node text})? _selectedCell() {
+    final editor = widget.editor;
+    final selection = editor.selection;
+    if (selection == null || !selection.isCollapsed) return null;
+    final span = simpleTableCellTextSpan(editor, selection);
+    if (span == null ||
+        !identical(span.node.parent?.parent?.parent, widget.node)) {
+      return null;
+    }
+    final path = selection.start.path;
+    final tableDepth = widget.node.path.length;
+    if (path.length != tableDepth + 3) return null;
+    return (
+      row: path[tableDepth],
+      column: path[tableDepth + 1],
+      text: span.node,
+    );
+  }
+
+  Future<void> _openAxisActions({
+    required bool row,
+    required int expectedIndex,
+  }) async {
+    if (_changing || !mounted) return;
+    final editor = widget.editor;
+    final table = widget.node;
+    final focus = widget.focusNode;
+    final route = ModalRoute.of(context);
+    final keyboard = editor.service.keyboardService;
+    final selection = _snapshot(editor.selection);
+    final selected = _selectedCell();
+    final shape = inspectDocumentSimpleTable(table);
+    if (selection == null ||
+        selected == null ||
+        shape == null ||
+        (row ? selected.row : selected.column) != expectedIndex ||
+        !editor.editable ||
+        editor.isDisposed ||
+        !focus.hasFocus ||
+        route?.isCurrent != true ||
+        keyboard == null ||
+        !keyboard.isInputSettled) {
+      widget.onFailure(DocumentSimpleTableEditResult.staleContext);
+      return;
+    }
+    final selectionRevision = _selectionRevision;
+    final focusRevision = _focusRevision;
+    final lifecycleRevision = _lifecycleRevision;
+    final transactionRevision = editor.transactionRevision;
+    final mutationRevision = editor.mutationRevision;
+    final inputRevision = keyboard.inputRevision;
+    final index = row ? selected.row : selected.column;
+    final length = row ? shape.rows : shape.columns;
+
+    bool canEdit() {
+      try {
+        if (!mounted ||
+            !identical(widget.editor, editor) ||
+            !identical(widget.node, table) ||
+            !identical(widget.focusNode, focus) ||
+            !identical(ModalRoute.of(context), route) ||
+            route?.isCurrent != true ||
+            !focus.hasFocus ||
+            _focusRevision != focusRevision ||
+            _lifecycleRevision != lifecycleRevision ||
+            _selectionRevision != selectionRevision ||
+            editor.isDisposed ||
+            !editor.editable ||
+            editor.selection != selection ||
+            editor.transactionRevision != transactionRevision ||
+            editor.mutationRevision != mutationRevision ||
+            !identical(editor.service.keyboardService, keyboard) ||
+            !keyboard.isInputSettled ||
+            keyboard.inputRevision != inputRevision ||
+            !identical(editor.document.nodeAtPath(table.path), table) ||
+            !identical(
+              editor.document.nodeAtPath(selection.start.path),
+              selected.text,
+            ) ||
+            inspectDocumentSimpleTable(table) != shape) {
+          return false;
+        }
+        final current = _selectedCell();
+        return current != null &&
+            current.row == selected.row &&
+            current.column == selected.column;
+      } catch (_) {
+        // A removed or malformed table can no longer be a valid target.
+        return false;
+      }
+    }
+
+    _changing = true;
+    try {
+      final action = await showModalBottomSheet<_AxisAction>(
+        context: context,
+        requestFocus: false,
+        showDragHandle: true,
+        useSafeArea: true,
+        builder: (sheet) {
+          final text = sheet.l10n.dailynotes;
+          return SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  row
+                      ? text.editorTableRowActions
+                      : text.editorTableColumnActions,
+                ),
+                ListTile(
+                  key: const ValueKey('simple-table-axis-before'),
+                  leading: Icon(
+                    row ? LucideIcons.arrowUp : LucideIcons.arrowLeft,
+                  ),
+                  title: Text(
+                    row
+                        ? text.editorTableInsertAbove
+                        : text.editorTableInsertLeft,
+                  ),
+                  onTap: () => Navigator.pop(sheet, _AxisAction.before),
+                ),
+                ListTile(
+                  key: const ValueKey('simple-table-axis-after'),
+                  leading: Icon(
+                    row ? LucideIcons.arrowDown : LucideIcons.arrowRight,
+                  ),
+                  title: Text(
+                    row
+                        ? text.editorTableInsertBelow
+                        : text.editorTableInsertRight,
+                  ),
+                  onTap: () => Navigator.pop(sheet, _AxisAction.after),
+                ),
+                ListTile(
+                  key: const ValueKey('simple-table-axis-delete'),
+                  leading: const Icon(LucideIcons.trash2),
+                  title: Text(
+                    row
+                        ? text.editorTableDeleteRow
+                        : text.editorTableDeleteColumn,
+                  ),
+                  enabled: length > 1,
+                  onTap: length > 1
+                      ? () => Navigator.pop(sheet, _AxisAction.delete)
+                      : null,
+                ),
+              ],
+            ),
+          );
+        },
+      );
+      if (!mounted || action == null) return;
+      if (!canEdit()) {
+        widget.onFailure(DocumentSimpleTableEditResult.staleContext);
+        return;
+      }
+      const commands = DocumentSimpleTableEditor();
+      final result = switch ((row, action)) {
+        (true, _AxisAction.before) => await commands.insertRow(
+          editor,
+          table,
+          index,
+          canEdit: canEdit,
+        ),
+        (true, _AxisAction.after) => await commands.insertRow(
+          editor,
+          table,
+          index + 1,
+          canEdit: canEdit,
+        ),
+        (true, _AxisAction.delete) => await commands.deleteRow(
+          editor,
+          table,
+          index,
+          canEdit: canEdit,
+        ),
+        (false, _AxisAction.before) => await commands.insertColumn(
+          editor,
+          table,
+          index,
+          canEdit: canEdit,
+        ),
+        (false, _AxisAction.after) => await commands.insertColumn(
+          editor,
+          table,
+          index + 1,
+          canEdit: canEdit,
+        ),
+        (false, _AxisAction.delete) => await commands.deleteColumn(
+          editor,
+          table,
+          index,
+          canEdit: canEdit,
+        ),
+      };
+      if (mounted && result != DocumentSimpleTableEditResult.applied) {
+        widget.onFailure(result);
+      }
+    } finally {
+      _changing = false;
+    }
   }
 
   Future<void> _append({required bool column}) async {
@@ -114,6 +382,25 @@ class _TableWidgetState extends State<_TableWidget>
     }
   }
 
+  Widget _axisHandle({required bool row, required int index}) => SizedBox(
+    width: 40,
+    height: 40,
+    child: IconButton(
+      key: ValueKey(
+        'simple-table-preview-${row ? 'row' : 'column'}-menu-$index',
+      ),
+      tooltip: row
+          ? context.l10n.dailynotes.editorTableRowActions
+          : context.l10n.dailynotes.editorTableColumnActions,
+      icon: Icon(row ? LucideIcons.gripVertical : LucideIcons.gripHorizontal),
+      iconSize: 18,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+      onPressed: () =>
+          unawaited(_openAxisActions(row: row, expectedIndex: index)),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final child = Padding(
@@ -123,36 +410,73 @@ class _TableWidgetState extends State<_TableWidget>
         key: const ValueKey('simple-table-document-scroll'),
         controller: _scroll,
         scrollDirection: Axis.horizontal,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+        child: ValueListenableBuilder<af.Selection?>(
+          valueListenable: widget.editor.selectionNotifier,
+          builder: (context, _, _) {
+            final selected = _selectedCell();
+            final columns = node.children.first.children.length;
+            return Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Column(
+                SizedBox(
+                  height: 40,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var column = 0; column < columns; column++)
+                        SizedBox(
+                          width: 160,
+                          child: selected?.column == column
+                              ? Center(
+                                  child: _axisHandle(row: false, index: column),
+                                )
+                              : null,
+                        ),
+                      const SizedBox(width: 40),
+                    ],
+                  ),
+                ),
+                Row(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final row in node.children)
-                      widget.editor.renderer.build(context, row),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final (index, tableRow) in node.children.indexed)
+                          Row(
+                            key: ObjectKey(tableRow),
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              widget.editor.renderer.build(context, tableRow),
+                              SizedBox(
+                                width: 40,
+                                child: selected?.row == index
+                                    ? _axisHandle(row: true, index: index)
+                                    : null,
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                    IconButton(
+                      key: const ValueKey('simple-table-preview-add-column'),
+                      tooltip: context.l10n.dailynotes.editorAddTableColumn,
+                      onPressed: () => unawaited(_append(column: true)),
+                      icon: const Icon(LucideIcons.plus),
+                    ),
                   ],
                 ),
                 IconButton(
-                  key: const ValueKey('simple-table-preview-add-column'),
-                  tooltip: context.l10n.dailynotes.editorAddTableColumn,
-                  onPressed: () => unawaited(_append(column: true)),
+                  key: const ValueKey('simple-table-preview-add-row'),
+                  tooltip: context.l10n.dailynotes.editorAddTableRow,
+                  onPressed: () => unawaited(_append(column: false)),
                   icon: const Icon(LucideIcons.plus),
                 ),
               ],
-            ),
-            IconButton(
-              key: const ValueKey('simple-table-preview-add-row'),
-              tooltip: context.l10n.dailynotes.editorAddTableRow,
-              onPressed: () => unawaited(_append(column: false)),
-              icon: const Icon(LucideIcons.plus),
-            ),
-          ],
+            );
+          },
         ),
       ),
     );

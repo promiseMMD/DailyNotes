@@ -103,6 +103,7 @@ class _AppFlowyPreviewPageState extends State<AppFlowyPreviewPage> {
                 scrollController: _scroll,
                 editable: true,
                 enableSimpleTablePreview: true,
+                enableClipboardPreview: true,
                 showHistoryActionsInToolbar: false,
                 autoFocus: true,
               ),

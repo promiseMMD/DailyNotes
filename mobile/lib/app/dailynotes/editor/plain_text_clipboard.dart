@@ -19,11 +19,12 @@ enum PlainTextClipboardResult {
 
 /// Guarded clipboard operations for a single selected text block.
 ///
-/// This is a data-layer building block, not a UI entry point. The caller must
-/// only permit mutation while its page, focus, lock and IME state are safe,
-/// and must increment [contextRevision] whenever any of those change. In
-/// particular, active or pending IME composition is not yet exposed safely by
-/// the editor service: do not wire this into user-facing controls until it is.
+/// The caller must only permit mutation while its page, focus, lock and IME
+/// state are safe. Its [canApply] and [contextRevision] checks must detect
+/// changes even when a context later returns to its original state. The
+/// isolated preview may exercise this with conservative observed input checks,
+/// but undelivered platform input cannot yet be ruled out, so it must not be
+/// enabled for persistent documents.
 class PlainTextClipboardEditor {
   const PlainTextClipboardEditor({
     required this.readText,

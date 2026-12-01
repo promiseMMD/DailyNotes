@@ -45,6 +45,7 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
     this.metadataSaveController,
     this.outlineNavigation,
     this.enableSimpleTablePreview = false,
+    this.enableClipboardPreview = false,
   });
 
   final af.EditorState editor;
@@ -71,6 +72,9 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
 
   /// Enables an experimental, non-persistent table in the isolated preview.
   final bool enableSimpleTablePreview;
+
+  /// Enables experimental clipboard controls only on a disposable canvas.
+  final bool enableClipboardPreview;
 
   @override
   State<DailyNotesDocumentCanvas> createState() =>
@@ -195,6 +199,8 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
           ? text.editorTablePreviewResultUncertain
           : result == DocumentSimpleTableEditResult.tooLarge
           ? text.editorTablePreviewTooLarge
+          : result == DocumentSimpleTableEditResult.minimumSize
+          ? text.editorTablePreviewMinimum
           : text.editorTablePreviewActionUnavailable,
     );
   }
@@ -384,6 +390,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       focusNode: widget.focusNode,
       editable: widget.editable,
       enableSimpleTablePreview: widget.enableSimpleTablePreview,
+      enableClipboardPreview: widget.enableClipboardPreview,
       showHistoryActionsInToolbar: widget.showHistoryActionsInToolbar,
       backController: widget.backController,
       toggleNesting: toggleNesting,
@@ -410,6 +417,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
               ...simpleTablePreviewBuilders(
                 widget.editor,
                 _showTableActionFailed,
+                focusNode: widget.focusNode,
               ),
           },
           characterShortcutEvents: [

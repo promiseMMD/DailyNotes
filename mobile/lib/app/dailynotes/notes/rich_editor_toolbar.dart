@@ -13,6 +13,7 @@ import '../editor/document_toggle_block.dart';
 import '../editor/document_toggle_model.dart';
 import '../editor/document_toggle_nesting.dart';
 import '../editor/document_visible_text.dart';
+import '../editor/plain_text_clipboard.dart';
 
 /// Mobile controls for the AppFlowy document. Business persistence remains in
 /// the owning page; no command here reports a local save or submits a draft.
@@ -29,6 +30,7 @@ class RichEditorToolbar extends StatefulWidget {
     this.backController,
     this.toggleNesting,
     this.enableSimpleTablePreview = false,
+    this.enableClipboardPreview = false,
   });
 
   final af.EditorState editor;
@@ -39,6 +41,7 @@ class RichEditorToolbar extends StatefulWidget {
   final DocumentEditorBackController? backController;
   final DocumentToggleNesting? toggleNesting;
   final bool enableSimpleTablePreview;
+  final bool enableClipboardPreview;
   final Widget child;
 
   /// Loads usable user-imported font families for the formatting picker.
@@ -724,6 +727,14 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       widget.enableSimpleTablePreview &&
       simpleTableCellTextSpan(widget.editor, selection) != null;
 
+  bool _canUsePreviewClipboard(af.Selection selection) =>
+      widget.enableClipboardPreview &&
+      _editable &&
+      selection.isSingle &&
+      widget.editor.selectionType != af.SelectionType.block &&
+      !_isPreviewTableCell(selection) &&
+      _canFormatText(selection);
+
   bool get _floatingEligible {
     if (!mounted ||
         widget.editor.isDisposed ||
@@ -788,13 +799,15 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       const itemHeight = 44.0;
       const gap = 8.0;
       final editable = _editable;
-      final itemCount = !editable
+      final baseItemCount = !editable
           ? 2
           : _isPreviewTableCell(session.selection)
           ? 4
           : _linkSpansFor(session.selection) != null
           ? 6
           : 5;
+      final itemCount =
+          baseItemCount + (_canUsePreviewClipboard(session.selection) ? 2 : 0);
       final maxColumns = (bounds.width / itemWidth).floor();
       if (maxColumns < 1) {
         if (_floating != null) setState(() => _floating = null);
@@ -944,6 +957,18 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                         _openLink,
                       ),
                     ),
+                  if (_canUsePreviewClipboard(floating.session.selection))
+                    SizedBox(
+                      width: 42,
+                      height: 44,
+                      child: _floatingButton(
+                        'cut-preview',
+                        context.l10n.dailynotes.editorCutPlainText,
+                        LucideIcons.scissors,
+                        floating.session,
+                        () => unawaited(_runPreviewClipboard(cut: true)),
+                      ),
+                    ),
                   SizedBox(
                     width: 42,
                     height: 44,
@@ -956,6 +981,18 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                       requiresEditing: false,
                     ),
                   ),
+                  if (_canUsePreviewClipboard(floating.session.selection))
+                    SizedBox(
+                      width: 42,
+                      height: 44,
+                      child: _floatingButton(
+                        'paste-preview',
+                        context.l10n.dailynotes.editorPastePlainText,
+                        LucideIcons.clipboardPaste,
+                        floating.session,
+                        () => unawaited(_runPreviewClipboard(cut: false)),
+                      ),
+                    ),
                   SizedBox(
                     width: 42,
                     height: 44,
@@ -1129,6 +1166,108 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         }
       }),
     );
+  }
+
+  Future<void> _runPreviewClipboard({required bool cut}) async {
+    final session = _capture();
+    if (_busy ||
+        session == null ||
+        !_canUsePreviewClipboard(session.selection) ||
+        (cut && session.selection.isCollapsed) ||
+        _formatSession != null) {
+      return;
+    }
+    final editor = widget.editor;
+    final focus = widget.focusNode;
+    final route = ModalRoute.of(context);
+    final keyboard = editor.service.keyboardService;
+    if (keyboard == null ||
+        !keyboard.isInputSettled ||
+        !focus.hasFocus ||
+        route?.isCurrent != true) {
+      _showPreviewClipboardResult(PlainTextClipboardResult.stale);
+      return;
+    }
+    final inputRevision = keyboard.inputRevision;
+    final focusRevision = _focusRevision;
+    final routeRevision = _routeRevision;
+    final lifecycleRevision = _lifecycleRevision;
+    final editableRevision = _editableRevision;
+    bool canApply() =>
+        mounted &&
+        !_disposing &&
+        identical(widget.editor, editor) &&
+        identical(widget.focusNode, focus) &&
+        focus.hasFocus &&
+        _focusRevision == focusRevision &&
+        _routeRevision == routeRevision &&
+        _lifecycleRevision == lifecycleRevision &&
+        _editableRevision == editableRevision &&
+        identical(ModalRoute.of(context), route) &&
+        route?.isCurrent == true &&
+        _formatSession == null &&
+        identical(editor.service.keyboardService, keyboard) &&
+        keyboard.inputRevision == inputRevision &&
+        keyboard.isInputSettled &&
+        _sessionValid(session) &&
+        _canUsePreviewClipboard(session.selection);
+
+    final clipboard = PlainTextClipboardEditor(
+      readText: () async =>
+          (await Clipboard.getData(Clipboard.kTextPlain))?.text,
+      writeText: (text) => Clipboard.setData(ClipboardData(text: text)),
+    );
+    setState(() {
+      _busy = true;
+      _floating = null;
+    });
+    PlainTextClipboardResult result;
+    try {
+      result = cut
+          ? await clipboard.cut(
+              editor: editor,
+              selection: session.selection,
+              canApply: canApply,
+              contextRevision: () => keyboard.inputRevision,
+            )
+          : await clipboard.paste(
+              editor: editor,
+              selection: session.selection,
+              canApply: canApply,
+              contextRevision: () => keyboard.inputRevision,
+            );
+    } catch (_) {
+      // An unexpected failure may occur after the document transaction began.
+      result = PlainTextClipboardResult.commitUncertain;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (mounted &&
+        identical(widget.editor, editor) &&
+        identical(ModalRoute.of(context), route) &&
+        route?.isCurrent == true &&
+        result != PlainTextClipboardResult.applied) {
+      _showPreviewClipboardResult(result);
+    }
+  }
+
+  void _showPreviewClipboardResult(PlainTextClipboardResult result) {
+    final text = context.l10n.dailynotes;
+    final message = switch (result) {
+      PlainTextClipboardResult.applied => null,
+      PlainTextClipboardResult.unsupportedFormatting =>
+        text.editorClipboardFormatting,
+      PlainTextClipboardResult.emptyClipboard => text.editorClipboardEmpty,
+      PlainTextClipboardResult.clipboardFailed => text.editorClipboardFailed,
+      PlainTextClipboardResult.unsupportedText =>
+        text.editorClipboardUnsupportedText,
+      PlainTextClipboardResult.commitUncertain => text.editorClipboardUncertain,
+      _ => text.editorClipboardUnavailable,
+    };
+    if (message != null) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   bool _textOnly(af.Selection selection) {
@@ -2186,6 +2325,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     final canAdvancedText = canText && !inPreviewTableCell;
     final canBlock = canAdvancedText && selected.isSingle;
     final canConvertBlock = canBlock && _canConvert(selected);
+    final canClipboard = !_busy && _canUsePreviewClipboard(selected);
     final linkEligible = _linkSpansFor(selected) != null;
     final canToggleIndent =
         widget.toggleNesting?.canIndent(widget.editor) ?? false;
@@ -2292,6 +2432,24 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         LucideIcons.baseline,
         canAdvancedText ? _openColor : null,
       ),
+      if (widget.enableClipboardPreview && !hasPanel) ...[
+        _ToolbarAction(
+          'cut-preview',
+          l10n.dailynotes.editorCutPlainText,
+          LucideIcons.scissors,
+          canClipboard && isRange
+              ? () => unawaited(_runPreviewClipboard(cut: true))
+              : null,
+        ),
+        _ToolbarAction(
+          'paste-preview',
+          l10n.dailynotes.editorPastePlainText,
+          LucideIcons.clipboardPaste,
+          canClipboard
+              ? () => unawaited(_runPreviewClipboard(cut: false))
+              : null,
+        ),
+      ],
       if (linkEligible)
         _ToolbarAction(
           'link',
