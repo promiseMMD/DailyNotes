@@ -11,6 +11,10 @@ class DocumentToggleController extends ChangeNotifier {
   final Expando<bool> _collapsed = Expando<bool>();
   final Map<af.Node, bool> _trackedParents = {};
   bool _disposed = false;
+  int _revision = 0;
+
+  /// Changes whenever the visible fold state changes, even if later restored.
+  int get revision => _revision;
 
   bool isCollapsed(af.Node node) =>
       _collapsed[node] ?? node.attributes[DocumentToggleKeys.collapsed] == true;
@@ -19,6 +23,7 @@ class DocumentToggleController extends ChangeNotifier {
     if (_disposed) return;
     if (isCollapsed(node) == value) return;
     _collapsed[node] = value;
+    _revision++;
     notifyListeners();
   }
 
@@ -33,7 +38,10 @@ class DocumentToggleController extends ChangeNotifier {
       }
       parent = parent.parent;
     }
-    if (changed) notifyListeners();
+    if (changed) {
+      _revision++;
+      notifyListeners();
+    }
     return changed;
   }
 
@@ -65,12 +73,16 @@ class DocumentToggleController extends ChangeNotifier {
     for (final node in detached) {
       _trackedParents.remove(node);
     }
-    if (changed) notifyListeners();
+    if (changed) {
+      _revision++;
+      notifyListeners();
+    }
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _revision++;
     _trackedParents.clear();
     super.dispose();
   }

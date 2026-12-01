@@ -179,8 +179,8 @@ class EdgeDraggingAutoScroller {
   /// The least amount of scroll delta applied per auto scroll tick.
   ///
   /// When the calculated scroll distance is smaller than this value (but still
-  /// non-zero), the auto scroller will nudge by this minimum to keep the view
-  /// moving rather than treat it as too small to scroll.
+  /// non-zero), the auto scroller nudges by this minimum unless the target or
+  /// scroll limit is closer. It must not overshoot the edge it is following.
   final double _minimumAutoScrollDelta;
   final double _maxAutoScrollDelta;
   final Duration _animationDuration;
@@ -251,18 +251,6 @@ class EdgeDraggingAutoScroller {
           scrollRenderBox.size.height,
         ),
       );
-      final Rect transformedDragTarget = MatrixUtils.transformRect(
-        transform,
-        _dragTargetRelatedToScrollOrigin,
-      );
-
-      if ((globalRect.size.width + precisionErrorTolerance) >=
-              transformedDragTarget.size.width &&
-          (globalRect.size.height + precisionErrorTolerance) >=
-              transformedDragTarget.size.height) {
-        // do nothing.
-      }
-
       _scrolling = true;
       double? newOffset;
       const double overDragMax = 20.0;
@@ -275,14 +263,23 @@ class EdgeDraggingAutoScroller {
       final double viewportEnd =
           viewportStart + _sizeExtent(globalRect.size, _scrollDirection);
 
-      final double proxyStart = _offsetExtent(
+      double proxyStart = _offsetExtent(
         _dragTargetRelatedToScrollOrigin.topLeft,
         _scrollDirection,
       );
-      final double proxyEnd = _offsetExtent(
+      double proxyEnd = _offsetExtent(
         _dragTargetRelatedToScrollOrigin.bottomRight,
         _scrollDirection,
       );
+      // A large edge region may exceed a short viewport, e.g. while an
+      // editor sheet is open. Such a region cannot fit inside the viewport:
+      // follow its center instead of alternately scrolling towards both edges.
+      final double viewportExtent = viewportEnd - viewportStart;
+      if (proxyEnd - proxyStart > viewportExtent) {
+        final double center = (proxyStart + proxyEnd) / 2;
+        proxyStart = center - viewportExtent / 2;
+        proxyEnd = center + viewportExtent / 2;
+      }
       switch (_axisDirection) {
         case AxisDirection.up:
         case AxisDirection.left:
@@ -291,7 +288,8 @@ class EdgeDraggingAutoScroller {
                   scrollable.position.minScrollExtent) {
             final double overDrag =
                 math.min(proxyEnd - viewportEnd, overDragMax);
-            final double delta = _smoothScrollDelta(overDrag);
+            final double delta =
+                math.min(_smoothScrollDelta(overDrag), overDrag);
             newOffset = math.max(
               scrollable.position.minScrollExtent,
               scrollable.position.pixels - delta,
@@ -301,7 +299,8 @@ class EdgeDraggingAutoScroller {
                   scrollable.position.maxScrollExtent) {
             final double overDrag =
                 math.min(viewportStart - proxyStart, overDragMax);
-            final double delta = _smoothScrollDelta(overDrag);
+            final double delta =
+                math.min(_smoothScrollDelta(overDrag), overDrag);
             newOffset = math.min(
               scrollable.position.maxScrollExtent,
               scrollable.position.pixels + delta,
@@ -315,7 +314,8 @@ class EdgeDraggingAutoScroller {
                   scrollable.position.minScrollExtent) {
             final double overDrag =
                 math.min(viewportStart - proxyStart, overDragMax);
-            final double delta = _smoothScrollDelta(overDrag);
+            final double delta =
+                math.min(_smoothScrollDelta(overDrag), overDrag);
             newOffset = math.max(
               scrollable.position.minScrollExtent,
               scrollable.position.pixels - delta,
@@ -325,7 +325,8 @@ class EdgeDraggingAutoScroller {
                   scrollable.position.maxScrollExtent) {
             final double overDrag =
                 math.min(proxyEnd - viewportEnd, overDragMax);
-            final double delta = _smoothScrollDelta(overDrag);
+            final double delta =
+                math.min(_smoothScrollDelta(overDrag), overDrag);
             newOffset = math.min(
               scrollable.position.maxScrollExtent,
               scrollable.position.pixels + delta,
@@ -340,24 +341,9 @@ class EdgeDraggingAutoScroller {
         _scrolling = false;
         return;
       }
-      double delta = newOffset - currentPixels;
-      if (delta.abs() < _minimumAutoScrollDelta) {
-        if (delta.abs() <= precisionErrorTolerance) {
-          _scrolling = false;
-          return;
-        }
-        final double direction = delta.sign;
-        final double target =
-            (currentPixels + direction * _minimumAutoScrollDelta).clamp(
-          scrollable.position.minScrollExtent,
-          scrollable.position.maxScrollExtent,
-        );
-        newOffset = target.toDouble();
-        delta = newOffset - currentPixels;
-        if (delta.abs() <= precisionErrorTolerance) {
-          _scrolling = false;
-          return;
-        }
+      if ((newOffset - currentPixels).abs() <= precisionErrorTolerance) {
+        _scrolling = false;
+        return;
       }
       await scrollable.position.moveTo(
         newOffset,
@@ -365,6 +351,11 @@ class EdgeDraggingAutoScroller {
         curve: Curves.linear,
         // clamp: true,
       );
+      if ((scrollable.position.pixels - currentPixels).abs() <=
+          precisionErrorTolerance) {
+        _scrolling = false;
+        return;
+      }
       onScrollViewScrolled?.call();
       if (_scrolling) {
         await _scroll();

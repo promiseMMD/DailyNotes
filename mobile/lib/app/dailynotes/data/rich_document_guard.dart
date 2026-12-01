@@ -4,6 +4,88 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 
 import '../editor/document_toggle_model.dart';
 
+// The editor's legacy table renderer assumes a rectangular grid, exactly one
+// rendered child per cell and usable dimensions. Reject malformed tables
+// before building or editing them; the caller retains the original bytes.
+void _validateLegacyTable(Object? rawData, Object? rawChildren) {
+  if (rawData is! Map || rawChildren is! List) {
+    throw const FormatException('unsupported_table');
+  }
+  final rows = rawData[TableBlockKeys.rowsLen];
+  final columns = rawData[TableBlockKeys.colsLen];
+  if (rows is! int ||
+      columns is! int ||
+      rows < 1 ||
+      columns < 1 ||
+      rawChildren.length != rows * columns) {
+    throw const FormatException('unsupported_table_shape');
+  }
+  bool validDimension(Object? value, {bool allowZero = false}) {
+    final number = value is num ? value.toDouble() : double.tryParse('$value');
+    return number != null &&
+        number.isFinite &&
+        (allowZero ? number >= 0 : number > 0);
+  }
+
+  // The renderer uses these defaults while materializing and adding cells.
+  if (!validDimension(rawData[TableBlockKeys.colDefaultWidth]) ||
+      !validDimension(rawData[TableBlockKeys.rowDefaultHeight])) {
+    throw const FormatException('unsupported_table_dimension');
+  }
+  for (final (key, allowZero) in [
+    (TableBlockKeys.colDefaultWidth, false),
+    (TableBlockKeys.rowDefaultHeight, false),
+    (TableBlockKeys.colMinimumWidth, true),
+    (TableBlockKeys.borderWidth, true),
+    (TableBlockKeys.colsHeight, true),
+  ]) {
+    if (rawData.containsKey(key) &&
+        !validDimension(rawData[key], allowZero: allowZero)) {
+      throw const FormatException('unsupported_table_dimension');
+    }
+  }
+  final seen = <int>{};
+  for (final cell in rawChildren) {
+    if (cell is! Map ||
+        cell['type'] != TableCellBlockKeys.type ||
+        cell['data'] is! Map ||
+        cell['children'] is! List ||
+        (cell['children'] as List).length != 1) {
+      throw const FormatException('unsupported_table_cell');
+    }
+    final data = cell['data'] as Map;
+    final row = data[TableCellBlockKeys.rowPosition];
+    final column = data[TableCellBlockKeys.colPosition];
+    if (row is! int ||
+        column is! int ||
+        row < 0 ||
+        row >= rows ||
+        column < 0 ||
+        column >= columns ||
+        !seen.add(row * columns + column)) {
+      throw const FormatException('unsupported_table_position');
+    }
+    for (final (key, fallback) in [
+      (TableCellBlockKeys.height, TableBlockKeys.rowDefaultHeight),
+      (TableCellBlockKeys.width, TableBlockKeys.colDefaultWidth),
+    ]) {
+      if (!validDimension(
+        data.containsKey(key) ? data[key] : rawData[fallback],
+      )) {
+        throw const FormatException('unsupported_table_dimension');
+      }
+    }
+    for (final key in [
+      TableCellBlockKeys.colBackgroundColor,
+      TableCellBlockKeys.rowBackgroundColor,
+    ]) {
+      if (data[key] != null && data[key] is! String) {
+        throw const FormatException('unsupported_table_color');
+      }
+    }
+  }
+}
+
 /// Reject structures the current editor would ignore or cannot render.
 /// The caller keeps the original serialized bytes for recovery.
 Map<String, dynamic> validateRichDocument(String raw) {
@@ -13,7 +95,7 @@ Map<String, dynamic> validateRichDocument(String raw) {
       decoded['document'] is! Map<String, dynamic>) {
     throw const FormatException('unsupported_document');
   }
-  void validateNode(Object? value) {
+  void validateNode(Object? value, {String? parentType}) {
     if (value is! Map<String, dynamic> ||
         value.keys.any(
           (key) => !const {'type', 'data', 'children'}.contains(key),
@@ -34,6 +116,12 @@ Map<String, dynamic> validateRichDocument(String raw) {
     // delta again, permanently dropping them. Keep unsupported data outside
     // the editable path instead of letting an unrelated edit overwrite it.
     final data = value['data'];
+    if (type == TableBlockKeys.type) {
+      _validateLegacyTable(data, value['children']);
+    } else if (type == TableCellBlockKeys.type &&
+        parentType != TableBlockKeys.type) {
+      throw const FormatException('unsupported_table_cell_parent');
+    }
     if (type == DocumentToggleKeys.type &&
         (data is! Map ||
             data['delta'] is! List ||
@@ -68,7 +156,7 @@ Map<String, dynamic> validateRichDocument(String raw) {
         throw const FormatException('unsupported_children');
       }
       for (final child in children) {
-        validateNode(child);
+        validateNode(child, parentType: type);
       }
     }
   }

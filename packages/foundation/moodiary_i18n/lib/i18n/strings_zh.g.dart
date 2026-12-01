@@ -1845,6 +1845,33 @@ class Translations$dailynotes$zh {
 	/// zh: '此体验页面不保存内容，返回后内容会清除。'
 	String get editorPreviewNotice => '此体验页面不保存内容，返回后内容会清除。';
 
+	/// zh: '表格示例'
+	String get simpleTablePreview => '表格示例';
+
+	/// zh: '这是静态示例，可在体验页的「+」中插入表格；体验内容不会保存。'
+	String get simpleTablePreviewNotice => '这是静态示例，可在体验页的「+」中插入表格；体验内容不会保存。';
+
+	/// zh: '表格（体验）'
+	String get editorSimpleTablePreview => '表格（体验）';
+
+	/// zh: '添加表格行'
+	String get editorAddTableRow => '添加表格行';
+
+	/// zh: '添加表格列'
+	String get editorAddTableColumn => '添加表格列';
+
+	/// zh: '表格体验暂不支持换行、跨单元格操作或在边界处删除。'
+	String get editorTablePreviewGuard => '表格体验暂不支持换行、跨单元格操作或在边界处删除。';
+
+	/// zh: '请结束输入并将光标放在表格单元格中，再尝试添加行列。'
+	String get editorTablePreviewActionUnavailable => '请结束输入并将光标放在表格单元格中，再尝试添加行列。';
+
+	/// zh: '表格已达到体验页面的大小上限。'
+	String get editorTablePreviewTooLarge => '表格已达到体验页面的大小上限。';
+
+	/// zh: '行列操作结果暂时无法确认，请先检查表格。'
+	String get editorTablePreviewResultUncertain => '行列操作结果暂时无法确认，请先检查表格。';
+
 	/// zh: '放弃未保存内容'
 	String get discardUnsavedAction => '放弃未保存内容';
 
@@ -2037,6 +2064,9 @@ class Translations$dailynotes$zh {
 	/// zh: '选区或正文已变化，请返回正文重新选择。'
 	String get editorSelectionChanged => '选区或正文已变化，请返回正文重新选择。';
 
+	/// zh: '复制失败，请重新选择后重试。'
+	String get editorCopyFailed => '复制失败，请重新选择后重试。';
+
 	/// zh: '返回排版'
 	String get editorBackToFormat => '返回排版';
 
@@ -2138,6 +2168,9 @@ class Translations$dailynotes$zh {
 
 	/// zh: '链接地址'
 	String get editorLinkAddress => '链接地址';
+
+	/// zh: '链接将应用于选中的可见文字，原有文字和格式保持不变；折叠内容不会更改。'
+	String get editorLinkMultipleBlocksHint => '链接将应用于选中的可见文字，原有文字和格式保持不变；折叠内容不会更改。';
 
 	/// zh: '显示文字不能换行。'
 	String get editorLinkTextInvalid => '显示文字不能换行。';

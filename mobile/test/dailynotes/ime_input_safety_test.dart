@@ -17,9 +17,11 @@ void main() {
 
   NonDeltaTextInputService makeInput({
     Future<bool> Function(TextEditingDeltaInsertion)? insert,
+    VoidCallback? Function(TextEditingDelta)? beforeSingleDelta,
     Duration duration = const Duration(milliseconds: 10),
   }) => NonDeltaTextInputService(
     debounceDuration: duration,
+    beforeSingleDelta: beforeSingleDelta,
     onInsert: insert ?? (_) async => true,
     onDelete: (_) async => true,
     onReplace: (_) async => true,
@@ -310,6 +312,123 @@ void main() {
     await tester.pump();
     expect(rejected.isInputSettled, isFalse);
     rejected.close();
+  });
+
+  testWidgets('preflight rejects before mutation and restores the IME', (
+    tester,
+  ) async {
+    var inserted = 0;
+    var notified = 0;
+    final input = makeInput(
+      insert: (_) async {
+        inserted++;
+        return true;
+      },
+      beforeSingleDelta: (_) =>
+          () => notified++,
+    );
+    attach(input);
+    final oldValue = input.currentTextEditingValue;
+    final revision = input.inputRevision;
+    input.updateEditingValue(value('你', composing: true));
+    expect(input.isInputSettled, isFalse);
+    await tester.pump(const Duration(milliseconds: 11));
+    await tester.pump();
+    expect(inserted, 0);
+    expect(notified, 1);
+    expect(input.currentTextEditingValue, oldValue);
+    expect(tester.testTextInput.editingState!['text'], oldValue!.text);
+    expect(input.isInputSettled, isTrue);
+    expect(input.inputRevision, greaterThan(revision));
+    input.close();
+  });
+
+  testWidgets('preflight never clears earlier uncertainty or composition', (
+    tester,
+  ) async {
+    var beforeCalls = 0;
+    final uncertain = makeInput(
+      insert: (_) async => false,
+      beforeSingleDelta: (_) {
+        beforeCalls++;
+        return null;
+      },
+    );
+    attach(uncertain);
+    uncertain.updateEditingValue(value('你'));
+    await tester.pump(const Duration(milliseconds: 11));
+    await tester.pump();
+    expect(uncertain.isInputSettled, isFalse);
+    expect(beforeCalls, 1);
+    uncertain.updateEditingValue(value('好'));
+    await tester.pump(const Duration(milliseconds: 11));
+    await tester.pump();
+    expect(beforeCalls, 1);
+    expect(uncertain.isInputSettled, isFalse);
+    uncertain.close();
+
+    final composing = makeInput(beforeSingleDelta: (_) => () {});
+    composing.attach(
+      const TextEditingValue(
+        text: 'ni',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
+      ),
+      const TextInputConfiguration(),
+    );
+    final oldValue = composing.currentTextEditingValue;
+    composing.updateEditingValue(value('你'));
+    await tester.pump(const Duration(milliseconds: 11));
+    await tester.pump();
+    expect(composing.currentTextEditingValue, oldValue);
+    expect(composing.isInputSettled, isFalse);
+    composing.close();
+  });
+
+  testWidgets('overlapping and detached updates cannot use safe preflight', (
+    tester,
+  ) async {
+    final firstUpdate = Completer<bool>();
+    var preflightCalls = 0;
+    var inserts = 0;
+    final input = makeInput(
+      insert: (_) {
+        inserts++;
+        return inserts == 1 ? firstUpdate.future : Future.value(false);
+      },
+      beforeSingleDelta: (_) {
+        preflightCalls++;
+        return null;
+      },
+    );
+    attach(input);
+    input.updateEditingValue(value('你'));
+    await tester.pump(const Duration(milliseconds: 11));
+    input.updateEditingValue(value('你好'));
+    await tester.pump(const Duration(milliseconds: 11));
+    await tester.pump();
+    expect(preflightCalls, 1);
+    expect(input.isInputSettled, isFalse);
+    firstUpdate.complete(true);
+    await tester.pump();
+    expect(input.isInputSettled, isFalse);
+    input.close();
+
+    var detachedPreflights = 0;
+    final detached = makeInput(
+      insert: (_) async => false,
+      beforeSingleDelta: (_) {
+        detachedPreflights++;
+        return () {};
+      },
+    );
+    detached.currentTextEditingValue = value('');
+    detached.updateEditingValue(value('你'));
+    await tester.pump(const Duration(milliseconds: 11));
+    await tester.pump();
+    expect(detachedPreflights, 0);
+    expect(detached.isInputSettled, isFalse);
+    detached.close();
   });
 
   test(

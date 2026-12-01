@@ -672,6 +672,15 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get defaultTaskList => 'Default list';
 	@override String get editorPreview => 'Rich text editor preview';
 	@override String get editorPreviewNotice => 'This preview does not save content; it will be cleared when you leave.';
+	@override String get simpleTablePreview => 'Table example';
+	@override String get simpleTablePreviewNotice => 'This is a static example. Use + on the preview page to insert a table; preview content is not saved.';
+	@override String get editorSimpleTablePreview => 'Table (preview)';
+	@override String get editorAddTableRow => 'Add table row';
+	@override String get editorAddTableColumn => 'Add table column';
+	@override String get editorTablePreviewGuard => 'Line breaks, cross-cell actions and deletion at cell boundaries are not available in the table preview yet.';
+	@override String get editorTablePreviewActionUnavailable => 'Finish typing and place the cursor in a table cell before adding rows or columns.';
+	@override String get editorTablePreviewTooLarge => 'The table has reached the preview size limit.';
+	@override String get editorTablePreviewResultUncertain => 'The result is uncertain. Check the table before continuing.';
 	@override String get discardUnsavedAction => 'Discard unsaved changes';
 	@override String get discardUnsavedTitle => 'Discard unsaved changes?';
 	@override String get discardUnsavedWarning => 'Your latest changes have not been saved and cannot be recovered after leaving.';
@@ -736,6 +745,7 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get searchNotesEverywhere => 'Search notes and tags in all folders';
 	@override String get noteSearchResults => 'Search results';
 	@override String get editorSelectionChanged => 'The selection or document changed. Return to the document and select again.';
+	@override String get editorCopyFailed => 'Could not copy. Select the text and try again.';
 	@override String get editorBackToFormat => 'Back to formatting';
 	@override String get editorTextColor => 'Text color';
 	@override String get editorHighlightColor => 'Highlight color';
@@ -770,6 +780,7 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get editorFontMono => 'Monospace';
 	@override String get editorFontLoadFailed => 'Some fonts could not be loaded. Check the font files.';
 	@override String get editorLinkAddress => 'Link address';
+	@override String get editorLinkMultipleBlocksHint => 'The link applies to selected visible text. Content and formatting are preserved, and folded content is skipped.';
 	@override String get editorLinkTextInvalid => 'Link text cannot contain a line break.';
 	@override String get editorLinkInvalid => 'Enter a valid web, email, or telephone link.';
 	@override String get editorLinkApplyFailed => 'The link was not applied. Please try again.';

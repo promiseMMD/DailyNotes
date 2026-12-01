@@ -8,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_editor_back_controller.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_block.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_model.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_nesting.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/rich_editor_toolbar.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
@@ -27,6 +30,7 @@ void main() {
     bool editable = true,
     af.EditorScrollController? scrollController,
     DocumentEditorBackController? backController,
+    DocumentToggleController? folds,
     Brightness brightness = Brightness.light,
     Future<({List<String> families, bool hasUnavailable})> Function()?
     loadFonts,
@@ -58,6 +62,9 @@ void main() {
               focusNode: focus,
               editable: editable,
               backController: backController,
+              toggleNesting: folds == null
+                  ? null
+                  : DocumentToggleNesting(folds),
               loadFonts: loadFonts,
               scrollController: scrollController,
               child: af.AppFlowyEditor(
@@ -65,6 +72,11 @@ void main() {
                 editable: editable,
                 focusNode: focus,
                 editorScrollController: scrollController,
+                blockComponentBuilders: {
+                  ...af.standardBlockComponentBuilderMap,
+                  if (folds != null)
+                    DocumentToggleKeys.type: DocumentToggleBuilder(folds),
+                },
               ),
             ),
           ),
@@ -81,6 +93,31 @@ void main() {
   af.EditorState document(String text) => af.EditorState(
     document: af.Document(
       root: af.pageNode(children: [af.paragraphNode(text: text)]),
+    ),
+  );
+
+  af.EditorState multiLinkDocument() => af.EditorState(
+    document: af.Document(
+      root: af.pageNode(
+        children: [
+          af.paragraphNode(text: 'outside'),
+          af.paragraphNode(
+            delta: af.Delta()
+              ..insert('A', attributes: {af.AppFlowyRichTextKeys.bold: true})
+              ..insert(
+                'BC',
+                attributes: {af.AppFlowyRichTextKeys.italic: true},
+              ),
+          ),
+          af.paragraphNode(text: 'middle'),
+          af.paragraphNode(
+            delta: af.Delta()
+              ..insert('XY', attributes: {af.AppFlowyRichTextKeys.bold: true})
+              ..insert('Z', attributes: {af.AppFlowyRichTextKeys.italic: true}),
+          ),
+          af.paragraphNode(text: 'after'),
+        ],
+      ),
     ),
   );
 
@@ -4114,6 +4151,1346 @@ void main() {
       editor.dispose();
     },
   );
+
+  testWidgets('selection menu links multiple blocks and preserves undo', (
+    tester,
+  ) async {
+    final editor = multiLinkDocument();
+    await mount(tester, editor);
+    final original = jsonEncode(editor.document.toJson());
+    final selection = af.Selection(
+      start: af.Position(path: [1], offset: 1),
+      end: af.Position(path: [3], offset: 2),
+    );
+    editor.selection = selection;
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rich-link-text')), findsNothing);
+    expect(
+      find.text(l10n.dailynotes.editorLinkMultipleBlocksHint),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('rich-link-address')),
+      'example.com',
+    );
+    await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+    await tester.pumpAndSettle();
+    final nodes = editor.document.root.children.toList();
+    expect(nodes[0].delta!.toPlainText(), 'outside');
+    expect(nodes[4].delta!.toPlainText(), 'after');
+    expect(nodes[1].delta!.toPlainText(), 'ABC');
+    expect(
+      nodes[1].delta!
+          .slice(0, 1)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.href],
+      isNull,
+    );
+    expect(
+      nodes[1].delta!
+          .slice(1, 3)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.href],
+      'https://example.com',
+    );
+    expect(
+      nodes[1].delta!
+          .slice(1, 3)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.italic],
+      isTrue,
+    );
+    expect(
+      nodes[2].delta!.first.attributes?[af.AppFlowyRichTextKeys.href],
+      'https://example.com',
+    );
+    expect(
+      nodes[3].delta!
+          .slice(0, 2)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.bold],
+      isTrue,
+    );
+    expect(
+      nodes[3].delta!
+          .slice(0, 2)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.href],
+      'https://example.com',
+    );
+    expect(
+      nodes[3].delta!
+          .slice(2, 3)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.href],
+      isNull,
+    );
+    expect(editor.selection, selection);
+    final linked = jsonEncode(editor.document.toJson());
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), original);
+    editor.undoManager.redo();
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), linked);
+    editor.selection = selection;
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('rich-link-address')))
+          .controller!
+          .text,
+      'https://example.com',
+    );
+    await tester.tap(find.byKey(const ValueKey('rich-link-remove')));
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), original);
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), linked);
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
+
+  testWidgets(
+    'Aa links reversed multi-block selection without replacing text',
+    (tester) async {
+      final editor = multiLinkDocument();
+      await mount(tester, editor);
+      final original = jsonEncode(editor.document.toJson());
+      final selection = af.Selection(
+        start: af.Position(path: [3], offset: 2),
+        end: af.Position(path: [1], offset: 1),
+      );
+      editor.selection = selection;
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+      await tester.pumpAndSettle();
+      final link = find.byKey(const ValueKey('rich-format-link'));
+      await tester.ensureVisible(link);
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('rich-link-text')), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('rich-link-address')),
+        'example.com/path',
+      );
+      await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('rich-format-panel')), findsOneWidget);
+      expect(editor.selection, selection);
+      expect(
+        editor.document.root.children.map((node) => node.delta!.toPlainText()),
+        ['outside', 'ABC', 'middle', 'XYZ', 'after'],
+      );
+      expect(
+        jsonEncode(editor.document.toJson()),
+        contains('"href":"https://example.com/path"'),
+      );
+      editor.undoManager.undo();
+      await tester.pumpAndSettle();
+      expect(jsonEncode(editor.document.toJson()), original);
+      await tester.pumpWidget(const SizedBox());
+      editor.dispose();
+    },
+  );
+
+  testWidgets('multi-block link undo leaves preceding typing intact', (
+    tester,
+  ) async {
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(text: 'first'),
+            af.paragraphNode(text: 'second'),
+          ],
+        ),
+      ),
+    );
+    await mount(tester, editor);
+    await editor.insertText(5, '!', path: [0]);
+    editor.selection = af.Selection(
+      start: af.Position(path: [0], offset: 0),
+      end: af.Position(path: [1], offset: 3),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('rich-link-address')),
+      'example.com',
+    );
+    await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+    await tester.pumpAndSettle();
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(editor.document.root.children.first.delta!.toPlainText(), 'first!');
+    expect(jsonEncode(editor.document.toJson()), isNot(contains('"href"')));
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(editor.document.root.children.first.delta!.toPlainText(), 'first');
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
+
+  testWidgets('multi-block link can remove mixed existing links', (
+    tester,
+  ) async {
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(
+              delta: af.Delta()
+                ..insert(
+                  'first',
+                  attributes: {
+                    af.AppFlowyRichTextKeys.href: 'https://old.example',
+                  },
+                ),
+            ),
+            af.paragraphNode(text: 'second'),
+          ],
+        ),
+      ),
+    );
+    await mount(tester, editor);
+    final original = jsonEncode(editor.document.toJson());
+    editor.selection = af.Selection(
+      start: af.Position(path: [0], offset: 0),
+      end: af.Position(path: [1], offset: 6),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    final link = find.byKey(const ValueKey('rich-format-link'));
+    await tester.ensureVisible(link);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('rich-link-address')))
+          .controller!
+          .text,
+      isEmpty,
+    );
+    await tester.tap(find.byKey(const ValueKey('rich-link-remove')));
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), isNot(contains('"href"')));
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), original);
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
+
+  for (final mode in ['selection menu', 'keyboard toolbar', 'Aa']) {
+    testWidgets('$mode links selected parent and nested text', (tester) async {
+      final folds = DocumentToggleController();
+      final hidden = af.paragraphNode(
+        delta: af.Delta()
+          ..insert(
+            'secret',
+            attributes: {
+              af.AppFlowyRichTextKeys.href: 'https://private.example',
+            },
+          ),
+      );
+      final folded = documentToggleNode(
+        collapsed: true,
+        delta: af.Delta()..insert('folded'),
+        children: [hidden],
+      );
+      final child = af.paragraphNode(
+        delta: af.Delta()
+          ..insert('child', attributes: {af.AppFlowyRichTextKeys.italic: true}),
+      );
+      final parent = af.bulletedListNode(
+        delta: af.Delta()
+          ..insert('parent', attributes: {af.AppFlowyRichTextKeys.bold: true}),
+        children: [child, folded],
+      );
+      final tail = af.paragraphNode(text: 'suffix');
+      final editor = af.EditorState(
+        document: af.Document(root: af.pageNode(children: [parent, tail])),
+      );
+      await mount(tester, editor, folds: folds);
+      final before = jsonEncode(editor.document.toJson());
+      final hiddenBefore = jsonEncode(hidden.toJson());
+      final forward = af.Selection(
+        start: af.Position(path: [0], offset: 2),
+        end: af.Position(path: [1], offset: 3),
+      );
+      final selection = mode == 'Aa' ? forward.reversed : forward;
+      editor.selection = selection;
+      await tester.pumpAndSettle();
+      if (mode == 'Aa') {
+        await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+        await tester.pumpAndSettle();
+        final link = find.byKey(const ValueKey('rich-format-link'));
+        await tester.ensureVisible(link);
+        await tester.tap(link);
+      } else if (mode == 'keyboard toolbar') {
+        await tester.tap(find.byKey(const ValueKey('rich-toolbar-link')));
+      } else {
+        await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+      }
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('rich-link-address')),
+        'nested.example',
+      );
+      await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+      await tester.pumpAndSettle();
+      if (mode == 'Aa') {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+      expect(
+        parent.delta!
+            .slice(0, 2)
+            .first
+            .attributes?[af.AppFlowyRichTextKeys.href],
+        isNull,
+      );
+      final selectedParent = parent.delta!.slice(2, 6).first;
+      expect(
+        selectedParent.attributes?[af.AppFlowyRichTextKeys.href],
+        'https://nested.example',
+      );
+      expect(selectedParent.attributes?[af.AppFlowyRichTextKeys.bold], isTrue);
+      expect(
+        child.delta!.first.attributes?[af.AppFlowyRichTextKeys.href],
+        'https://nested.example',
+      );
+      expect(
+        child.delta!.first.attributes?[af.AppFlowyRichTextKeys.italic],
+        isTrue,
+      );
+      expect(
+        folded.delta!.first.attributes?[af.AppFlowyRichTextKeys.href],
+        'https://nested.example',
+      );
+      expect(
+        tail.delta!.slice(0, 3).first.attributes?[af.AppFlowyRichTextKeys.href],
+        'https://nested.example',
+      );
+      expect(
+        tail.delta!.slice(3, 6).first.attributes?[af.AppFlowyRichTextKeys.href],
+        isNull,
+      );
+      expect(jsonEncode(hidden.toJson()), hiddenBefore);
+      expect(folds.isCollapsed(folded), isTrue);
+      expect(editor.selection, selection);
+      final linked = jsonEncode(editor.document.toJson());
+      editor.undoManager.undo();
+      await tester.pumpAndSettle();
+      expect(jsonEncode(editor.document.toJson()), before);
+      editor.undoManager.redo();
+      await tester.pumpAndSettle();
+      expect(jsonEncode(editor.document.toJson()), linked);
+      tester
+          .widget<RichEditorToolbar>(find.byType(RichEditorToolbar))
+          .focusNode
+          .requestFocus();
+      editor.selection = selection;
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rich-link-remove')));
+      await tester.pumpAndSettle();
+      expect(editor.document.root.children, [parent, tail]);
+      expect(parent.children, [child, folded]);
+      expect(parent.delta!.toPlainText(), 'parent');
+      expect(child.delta!.toPlainText(), 'child');
+      expect(folded.delta!.toPlainText(), 'folded');
+      expect(tail.delta!.toPlainText(), 'suffix');
+      for (final node in [parent, child, folded, tail]) {
+        expect(
+          node.delta!.every(
+            (op) => op.attributes?[af.AppFlowyRichTextKeys.href] == null,
+          ),
+          isTrue,
+        );
+      }
+      expect(
+        parent.delta!.first.attributes?[af.AppFlowyRichTextKeys.bold],
+        isTrue,
+      );
+      expect(
+        child.delta!.first.attributes?[af.AppFlowyRichTextKeys.italic],
+        isTrue,
+      );
+      expect(jsonEncode(hidden.toJson()), hiddenBefore);
+      editor.undoManager.undo();
+      await tester.pumpAndSettle();
+      expect(jsonEncode(editor.document.toJson()), linked);
+      await tester.pumpWidget(const SizedBox());
+      folds.dispose();
+      editor.dispose();
+    });
+  }
+
+  for (final useAa in [false, true]) {
+    testWidgets(
+      '${useAa ? 'Aa' : 'selection menu'} links sibling text inside an expanded toggle',
+      (tester) async {
+        final folds = DocumentToggleController();
+        final parent = documentToggleNode(
+          delta: af.Delta()..insert('Toggle title'),
+          children: [
+            af.paragraphNode(
+              delta: af.Delta()
+                ..insert('a', attributes: {af.AppFlowyRichTextKeys.bold: true})
+                ..insert(
+                  'lpha',
+                  attributes: {af.AppFlowyRichTextKeys.italic: true},
+                ),
+            ),
+            af.headingNode(level: 2, text: 'middle'),
+            af.paragraphNode(text: 'omega'),
+            af.paragraphNode(text: 'untouched'),
+          ],
+        );
+        final editor = af.EditorState(
+          document: af.Document(root: af.pageNode(children: [parent])),
+        );
+        await mount(tester, editor, folds: folds);
+        final before = jsonEncode(editor.document.toJson());
+        final selection = af.Selection(
+          start: af.Position(path: [0, 2], offset: 3),
+          end: af.Position(path: [0, 0], offset: 1),
+        );
+        editor.selection = selection;
+        await tester.pumpAndSettle();
+        if (useAa) {
+          await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+          await tester.pumpAndSettle();
+          final link = find.byKey(const ValueKey('rich-format-link'));
+          await tester.ensureVisible(link);
+          await tester.tap(link);
+        } else {
+          await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+        }
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('rich-link-address')),
+          'example.com/nested',
+        );
+        await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+        await tester.pumpAndSettle();
+        expect(parent.delta!.toPlainText(), 'Toggle title');
+        expect(parent.children.map((node) => node.delta!.toPlainText()), [
+          'alpha',
+          'middle',
+          'omega',
+          'untouched',
+        ]);
+        expect(parent.children[0].delta!.slice(0, 1).first.attributes, {
+          af.AppFlowyRichTextKeys.bold: true,
+        });
+        expect(parent.children[0].delta!.slice(1, 5).first.attributes, {
+          af.AppFlowyRichTextKeys.italic: true,
+          af.AppFlowyRichTextKeys.href: 'https://example.com/nested',
+        });
+        expect(
+          parent.children[1].delta!.first.attributes?[af
+              .AppFlowyRichTextKeys
+              .href],
+          'https://example.com/nested',
+        );
+        expect(
+          parent.children[2].delta!
+              .slice(0, 3)
+              .first
+              .attributes?[af.AppFlowyRichTextKeys.href],
+          'https://example.com/nested',
+        );
+        expect(parent.children[3].delta!.first.attributes, isNull);
+        expect(editor.selection, selection);
+        final linked = jsonEncode(editor.document.toJson());
+        editor.undoManager.undo();
+        await tester.pumpAndSettle();
+        expect(jsonEncode(editor.document.toJson()), before);
+        editor.undoManager.redo();
+        await tester.pumpAndSettle();
+        expect(jsonEncode(editor.document.toJson()), linked);
+        await tester.pumpWidget(const SizedBox());
+        folds.dispose();
+        editor.dispose();
+      },
+    );
+
+    testWidgets(
+      '${useAa ? 'Aa' : 'dialog'} rejects a toggle that changes while editing a link',
+      (tester) async {
+        final folds = DocumentToggleController();
+        final parent = documentToggleNode(
+          delta: af.Delta()..insert('Title'),
+          children: [
+            af.paragraphNode(text: 'first'),
+            af.paragraphNode(text: 'second'),
+          ],
+        );
+        final editor = af.EditorState(
+          document: af.Document(root: af.pageNode(children: [parent])),
+        );
+        await mount(tester, editor, folds: folds);
+        final before = jsonEncode(editor.document.toJson());
+        editor.selection = af.Selection(
+          start: af.Position(path: [0, 0], offset: 1),
+          end: af.Position(path: [0, 1], offset: 3),
+        );
+        await tester.pumpAndSettle();
+        if (useAa) {
+          await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+          await tester.pumpAndSettle();
+          final link = find.byKey(const ValueKey('rich-format-link'));
+          await tester.ensureVisible(link);
+          await tester.tap(link);
+        } else {
+          await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+        }
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('rich-link-address')),
+          'example.com',
+        );
+        folds.setCollapsed(parent, true);
+        await tester.pump();
+        folds.setCollapsed(parent, false);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+        await tester.pumpAndSettle();
+        expect(jsonEncode(editor.document.toJson()), before);
+        expect(editor.undoManager.undoStack, isEmpty);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        folds.dispose();
+        editor.dispose();
+      },
+    );
+  }
+
+  testWidgets('read-only copy omits folded text from the clipboard', (
+    tester,
+  ) async {
+    final folds = DocumentToggleController();
+    final toggle = documentToggleNode(
+      collapsed: true,
+      delta: af.Delta()..insert('title'),
+      children: [af.paragraphNode(text: 'hidden secret')],
+    );
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(text: 'before'),
+            toggle,
+            af.paragraphNode(text: 'after'),
+          ],
+        ),
+      ),
+    );
+    await mount(tester, editor, folds: folds, editable: false);
+    tester.view.viewInsets = FakeViewPadding.zero;
+    final before = jsonEncode(editor.document.toJson());
+    unawaited(
+      editor.updateSelectionWithReason(
+        af.Selection(
+          start: af.Position(path: [0], offset: 2),
+          end: af.Position(path: [2], offset: 3),
+        ),
+        reason: af.SelectionUpdateReason.uiEvent,
+      ),
+    );
+    await tester.pumpAndSettle();
+    af.AppFlowyClipboard.lastText = null;
+    await tester.tap(find.byKey(const ValueKey('rich-floating-copy')));
+    await tester.pumpAndSettle();
+    expect(af.AppFlowyClipboard.lastText, 'fore\ntitle\naft');
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(tester.testTextInput.isVisible, isFalse);
+    final staleCopy = tester
+        .widget<IconButton>(find.byKey(const ValueKey('rich-floating-copy')))
+        .onPressed!;
+    folds.setCollapsed(toggle, false);
+    af.AppFlowyClipboard.lastText = null;
+    staleCopy();
+    await tester.pump();
+    expect(af.AppFlowyClipboard.lastText, isNull);
+    await tester.pumpWidget(const SizedBox());
+    folds.dispose();
+    editor.dispose();
+  });
+
+  testWidgets('copy reports a platform clipboard failure', (tester) async {
+    final editor = document('alpha');
+    await mount(tester, editor);
+    editor.selection = af.Selection.single(
+      path: [0],
+      startOffset: 0,
+      endOffset: 5,
+    );
+    await tester.pumpAndSettle();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          throw PlatformException(code: 'clipboard_unavailable');
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final before = jsonEncode(editor.document.toJson());
+    await tester.tap(find.byKey(const ValueKey('rich-floating-copy')));
+    await tester.pump();
+    expect(find.text(l10n.dailynotes.editorCopyFailed), findsOneWidget);
+    expect(jsonEncode(editor.document.toJson()), before);
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
+
+  testWidgets('caret after a styled emoji shows the active style', (
+    tester,
+  ) async {
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(
+              delta: af.Delta()
+                ..insert(
+                  '😀',
+                  attributes: {af.AppFlowyRichTextKeys.bold: true},
+                ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await mount(tester, editor);
+    editor.selection = af.Selection.single(path: [0], startOffset: 2);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(ValueKey('rich-format-${l10n.editor.toolbar.bold}')),
+          )
+          .isSelected,
+      isTrue,
+    );
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
+
+  testWidgets('selection formatting skips a folded toggle subtree', (
+    tester,
+  ) async {
+    final folds = DocumentToggleController();
+    final hidden = af.paragraphNode(
+      delta: af.Delta()..insert('hidden', attributes: {'italic': true}),
+    );
+    final toggle = documentToggleNode(
+      collapsed: true,
+      delta: af.Delta()..insert('title'),
+      children: [hidden],
+    );
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(text: 'before'),
+            toggle,
+            af.paragraphNode(text: 'after'),
+          ],
+        ),
+      ),
+    );
+    await mount(tester, editor, folds: folds);
+    final before = jsonEncode(editor.document.toJson());
+    final selection = af.Selection(
+      start: af.Position(path: [2], offset: 3),
+      end: af.Position(path: [0], offset: 2),
+    );
+    editor.selection = selection;
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-floating-bold')));
+    await tester.pumpAndSettle();
+    expect(hidden.delta!.first.attributes, {'italic': true});
+    expect(toggle.delta!.first.attributes?['bold'], isTrue);
+    expect(
+      editor.document.root.children[0].delta!
+          .slice(2, 6)
+          .first
+          .attributes?['bold'],
+      isTrue,
+    );
+    expect(
+      editor.document.root.children[2].delta!
+          .slice(0, 3)
+          .first
+          .attributes?['bold'],
+      isTrue,
+    );
+    expect(editor.selection, selection);
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), before);
+    await tester.pumpWidget(const SizedBox());
+    folds.dispose();
+    editor.dispose();
+  });
+
+  testWidgets('Aa color, font and alignment leave folded text untouched', (
+    tester,
+  ) async {
+    final folds = DocumentToggleController();
+    final hidden = af.paragraphNode(text: 'hidden');
+    final toggle = documentToggleNode(
+      collapsed: true,
+      delta: af.Delta()..insert('title'),
+      children: [hidden],
+    );
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(text: 'before'),
+            toggle,
+            af.paragraphNode(text: 'after'),
+          ],
+        ),
+      ),
+    );
+    await mount(tester, editor, folds: folds);
+    final hiddenBefore = jsonEncode(hidden.toJson());
+    editor.selection = af.Selection(
+      start: af.Position(path: [0], offset: 1),
+      end: af.Position(path: [2], offset: 3),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(ValueKey('rich-format-${l10n.dailynotes.editorTextColor}')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('rich-quick-color-text-0xffdb3636')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('rich-quick-color-text-0xffdb3636')),
+        matching: find.byKey(const ValueKey('rich-quick-color-selected-text')),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('rich-color-done')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-format-font')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-font-serif')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-format-font')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ListTile>(find.byKey(const ValueKey('rich-font-serif')))
+          .selected,
+      isTrue,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    final align = find.byKey(
+      ValueKey('rich-format-${l10n.dailynotes.editorAlignRight}'),
+    );
+    await tester.ensureVisible(align);
+    await tester.tap(align);
+    await tester.pumpAndSettle();
+    expect(jsonEncode(hidden.toJson()), hiddenBefore);
+    expect(
+      toggle.delta!.first.attributes?[af.AppFlowyRichTextKeys.textColor],
+      '0xffdb3636',
+    );
+    expect(
+      toggle.delta!.first.attributes?[af.AppFlowyRichTextKeys.fontFamily],
+      'serif',
+    );
+    expect(toggle.attributes[af.blockComponentAlign], 'right');
+    expect(
+      editor.document.root.children.last.attributes[af.blockComponentAlign],
+      'right',
+    );
+    expect(folds.isCollapsed(toggle), isTrue);
+    await tester.pumpWidget(const SizedBox());
+    folds.dispose();
+    editor.dispose();
+  });
+
+  testWidgets('fold change expires an open color selection', (tester) async {
+    final folds = DocumentToggleController();
+    final toggle = documentToggleNode(
+      delta: af.Delta()..insert('title'),
+      children: [af.paragraphNode(text: 'child')],
+    );
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(text: 'before'),
+            toggle,
+            af.paragraphNode(text: 'after'),
+          ],
+        ),
+      ),
+    );
+    await mount(tester, editor, folds: folds);
+    final before = jsonEncode(editor.document.toJson());
+    editor.selection = af.Selection(
+      start: af.Position(path: [0], offset: 1),
+      end: af.Position(path: [2], offset: 3),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(ValueKey('rich-format-${l10n.dailynotes.editorTextColor}')),
+    );
+    await tester.pumpAndSettle();
+    folds.setCollapsed(toggle, true);
+    await tester.pump();
+    folds.setCollapsed(toggle, false);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('rich-quick-color-text-0xffdb3636')),
+    );
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(editor.undoManager.undoStack, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    folds.dispose();
+    editor.dispose();
+  });
+
+  testWidgets('nested link removal preserves unrelated styles and text', (
+    tester,
+  ) async {
+    final folds = DocumentToggleController();
+    final parent = documentToggleNode(
+      delta: af.Delta()..insert('title'),
+      children: [
+        af.paragraphNode(
+          delta: af.Delta()
+            ..insert(
+              'first',
+              attributes: {
+                af.AppFlowyRichTextKeys.href: 'https://old.example',
+                af.AppFlowyRichTextKeys.bold: true,
+              },
+            ),
+        ),
+        af.paragraphNode(text: 'second'),
+      ],
+    );
+    final editor = af.EditorState(
+      document: af.Document(root: af.pageNode(children: [parent])),
+    );
+    await mount(tester, editor, folds: folds);
+    final before = jsonEncode(editor.document.toJson());
+    editor.selection = af.Selection(
+      start: af.Position(path: [0, 0], offset: 2),
+      end: af.Position(path: [0, 1], offset: 4),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-link-remove')));
+    await tester.pumpAndSettle();
+    final delta = parent.children[0].delta!;
+    expect(delta.toPlainText(), 'first');
+    expect(
+      delta.slice(0, 2).first.attributes?[af.AppFlowyRichTextKeys.href],
+      'https://old.example',
+    );
+    expect(
+      delta.slice(2, 5).first.attributes?[af.AppFlowyRichTextKeys.href],
+      isNull,
+    );
+    expect(
+      delta.slice(2, 5).first.attributes?[af.AppFlowyRichTextKeys.bold],
+      isTrue,
+    );
+    expect(parent.children[1].delta!.toPlainText(), 'second');
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), before);
+    await tester.pumpWidget(const SizedBox());
+    folds.dispose();
+    editor.dispose();
+  });
+
+  testWidgets('link spans visible text across separate toggle parents', (
+    tester,
+  ) async {
+    final folds = DocumentToggleController();
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(
+          children: [
+            documentToggleNode(
+              delta: af.Delta()..insert('First'),
+              children: [af.paragraphNode(text: 'one')],
+            ),
+            documentToggleNode(
+              delta: af.Delta()..insert('Second'),
+              children: [af.paragraphNode(text: 'two')],
+            ),
+          ],
+        ),
+      ),
+    );
+    await mount(tester, editor, folds: folds);
+    final before = jsonEncode(editor.document.toJson());
+    final selection = af.Selection(
+      start: af.Position(path: [0, 0], offset: 1),
+      end: af.Position(path: [1, 0], offset: 2),
+    );
+    editor.selection = selection;
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('rich-link-address')),
+      'other.example',
+    );
+    await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+    await tester.pumpAndSettle();
+    final first = editor.document.root.children[0];
+    final second = editor.document.root.children[1];
+    expect(
+      first.delta!.first.attributes?[af.AppFlowyRichTextKeys.href],
+      isNull,
+    );
+    expect(
+      first.children.single.delta!
+          .slice(0, 1)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.href],
+      isNull,
+    );
+    expect(
+      first.children.single.delta!
+          .slice(1, 3)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.href],
+      'https://other.example',
+    );
+    expect(
+      second.delta!.first.attributes?[af.AppFlowyRichTextKeys.href],
+      'https://other.example',
+    );
+    expect(
+      second.children.single.delta!
+          .slice(0, 2)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.href],
+      'https://other.example',
+    );
+    expect(
+      second.children.single.delta!
+          .slice(2, 3)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.href],
+      isNull,
+    );
+    expect(editor.selection, selection);
+    final after = jsonEncode(editor.document.toJson());
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), before);
+    editor.undoManager.redo();
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), after);
+    await tester.pumpWidget(const SizedBox());
+    folds.dispose();
+    editor.dispose();
+  });
+
+  for (final useAa in [false, true]) {
+    testWidgets(
+      '${useAa ? 'Aa' : 'selection menu'} links across levels and skips folded descendants',
+      (tester) async {
+        final folds = DocumentToggleController();
+        final hidden = af.paragraphNode(
+          delta: af.Delta()
+            ..insert(
+              'hidden',
+              attributes: {
+                af.AppFlowyRichTextKeys.href: 'https://private.example',
+                af.AppFlowyRichTextKeys.bold: true,
+              },
+            ),
+        );
+        final inner = documentToggleNode(
+          collapsed: true,
+          delta: af.Delta()..insert('inner'),
+          children: [hidden],
+        );
+        final outer = documentToggleNode(
+          delta: af.Delta()..insert('outer'),
+          children: [
+            af.paragraphNode(
+              delta: af.Delta()
+                ..insert(
+                  'inside',
+                  attributes: {af.AppFlowyRichTextKeys.italic: true},
+                ),
+            ),
+            inner,
+            af.paragraphNode(text: 'next'),
+          ],
+        );
+        final editor = af.EditorState(
+          document: af.Document(
+            root: af.pageNode(
+              children: [
+                af.paragraphNode(text: 'before'),
+                outer,
+                af.paragraphNode(text: 'after'),
+              ],
+            ),
+          ),
+        );
+        await mount(tester, editor, folds: folds);
+        final before = jsonEncode(editor.document.toJson());
+        final hiddenBefore = jsonEncode(hidden.toJson());
+        final forward = af.Selection(
+          start: af.Position(path: [1, 0], offset: 2),
+          end: af.Position(path: [2], offset: 3),
+        );
+        final selection = useAa ? forward.reversed : forward;
+        editor.selection = selection;
+        await tester.pumpAndSettle();
+        if (useAa) {
+          await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+          await tester.pumpAndSettle();
+          final link = find.byKey(const ValueKey('rich-format-link'));
+          await tester.ensureVisible(link);
+          await tester.tap(link);
+        } else {
+          await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+        }
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('rich-link-text')), findsNothing);
+        await tester.enterText(
+          find.byKey(const ValueKey('rich-link-address')),
+          'visible.example',
+        );
+        await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+        await tester.pumpAndSettle();
+        expect(jsonEncode(hidden.toJson()), hiddenBefore);
+        expect(folds.isCollapsed(inner), isTrue);
+        expect(
+          outer.delta!.first.attributes?[af.AppFlowyRichTextKeys.href],
+          isNull,
+        );
+        expect(
+          outer.children[0].delta!
+              .slice(0, 2)
+              .first
+              .attributes?[af.AppFlowyRichTextKeys.href],
+          isNull,
+        );
+        final selected = outer.children[0].delta!.slice(2, 6).first;
+        expect(
+          selected.attributes?[af.AppFlowyRichTextKeys.href],
+          'https://visible.example',
+        );
+        expect(selected.attributes?[af.AppFlowyRichTextKeys.italic], isTrue);
+        expect(
+          inner.delta!.first.attributes?[af.AppFlowyRichTextKeys.href],
+          'https://visible.example',
+        );
+        expect(
+          outer.children[2].delta!.first.attributes?[af
+              .AppFlowyRichTextKeys
+              .href],
+          'https://visible.example',
+        );
+        expect(
+          editor.document.root.children[2].delta!
+              .slice(0, 3)
+              .first
+              .attributes?[af.AppFlowyRichTextKeys.href],
+          'https://visible.example',
+        );
+        expect(
+          editor.document.root.children[2].delta!
+              .slice(3, 5)
+              .first
+              .attributes?[af.AppFlowyRichTextKeys.href],
+          isNull,
+        );
+        expect(editor.selection, selection);
+        final after = jsonEncode(editor.document.toJson());
+        editor.undoManager.undo();
+        await tester.pumpAndSettle();
+        expect(jsonEncode(editor.document.toJson()), before);
+        editor.undoManager.redo();
+        await tester.pumpAndSettle();
+        expect(jsonEncode(editor.document.toJson()), after);
+        await tester.pumpWidget(const SizedBox());
+        folds.dispose();
+        editor.dispose();
+      },
+    );
+  }
+
+  testWidgets('cross-level link removal does not touch a folded subtree', (
+    tester,
+  ) async {
+    final folds = DocumentToggleController();
+    final hidden = af.paragraphNode(
+      delta: af.Delta()
+        ..insert(
+          'hidden',
+          attributes: {af.AppFlowyRichTextKeys.href: 'https://hidden.example'},
+        ),
+    );
+    final toggle = documentToggleNode(
+      collapsed: true,
+      delta: af.Delta()
+        ..insert(
+          'title',
+          attributes: {af.AppFlowyRichTextKeys.href: 'https://old.example'},
+        ),
+      children: [hidden],
+    );
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(text: 'start'),
+            toggle,
+            af.paragraphNode(text: 'end'),
+          ],
+        ),
+      ),
+    );
+    await mount(tester, editor, folds: folds);
+    final before = jsonEncode(editor.document.toJson());
+    editor.selection = af.Selection(
+      start: af.Position(path: [0], offset: 1),
+      end: af.Position(path: [2], offset: 2),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-link-remove')));
+    await tester.pumpAndSettle();
+    expect(
+      toggle.delta!.first.attributes?[af.AppFlowyRichTextKeys.href],
+      isNull,
+    );
+    expect(
+      hidden.delta!.first.attributes?[af.AppFlowyRichTextKeys.href],
+      'https://hidden.example',
+    );
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), before);
+    await tester.pumpWidget(const SizedBox());
+    folds.dispose();
+    editor.dispose();
+  });
+
+  testWidgets('cross-level links reject non-string href data', (tester) async {
+    final folds = DocumentToggleController();
+    final invalid = af.paragraphNode(text: 'bad');
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(text: 'before'),
+            documentToggleNode(
+              delta: af.Delta()..insert('title'),
+              children: [invalid],
+            ),
+            af.paragraphNode(text: 'after'),
+          ],
+        ),
+      ),
+    );
+    await mount(tester, editor, folds: folds);
+    editor.selection = af.Selection(
+      start: af.Position(path: [0], offset: 1),
+      end: af.Position(path: [2], offset: 3),
+    );
+    await tester.pumpAndSettle();
+    final action = tester
+        .widget<IconButton>(find.byKey(const ValueKey('rich-floating-link')))
+        .onPressed!;
+    // Change raw data without a transaction to exercise the action's final
+    // validation, then restore it before the renderer can read the bad href.
+    invalid.updateAttributes({
+      af.blockComponentDelta: [
+        {
+          'insert': 'bad',
+          'attributes': {af.AppFlowyRichTextKeys.href: 42},
+        },
+      ],
+    });
+    final before = jsonEncode(editor.document.toJson());
+    action();
+    expect(find.byKey(const ValueKey('rich-link-address')), findsNothing);
+    expect(jsonEncode(editor.document.toJson()), before);
+    invalid.updateAttributes({
+      af.blockComponentDelta: [
+        {'insert': 'bad'},
+      ],
+    });
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    folds.dispose();
+    editor.dispose();
+  });
+
+  for (final formatSheet in [false, true]) {
+    testWidgets(
+      'remote changes invalidate ${formatSheet ? 'Aa' : 'toolbar'} link editing',
+      (tester) async {
+        final editor = document('alpha beta');
+        await mount(tester, editor);
+        final node = editor.document.root.children.single;
+        editor.selection = af.Selection.single(
+          path: [0],
+          startOffset: 0,
+          endOffset: 5,
+        );
+        await tester.pumpAndSettle();
+        final original = jsonEncode(editor.document.toJson());
+        if (formatSheet) {
+          await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+          await tester.pumpAndSettle();
+          final link = find.byKey(const ValueKey('rich-format-link'));
+          await tester.ensureVisible(link);
+          await tester.tap(link);
+        } else {
+          final link = find.byKey(const ValueKey('rich-toolbar-link'));
+          await tester.ensureVisible(link);
+          await tester.tap(link);
+        }
+        await tester.pumpAndSettle();
+        await editor.apply(
+          editor.transaction..insertText(node, 10, '!'),
+          isRemote: true,
+        );
+        await editor.apply(
+          editor.transaction..deleteText(node, 10, 1),
+          isRemote: true,
+        );
+        expect(jsonEncode(editor.document.toJson()), original);
+        await tester.enterText(
+          find.byKey(const ValueKey('rich-link-address')),
+          'example.com',
+        );
+        await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+        await tester.pumpAndSettle();
+        expect(jsonEncode(editor.document.toJson()), original);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        editor.dispose();
+      },
+    );
+  }
+
+  testWidgets('remote changes invalidate a multi-block link selection', (
+    tester,
+  ) async {
+    final editor = multiLinkDocument();
+    await mount(tester, editor);
+    final node = editor.document.root.children.elementAt(2);
+    editor.selection = af.Selection(
+      start: af.Position(path: [1], offset: 1),
+      end: af.Position(path: [3], offset: 2),
+    );
+    await tester.pumpAndSettle();
+    final original = jsonEncode(editor.document.toJson());
+    await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+    await tester.pumpAndSettle();
+    await editor.apply(
+      editor.transaction..insertText(node, 6, '!'),
+      isRemote: true,
+    );
+    await editor.apply(
+      editor.transaction..deleteText(node, 6, 1),
+      isRemote: true,
+    );
+    expect(jsonEncode(editor.document.toJson()), original);
+    await tester.enterText(
+      find.byKey(const ValueKey('rich-link-address')),
+      'example.com',
+    );
+    await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), original);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
+
+  testWidgets('remote changes invalidate an open formatting session', (
+    tester,
+  ) async {
+    final editor = document('alpha beta');
+    await mount(tester, editor);
+    final node = editor.document.root.children.single;
+    editor.selection = af.Selection.single(
+      path: [0],
+      startOffset: 0,
+      endOffset: 5,
+    );
+    await tester.pumpAndSettle();
+    final original = jsonEncode(editor.document.toJson());
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    final bold = find.byKey(
+      ValueKey('rich-format-${l10n.editor.toolbar.bold}'),
+    );
+    final previousAction = tester.widget<IconButton>(bold).onPressed!;
+    await editor.apply(
+      editor.transaction..insertText(node, 10, '!'),
+      isRemote: true,
+    );
+    await editor.apply(
+      editor.transaction..deleteText(node, 10, 1),
+      isRemote: true,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(bold).onPressed, isNull);
+    previousAction();
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), original);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
 
   testWidgets(
     'floating menu hides on focus loss and with a collapsed selection',

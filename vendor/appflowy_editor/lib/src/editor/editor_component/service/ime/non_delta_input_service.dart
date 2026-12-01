@@ -19,8 +19,13 @@ class NonDeltaTextInputService extends TextInputService with TextInputClient {
     required super.onPerformAction,
     super.contentInsertionConfiguration,
     super.onFloatingCursor,
+    this.beforeSingleDelta,
     @visibleForTesting this.debounceDuration,
   });
+
+  /// A pure check before a single IME delta. A non-null callback rejects the
+  /// entire update and is notified only after the old input value is restored.
+  final VoidCallback? Function(TextEditingDelta)? beforeSingleDelta;
 
   /// Allows tests to exercise the mobile debounce on a desktop test runner.
   @visibleForTesting
@@ -194,6 +199,23 @@ class NonDeltaTextInputService extends TextInputService with TextInputClient {
         _inputRevision++;
         try {
           final oldValue = _currentTextEditingValue?.copyWith();
+          // This path rejects the entire update before any async interceptor
+          // or document handler runs. Never use it to clear an existing
+          // uncertainty or when another update might still be in flight.
+          if (oldValue != null &&
+              attached &&
+              !_inputUncertain &&
+              _inputInFlight == 1 &&
+              deltas.length == 1 &&
+              beforeSingleDelta != null) {
+            final notifyRejection = beforeSingleDelta!(deltas.single.format());
+            if (notifyRejection != null) {
+              _inputHasComposition = _hasComposition(oldValue.composing);
+              _textInputConnection!.setEditingState(oldValue);
+              notifyRejection();
+              return;
+            }
+          }
           currentTextEditingValue = value;
           final willApply = await apply(deltas);
           if (!willApply) {

@@ -102,7 +102,6 @@ class UndoManager {
     }
     final last = undoStack.last;
     if (last.sealed) {
-      redoStack.clear();
       final item = HistoryItem();
       undoStack.push(item);
       return item;
@@ -113,13 +112,16 @@ class UndoManager {
   void undo() {
     AppFlowyEditorLog.editor.debug('undo');
     final s = state;
-    if (s == null) {
+    if (s == null || s.isDisposed || !s.editable) {
       return;
     }
     final historyItem = undoStack.pop();
     if (historyItem == null) {
       return;
     }
+    // A subsequent user edit must start a separate step, even when a
+    // debounced typing group had not been sealed when history was invoked.
+    if (undoStack.isNonEmpty) undoStack.last.seal();
     final transaction = historyItem.toTransaction(s);
     s.apply(
       transaction,
@@ -133,7 +135,7 @@ class UndoManager {
   void redo() {
     AppFlowyEditorLog.editor.debug('redo');
     final s = state;
-    if (s == null) {
+    if (s == null || s.isDisposed || !s.editable) {
       return;
     }
     final historyItem = redoStack.pop();
@@ -146,6 +148,7 @@ class UndoManager {
       options: const ApplyOptions(
         recordUndo: true,
         recordRedo: false,
+        isRedo: true,
       ),
     );
   }

@@ -12,6 +12,8 @@ import 'package:moodiary_mobile/app/dailynotes/diary/diary_entry_gateway.dart';
 import 'package:moodiary_mobile/app/dailynotes/diary/rich_diary_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_canvas.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_block.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_model.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/appflowy_preview_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
 import 'package:moodiary_mobile/app/home/mod_continuous.dart';
@@ -91,7 +93,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> applyAaLink(WidgetTester tester, {String? text}) async {
+  Future<void> applyAaLink(
+    WidgetTester tester, {
+    String? text,
+    String address = 'example.com',
+  }) async {
     final link = find.byKey(const ValueKey('rich-format-link'));
     await tester.ensureVisible(link);
     await tester.tap(link);
@@ -104,11 +110,194 @@ void main() {
     }
     await tester.enterText(
       find.byKey(const ValueKey('rich-link-address')),
-      'example.com',
+      address,
     );
     await tester.tap(find.byKey(const ValueKey('rich-link-save')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('rich-format-panel')), findsOneWidget);
+  }
+
+  Future<void> applyMultiBlockAaLink(
+    WidgetTester tester,
+    af.EditorState editor,
+  ) async {
+    tester
+        .widget<DailyNotesDocumentCanvas>(find.byType(DailyNotesDocumentCanvas))
+        .focusNode
+        .requestFocus();
+    editor.selection = af.Selection(
+      start: af.Position(path: [0], offset: 1),
+      end: af.Position(path: [1], offset: 2),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    await applyAaLink(tester);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rich-format-panel')), findsNothing);
+  }
+
+  Future<void> addLinkedToggle(
+    WidgetTester tester,
+    af.EditorState editor,
+  ) async {
+    final index = editor.document.root.children.length;
+    await editor.apply(
+      editor.transaction..insertNode(
+        [index],
+        documentToggleNode(
+          delta: af.Delta()..insert('折叠标题'),
+          children: [
+            af.paragraphNode(
+              text: '嵌套第一段',
+              children: [af.paragraphNode(text: '更深一层')],
+            ),
+            af.paragraphNode(text: '嵌套第二段'),
+          ],
+        ),
+      ),
+    );
+    tester
+        .widget<DailyNotesDocumentCanvas>(find.byType(DailyNotesDocumentCanvas))
+        .focusNode
+        .requestFocus();
+    editor.selection = af.Selection(
+      start: af.Position(path: [index, 0], offset: 1),
+      end: af.Position(path: [index, 1], offset: 3),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    await applyAaLink(tester);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+  }
+
+  void expectLinkedToggle(af.Document document) {
+    final toggle = document.root.children.firstWhere(
+      (node) => node.type == DocumentToggleKeys.type,
+    );
+    expect(toggle.type, DocumentToggleKeys.type);
+    expect(toggle.delta!.toPlainText(), '折叠标题');
+    expect(toggle.children.map((node) => node.delta!.toPlainText()), [
+      '嵌套第一段',
+      '嵌套第二段',
+    ]);
+    expect(
+      toggle.children[0].delta!
+          .slice(1, 2)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.href],
+      'https://example.com',
+    );
+    expect(
+      toggle.children[1].delta!
+          .slice(0, 3)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.href],
+      'https://example.com',
+    );
+    expect(
+      toggle.children[0].children.single.delta!.first.attributes?[af
+          .AppFlowyRichTextKeys
+          .href],
+      'https://example.com',
+    );
+  }
+
+  Future<void> formatAcrossFoldedToggle(
+    WidgetTester tester,
+    af.EditorState editor,
+  ) async {
+    final toggle = editor.document.root.children.last;
+    final hiddenBefore = jsonEncode(
+      toggle.children.map((node) => node.toJson()).toList(),
+    );
+    final trailingIndex = editor.document.root.children.length;
+    await editor.apply(
+      editor.transaction
+        ..insertNode([trailingIndex], af.paragraphNode(text: '尾部内容')),
+    );
+    final canvasEditor = tester.widget<af.AppFlowyEditor>(
+      find.byType(af.AppFlowyEditor),
+    );
+    final builder =
+        canvasEditor.blockComponentBuilders[DocumentToggleKeys.type]!
+            as DocumentToggleBuilder;
+    builder.folds.setCollapsed(toggle, true);
+    tester
+        .widget<DailyNotesDocumentCanvas>(find.byType(DailyNotesDocumentCanvas))
+        .focusNode
+        .requestFocus();
+    editor.selection = af.Selection(
+      start: af.Position(path: [0], offset: 1),
+      end: af.Position(path: [trailingIndex], offset: 3),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-bold')));
+    await tester.pumpAndSettle();
+    expect(builder.folds.isCollapsed(toggle), isTrue);
+    expect(
+      jsonEncode(toggle.children.map((node) => node.toJson()).toList()),
+      hiddenBefore,
+    );
+    expect(
+      toggle.delta!.first.attributes?[af.AppFlowyRichTextKeys.bold],
+      isTrue,
+    );
+    editor.selection = af.Selection(
+      start: af.Position(path: [trailingIndex - 1], offset: 1),
+      end: af.Position(path: [trailingIndex], offset: 3),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    await applyAaLink(tester, address: 'visible.example');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(builder.folds.isCollapsed(toggle), isTrue);
+    expect(
+      jsonEncode(toggle.children.map((node) => node.toJson()).toList()),
+      hiddenBefore,
+    );
+    expect(
+      toggle.delta!.slice(1, 2).first.attributes?[af.AppFlowyRichTextKeys.href],
+      'https://visible.example',
+    );
+  }
+
+  void expectFoldedFormatting(af.Document document) {
+    final toggle = document.root.children.firstWhere(
+      (node) => node.type == DocumentToggleKeys.type,
+    );
+    expect(
+      toggle.delta!.first.attributes?[af.AppFlowyRichTextKeys.bold],
+      isTrue,
+    );
+    expect(
+      toggle.delta!.slice(1, 2).first.attributes?[af.AppFlowyRichTextKeys.href],
+      'https://visible.example',
+    );
+    for (final node in toggle.children) {
+      for (final operation in node.delta!) {
+        expect(operation.attributes?[af.AppFlowyRichTextKeys.bold], isNull);
+      }
+    }
+    expect(
+      document.root.children.last.delta!
+          .slice(0, 3)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.bold],
+      isTrue,
+    );
+    expect(
+      document.root.children.last.delta!
+          .slice(0, 3)
+          .first
+          .attributes?[af.AppFlowyRichTextKeys.href],
+      'https://visible.example',
+    );
   }
 
   Future<void> insertHeading(
@@ -241,6 +430,49 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('table example is isolated from the preview document', (
+    tester,
+  ) async {
+    await phone(tester);
+    await tester.pumpWidget(app(const AppFlowyPreviewPage()));
+    await tester.pumpAndSettle();
+    final editor = tester
+        .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+        .editorState;
+    await editor.insertText(0, 'draft', path: [0]);
+    await tester.pumpAndSettle();
+    final original = jsonEncode(editor.document.toJson());
+    await tester.tap(find.byKey(const ValueKey('simple-table-preview-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('表格示例'), findsOneWidget);
+    expect(find.text('这是静态示例，可在体验页的「+」中插入表格；体验内容不会保存。'), findsOneWidget);
+    expect(find.text('A1'), findsOneWidget);
+    expect(find.text('B2'), findsOneWidget);
+    expect(jsonEncode(editor.document.toJson()), original);
+    await tester.tap(find.text('确认').last);
+    await tester.pumpAndSettle();
+    expect(find.text('A1'), findsNothing);
+    expect(jsonEncode(editor.document.toJson()), original);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('table example fits a narrow, short viewport', (tester) async {
+    await phone(tester);
+    tester.view.physicalSize = const Size(320, 360);
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pumpWidget(app(const AppFlowyPreviewPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('simple-table-preview-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('表格示例'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('simple-table-preview-scroll')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'existing plain note opens in the shared canvas and retains blank lines',
     (tester) async {
@@ -317,6 +549,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('rich-format-panel')), findsNothing);
       expect(find.byType(RichDiaryPage), findsOneWidget);
+      await applyMultiBlockAaLink(tester, editor);
+      await addLinkedToggle(tester, editor);
+      await formatAcrossFoldedToggle(tester, editor);
       await tester.pump(const Duration(milliseconds: 700));
       await tester.pumpAndSettle();
       final saved = (await repository.getAllDiaries()).single;
@@ -342,6 +577,19 @@ void main() {
         jsonEncode(DailyNotesDocumentEnvelope.decode(saved.content).toJson()),
         contains('"href":"https://example.com"'),
       );
+      final diaryHeading = DailyNotesDocumentEnvelope.decode(saved.content)
+          .root
+          .children
+          .elementAt(1);
+      expect(
+        diaryHeading.delta!
+            .slice(0, 2)
+            .first
+            .attributes?[af.AppFlowyRichTextKeys.href],
+        'https://example.com',
+      );
+      expectLinkedToggle(DailyNotesDocumentEnvelope.decode(saved.content));
+      expectFoldedFormatting(DailyNotesDocumentEnvelope.decode(saved.content));
       await tester.pumpWidget(const SizedBox());
       tester.view.viewInsets = FakeViewPadding.zero;
       await tester.pumpWidget(
@@ -361,6 +609,18 @@ void main() {
             .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
             .editable,
         isFalse,
+      );
+      expectLinkedToggle(
+        tester
+            .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+            .editorState
+            .document,
+      );
+      expectFoldedFormatting(
+        tester
+            .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+            .editorState
+            .document,
       );
       await tester.pumpWidget(const SizedBox());
       await db.close();
@@ -476,6 +736,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('rich-format-panel')), findsNothing);
       expect(find.byType(ModMonthComposer), findsOneWidget);
+      await applyMultiBlockAaLink(tester, editor);
+      await addLinkedToggle(tester, editor);
+      await formatAcrossFoldedToggle(tester, editor);
       tester.view.physicalSize = const Size(320, 700);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -536,6 +799,22 @@ void main() {
         ),
         contains('"href":"https://example.com"'),
       );
+      final draftHeading = DailyNotesDocumentEnvelope.decode(
+        draft['body'] as String,
+      ).root.children.elementAt(1);
+      expect(
+        draftHeading.delta!
+            .slice(0, 2)
+            .first
+            .attributes?[af.AppFlowyRichTextKeys.href],
+        'https://example.com',
+      );
+      expectLinkedToggle(
+        DailyNotesDocumentEnvelope.decode(draft['body'] as String),
+      );
+      expectFoldedFormatting(
+        DailyNotesDocumentEnvelope.decode(draft['body'] as String),
+      );
       expect((await repository.load(topic.id, '2026-11')).blocks, isEmpty);
       await tester.tap(find.widgetWithText(FilledButton, l10n.common.save));
       await tester.pumpAndSettle();
@@ -568,6 +847,20 @@ void main() {
         ),
         contains('"href":"https://example.com"'),
       );
+      final committedHeading = DailyNotesDocumentEnvelope.decode(
+        block.tiptapJson,
+      ).root.children.elementAt(1);
+      expect(
+        committedHeading.delta!
+            .slice(0, 2)
+            .first
+            .attributes?[af.AppFlowyRichTextKeys.href],
+        'https://example.com',
+      );
+      expectLinkedToggle(DailyNotesDocumentEnvelope.decode(block.tiptapJson));
+      expectFoldedFormatting(
+        DailyNotesDocumentEnvelope.decode(block.tiptapJson),
+      );
       expect(drafts.draft('unified-test'), isNull);
       await tester.pumpWidget(
         app(
@@ -586,6 +879,18 @@ void main() {
             .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
             .editable,
         isFalse,
+      );
+      expectLinkedToggle(
+        tester
+            .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+            .editorState
+            .document,
+      );
+      expectFoldedFormatting(
+        tester
+            .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+            .editorState
+            .document,
       );
       expect(find.byTooltip(l10n.dailynotes.unlockEditing), findsOneWidget);
       await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));

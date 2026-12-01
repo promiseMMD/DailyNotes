@@ -8,8 +8,11 @@ import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:mui/mui.dart';
 
 import '../editor/document_editor_back_controller.dart';
+import '../editor/document_simple_table.dart';
+import '../editor/document_toggle_block.dart';
 import '../editor/document_toggle_model.dart';
 import '../editor/document_toggle_nesting.dart';
+import '../editor/document_visible_text.dart';
 
 /// Mobile controls for the AppFlowy document. Business persistence remains in
 /// the owning page; no command here reports a local save or submits a draft.
@@ -25,6 +28,7 @@ class RichEditorToolbar extends StatefulWidget {
     this.showHistoryActionsInToolbar = true,
     this.backController,
     this.toggleNesting,
+    this.enableSimpleTablePreview = false,
   });
 
   final af.EditorState editor;
@@ -34,6 +38,7 @@ class RichEditorToolbar extends StatefulWidget {
   final bool showHistoryActionsInToolbar;
   final DocumentEditorBackController? backController;
   final DocumentToggleNesting? toggleNesting;
+  final bool enableSimpleTablePreview;
   final Widget child;
 
   /// Loads usable user-imported font families for the formatting picker.
@@ -51,13 +56,81 @@ class _SelectionSession {
     this.endNode,
     this.revision,
     this.selectionRevision,
+    this.transactionRevision,
+    this.folds,
+    this.foldRevision,
   );
   af.Selection selection;
   af.Node startNode;
   af.Node endNode;
   int revision;
   int selectionRevision;
+  int transactionRevision;
+  final DocumentToggleController? folds;
+  int? foldRevision;
   bool expired = false;
+}
+
+// Use the same visible range as inline formatting so collapsed descendants
+// are never changed by a link spanning several levels or toggle parents.
+List<DocumentTextSpan>? _linkSpans(
+  af.EditorState editor,
+  af.Selection selection, {
+  DocumentToggleNesting? nesting,
+}) {
+  try {
+    final spans = visibleDocumentTextSpans(
+      editor,
+      selection,
+      folds: nesting?.folds,
+    );
+    if (spans == null) return null;
+    for (final span in spans) {
+      for (final operation in span.node.delta!.slice(span.start, span.end)) {
+        if (operation is! af.TextInsert) return null;
+        final href = operation.attributes?[af.AppFlowyRichTextKeys.href];
+        if (href != null && href is! String) return null;
+      }
+    }
+    return spans;
+  } catch (_) {
+    return null;
+  }
+}
+
+({String? existing, bool hasAny})? _linkSelectionInfo(
+  af.EditorState editor,
+  af.Selection selection, {
+  DocumentToggleNesting? nesting,
+}) {
+  final spans = _linkSpans(editor, selection, nesting: nesting);
+  if (spans == null) return null;
+  if (selection.isSingle) {
+    final existing = editor.getDeltaAttributeValueInSelection<String>(
+      af.AppFlowyRichTextKeys.href,
+      selection,
+    );
+    return (existing: existing, hasAny: existing != null);
+  }
+  var first = true;
+  var uniform = true;
+  var hasAny = false;
+  String? common;
+  for (final span in spans) {
+    for (final operation in span.node.delta!.slice(span.start, span.end)) {
+      if (operation is! af.TextInsert || operation.text.isEmpty) continue;
+      final value = operation.attributes?[af.AppFlowyRichTextKeys.href];
+      final href = value is String && value.isNotEmpty ? value : null;
+      hasAny = hasAny || href != null;
+      if (first) {
+        common = href;
+        first = false;
+      } else if (href != common) {
+        uniform = false;
+      }
+    }
+  }
+  return (existing: uniform ? common : null, hasAny: hasAny);
 }
 
 String _selectedLinkText(af.EditorState editor, af.Selection selection) {
@@ -71,16 +144,34 @@ String _selectedLinkText(af.EditorState editor, af.Selection selection) {
       .toPlainText();
 }
 
-/// Applies a single-block link as one undoable transaction. Unchanged text is
-/// formatted in place, preserving all existing inline styles. When the label
-/// changes, only its differing middle is replaced; unchanged styled prefix and
-/// suffix retain their original attributes.
+/// Applies a link without losing unselected text or unrelated inline styles.
 Future<void> _applyLink(
   af.EditorState editor,
   af.Selection selection,
-  _LinkResult result,
-) async {
+  _LinkResult result, {
+  DocumentToggleNesting? nesting,
+}) async {
   final selected = selection.normalized;
+  final spans = _linkSpans(editor, selection, nesting: nesting);
+  if (spans == null) throw StateError('invalid_link_selection');
+  if (!selected.isSingle) {
+    final transaction = editor.transaction;
+    for (final span in spans) {
+      if (span.end == span.start) continue;
+      transaction.formatText(span.node, span.start, span.end - span.start, {
+        af.AppFlowyRichTextKeys.href: result.remove ? null : result.value,
+      });
+    }
+    transaction.afterSelection = selection;
+    transaction.selectionExtraInfo = {
+      af.selectionExtraInfoDoNotAttachTextService: true,
+    };
+    if (editor.undoManager.undoStack.isNonEmpty) {
+      editor.undoManager.undoStack.last.seal();
+    }
+    await editor.apply(transaction, skipHistoryDebounce: true);
+    return;
+  }
   final node = editor.document.nodeAtPath(selected.start.path);
   final delta = node?.delta;
   if (!selected.isSingle || node == null || delta == null) {
@@ -273,33 +364,47 @@ enum _InsertBlock {
   toggleH2,
   toggleH3,
   divider,
+  simpleTable,
 }
 
-bool _styleActive(af.EditorState editor, af.Selection selection, String key) {
+bool _styleActive(
+  af.EditorState editor,
+  af.Selection selection,
+  String key, {
+  DocumentToggleController? folds,
+  bool allowSimpleTableCell = false,
+}) {
   if (selection.isCollapsed && editor.toggledStyle.containsKey(key)) {
     return editor.toggledStyle[key] == true;
   }
   var selected = selection;
   if (selection.isCollapsed) {
-    if (selection.start.offset <= 0) return false;
+    final offset = selection.start.offset;
+    if (offset <= 0) return false;
+    final text = editor.document
+        .nodeAtPath(selection.start.path)
+        ?.delta
+        ?.toPlainText();
+    if (text == null || offset > text.length) return false;
+    var previous = offset - 1;
+    final unit = text.codeUnitAt(previous);
+    if (unit >= 0xDC00 && unit <= 0xDFFF && previous > 0) {
+      final high = text.codeUnitAt(previous - 1);
+      if (high >= 0xD800 && high <= 0xDBFF) previous--;
+    }
     selected = af.Selection.single(
       path: selection.start.path,
-      startOffset: selection.start.offset - 1,
-      endOffset: selection.start.offset,
+      startOffset: previous,
+      endOffset: offset,
     );
   }
-  final nodes = editor.getNodesInSelection(selected);
-  if (nodes.isEmpty) return false;
-  return af.NodesExtensions<af.Node>(nodes)
-      .allSatisfyInSelection(selected, (delta) {
-        final ops = delta.toJson();
-        return ops.isNotEmpty &&
-            ops.every((raw) {
-              if (raw is! Map) return false;
-              final attributes = raw['attributes'];
-              return attributes is Map && attributes[key] == true;
-            });
-      });
+  final spans = visibleDocumentTextSpans(
+    editor,
+    selected,
+    folds: folds,
+    allowSimpleTableCell: allowSimpleTableCell,
+  );
+  return spans != null && visibleDocumentStyleActive(spans, key);
 }
 
 bool _blockTypeActive(
@@ -321,12 +426,14 @@ bool _blockTypeActive(
 bool _blockAlignActive(
   af.EditorState editor,
   af.Selection selection,
-  String align,
-) {
-  final nodes = editor.getNodesInSelection(selection);
-  return nodes.isNotEmpty &&
-      nodes.every(
-        (node) => (node.attributes[af.blockComponentAlign] ?? 'left') == align,
+  String align, {
+  DocumentToggleController? folds,
+}) {
+  final spans = visibleDocumentTextSpans(editor, selection, folds: folds);
+  return spans != null &&
+      spans.every(
+        (span) =>
+            (span.node.attributes[af.blockComponentAlign] ?? 'left') == align,
       );
 }
 
@@ -335,8 +442,9 @@ bool _blockAlignActive(
 ({bool known, String? value}) _currentInlineString(
   af.EditorState editor,
   af.Selection selection,
-  String key,
-) {
+  String key, {
+  DocumentToggleController? folds,
+}) {
   ({bool known, String? value}) valueOf(Object? value) => switch (value) {
     null => (known: true, value: null),
     final String text => (known: true, value: text),
@@ -352,24 +460,12 @@ bool _blockAlignActive(
     if (delta == null) return (known: false, value: null);
     return valueOf(delta.sliceAttributes(selection.start.offset)?[key]);
   }
-  final normalized = selection.normalized;
-  final start = editor.document.nodeAtPath(normalized.start.path);
-  final end = editor.document.nodeAtPath(normalized.end.path);
-  final nodes = editor.getNodesInSelection(normalized);
-  if (start == null || end == null || nodes.isEmpty) {
-    return (known: false, value: null);
-  }
+  final spans = visibleDocumentTextSpans(editor, selection, folds: folds);
+  if (spans == null) return (known: false, value: null);
   var seen = false;
   String? value;
-  for (final node in nodes) {
-    final delta = node.delta;
-    if (delta == null) return (known: false, value: null);
-    final from = identical(node, start) ? normalized.start.offset : 0;
-    final to = identical(node, end) ? normalized.end.offset : delta.length;
-    if (from < 0 || to > delta.length || from > to) {
-      return (known: false, value: null);
-    }
-    for (final op in delta.slice(from, to)) {
+  for (final span in spans) {
+    for (final op in span.node.delta!.slice(span.start, span.end)) {
       if (op is! af.TextInsert || op.length == 0) continue;
       final current = valueOf(op.attributes?[key]);
       if (!current.known || (seen && current.value != value)) {
@@ -456,6 +552,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     _observedSelection = _selectionSnapshot(widget.editor.selection);
     widget.editor.selectionNotifier.addListener(_selectionChanged);
     widget.editor.editableNotifier.addListener(_editorEditableChanged);
+    widget.toggleNesting?.folds.addListener(_foldsChanged);
     _listenTransactions();
   }
 
@@ -492,6 +589,15 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       _floating = null;
       _scheduleFloatingGeometry();
     }
+    if (!identical(
+      oldWidget.toggleNesting?.folds,
+      widget.toggleNesting?.folds,
+    )) {
+      oldWidget.toggleNesting?.folds.removeListener(_foldsChanged);
+      widget.toggleNesting?.folds.addListener(_foldsChanged);
+      _floating = null;
+      _scheduleFloatingGeometry();
+    }
     if (!identical(oldWidget.editor, widget.editor)) {
       _scheduleFormatInvalidation();
       oldWidget.editor.selectionNotifier.removeListener(_selectionChanged);
@@ -521,6 +627,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     _closeFormatPanel(restoreKeyboard: false);
     WidgetsBinding.instance.removeObserver(this);
     widget.focusNode.removeListener(_focusChanged);
+    widget.toggleNesting?.folds.removeListener(_foldsChanged);
     widget.scrollController?.offsetNotifier.removeListener(
       _scheduleFloatingGeometry,
     );
@@ -534,6 +641,16 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     _focusRevision++;
     _scheduleFloatingGeometry();
     if (mounted) setState(() {});
+  }
+
+  void _foldsChanged() {
+    if (!mounted) return;
+    _scheduleFloatingGeometry();
+    // A selection callback can expand an ancestor during a parent's build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   void _editorEditableChanged() {
@@ -600,6 +717,13 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
   bool get _editable =>
       widget.editable && widget.editor.editable && !widget.editor.isDisposed;
 
+  List<DocumentTextSpan>? _linkSpansFor(af.Selection selection) =>
+      _linkSpans(widget.editor, selection, nesting: widget.toggleNesting);
+
+  bool _isPreviewTableCell(af.Selection selection) =>
+      widget.enableSimpleTablePreview &&
+      simpleTableCellTextSpan(widget.editor, selection) != null;
+
   bool get _floatingEligible {
     if (!mounted ||
         widget.editor.isDisposed ||
@@ -621,7 +745,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     return selection != null &&
         !selection.isCollapsed &&
         _validSelection(selection, allowReadOnly: true) &&
-        (_editable ? _textOnly(selection) : _copyableText(selection));
+        (_editable ? _canFormatText(selection) : _copyableText(selection));
   }
 
   void _scheduleFloatingGeometry() {
@@ -666,7 +790,9 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       final editable = _editable;
       final itemCount = !editable
           ? 2
-          : session.selection.isSingle
+          : _isPreviewTableCell(session.selection)
+          ? 4
+          : _linkSpansFor(session.selection) != null
           ? 6
           : 5;
       final maxColumns = (bounds.width / itemWidth).floor();
@@ -703,7 +829,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           previous.height != height ||
           previous.editable != editable ||
           previous.session.revision != session.revision ||
-          previous.session.selectionRevision != session.selectionRevision) {
+          previous.session.selectionRevision != session.selectionRevision ||
+          previous.session.transactionRevision != session.transactionRevision) {
         setState(
           () => _floating = (
             position: position,
@@ -763,7 +890,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
               clipBehavior: Clip.antiAlias,
               child: Wrap(
                 children: [
-                  if (_editable)
+                  if (_editable &&
+                      !_isPreviewTableCell(floating.session.selection))
                     SizedBox(
                       width: 42,
                       height: 44,
@@ -803,7 +931,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                         ),
                       ),
                     ),
-                  if (_editable && floating.session.selection.isSingle)
+                  if (_editable &&
+                      _linkSpansFor(floating.session.selection) != null)
                     SizedBox(
                       width: 42,
                       height: 44,
@@ -823,7 +952,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                       MaterialLocalizations.of(context).copyButtonLabel,
                       LucideIcons.copy,
                       floating.session,
-                      () => af.copyCommand.execute(widget.editor),
+                      _copyVisibleSelection,
                       requiresEditing: false,
                     ),
                   ),
@@ -891,6 +1020,9 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       widget.editor.document.nodeAtPath(saved.end.path)!,
       _revision,
       _selectionRevision,
+      widget.editor.transactionRevision,
+      widget.toggleNesting?.folds,
+      widget.toggleNesting?.folds.revision,
     );
   }
 
@@ -901,6 +1033,9 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       widget.editor.selection == session.selection &&
       session.revision == _revision &&
       session.selectionRevision == _selectionRevision &&
+      session.transactionRevision == widget.editor.transactionRevision &&
+      identical(session.folds, widget.toggleNesting?.folds) &&
+      session.foldRevision == widget.toggleNesting?.folds.revision &&
       identical(
         widget.editor.document.nodeAtPath(session.selection.start.path),
         session.startNode,
@@ -916,17 +1051,24 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     bool allowMovedSelection = false,
   }) async {
     if (_busy || !_sessionValid(session)) return false;
+    final editor = widget.editor;
     final before = _revision;
     final selectionBefore = _selectionRevision;
+    final transactionBefore = editor.transactionRevision;
     setState(() => _busy = true);
     try {
       await command(session.selection);
-      if (!mounted || !_editable) return false;
+      if (!mounted || !_editable || !identical(widget.editor, editor)) {
+        return false;
+      }
       final selection = widget.editor.selection;
       // A command can generate at most one document transaction. If anything
       // else changed concurrently, never reuse the old menu selection.
       if (_revision < before ||
           _revision > before + 1 ||
+          !identical(session.folds, widget.toggleNesting?.folds) ||
+          editor.transactionRevision - transactionBefore !=
+              _revision - before ||
           _selectionRevision < selectionBefore ||
           _selectionRevision >
               selectionBefore + (allowMovedSelection ? 1 : 0) ||
@@ -942,6 +1084,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       session.endNode = widget.editor.document.nodeAtPath(selection.end.path)!;
       session.revision = _revision;
       session.selectionRevision = _selectionRevision;
+      session.transactionRevision = editor.transactionRevision;
+      session.foldRevision = widget.toggleNesting?.folds.revision;
       return true;
     } catch (_) {
       session.expired = true;
@@ -952,12 +1096,42 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
   }
 
   bool _copyableText(af.Selection selection) {
-    final nodes = widget.editor.getNodesInSelection(selection);
-    return nodes.isNotEmpty && nodes.every((node) => node.delta != null);
+    return visibleDocumentTextSpans(
+          widget.editor,
+          selection,
+          folds: widget.toggleNesting?.folds,
+          allowBlockSelection: true,
+          allowSimpleTableCell: widget.enableSimpleTablePreview,
+        ) !=
+        null;
+  }
+
+  void _copyVisibleSelection() {
+    final editor = widget.editor;
+    final selection = editor.selection;
+    if (selection == null) return;
+    unawaited(
+      copyVisibleDocumentText(
+        editor,
+        selection,
+        folds: widget.toggleNesting?.folds,
+        allowSimpleTableCell: widget.enableSimpleTablePreview,
+      ).catchError((Object error, StackTrace stack) {
+        logger.e(
+          'Unable to copy selected text',
+          error: error,
+          stackTrace: stack,
+        );
+        if (mounted && identical(widget.editor, editor)) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(content: Text(context.l10n.dailynotes.editorCopyFailed)),
+          );
+        }
+      }),
+    );
   }
 
   bool _textOnly(af.Selection selection) {
-    final nodes = widget.editor.getNodesInSelection(selection);
     const supported = {
       af.ParagraphBlockKeys.type,
       af.HeadingBlockKeys.type,
@@ -967,14 +1141,29 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       af.QuoteBlockKeys.type,
       DocumentToggleKeys.type,
     };
-    return nodes.isNotEmpty &&
-        nodes.every(
-          (node) => supported.contains(node.type) && node.delta != null,
-        );
+    try {
+      final nodes = widget.editor.getNodesInSelection(selection);
+      return nodes.isNotEmpty &&
+          nodes.every(
+            (node) => supported.contains(node.type) && node.delta != null,
+          );
+    } catch (_) {
+      return false;
+    }
   }
 
+  bool _canFormatText(af.Selection selection) =>
+      _textOnly(selection) &&
+      visibleDocumentTextSpans(
+            widget.editor,
+            selection,
+            folds: widget.toggleNesting?.folds,
+            allowSimpleTableCell: widget.enableSimpleTablePreview,
+          ) !=
+          null;
+
   bool _canConvert(af.Selection selection) {
-    if (!_textOnly(selection)) return false;
+    if (!_textOnly(selection) || _isPreviewTableCell(selection)) return false;
     final nodes = widget.editor.getNodesInSelection(selection);
     // AppFlowy's conversion replaces each selected node. Never replace an
     // ancestor and descendant in the same transaction.
@@ -984,10 +1173,12 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
   }
 
   Future<void> _toggle(af.Selection selection, String key) =>
-      widget.editor.toggleAttribute(
+      toggleVisibleDocumentStyle(
+        widget.editor,
+        selection,
         key,
-        selection: selection,
-        selectionExtraInfo: {af.selectionExtraInfoDoNotAttachTextService: true},
+        folds: widget.toggleNesting?.folds,
+        allowSimpleTableCell: widget.enableSimpleTablePreview,
       );
 
   Future<void> _convert(
@@ -1024,29 +1215,52 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
   }
 
   Future<void> _color(af.Selection selection, String key, String? color) async {
+    if (!_canFormatText(selection) || widget.editor.selection != selection) {
+      throw StateError('invalid_format_selection');
+    }
     if (selection.isCollapsed) {
       widget.editor.updateToggledStyle(key, color);
     } else {
-      await widget.editor.formatDelta(
-        selection,
-        {key: color},
-        selectionExtraInfo: {af.selectionExtraInfoDoNotAttachTextService: true},
-      );
+      await formatVisibleDocumentText(widget.editor, selection, {
+        key: color,
+      }, folds: widget.toggleNesting?.folds);
     }
   }
 
-  Future<void> _align(af.Selection selection, String value) =>
-      widget.editor.updateNode(
-        selection,
-        (node) => node.copyWith(
-          attributes: {...node.attributes, af.blockComponentAlign: value},
-        ),
-        selectionExtraInfo: {af.selectionExtraInfoDoNotAttachTextService: true},
-      );
+  Future<void> _align(af.Selection selection, String value) async {
+    final editor = widget.editor;
+    final spans = visibleDocumentTextSpans(
+      editor,
+      selection,
+      folds: widget.toggleNesting?.folds,
+    );
+    if (!_editable || editor.selection != selection || spans == null) {
+      throw StateError('invalid_format_selection');
+    }
+    final transaction = editor.transaction;
+    for (final span in spans) {
+      transaction.updateNode(span.node, {
+        ...span.node.attributes,
+        af.blockComponentAlign: value,
+      });
+    }
+    transaction.afterSelection = selection;
+    transaction.selectionExtraInfo = {
+      af.selectionExtraInfoDoNotAttachTextService: true,
+    };
+    if (editor.undoManager.undoStack.isNonEmpty) {
+      editor.undoManager.undoStack.last.seal();
+    }
+    await editor.apply(transaction, skipHistoryDebounce: true);
+  }
 
   bool _canIndent() =>
       (widget.toggleNesting?.canIndent(widget.editor) ?? false) ||
-      (!(widget.toggleNesting?.blocksUnsafeFallback(widget.editor) ?? false) &&
+      (!(widget.toggleNesting?.blocksUnsafeFallback(
+                widget.editor,
+                indent: true,
+              ) ??
+              false) &&
           af.isIndentable(widget.editor));
 
   bool _canOutdent() =>
@@ -1059,7 +1273,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     final nesting = widget.toggleNesting;
     if (nesting != null && nesting.canIndent(widget.editor)) {
       await nesting.indent(widget.editor);
-    } else if (!(nesting?.blocksUnsafeFallback(widget.editor) ?? false) &&
+    } else if (!(nesting?.blocksUnsafeFallback(widget.editor, indent: true) ??
+            false) &&
         af.isIndentable(widget.editor)) {
       af.indentCommand.execute(widget.editor);
     }
@@ -1081,7 +1296,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     bool allowMovedSelection = false,
   }) async {
     final session = _formatSession ?? _capture();
-    if (session == null || _busy || !_textOnly(session.selection)) return;
+    if (session == null || _busy || !_canFormatText(session.selection)) return;
     if (_formatSession != null && !_formatValid(session)) return;
     await _runSession(
       session,
@@ -1095,7 +1310,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     final session = _capture();
     if (session == null ||
         !session.selection.isCollapsed ||
-        !_textOnly(session.selection)) {
+        !_canFormatText(session.selection)) {
       return;
     }
     final chosen = await showModalBottomSheet<_InsertBlock>(
@@ -1104,8 +1319,10 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       isScrollControlled: true,
       showDragHandle: true,
       useSafeArea: true,
-      builder: (sheet) =>
-          _InsertSheet(onSelect: (item) => Navigator.pop(sheet, item)),
+      builder: (sheet) => _InsertSheet(
+        enableSimpleTablePreview: widget.enableSimpleTablePreview,
+        onSelect: (item) => Navigator.pop(sheet, item),
+      ),
     );
     if (chosen == null || !mounted) return;
     final success = await _runSession(
@@ -1121,6 +1338,31 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     final current = widget.editor.document.nodeAtPath(path);
     if (current == null || current.delta == null) {
       throw StateError('invalid_selection');
+    }
+    if (item == _InsertBlock.simpleTable) {
+      if (!widget.enableSimpleTablePreview ||
+          path.length != 1 ||
+          !(widget.editor.service.keyboardService?.isInputSettled ?? true)) {
+        throw StateError('invalid_table_preview_context');
+      }
+      final emptyParagraph =
+          current.type == af.ParagraphBlockKeys.type &&
+          current.delta!.isEmpty &&
+          current.children.isEmpty &&
+          current.attributes.keys.every((key) => key == af.blockComponentDelta);
+      final nextPath = [...path]..last += 1;
+      final tablePath = emptyParagraph ? path : nextPath;
+      final transaction = widget.editor.transaction
+        ..insertNodes(nextPath, [
+          createDocumentSimpleTable(),
+          if (current.next == null) af.paragraphNode(),
+        ]);
+      if (emptyParagraph) transaction.deleteNode(current);
+      transaction.afterSelection = af.Selection.collapsed(
+        af.Position(path: [...tablePath, 0, 0, 0]),
+      );
+      await _applyInsertedBlock(transaction);
+      return;
     }
     if (item == _InsertBlock.divider) {
       // An empty paragraph is already the editable block after the divider.
@@ -1158,6 +1400,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       _InsertBlock.toggleH2 => documentToggleNode(level: 2),
       _InsertBlock.toggleH3 => documentToggleNode(level: 3),
       _InsertBlock.divider => throw StateError('unreachable'),
+      _InsertBlock.simpleTable => throw StateError('unreachable'),
     };
     final emptyParagraph =
         current.type == af.ParagraphBlockKeys.type &&
@@ -1330,7 +1573,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     final session = _capture();
     final route = ModalRoute.of(context);
     if (session == null ||
-        !_textOnly(session.selection) ||
+        !_canFormatText(session.selection) ||
         route?.isCurrent != true ||
         !widget.focusNode.hasFocus) {
       return;
@@ -1420,6 +1663,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         builder: (_) => _QuickColorSheet(
           key: const ValueKey('rich-format-color-sheet'),
           editor: widget.editor,
+          folds: widget.toggleNesting?.folds,
           valid: () => _formatValid(session),
           execute: (command) => _runSession(session, command),
           color: _color,
@@ -1429,7 +1673,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       return;
     }
     final session = _capture();
-    if (session == null || !_textOnly(session.selection)) return;
+    if (session == null || !_canFormatText(session.selection)) return;
     final keyboardWasVisible =
         View.of(context).viewInsets.bottom > 0 && widget.focusNode.hasFocus;
     await SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
@@ -1442,6 +1686,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       showDragHandle: true,
       builder: (_) => _QuickColorSheet(
         editor: widget.editor,
+        folds: widget.toggleNesting?.folds,
         valid: () => _sessionValid(session) && !_busy,
         execute: (command) => _runSession(session, command),
         color: _color,
@@ -1465,6 +1710,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       onCovered: () => _formatChildCovered(child),
       builder: (_) => _FormatFontPage(
         editor: widget.editor,
+        folds: widget.toggleNesting?.folds,
         valid: () => _formatValid(session),
         execute: (command) => _runSession(session, command),
         color: _color,
@@ -1478,18 +1724,22 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     final session = _formatSession;
     if (session == null ||
         !_formatValid(session) ||
-        !session.selection.isSingle ||
         _formatChildRoute != null) {
       return;
     }
     final editor = widget.editor;
+    final linkInfo = _linkSelectionInfo(
+      editor,
+      session.selection,
+      nesting: widget.toggleNesting,
+    );
+    if (linkInfo == null) return;
+    final folds = widget.toggleNesting?.folds;
+    final foldRevision = folds?.revision;
+    final initialText = _selectedLinkText(editor, session.selection);
     final focus = widget.focusNode;
     final lifecycleRevision = _lifecycleRevision;
     final initialFocusRevision = _focusRevision;
-    final existing = editor.getDeltaAttributeValueInSelection<String>(
-      af.AppFlowyRichTextKeys.href,
-      session.selection,
-    );
     final navigator = Navigator.of(context);
     final localizations = MaterialLocalizations.of(context);
     late final _FormatLinkRoute child;
@@ -1505,8 +1755,10 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       ),
       builder: (_) => _LinkDialog(
         key: const ValueKey('rich-format-link-sheet'),
-        existing: existing,
-        initialText: _selectedLinkText(editor, session.selection),
+        existing: linkInfo.existing,
+        hasLink: linkInfo.hasAny,
+        initialText: initialText,
+        allowTextEditing: session.selection.isSingle,
         asSheet: true,
       ),
     );
@@ -1530,6 +1782,9 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         identical(_formatChildRoute, child) &&
         identical(widget.editor, editor) &&
         identical(widget.focusNode, focus) &&
+        identical(widget.toggleNesting?.folds, folds) &&
+        folds?.revision == foldRevision &&
+        _linkSpansFor(session.selection) != null &&
         _formatRoute?.isCurrent == true &&
         _routeRevision == _formatRouteRevision &&
         _editableRevision == _formatEditableRevision &&
@@ -1538,6 +1793,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         !_busy &&
         !session.expired &&
         _revision == session.revision &&
+        editor.transactionRevision == session.transactionRevision &&
         _validSelection(session.selection) &&
         identical(
           editor.document.nodeAtPath(session.selection.start.path),
@@ -1620,7 +1876,12 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     if (result != null) {
       final success = await _runSession(
         session,
-        (selection) => _applyLink(editor, selection, result),
+        (selection) => _applyLink(
+          editor,
+          selection,
+          result,
+          nesting: widget.toggleNesting,
+        ),
         allowMovedSelection: !result.remove,
       );
       if (!success && mounted) _selectionExpired();
@@ -1631,29 +1892,42 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
   Future<void> _openLink() async {
     if (_formatSession != null) _closeFormatPanel(restoreKeyboard: false);
     final session = _capture();
-    if (session == null ||
-        !session.selection.isSingle ||
-        !_textOnly(session.selection)) {
+    if (session == null || !_textOnly(session.selection)) {
       return;
     }
-    final existing = widget.editor.getDeltaAttributeValueInSelection<String>(
-      af.AppFlowyRichTextKeys.href,
+    final editor = widget.editor;
+    final linkInfo = _linkSelectionInfo(
+      editor,
       session.selection,
+      nesting: widget.toggleNesting,
     );
+    if (linkInfo == null) return;
+    final folds = widget.toggleNesting?.folds;
+    final foldRevision = folds?.revision;
+    final initialText = _selectedLinkText(editor, session.selection);
     final result = await showDialog<_LinkResult>(
       context: context,
       builder: (_) => _LinkDialog(
-        existing: existing,
-        initialText: _selectedLinkText(widget.editor, session.selection),
+        existing: linkInfo.existing,
+        hasLink: linkInfo.hasAny,
+        initialText: initialText,
+        allowTextEditing: session.selection.isSingle,
       ),
     );
-    if (!mounted) return;
+    if (!mounted || !identical(widget.editor, editor)) return;
+    if (!identical(widget.toggleNesting?.folds, folds) ||
+        folds?.revision != foldRevision ||
+        _linkSpansFor(session.selection) == null) {
+      if (result != null) _selectionExpired();
+      return;
+    }
     // AppFlowy's keyboard service clears the selection when the dialog's
     // input takes focus. Restore only that one expected blur transition: any
     // document, node, route, or additional selection change invalidates it.
     if (widget.editor.selection == null &&
         _selectionRevision == session.selectionRevision + 1 &&
         _revision == session.revision &&
+        widget.editor.transactionRevision == session.transactionRevision &&
         _editable &&
         ModalRoute.of(context)?.isCurrent == true &&
         identical(
@@ -1670,7 +1944,12 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     if (result == null) return;
     final success = await _runSession(
       session,
-      (selection) => _applyLink(widget.editor, selection, result),
+      (selection) => _applyLink(
+        widget.editor,
+        selection,
+        result,
+        nesting: widget.toggleNesting,
+      ),
       allowMovedSelection: !result.remove,
     );
     if (!success && mounted) {
@@ -1821,6 +2100,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                 height: height,
                 child: _FormatSheet(
                   editor: widget.editor,
+                  folds: widget.toggleNesting?.folds,
                   valid: () => _formatValid(session),
                   execute: (command) => _runSession(session, command),
                   executeMove: (command) =>
@@ -1830,6 +2110,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                   align: _align,
                   scrollController: widget.scrollController,
                   canConvert: () => _canConvert(session.selection),
+                  canLink: (selection) => _linkSpansFor(selection) != null,
                   canIndent: _canIndent,
                   canOutdent: _canOutdent,
                   indent: _indent,
@@ -1899,10 +2180,13 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         }.contains(node.type);
     final canText =
         !_busy &&
-        _textOnly(selected) &&
+        _canFormatText(selected) &&
         (_formatSession == null || _formatValid(_formatSession!));
-    final canBlock = canText && selected.isSingle;
+    final inPreviewTableCell = _isPreviewTableCell(selected);
+    final canAdvancedText = canText && !inPreviewTableCell;
+    final canBlock = canAdvancedText && selected.isSingle;
     final canConvertBlock = canBlock && _canConvert(selected);
+    final linkEligible = _linkSpansFor(selected) != null;
     final canToggleIndent =
         widget.toggleNesting?.canIndent(widget.editor) ?? false;
     final canToggleOutdent =
@@ -1979,7 +2263,13 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           label,
           icon,
           canText ? () => _quick((s) => _toggle(s, attribute)) : null,
-          selected: _styleActive(widget.editor, selected, attribute),
+          selected: _styleActive(
+            widget.editor,
+            selected,
+            attribute,
+            folds: widget.toggleNesting?.folds,
+            allowSimpleTableCell: widget.enableSimpleTablePreview,
+          ),
         ),
       _ToolbarAction(
         'code',
@@ -1992,15 +2282,17 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           widget.editor,
           selected,
           af.AppFlowyRichTextKeys.code,
+          folds: widget.toggleNesting?.folds,
+          allowSimpleTableCell: widget.enableSimpleTablePreview,
         ),
       ),
       _ToolbarAction(
         'color',
         l10n.dailynotes.editorTextColor,
         LucideIcons.baseline,
-        canText ? _openColor : null,
+        canAdvancedText ? _openColor : null,
       ),
-      if (selected.isSingle)
+      if (linkEligible)
         _ToolbarAction(
           'link',
           l10n.editor.toolbar.link,
@@ -2033,7 +2325,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     // Context mappings are provisional; all other applicable actions remain
     // accessible in More. Screens with top history actions omit duplicates.
     final quickCandidates = isRange
-        ? <String>['bold', 'italic', 'underline', if (selected.isSingle) 'link']
+        ? <String>['bold', 'italic', 'underline', if (linkEligible) 'link']
         : isList || canToggleIndent || canToggleOutdent
         ? <String>['outdent', 'indent', 'todo', 'bullet']
         : <String>['todo', 'bullet', 'numbered', 'bold'];
@@ -2050,7 +2342,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       'format',
       l10n.editor.toolbar.format,
       LucideIcons.caseSensitive,
-      canText ? _openFormat : null,
+      canAdvancedText ? _openFormat : null,
       selected: hasPanel,
     );
     final closeAction = _ToolbarAction(
@@ -2319,11 +2611,13 @@ class _QuickColorSheet extends StatefulWidget {
   const _QuickColorSheet({
     super.key,
     required this.editor,
+    required this.folds,
     required this.valid,
     required this.execute,
     required this.color,
   });
   final af.EditorState editor;
+  final DocumentToggleController? folds;
   final bool Function() valid;
   final Future<bool> Function(_FormatCommand) execute;
   final Future<void> Function(af.Selection, String, String?) color;
@@ -2391,7 +2685,12 @@ class _QuickColorSheetState extends State<_QuickColorSheet> {
     Widget palette(String key, String identifier) {
       final selection = widget.editor.selection;
       final current = valid && selection != null
-          ? _currentInlineString(widget.editor, selection, key)
+          ? _currentInlineString(
+              widget.editor,
+              selection,
+              key,
+              folds: widget.folds,
+            )
           : (known: false, value: null);
       final textPalette = key == af.AppFlowyRichTextKeys.textColor;
       return GridView.count(
@@ -2517,8 +2816,12 @@ class _QuickColorSheetState extends State<_QuickColorSheet> {
 }
 
 class _InsertSheet extends StatelessWidget {
-  const _InsertSheet({required this.onSelect});
+  const _InsertSheet({
+    required this.onSelect,
+    required this.enableSimpleTablePreview,
+  });
   final ValueChanged<_InsertBlock> onSelect;
+  final bool enableSimpleTablePreview;
   @override
   Widget build(BuildContext context) {
     final e = context.l10n.editor.toolbar;
@@ -2537,6 +2840,12 @@ class _InsertSheet extends StatelessWidget {
       (_InsertBlock.toggleH2, t.editorToggleHeading2, LucideIcons.heading2),
       (_InsertBlock.toggleH3, t.editorToggleHeading3, LucideIcons.heading3),
       (_InsertBlock.divider, e.divider, LucideIcons.minus),
+      if (enableSimpleTablePreview)
+        (
+          _InsertBlock.simpleTable,
+          t.editorSimpleTablePreview,
+          LucideIcons.table,
+        ),
     ];
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * 0.65,
@@ -2574,11 +2883,15 @@ class _LinkDialog extends StatefulWidget {
   const _LinkDialog({
     super.key,
     required this.existing,
+    required this.hasLink,
     required this.initialText,
+    required this.allowTextEditing,
     this.asSheet = false,
   });
   final String? existing;
+  final bool hasLink;
   final String initialText;
+  final bool allowTextEditing;
   final bool asSheet;
 
   @override
@@ -2607,7 +2920,8 @@ class _LinkDialogState extends State<_LinkDialog> {
 
   void _save() {
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-    if (RegExp(r'[\r\n\u2028\u2029]').hasMatch(_textController.text)) {
+    if (widget.allowTextEditing &&
+        RegExp(r'[\r\n\u2028\u2029]').hasMatch(_textController.text)) {
       setState(
         () => _textError = context.l10n.dailynotes.editorLinkTextInvalid,
       );
@@ -2660,7 +2974,7 @@ class _LinkDialogState extends State<_LinkDialog> {
         onPressed: () => Navigator.pop(context),
         child: Text(context.l10n.common.cancel),
       ),
-      if (widget.existing != null)
+      if (widget.hasLink)
         TextButton(
           key: const ValueKey('rich-link-remove'),
           onPressed: () =>
@@ -2679,7 +2993,16 @@ class _LinkDialogState extends State<_LinkDialog> {
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            children: [textField, const SizedBox(height: 12), field],
+            children: [
+              if (widget.allowTextEditing) ...[
+                textField,
+                const SizedBox(height: 12),
+              ] else ...[
+                Text(context.l10n.dailynotes.editorLinkMultipleBlocksHint),
+                const SizedBox(height: 12),
+              ],
+              field,
+            ],
           ),
         ),
         actions: actions,
@@ -2701,7 +3024,10 @@ class _LinkDialogState extends State<_LinkDialog> {
                 child: title,
               ),
               const SizedBox(height: 16),
-              textField,
+              if (widget.allowTextEditing)
+                textField
+              else
+                Text(context.l10n.dailynotes.editorLinkMultipleBlocksHint),
               const SizedBox(height: 12),
               field,
               const SizedBox(height: 12),
@@ -2719,6 +3045,7 @@ typedef _FormatCommand = Future<void> Function(af.Selection selection);
 class _FormatSheet extends StatefulWidget {
   const _FormatSheet({
     required this.editor,
+    required this.folds,
     required this.valid,
     required this.execute,
     required this.executeMove,
@@ -2727,6 +3054,7 @@ class _FormatSheet extends StatefulWidget {
     required this.align,
     required this.scrollController,
     required this.canConvert,
+    required this.canLink,
     required this.canIndent,
     required this.canOutdent,
     required this.indent,
@@ -2743,9 +3071,11 @@ class _FormatSheet extends StatefulWidget {
     required this.onInlineMenuClose,
   });
   final af.EditorState editor;
+  final DocumentToggleController? folds;
   final af.EditorScrollController? scrollController;
   final bool Function() valid;
   final bool Function() canConvert;
+  final bool Function(af.Selection) canLink;
   final bool Function() canIndent;
   final bool Function() canOutdent;
   final Future<void> Function(af.Selection) indent;
@@ -3100,12 +3430,13 @@ class _FormatSheetState extends State<_FormatSheet> {
     final enabled = !_running && selectionValid;
     final canBlock = enabled && widget.canConvert();
     final selection = selectionValid ? widget.editor.selection : null;
-    final canLink = enabled && selection != null && selection.isSingle;
+    final canLink = enabled && selection != null && widget.canLink(selection);
     bool blockSelected(String type, {int? level}) =>
         selection != null &&
         _blockTypeActive(widget.editor, selection, type, level: level);
     bool aligned(String value) =>
-        selection != null && _blockAlignActive(widget.editor, selection, value);
+        selection != null &&
+        _blockAlignActive(widget.editor, selection, value, folds: widget.folds);
     final view = View.of(context);
     final inset = view.viewInsets.bottom / view.devicePixelRatio;
     final viewSize = MediaQuery.sizeOf(context);
@@ -3224,6 +3555,7 @@ class _FormatSheetState extends State<_FormatSheet> {
                             widget.editor,
                             widget.editor.selection!,
                             af.AppFlowyRichTextKeys.bold,
+                            folds: widget.folds,
                           ),
                     ),
                     _icon(
@@ -3244,6 +3576,7 @@ class _FormatSheetState extends State<_FormatSheet> {
                             widget.editor,
                             widget.editor.selection!,
                             af.AppFlowyRichTextKeys.italic,
+                            folds: widget.folds,
                           ),
                     ),
                     _icon(
@@ -3264,6 +3597,7 @@ class _FormatSheetState extends State<_FormatSheet> {
                             widget.editor,
                             widget.editor.selection!,
                             af.AppFlowyRichTextKeys.underline,
+                            folds: widget.folds,
                           ),
                     ),
                     _icon(
@@ -3284,6 +3618,7 @@ class _FormatSheetState extends State<_FormatSheet> {
                             widget.editor,
                             widget.editor.selection!,
                             af.AppFlowyRichTextKeys.strikethrough,
+                            folds: widget.folds,
                           ),
                     ),
                     _icon(
@@ -3349,6 +3684,7 @@ class _FormatSheetState extends State<_FormatSheet> {
                             widget.editor,
                             selection,
                             af.AppFlowyRichTextKeys.code,
+                            folds: widget.folds,
                           ),
                     ),
                     _icon(
@@ -3412,6 +3748,7 @@ class _FormatSheetState extends State<_FormatSheet> {
 class _FormatFontPage extends StatefulWidget {
   const _FormatFontPage({
     required this.editor,
+    required this.folds,
     required this.valid,
     required this.execute,
     required this.color,
@@ -3419,6 +3756,7 @@ class _FormatFontPage extends StatefulWidget {
   });
 
   final af.EditorState editor;
+  final DocumentToggleController? folds;
   final bool Function() valid;
   final Future<bool> Function(_FormatCommand) execute;
   final Future<void> Function(af.Selection, String, String?) color;
@@ -3529,6 +3867,7 @@ class _FormatFontPageState extends State<_FormatFontPage> {
             widget.editor,
             selection,
             af.AppFlowyRichTextKeys.fontFamily,
+            folds: widget.folds,
           )
         : (known: false, value: null);
     final seen = <String?>{};

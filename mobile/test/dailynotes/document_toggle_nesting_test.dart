@@ -11,6 +11,150 @@ import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_nesting.da
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  for (final reverse in [false, true]) {
+    testWidgets(
+      '${reverse ? 'reverse' : 'forward'} selection ending in a subtree moves complete sibling blocks',
+      (tester) async {
+        final existing = af.paragraphNode(text: '已有');
+        final destination = documentToggleNode(
+          collapsed: true,
+          delta: af.Delta()..insert('目标'),
+          children: [existing],
+        );
+        final hidden = documentToggleNode(
+          collapsed: true,
+          delta: af.Delta()..insert('隐藏标题'),
+          children: [af.paragraphNode(text: '隐藏内容')],
+        );
+        final first = af.paragraphNode(
+          delta: af.Delta()..insert('正文', attributes: {'bold': true}),
+          children: [hidden],
+        );
+        final end = af.paragraphNode(text: '子内容');
+        final unselectedChild = af.paragraphNode(text: '未选中子块');
+        final last = documentToggleNode(
+          delta: af.Delta()..insert('章节'),
+          children: [end, unselectedChild],
+        );
+        final tail = af.paragraphNode(text: '后文');
+        final editor = af.EditorState(
+          document: af.Document(
+            root: af.pageNode(children: [destination, first, last, tail]),
+          ),
+        );
+        final folds = DocumentToggleController();
+        final nesting = DocumentToggleNesting(folds);
+        final before = jsonEncode(editor.document.toJson());
+        final range = af.Selection(
+          start: af.Position(path: [1], offset: 1),
+          end: af.Position(path: [2, 0], offset: 2),
+        );
+        editor.selection = reverse ? range.reversed : range;
+
+        expect(nesting.canIndent(editor), isTrue);
+        await nesting.indent(editor);
+        expect(editor.document.root.children, [destination, tail]);
+        expect(destination.children, [existing, first, last]);
+        expect(first.children.single, same(hidden));
+        expect(folds.isCollapsed(hidden), isTrue);
+        expect(last.children, [end, unselectedChild]);
+        final indented = af.Selection(
+          start: af.Position(path: [0, 1], offset: 1),
+          end: af.Position(path: [0, 2, 0], offset: 2),
+        );
+        expect(editor.selection, reverse ? indented.reversed : indented);
+        final serialized = DailyNotesDocumentEnvelope.decode(
+          DailyNotesDocumentEnvelope.encode(editor.document),
+        );
+        expect(
+          jsonEncode(serialized.toJson()),
+          jsonEncode(editor.document.toJson()),
+        );
+        serialized.dispose();
+        final afterIndent = jsonEncode(editor.document.toJson());
+
+        editor.undoManager.undo();
+        await tester.pump();
+        expect(jsonEncode(editor.document.toJson()), before);
+        editor.undoManager.redo();
+        await tester.pump();
+        expect(jsonEncode(editor.document.toJson()), afterIndent);
+        expect(nesting.canOutdent(editor), isTrue);
+        await nesting.outdent(editor);
+        expect(editor.document.root.children, [destination, first, last, tail]);
+        expect(destination.children, [existing]);
+        expect(editor.selection, reverse ? range.reversed : range);
+        editor.undoManager.undo();
+        await tester.pump();
+        expect(jsonEncode(editor.document.toJson()), afterIndent);
+        editor.undoManager.redo();
+        await tester.pump();
+        expect(jsonEncode(editor.document.toJson()), before);
+        folds.dispose();
+        editor.dispose();
+      },
+    );
+  }
+
+  test('a selected endpoint hidden by a toggle cannot move', () async {
+    final destination = documentToggleNode(delta: af.Delta()..insert('目标'));
+    final hidden = af.paragraphNode(text: '隐藏内容');
+    final source = documentToggleNode(
+      collapsed: true,
+      delta: af.Delta()..insert('章节'),
+      children: [hidden],
+    );
+    final editor = af.EditorState(
+      document: af.Document(root: af.pageNode(children: [destination, source])),
+    );
+    final folds = DocumentToggleController();
+    final nesting = DocumentToggleNesting(folds);
+    editor.selection = af.Selection(
+      start: af.Position(path: [1], offset: 1),
+      end: af.Position(path: [1, 0], offset: 1),
+    );
+    final before = jsonEncode(editor.document.toJson());
+    expect(nesting.canIndent(editor), isFalse);
+    expect(nesting.blocksUnsafeFallback(editor, indent: true), isTrue);
+    expect(nesting.shortcuts().first.handler(editor), KeyEventResult.handled);
+    await nesting.indent(editor);
+    expect(jsonEncode(editor.document.toJson()), before);
+    folds.dispose();
+    editor.dispose();
+  });
+
+  testWidgets('a selected parent and its child move as one subtree', (
+    tester,
+  ) async {
+    final destination = documentToggleNode(delta: af.Delta()..insert('目标'));
+    final child = af.paragraphNode(text: '子内容');
+    final source = documentToggleNode(
+      delta: af.Delta()..insert('章节'),
+      children: [child],
+    );
+    final editor = af.EditorState(
+      document: af.Document(root: af.pageNode(children: [destination, source])),
+    );
+    final folds = DocumentToggleController();
+    final nesting = DocumentToggleNesting(folds);
+    editor.selection = af.Selection(
+      start: af.Position(path: [1], offset: 1),
+      end: af.Position(path: [1, 0], offset: 2),
+    );
+    expect(nesting.canIndent(editor), isTrue);
+    await nesting.indent(editor);
+    expect(destination.children.single, same(source));
+    expect(source.children.single, same(child));
+    expect(editor.selection!.start.path, [0, 0]);
+    expect(editor.selection!.end.path, [0, 0, 0]);
+    editor.undoManager.undo();
+    await tester.pump();
+    expect(editor.document.root.children.last, same(source));
+    expect(editor.selection!.end.path, [1, 0]);
+    folds.dispose();
+    editor.dispose();
+  });
+
   testWidgets('move sibling blocks together and preserve order and selection', (
     tester,
   ) async {

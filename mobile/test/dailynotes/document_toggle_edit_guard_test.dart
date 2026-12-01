@@ -211,6 +211,7 @@ void main() {
       final original = jsonEncode(editor.document.toJson());
       final originalSelection = editor.selection;
       final oldValue = input.currentTextEditingValue!;
+      expect(input.isInputSettled, isTrue);
       final index = oldValue.text.indexOf(RegExp(r'[^\s]'));
       expect(index, greaterThan(0));
       final end = operation == 'insert' ? index : index + 1;
@@ -232,8 +233,7 @@ void main() {
       expect(editor.selection, originalSelection);
       expect(input.currentTextEditingValue?.text, oldValue.text);
       expect(input.currentTextEditingValue?.selection, oldValue.selection);
-      // A rejected IME update is intentionally not certified as settled.
-      expect(input.isInputSettled, isFalse);
+      expect(input.isInputSettled, isTrue);
       expect(find.text(l10n.dailynotes.toggleComplexSelection), findsOneWidget);
 
       editor.selection = af.Selection.single(path: [0], startOffset: 1);
@@ -250,6 +250,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(first.delta!.toPlainText(), '前新文');
       expect(toggle.children.single.delta!.toPlainText(), '隐藏内容');
+      if (operation == 'insert') {
+        editor.selection = af.Selection.single(path: [2], startOffset: 1);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        expect(toggle.children, hasLength(2));
+        expect(toggle.children.last.delta!.toPlainText(), '后文');
+      }
       expect(tester.takeException(), isNull);
     });
   }

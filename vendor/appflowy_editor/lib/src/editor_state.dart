@@ -37,13 +37,18 @@ class ApplyOptions {
     this.recordUndo = true,
     this.recordRedo = false,
     this.inMemoryUpdate = false,
-  });
+    this.isRedo = false,
+  }) : assert(!isRedo || (recordUndo && !recordRedo));
 
   /// This flag indicates that
   /// whether the transaction should be recorded into
   /// the undo stack
   final bool recordUndo;
   final bool recordRedo;
+
+  /// Replays a redo entry as an independent undo step while preserving the
+  /// remaining redo entries. Ordinary edits invalidate the redo branch.
+  final bool isRedo;
 
   /// This flag used to determine whether the transaction is in-memory update.
   final bool inMemoryUpdate;
@@ -116,6 +121,19 @@ class EditorState {
 
   final Document document;
 
+  /// Changes when a transaction begins applying, the selection mode changes,
+  /// or upcoming text styles change.
+  ///
+  /// This includes remote transactions, which do not emit [transactionStream]
+  /// events. It does not track focus, route, selection position, or platform input.
+  int get mutationRevision => _mutationRevision;
+  int _mutationRevision = 0;
+
+  /// Counts local and remote transactions before applying them, including
+  /// attempts that may fail partway through.
+  int get transactionRevision => _transactionRevision;
+  int _transactionRevision = 0;
+
   // the minimum duration for saving the history item.
   final Duration minHistoryItemDuration;
 
@@ -155,6 +173,7 @@ class EditorState {
   set selection(Selection? value) {
     // clear the toggled style when the selection is changed.
     if (selectionNotifier.value != value) {
+      if (_toggledStyle.isNotEmpty) _mutationRevision++;
       _toggledStyle.clear();
     }
 
@@ -170,6 +189,7 @@ class EditorState {
     if (value == _selectionType) {
       return;
     }
+    _mutationRevision++;
     _selectionType = value;
   }
 
@@ -235,6 +255,7 @@ class EditorState {
   late final toggledStyleNotifier = ValueNotifier<Attributes>(toggledStyle);
 
   void updateToggledStyle(String key, dynamic value) {
+    _mutationRevision++;
     _toggledStyle[key] = value;
     toggledStyleNotifier.value = {..._toggledStyle};
   }
@@ -252,6 +273,7 @@ class EditorState {
       return;
     }
     AppFlowyEditorLog.input.debug('sliceUpcomingAttributes: $value');
+    _mutationRevision++;
     _sliceUpcomingAttributes = value;
   }
 
@@ -330,12 +352,12 @@ class EditorState {
     final completer = Completer<void>();
 
     if (reason == SelectionUpdateReason.uiEvent) {
-      _selectionType = customSelectionType ?? SelectionType.inline;
+      selectionType = customSelectionType ?? SelectionType.inline;
       WidgetsBinding.instance.addPostFrameCallback(
         (timeStamp) => completer.complete(),
       );
     } else if (customSelectionType != null) {
-      _selectionType = customSelectionType;
+      selectionType = customSelectionType;
     }
 
     // broadcast to other users here
@@ -406,6 +428,10 @@ class EditorState {
     if (!editable || isDisposed) {
       return;
     }
+    // Increment before applying: even a partially failed operation must
+    // invalidate asynchronous edits that were captured against older content.
+    _mutationRevision++;
+    _transactionRevision++;
 
     // it's a time consuming task, only enable it if necessary.
     if (_enableCheckIntegrity) {
@@ -443,7 +469,7 @@ class EditorState {
       if (withUpdateSelection) {
         _selectionUpdateReason =
             transaction.reason ?? SelectionUpdateReason.transaction;
-        _selectionType = transaction.customSelectionType;
+        selectionType = transaction.customSelectionType;
         if (transaction.selectionExtraInfo != null) {
           selectionExtraInfo = transaction.selectionExtraInfo;
         }
@@ -667,7 +693,21 @@ class EditorState {
     Transaction transaction,
     bool skipDebounce,
   ) {
+    if (transaction.operations.isEmpty) return;
     if (options.recordUndo) {
+      if (options.isRedo) {
+        _debouncedSealHistoryItemTimer?.cancel();
+        final undoItem = HistoryItem()
+          ..addAll(transaction.operations)
+          ..beforeSelection = transaction.beforeSelection
+          ..afterSelection = transaction.afterSelection
+          ..seal();
+        undoManager.undoStack.push(undoItem);
+        return;
+      }
+      // An edit after undo creates a new history branch, even when the undo
+      // stack is empty or the current item is not sealed yet.
+      undoManager.redoStack.clear();
       final undoItem = undoManager.getUndoHistoryItem();
       undoItem.addAll(transaction.operations);
       if (undoItem.beforeSelection == null &&
@@ -683,6 +723,7 @@ class EditorState {
         _debouncedSealHistoryItem();
       }
     } else if (options.recordRedo) {
+      _debouncedSealHistoryItemTimer?.cancel();
       final redoItem = HistoryItem();
       redoItem.addAll(transaction.operations);
       redoItem.beforeSelection = transaction.beforeSelection;

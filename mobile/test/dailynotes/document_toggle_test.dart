@@ -97,6 +97,164 @@ void main() {
     }
   });
 
+  testWidgets('a fold during link editing keeps hidden text unchanged', (
+    tester,
+  ) async {
+    final inner = documentToggleNode(
+      delta: af.Delta()..insert('Inner'),
+      children: [
+        af.paragraphNode(text: 'first'),
+        af.paragraphNode(text: 'second'),
+      ],
+    );
+    final outer = documentToggleNode(
+      delta: af.Delta()..insert('Outer'),
+      children: [inner],
+    );
+    final editor = af.EditorState(
+      document: af.Document(root: af.pageNode(children: [outer])),
+    );
+    final focus = FocusNode();
+    final scroll = af.EditorScrollController(editorState: editor);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      scroll.dispose();
+      editor.dispose();
+      focus.dispose();
+    });
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: DailyNotesDocumentCanvas(
+            editor: editor,
+            focusNode: focus,
+            scrollController: scroll,
+            editable: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final before = jsonEncode(editor.document.toJson());
+    focus.requestFocus();
+    editor.selection = af.Selection(
+      start: af.Position(path: [0, 0, 0], offset: 1),
+      end: af.Position(path: [0, 0, 1], offset: 3),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-floating-link')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('rich-link-address')),
+      'example.com',
+    );
+    final canvasEditor = tester.widget<af.AppFlowyEditor>(
+      find.byType(af.AppFlowyEditor),
+    );
+    final builder =
+        canvasEditor.blockComponentBuilders[DocumentToggleKeys.type]!
+            as DocumentToggleBuilder;
+    builder.folds.setCollapsed(outer, true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+    await tester.pumpAndSettle();
+    expect(builder.folds.isCollapsed(outer), isTrue);
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(editor.undoManager.undoStack, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hardware formatting shortcuts do not change folded content', (
+    tester,
+  ) async {
+    final hidden = af.paragraphNode(text: 'secret');
+    final toggle = documentToggleNode(
+      collapsed: true,
+      delta: af.Delta()..insert('title'),
+      children: [hidden],
+    );
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(text: 'before'),
+            toggle,
+            af.paragraphNode(text: 'after'),
+          ],
+        ),
+      ),
+    );
+    final focus = FocusNode();
+    final scroll = af.EditorScrollController(editorState: editor);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      scroll.dispose();
+      editor.dispose();
+      focus.dispose();
+    });
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: DailyNotesDocumentCanvas(
+            editor: editor,
+            focusNode: focus,
+            scrollController: scroll,
+            editable: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    focus.requestFocus();
+    editor.selection = af.Selection(
+      start: af.Position(path: [0], offset: 1),
+      end: af.Position(path: [2], offset: 3),
+    );
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(hidden.delta!.first.attributes?['bold'], isNull);
+    expect(toggle.delta!.first.attributes?['bold'], isTrue);
+    expect(
+      editor.document.root.children.first.delta!
+          .slice(1, 3)
+          .first
+          .attributes?['bold'],
+      isTrue,
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(
+      hidden.delta!.first.attributes?[af.AppFlowyRichTextKeys.backgroundColor],
+      isNull,
+    );
+    expect(
+      toggle.delta!.first.attributes?[af.AppFlowyRichTextKeys.backgroundColor],
+      '0x60ffce00',
+    );
+    editor.editable = false;
+    await tester.pumpAndSettle();
+    af.AppFlowyClipboard.lastText = null;
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(af.AppFlowyClipboard.lastText, 'efore\ntitle\naft');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('greater-space converts a paragraph and preserves rich suffix', (
     tester,
   ) async {
@@ -655,6 +813,105 @@ void main() {
       },
     ]);
     expect(task.attributes[af.TodoListBlockKeys.checked], isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Aa and keyboard move a selection ending in a subtree', (
+    tester,
+  ) async {
+    final destination = documentToggleNode(
+      collapsed: true,
+      delta: af.Delta()..insert('目标'),
+    );
+    final first = af.paragraphNode(
+      delta: af.Delta()..insert('正文', attributes: {'bold': true}),
+    );
+    final last = documentToggleNode(
+      delta: af.Delta()..insert('章节'),
+      children: [af.paragraphNode(text: '子内容')],
+    );
+    final tail = af.paragraphNode(text: '后文');
+    final editor = af.EditorState(
+      document: af.Document(
+        root: af.pageNode(children: [destination, first, last, tail]),
+      ),
+    );
+    final focus = FocusNode();
+    final scroll = af.EditorScrollController(editorState: editor);
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      scroll.dispose();
+      editor.dispose();
+      focus.dispose();
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetViewInsets();
+    });
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: DailyNotesDocumentCanvas(
+            editor: editor,
+            focusNode: focus,
+            scrollController: scroll,
+            editable: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    focus.requestFocus();
+    editor.selection = af.Selection(
+      start: af.Position(path: [2, 0], offset: 2),
+      end: af.Position(path: [1], offset: 1),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    final indent = find.byKey(
+      ValueKey('rich-format-${l10n.editor.toolbar.indent}'),
+    );
+    await tester.ensureVisible(indent);
+    expect(tester.widget<IconButton>(indent).onPressed, isNotNull);
+    await tester.tap(indent);
+    await tester.pumpAndSettle();
+    expect(destination.children, [first, last]);
+    expect(editor.selection!.start.path, [0, 1, 0]);
+    expect(editor.selection!.end.path, [0, 0]);
+    final outdent = find.byKey(
+      ValueKey('rich-format-${l10n.editor.toolbar.outdent}'),
+    );
+    await tester.ensureVisible(outdent);
+    await tester.tap(outdent);
+    await tester.pumpAndSettle();
+    expect(editor.document.root.children, [destination, first, last, tail]);
+    expect(editor.selection!.start.path, [2, 0]);
+    expect(editor.selection!.end.path, [1]);
+    await tester.tap(find.byKey(const ValueKey('rich-format-done')));
+    await tester.pumpAndSettle();
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(destination.children, [first, last]);
+    editor.undoManager.redo();
+    await tester.pumpAndSettle();
+    expect(editor.document.root.children, [destination, first, last, tail]);
+    focus.requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(destination.children, [first, last]);
+    expect(editor.selection!.start.path, [0, 1, 0]);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(editor.document.root.children, [destination, first, last, tail]);
+    expect(editor.selection!.start.path, [2, 0]);
+    expect(editor.selection!.end.path, [1]);
+    expect(last.children.single.delta!.toPlainText(), '子内容');
     expect(tester.takeException(), isNull);
   });
 

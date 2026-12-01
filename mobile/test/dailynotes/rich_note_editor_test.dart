@@ -3,11 +3,15 @@ import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_canvas.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_block.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_model.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/rich_note_editor_page.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
@@ -47,6 +51,8 @@ void main() {
             GlobalMuiLocalizations.delegate,
           ],
           builder: (context, child) =>
+              // The application still uses this bridge during migration.
+              // ignore: deprecated_member_use
               MaterialUiCompatibilityBridge(child: child!),
           home: home,
         ),
@@ -109,6 +115,134 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('rich-format-panel')), findsNothing);
       expect(find.byType(RichNoteEditorPage), findsOneWidget);
+      await editor.apply(
+        editor.transaction..insertNode([1], paragraphNode(text: 'second')),
+      );
+      tester
+          .widget<DailyNotesDocumentCanvas>(
+            find.byType(DailyNotesDocumentCanvas),
+          )
+          .focusNode
+          .requestFocus();
+      editor.selection = Selection(
+        start: Position(path: [0], offset: 1),
+        end: Position(path: [1], offset: 3),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+      await tester.pumpAndSettle();
+      final multiLink = find.byKey(const ValueKey('rich-format-link'));
+      await tester.ensureVisible(multiLink);
+      await tester.tap(multiLink);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('rich-link-text')), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('rich-link-address')),
+        'example.com',
+      );
+      await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await editor.apply(
+        editor.transaction..insertNode(
+          [2],
+          documentToggleNode(
+            delta: Delta()..insert('group'),
+            children: [
+              paragraphNode(
+                text: 'first nested',
+                children: [paragraphNode(text: 'deeper nested')],
+              ),
+              paragraphNode(text: 'second nested'),
+            ],
+          ),
+        ),
+      );
+      tester
+          .widget<DailyNotesDocumentCanvas>(
+            find.byType(DailyNotesDocumentCanvas),
+          )
+          .focusNode
+          .requestFocus();
+      editor.selection = Selection(
+        start: Position(path: [2, 0], offset: 1),
+        end: Position(path: [2, 1], offset: 3),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(multiLink);
+      await tester.tap(multiLink);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('rich-link-address')),
+        'nested.example',
+      );
+      await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      final toggle = editor.document.root.children[2];
+      final hiddenBefore = jsonEncode(
+        toggle.children.map((node) => node.toJson()).toList(),
+      );
+      await editor.apply(
+        editor.transaction..insertNode([3], paragraphNode(text: 'tail')),
+      );
+      final canvasEditor = tester.widget<AppFlowyEditor>(
+        find.byType(AppFlowyEditor),
+      );
+      final toggleBuilder =
+          canvasEditor.blockComponentBuilders[DocumentToggleKeys.type]!
+              as DocumentToggleBuilder;
+      toggleBuilder.folds.setCollapsed(toggle, true);
+      tester
+          .widget<DailyNotesDocumentCanvas>(
+            find.byType(DailyNotesDocumentCanvas),
+          )
+          .focusNode
+          .requestFocus();
+      editor.selection = Selection(
+        start: Position(path: [0], offset: 1),
+        end: Position(path: [3], offset: 3),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rich-toolbar-bold')));
+      await tester.pumpAndSettle();
+      expect(
+        jsonEncode(toggle.children.map((node) => node.toJson()).toList()),
+        hiddenBefore,
+      );
+      expect(
+        toggle.delta!.first.attributes?[AppFlowyRichTextKeys.bold],
+        isTrue,
+      );
+      editor.selection = Selection(
+        start: Position(path: [2], offset: 1),
+        end: Position(path: [3], offset: 3),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(multiLink);
+      await tester.tap(multiLink);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('rich-link-address')),
+        'visible.example',
+      );
+      await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(toggleBuilder.folds.isCollapsed(toggle), isTrue);
+      expect(
+        jsonEncode(toggle.children.map((node) => node.toJson()).toList()),
+        hiddenBefore,
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
       expect(store.notes, hasLength(1));
       expect(store.notes.single.documentJson, contains('"bold":true'));
       expect(store.notes.single.documentJson, contains('"code":true'));
@@ -120,7 +254,69 @@ void main() {
         store.notes.single.documentJson,
         contains('"font_family":"serif"'),
       );
-      expect(store.notes.single.body, 'alpha! beta');
+      expect(store.notes.single.body, contains('alpha! beta'));
+      expect(store.notes.single.body, contains('second'));
+      final savedDocument = Document.fromJson(
+        jsonDecode(store.notes.single.documentJson!),
+      );
+      expect(
+        savedDocument.root.children
+            .elementAt(1)
+            .delta!
+            .slice(0, 3)
+            .first
+            .attributes?[AppFlowyRichTextKeys.href],
+        'https://example.com',
+      );
+      final savedToggle = savedDocument.root.children.elementAt(2);
+      expect(savedToggle.type, DocumentToggleKeys.type);
+      expect(
+        savedToggle.delta!.first.attributes?[AppFlowyRichTextKeys.bold],
+        isTrue,
+      );
+      expect(
+        savedToggle.delta!
+            .slice(1, 2)
+            .first
+            .attributes?[AppFlowyRichTextKeys.href],
+        'https://visible.example',
+      );
+      expect(
+        savedDocument.root.children.last.delta!
+            .slice(0, 3)
+            .first
+            .attributes?[AppFlowyRichTextKeys.href],
+        'https://visible.example',
+      );
+      for (final child in savedToggle.children) {
+        for (final operation in child.delta!) {
+          expect(operation.attributes?[AppFlowyRichTextKeys.bold], isNull);
+        }
+      }
+      expect(
+        savedToggle.children[0].delta!
+            .slice(1, 3)
+            .first
+            .attributes?[AppFlowyRichTextKeys.href],
+        'https://nested.example',
+      );
+      expect(
+        savedToggle.children[1].delta!
+            .slice(0, 3)
+            .first
+            .attributes?[AppFlowyRichTextKeys.href],
+        'https://nested.example',
+      );
+      expect(
+        savedToggle
+            .children[0]
+            .children
+            .single
+            .delta!
+            .first
+            .attributes?[AppFlowyRichTextKeys.href],
+        'https://nested.example',
+      );
       final saved = store.notes.single;
       await tester.pumpWidget(const SizedBox());
       tester.view.viewInsets = FakeViewPadding.zero;
@@ -143,6 +339,58 @@ void main() {
       expect(
         jsonEncode(reopened.editorState.document.toJson()),
         contains('"font_family":"serif"'),
+      );
+      expect(
+        reopened.editorState.document.root.children
+            .elementAt(1)
+            .delta!
+            .slice(0, 3)
+            .first
+            .attributes?[AppFlowyRichTextKeys.href],
+        'https://example.com',
+      );
+      final reopenedToggle = reopened.editorState.document.root.children
+          .elementAt(2);
+      expect(reopenedToggle.type, DocumentToggleKeys.type);
+      expect(
+        reopenedToggle.delta!.first.attributes?[AppFlowyRichTextKeys.bold],
+        isTrue,
+      );
+      expect(
+        reopenedToggle.delta!
+            .slice(1, 2)
+            .first
+            .attributes?[AppFlowyRichTextKeys.href],
+        'https://visible.example',
+      );
+      expect(
+        reopened.editorState.document.root.children.last.delta!
+            .slice(0, 3)
+            .first
+            .attributes?[AppFlowyRichTextKeys.href],
+        'https://visible.example',
+      );
+      for (final child in reopenedToggle.children) {
+        for (final operation in child.delta!) {
+          expect(operation.attributes?[AppFlowyRichTextKeys.bold], isNull);
+        }
+      }
+      expect(
+        reopenedToggle.children[1].delta!
+            .slice(0, 3)
+            .first
+            .attributes?[AppFlowyRichTextKeys.href],
+        'https://nested.example',
+      );
+      expect(
+        reopenedToggle
+            .children[0]
+            .children
+            .single
+            .delta!
+            .first
+            .attributes?[AppFlowyRichTextKeys.href],
+        'https://nested.example',
       );
       await tester.pumpWidget(const SizedBox());
       store.dispose();
@@ -335,6 +583,71 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('文档格式暂不支持或内容损坏，已保留原文，请勿覆盖。'), findsOneWidget);
     expect(find.text('复制原始文档 JSON'), findsOneWidget);
+    expect(store.pendingOperationCount, 0);
+    await tester.pumpWidget(const SizedBox());
+    store.dispose();
+    await db.close();
+  });
+  testWidgets('a damaged table retains its original document for recovery', (
+    tester,
+  ) async {
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    await store.open();
+    final document = Document(
+      root: pageNode(
+        children: [
+          TableNode.fromList([
+            ['保留'],
+          ]).node,
+        ],
+      ),
+    );
+    final broken =
+        jsonDecode(jsonEncode(document.toJson())) as Map<String, dynamic>;
+    document.dispose();
+    final table =
+        ((broken['document'] as Map)['children'] as List).single as Map;
+    (table['children'] as List).clear();
+    final raw = jsonEncode(broken);
+    final note = DailyNote(
+      id: 'damaged-table',
+      title: 'Title',
+      body: '保留',
+      documentJson: raw,
+      documentVersion: 1,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            AppFlowyEditorLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          home: RichNoteEditorPage(store: store, note: note),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AppFlowyEditor), findsNothing);
+    expect(find.text('文档格式暂不支持或内容损坏，已保留原文，请勿覆盖。'), findsOneWidget);
+    await tester.tap(find.text('复制原始文档 JSON'));
+    await tester.pumpAndSettle();
+    expect(copied, raw);
     expect(store.pendingOperationCount, 0);
     await tester.pumpWidget(const SizedBox());
     store.dispose();

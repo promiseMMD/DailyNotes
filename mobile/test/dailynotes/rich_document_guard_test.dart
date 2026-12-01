@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/rich_document_guard.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
 
 void main() {
   test('supported document is accepted without discarding text attributes', () {
@@ -138,5 +139,97 @@ void main() {
       },
     });
     expect(validateRichDocument(raw)['document'], isA<Map>());
+  });
+
+  test('a valid legacy table survives validation and document round trip', () {
+    final table = af.TableNode.fromList([
+      ['A1', 'A2'],
+      ['B1', 'B2'],
+    ]).node;
+    final document = af.Document(root: af.pageNode(children: [table]));
+    final original = jsonEncode(document.toJson());
+    expect(jsonEncode(validateRichDocument(original)), original);
+    final zeroBorders = jsonDecode(original) as Map<String, dynamic>;
+    final tableData =
+        ((((zeroBorders['document'] as Map)['children'] as List).single
+                as Map)['data']
+            as Map);
+    tableData['borderWidth'] = 0;
+    tableData['colMinimumWidth'] = 0;
+    expect(
+      () => validateRichDocument(jsonEncode(zeroBorders)),
+      returnsNormally,
+    );
+    final reopened = DailyNotesDocumentEnvelope.decode(
+      DailyNotesDocumentEnvelope.encode(document),
+    );
+    expect(jsonEncode(reopened.toJson()), original);
+    final parsed = af.TableNode(node: reopened.root.children.single);
+    expect(parsed.rowsLen, 2);
+    expect(parsed.colsLen, 2);
+    expect(parsed.getCell(1, 1).children.single.delta!.toPlainText(), 'B2');
+    reopened.dispose();
+    document.dispose();
+  });
+
+  test('malformed legacy tables are rejected before rendering or editing', () {
+    final document = af.Document(
+      root: af.pageNode(
+        children: [
+          af.TableNode.fromList([
+            ['A1', 'A2'],
+            ['B1', 'B2'],
+          ]).node,
+        ],
+      ),
+    );
+    final original = jsonEncode(document.toJson());
+    document.dispose();
+    for (final mutate in <void Function(Map<String, dynamic>)>[
+      (table) => (table['data'] as Map)['rowsLen'] = 0,
+      (table) => (table['data'] as Map)['colsLen'] = '2',
+      (table) => (table['children'] as List).removeLast(),
+      (table) =>
+          ((table['children'] as List)[1]['data'] as Map)['rowPosition'] = 0,
+      (table) =>
+          ((table['children'] as List)[0]['data'] as Map)['colPosition'] = 3,
+      (table) => ((table['children'] as List)[0] as Map)['type'] = 'paragraph',
+      (table) => ((table['children'] as List)[0] as Map)['children'] = [],
+      (table) => ((table['children'] as List)[0]['children'] as List).add({
+        'type': 'paragraph',
+      }),
+      (table) => (table['data'] as Map)['borderWidth'] = 'NaN',
+      (table) => ((table['children'] as List)[0]['data'] as Map)['width'] = -5,
+      (table) =>
+          ((table['children'] as List)[0]['data']
+                  as Map)['rowBackgroundColor'] =
+              true,
+    ]) {
+      final value = jsonDecode(original) as Map<String, dynamic>;
+      final root = value['document'] as Map<String, dynamic>;
+      mutate((root['children'] as List).single as Map<String, dynamic>);
+      expect(
+        () => validateRichDocument(jsonEncode(value)),
+        throwsFormatException,
+      );
+    }
+    final orphan = jsonEncode({
+      'document': {
+        'type': 'page',
+        'children': [
+          {
+            'type': 'table/cell',
+            'data': {'rowPosition': 0, 'colPosition': 0},
+            'children': [
+              {
+                'type': 'paragraph',
+                'data': {'delta': []},
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(() => validateRichDocument(orphan), throwsFormatException);
   });
 }

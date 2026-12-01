@@ -215,6 +215,7 @@ class KeyboardServiceWidgetState extends State<KeyboardServiceWidget>
   }
 
   bool _allowedInReadOnly(CommandShortcutEvent shortcut) =>
+      shortcut.allowedInReadOnly ||
       identical(shortcut, copyCommand) ||
       identical(shortcut, selectAllCommand) ||
       identical(shortcut, openInlineLinkCommand) ||
@@ -434,8 +435,29 @@ class KeyboardServiceWidgetState extends State<KeyboardServiceWidget>
     return invalid();
   }
 
+  VoidCallback? _preflightNonDeltaInput(TextEditingDelta delta) {
+    final snapshot = List.of(interceptors);
+    for (final interceptor in snapshot) {
+      if (!mounted ||
+          editorState.isDisposed ||
+          !listEquals(interceptors, snapshot)) {
+        return null;
+      }
+      if (interceptor.shouldRejectNonDeltaInput(delta, editorState)) {
+        if (!mounted ||
+            editorState.isDisposed ||
+            !listEquals(interceptors, snapshot)) {
+          return null;
+        }
+        return () => interceptor.didRejectNonDeltaInput(editorState);
+      }
+    }
+    return null;
+  }
+
   NonDeltaTextInputService buildTextInputService() {
     return NonDeltaTextInputService(
+      beforeSingleDelta: _preflightNonDeltaInput,
       onInsert: (insertion) async {
         if (await _interceptInput(
           'onInsert',

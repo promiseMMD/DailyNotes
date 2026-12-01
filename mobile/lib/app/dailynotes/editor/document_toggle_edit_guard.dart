@@ -90,19 +90,65 @@ class DocumentToggleEditGuard extends af.AppFlowyKeyboardServiceInterceptor {
     return next != null && (_folded(next) || _insideFolded(next));
   }
 
-  bool _reject(
+  bool _wouldReject(
     af.EditorState editor, {
     bool backward = false,
     bool forward = false,
   }) {
     if (editor.isDisposed || !editor.editable) return false;
-    final blocked =
-        _crossesToggle(editor) ||
+    return _crossesToggle(editor) ||
         (backward && _backwardHitsHidden(editor)) ||
         (forward && _forwardHitsHidden(editor));
+  }
+
+  bool _reject(
+    af.EditorState editor, {
+    bool backward = false,
+    bool forward = false,
+  }) {
+    final blocked = _wouldReject(editor, backward: backward, forward: forward);
     if (blocked) onBlocked();
     return blocked;
   }
+
+  bool _isProtectedBackspace(
+    TextEditingDeltaDeletion deletion,
+    af.EditorState editor,
+  ) {
+    final boundary =
+        deletion.deletedRange.isCollapsed && !deletion.composing.isValid;
+    final selection = editor.selection;
+    final node = selection == null
+        ? null
+        : editor.document.nodeAtPath(selection.start.path);
+    final headingShortcut =
+        selection?.isCollapsed == true &&
+        selection?.start.offset == 0 &&
+        node?.type == DocumentToggleKeys.type &&
+        node?.attributes[DocumentToggleKeys.level] is int;
+    return boundary && !headingShortcut;
+  }
+
+  @override
+  bool shouldRejectNonDeltaInput(
+    TextEditingDelta delta,
+    af.EditorState editorState,
+  ) {
+    if (delta is TextEditingDeltaInsertion ||
+        delta is TextEditingDeltaReplacement) {
+      return _wouldReject(editorState);
+    }
+    if (delta is TextEditingDeltaDeletion) {
+      return _wouldReject(
+        editorState,
+        backward: _isProtectedBackspace(delta, editorState),
+      );
+    }
+    return false;
+  }
+
+  @override
+  void didRejectNonDeltaInput(af.EditorState editorState) => onBlocked();
 
   List<af.CommandShortcutEvent> shortcuts() => [
     af.CommandShortcutEvent(
@@ -148,19 +194,11 @@ class DocumentToggleEditGuard extends af.AppFlowyKeyboardServiceInterceptor {
     // Non-collapsed ranges and composing updates are handled as ordinary
     // in-block text deletion by the SDK. A collapsed range instead invokes
     // its backspace shortcut chain at the current block boundary.
-    final boundary =
-        deletion.deletedRange.isCollapsed && !deletion.composing.isValid;
-    final selection = editorState.selection;
-    final node = selection == null
-        ? null
-        : editorState.document.nodeAtPath(selection.start.path);
     // Preserve the earlier shortcut that removes only a toggle heading level.
-    final headingShortcut =
-        selection?.isCollapsed == true &&
-        selection?.start.offset == 0 &&
-        node?.type == DocumentToggleKeys.type &&
-        node?.attributes[DocumentToggleKeys.level] is int;
-    return _reject(editorState, backward: boundary && !headingShortcut);
+    return _reject(
+      editorState,
+      backward: _isProtectedBackspace(deletion, editorState),
+    );
   }
 
   @override

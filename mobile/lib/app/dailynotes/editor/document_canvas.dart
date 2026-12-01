@@ -17,10 +17,14 @@ import 'document_editor_back_controller.dart';
 import 'document_metadata_save_controller.dart';
 import 'document_outline_navigation.dart';
 import 'document_reading_position.dart';
+import 'document_simple_table.dart';
+import 'document_simple_table_block.dart';
+import 'document_simple_table_preview_guard.dart';
 import 'document_toggle_block.dart';
 import 'document_toggle_edit_guard.dart';
 import 'document_toggle_model.dart';
 import 'document_toggle_nesting.dart';
+import 'document_visible_text.dart';
 
 /// One mobile document surface for notes, diaries and long-record drafts.
 /// The owning page remains responsible for its own persistence lifecycle.
@@ -40,6 +44,7 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
     this.readingPositionCanStore,
     this.metadataSaveController,
     this.outlineNavigation,
+    this.enableSimpleTablePreview = false,
   });
 
   final af.EditorState editor;
@@ -64,6 +69,9 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
   final DocumentMetadataSaveController? metadataSaveController;
   final DocumentOutlineNavigation? outlineNavigation;
 
+  /// Enables an experimental, non-persistent table in the isolated preview.
+  final bool enableSimpleTablePreview;
+
   @override
   State<DailyNotesDocumentCanvas> createState() =>
       _DailyNotesDocumentCanvasState();
@@ -77,6 +85,9 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
   late DocumentToggleEditGuard _toggleEditGuard;
   af.AppFlowyKeyboardService? _guardedKeyboard;
   bool _toggleNoticePending = false;
+  bool _tableNoticePending = false;
+  late final DocumentSimpleTablePreviewGuard _tablePreviewGuard =
+      DocumentSimpleTablePreviewGuard(onBlocked: _showTableEditBlocked);
   StreamSubscription<dynamic>? _toggleTransactions;
 
   @override
@@ -97,6 +108,9 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
   @override
   void didUpdateWidget(covariant DailyNotesDocumentCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.enableSimpleTablePreview != widget.enableSimpleTablePreview) {
+      _detachKeyboardGuard();
+    }
     if (!identical(oldWidget.editor, widget.editor)) {
       _detachKeyboardGuard();
       if (!oldWidget.editor.isDisposed) {
@@ -161,6 +175,41 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
         .whenComplete(() => _toggleNoticePending = false);
   }
 
+  void _showCopyFailed(af.EditorState editor) {
+    if (!mounted || !identical(widget.editor, editor)) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(context.l10n.dailynotes.editorCopyFailed)),
+    );
+  }
+
+  void _showTableEditBlocked() {
+    if (!mounted) return;
+    _showTableNotice(context.l10n.dailynotes.editorTablePreviewGuard);
+  }
+
+  void _showTableActionFailed(DocumentSimpleTableEditResult result) {
+    if (!mounted) return;
+    final text = context.l10n.dailynotes;
+    _showTableNotice(
+      result == DocumentSimpleTableEditResult.commitUncertain
+          ? text.editorTablePreviewResultUncertain
+          : result == DocumentSimpleTableEditResult.tooLarge
+          ? text.editorTablePreviewTooLarge
+          : text.editorTablePreviewActionUnavailable,
+    );
+  }
+
+  void _showTableNotice(String message) {
+    if (!mounted || _tableNoticePending) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    _tableNoticePending = true;
+    messenger
+        .showSnackBar(SnackBar(content: Text(message)))
+        .closed
+        .whenComplete(() => _tableNoticePending = false);
+  }
+
   void _scheduleKeyboardGuard(af.EditorState editor) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !identical(widget.editor, editor) || editor.isDisposed) {
@@ -170,12 +219,16 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       if (identical(keyboard, _guardedKeyboard)) return;
       _detachKeyboardGuard();
       keyboard?.registerInterceptor(_toggleEditGuard);
+      if (widget.enableSimpleTablePreview) {
+        keyboard?.registerInterceptor(_tablePreviewGuard);
+      }
       _guardedKeyboard = keyboard;
     });
   }
 
   void _detachKeyboardGuard() {
     _guardedKeyboard?.unregisterInterceptor(_toggleEditGuard);
+    _guardedKeyboard?.unregisterInterceptor(_tablePreviewGuard);
     _guardedKeyboard = null;
   }
 
@@ -330,6 +383,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       editor: widget.editor,
       focusNode: widget.focusNode,
       editable: widget.editable,
+      enableSimpleTablePreview: widget.enableSimpleTablePreview,
       showHistoryActionsInToolbar: widget.showHistoryActionsInToolbar,
       backController: widget.backController,
       toggleNesting: toggleNesting,
@@ -345,20 +399,46 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
           return false;
         },
         child: af.AppFlowyEditor(
+          // The upstream renderer is created in initState. Recreate it when
+          // this preview-only builder set changes for the same editor state.
+          key: ValueKey(widget.enableSimpleTablePreview),
           editorState: widget.editor,
           blockComponentBuilders: {
             ...af.standardBlockComponentBuilderMap,
             DocumentToggleKeys.type: DocumentToggleBuilder(_folds),
+            if (widget.enableSimpleTablePreview)
+              ...simpleTablePreviewBuilders(
+                widget.editor,
+                _showTableActionFailed,
+              ),
           },
           characterShortcutEvents: [
-            documentToggleEnter(_folds),
-            documentToggleFromMarker,
-            ...af.standardCharacterShortcutEvents,
+            for (final shortcut in [
+              documentToggleEnter(_folds),
+              documentToggleFromMarker,
+              ...af.standardCharacterShortcutEvents,
+            ])
+              if (widget.enableSimpleTablePreview)
+                _tablePreviewGuard.protectCharacterShortcut(shortcut)
+              else
+                shortcut,
           ],
           commandShortcutEvents: [
+            if (widget.enableSimpleTablePreview)
+              ..._tablePreviewGuard.shortcuts(),
             documentToggleHeadingBackspace,
             ..._toggleEditGuard.shortcuts(),
             ...toggleNesting.shortcuts(),
+            documentVisibleCopyShortcut(
+              folds: _folds,
+              onFailure: _showCopyFailed,
+              allowSimpleTableCell: widget.enableSimpleTablePreview,
+            ),
+            ...documentVisibleStyleShortcuts(
+              folds: _folds,
+              onBlocked: _showToggleEditBlocked,
+              allowSimpleTableCell: widget.enableSimpleTablePreview,
+            ),
             ...af.standardCommandShortcutEvents,
           ],
           focusNode: widget.focusNode,

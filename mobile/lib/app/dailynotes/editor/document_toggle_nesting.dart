@@ -8,7 +8,8 @@ import 'document_toggle_block.dart';
 import 'document_toggle_model.dart';
 
 /// Moves selected sibling text blocks and their live subtrees to or from a
-/// toggle in one undoable transaction.
+/// toggle in one undoable transaction. The end of the selection may be inside
+/// the last selected sibling's subtree.
 ///
 /// Toggle blocks can also move among the editor's supported containers. Other
 /// blocks remain on the upstream indent path unless a toggle is involved.
@@ -49,26 +50,44 @@ class DocumentToggleNesting {
     if (keyboard != null && !keyboard.isInputSettled) return null;
     final normalized = selection.normalized;
     final first = editor.document.nodeAtPath(normalized.start.path);
-    final last = editor.document.nodeAtPath(normalized.end.path);
+    final endNode = editor.document.nodeAtPath(normalized.end.path);
     final parent = first?.parent;
     if (first == null ||
-        last == null ||
+        endNode == null ||
         parent == null ||
-        !identical(parent, last.parent) ||
         first.delta == null ||
-        last.delta == null ||
+        endNode.delta == null ||
         normalized.start.offset < 0 ||
         normalized.end.offset < 0 ||
-        normalized.end.offset > last.delta!.length ||
+        normalized.end.offset > endNode.delta!.length ||
         normalized.start.offset > first.delta!.length) {
       return null;
     }
+
+    // The starting endpoint must itself be a direct child of the source
+    // parent. The end may be in a later sibling or any of its descendants;
+    // that entire sibling subtree moves as one block.
+    final parentPath = parent.path;
+    final endPath = normalized.end.path;
+    if (endPath.length <= parentPath.length) return null;
+    for (var i = 0; i < parentPath.length; i++) {
+      if (parentPath[i] != endPath[i]) return null;
+    }
+    for (final endpoint in [first, endNode]) {
+      var ancestor = endpoint.parent;
+      while (ancestor != null) {
+        if (ancestor.type == DocumentToggleKeys.type &&
+            folds.isCollapsed(ancestor)) {
+          return null;
+        }
+        ancestor = ancestor.parent;
+      }
+    }
     final start = normalized.start.path.last;
-    final end = normalized.end.path.last;
+    final end = endPath[parentPath.length];
     if (start < 0 || end < start || end >= parent.children.length) return null;
     final nodes = parent.children.sublist(start, end + 1);
     if (!identical(nodes.first, first) ||
-        !identical(nodes.last, last) ||
         nodes.any(
           (node) => !_movable.contains(node.type) || node.delta == null,
         )) {
@@ -77,13 +96,16 @@ class DocumentToggleNesting {
     return _SelectedSiblings(parent, nodes, start);
   }
 
-  /// The upstream command filters selected descendants by depth. Avoid that
-  /// fallback when an unsupported multi-level range touches a toggle.
-  bool blocksUnsafeFallback(af.EditorState editor) {
+  /// A rejected move involving a toggle must not bypass our structural,
+  /// depth, visibility or input-state checks through the upstream command.
+  bool blocksUnsafeFallback(af.EditorState editor, {bool indent = false}) {
     final selection = editor.selection;
-    if (selection == null || selection.isSingle) return false;
-    if (_selected(editor) != null) return false;
+    if (selection == null) return false;
     try {
+      final first = editor.document.nodeAtPath(selection.normalized.start.path);
+      if (indent && first?.previous?.type == DocumentToggleKeys.type) {
+        return true;
+      }
       for (final node in editor.getNodesInSelection(selection)) {
         af.Node? current = node;
         while (current != null) {
@@ -182,10 +204,12 @@ class DocumentToggleNesting {
     af.Path path,
   ) async {
     final selection = editor.selection!;
+    final sourceDepth = selected.nodes.first.path.length - 1;
     af.Position movedPosition(af.Position original) => original.copyWith(
       path: [
         ...path.sublist(0, path.length - 1),
-        path.last + original.path.last - selected.start,
+        path.last + original.path[sourceDepth] - selected.start,
+        ...original.path.skip(sourceDepth + 1),
       ],
     );
     final transaction = editor.transaction
@@ -216,8 +240,9 @@ class DocumentToggleNesting {
     getDescription: null,
     handler: (editor) {
       final selected = _selected(editor);
+      final indent = key == 'tab';
       if (selected == null) {
-        return blocksUnsafeFallback(editor)
+        return blocksUnsafeFallback(editor, indent: indent)
             ? KeyEventResult.handled
             : KeyEventResult.ignored;
       }
@@ -226,7 +251,7 @@ class DocumentToggleNesting {
         return KeyEventResult.handled;
       }
       // Leave ordinary list/paragraph shortcuts to the upstream editor.
-      return selected.includesToggle
+      return blocksUnsafeFallback(editor, indent: indent)
           ? KeyEventResult.handled
           : KeyEventResult.ignored;
     },

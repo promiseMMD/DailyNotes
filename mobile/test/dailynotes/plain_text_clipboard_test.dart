@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_model.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/plain_text_clipboard.dart';
 
 void main() {
@@ -555,6 +556,218 @@ void main() {
   );
 
   test(
+    'multi-line paste inside nested toggles preserves the tree and undo',
+    () async {
+      final inner = documentToggleNode(
+        delta: af.Delta()..insert('inner'),
+        children: [
+          af.paragraphNode(text: 'first'),
+          af.paragraphNode(
+            delta: af.Delta()
+              ..insert('ab', attributes: {af.AppFlowyRichTextKeys.bold: true})
+              ..insert('选中')
+              ..insert(
+                'end',
+                attributes: {af.AppFlowyRichTextKeys.italic: true},
+              ),
+          ),
+          af.paragraphNode(text: 'last'),
+        ],
+      );
+      final outer = documentToggleNode(
+        delta: af.Delta()..insert('outer'),
+        children: [
+          af.paragraphNode(text: 'before'),
+          inner,
+          af.paragraphNode(text: 'after'),
+        ],
+      );
+      final editor = af.EditorState(
+        document: af.Document(root: af.pageNode(children: [outer])),
+      );
+      final original = jsonEncode(editor.document.toJson());
+      final selection = af.Selection.single(
+        path: [0, 1, 1],
+        startOffset: 2,
+        endOffset: 4,
+      );
+      editor.selection = selection;
+      final service = PlainTextClipboardEditor(
+        readText: () async => '甲\n乙\n',
+        writeText: (_) async {},
+      );
+      expect(
+        await service.paste(
+          editor: editor,
+          selection: selection,
+          canApply: () => true,
+          contextRevision: () => 0,
+        ),
+        PlainTextClipboardResult.applied,
+      );
+      final actualInner = editor.document.nodeAtPath([0, 1])!;
+      expect(
+        actualInner.children.map((node) => node.delta!.toPlainText()).toList(),
+        ['first', 'ab甲', '乙', 'end', 'last'],
+      );
+      expect(outer.children.first.delta!.toPlainText(), 'before');
+      expect(outer.children.last.delta!.toPlainText(), 'after');
+      expect(
+        jsonEncode(actualInner.children.last.previous!.toJson()),
+        contains('"italic":true'),
+      );
+      expect(editor.selection!.start.path, [0, 1, 3]);
+      expect(editor.selection!.start.offset, 0);
+      final pasted = jsonEncode(editor.document.toJson());
+      editor.undoManager.undo();
+      await Future<void>.delayed(Duration.zero);
+      expect(jsonEncode(editor.document.toJson()), original);
+      editor.undoManager.redo();
+      await Future<void>.delayed(Duration.zero);
+      expect(jsonEncode(editor.document.toJson()), pasted);
+      editor.dispose();
+    },
+  );
+
+  test(
+    'multi-line paste refuses a toggle under an unknown container',
+    () async {
+      final unknown = af.Node(
+        type: 'future_container',
+        children: [
+          documentToggleNode(children: [af.paragraphNode(text: 'nested')]),
+        ],
+      );
+      final editor = af.EditorState(
+        document: af.Document(root: af.pageNode(children: [unknown])),
+      );
+      final original = jsonEncode(editor.document.toJson());
+      final selection = af.Selection.single(
+        path: [0, 0, 0],
+        startOffset: 0,
+        endOffset: 3,
+      );
+      editor.selection = selection;
+      final service = PlainTextClipboardEditor(
+        readText: () async => 'one\ntwo',
+        writeText: (_) async {},
+      );
+      expect(
+        await service.paste(
+          editor: editor,
+          selection: selection,
+          canApply: () => true,
+          contextRevision: () => 0,
+        ),
+        PlainTextClipboardResult.unsupportedText,
+      );
+      expect(jsonEncode(editor.document.toJson()), original);
+      editor.dispose();
+    },
+  );
+
+  test(
+    'remote edits during clipboard reading cancel the pending paste',
+    () async {
+      final editor = document(af.Delta()..insert('alpha beta'));
+      final selection = select(editor, 0, 5);
+      final node = editor.document.root.children.single;
+      final read = Completer<String?>();
+      var observedTransactions = 0;
+      final subscription = editor.transactionStream.listen(
+        (_) => observedTransactions++,
+      );
+      final service = PlainTextClipboardEditor(
+        readText: () => read.future,
+        writeText: (_) async {},
+      );
+      final operation = service.paste(
+        editor: editor,
+        selection: selection,
+        canApply: () => true,
+        contextRevision: () => 0,
+      );
+      await editor.apply(
+        editor.transaction..insertText(node, 10, '!'),
+        isRemote: true,
+      );
+      expect(editor.selection, selection);
+      expect(observedTransactions, 0);
+      read.complete('new');
+      expect(await operation, PlainTextClipboardResult.stale);
+      expect(body(editor), 'alpha beta!');
+      await subscription.cancel();
+      editor.dispose();
+    },
+  );
+
+  test('remote change and revert still cancel a pending cut', () async {
+    final editor = document(af.Delta()..insert('alpha beta'));
+    final selection = select(editor, 0, 5);
+    final node = editor.document.root.children.single;
+    final write = Completer<void>();
+    final service = PlainTextClipboardEditor(
+      readText: () async => null,
+      writeText: (_) => write.future,
+    );
+    final operation = service.cut(
+      editor: editor,
+      selection: selection,
+      canApply: () => true,
+      contextRevision: () => 0,
+    );
+    await editor.apply(
+      editor.transaction..insertText(node, 10, '!'),
+      isRemote: true,
+    );
+    await editor.apply(
+      editor.transaction..deleteText(node, 10, 1),
+      isRemote: true,
+    );
+    expect(body(editor), 'alpha beta');
+    expect(editor.selection, selection);
+    write.complete();
+    expect(await operation, PlainTextClipboardResult.stale);
+    expect(body(editor), 'alpha beta');
+    editor.dispose();
+  });
+
+  for (final change in ['style', 'inherited style']) {
+    test(
+      'changing $change while pasting cancels the pending operation',
+      () async {
+        final editor = document(af.Delta()..insert('alpha beta'));
+        final selection = select(editor, 5, 5);
+        final read = Completer<String?>();
+        if (change == 'style') {
+          editor.updateToggledStyle(af.AppFlowyRichTextKeys.bold, true);
+        }
+        final service = PlainTextClipboardEditor(
+          readText: () => read.future,
+          writeText: (_) async {},
+        );
+        final operation = service.paste(
+          editor: editor,
+          selection: selection,
+          canApply: () => true,
+          contextRevision: () => 0,
+        );
+        if (change == 'style') {
+          editor.updateToggledStyle(af.AppFlowyRichTextKeys.bold, false);
+          editor.updateToggledStyle(af.AppFlowyRichTextKeys.bold, true);
+        } else {
+          editor.sliceUpcomingAttributes = false;
+          editor.sliceUpcomingAttributes = true;
+        }
+        read.complete('new');
+        expect(await operation, PlainTextClipboardResult.stale);
+        expect(body(editor), 'alpha beta');
+        editor.dispose();
+      },
+    );
+  }
+
+  test(
     'concurrent paste responses cannot both overwrite one selection',
     () async {
       final editor = document(af.Delta()..insert('alpha beta'));
@@ -693,6 +906,283 @@ void main() {
     );
     expect(accesses, 0);
     expect(jsonEncode(editor.document.toJson()), original);
+    editor.dispose();
+  });
+
+  test('block selection is rejected without touching the clipboard', () async {
+    final editor = document(af.Delta()..insert('alpha beta'));
+    final selection = select(editor, 0, 5);
+    editor.selectionType = af.SelectionType.block;
+    var accesses = 0;
+    final service = PlainTextClipboardEditor(
+      readText: () async {
+        accesses++;
+        return 'new';
+      },
+      writeText: (_) async => accesses++,
+    );
+    expect(
+      await service.paste(
+        editor: editor,
+        selection: selection,
+        canApply: () => true,
+        contextRevision: () => 0,
+      ),
+      PlainTextClipboardResult.unsupportedSelection,
+    );
+    expect(
+      await service.cut(
+        editor: editor,
+        selection: selection,
+        canApply: () => true,
+        contextRevision: () => 0,
+      ),
+      PlainTextClipboardResult.unsupportedSelection,
+    );
+    expect(accesses, 0);
+    expect(body(editor), 'alpha beta');
+    editor.dispose();
+  });
+
+  test('selection mode change and reversal expires a pending paste', () async {
+    final editor = document(af.Delta()..insert('alpha beta'));
+    final selection = select(editor, 0, 5);
+    editor.selectionType = af.SelectionType.inline;
+    final read = Completer<String?>();
+    final service = PlainTextClipboardEditor(
+      readText: () => read.future,
+      writeText: (_) async {},
+    );
+    final operation = service.paste(
+      editor: editor,
+      selection: selection,
+      canApply: () => true,
+      contextRevision: () => 0,
+    );
+    editor.selectionType = af.SelectionType.block;
+    editor.selectionType = af.SelectionType.inline;
+    read.complete('new');
+    expect(await operation, PlainTextClipboardResult.stale);
+    expect(body(editor), 'alpha beta');
+    editor.dispose();
+  });
+
+  test('clipboard edits cannot split an emoji surrogate pair', () async {
+    final editor = document(af.Delta()..insert('A😀B'));
+    var reads = 0;
+    var writes = 0;
+    final service = PlainTextClipboardEditor(
+      readText: () async {
+        reads++;
+        return 'x';
+      },
+      writeText: (_) async => writes++,
+    );
+    expect(
+      await service.paste(
+        editor: editor,
+        selection: select(editor, 2, 2),
+        canApply: () => true,
+        contextRevision: () => 0,
+      ),
+      PlainTextClipboardResult.unsupportedSelection,
+    );
+    expect(
+      await service.cut(
+        editor: editor,
+        selection: select(editor, 1, 2),
+        canApply: () => true,
+        contextRevision: () => 0,
+      ),
+      PlainTextClipboardResult.unsupportedSelection,
+    );
+    expect((reads, writes), (0, 0));
+    expect(body(editor), 'A😀B');
+    expect(
+      await service.cut(
+        editor: editor,
+        selection: select(editor, 1, 3),
+        canApply: () => true,
+        contextRevision: () => 0,
+      ),
+      PlainTextClipboardResult.applied,
+    );
+    expect(writes, 1);
+    expect(body(editor), 'AB');
+    editor.dispose();
+  });
+
+  test(
+    'malformed UTF-16 cannot be pasted or copied from a damaged block',
+    () async {
+      final malformed = [
+        String.fromCharCode(0xD800),
+        String.fromCharCode(0xDC00),
+      ];
+      for (final text in malformed) {
+        final editor = document(af.Delta()..insert('alpha'));
+        final selection = select(editor, 0, 2);
+        final service = PlainTextClipboardEditor(
+          readText: () async => text,
+          writeText: (_) async {},
+        );
+        expect(
+          await service.paste(
+            editor: editor,
+            selection: selection,
+            canApply: () => true,
+            contextRevision: () => 0,
+          ),
+          PlainTextClipboardResult.unsupportedText,
+        );
+        expect(body(editor), 'alpha');
+        editor.dispose();
+      }
+
+      final editor = document(af.Delta()..insert('A${malformed.first}B'));
+      final selection = select(editor, 0, 1);
+      var writes = 0;
+      final service = PlainTextClipboardEditor(
+        readText: () async => null,
+        writeText: (_) async => writes++,
+      );
+      expect(
+        await service.cut(
+          editor: editor,
+          selection: selection,
+          canApply: () => true,
+          contextRevision: () => 0,
+        ),
+        PlainTextClipboardResult.unsupportedSelection,
+      );
+      expect(writes, 0);
+      editor.dispose();
+    },
+  );
+
+  test(
+    'unknown or malformed delta operations never reach the clipboard',
+    () async {
+      for (final operation in [
+        {
+          'insert': 'hidden',
+          'future_metadata': {'id': 'keep'},
+        },
+        {
+          'insert': {'image': 'asset-id'},
+        },
+        {
+          'future_operation': {'text': 'keep'},
+        },
+        {'retain': 2},
+        {'delete': 2},
+        {'insert': 'hidden', 'attributes': 'invalid'},
+      ]) {
+        final node = af.Node(
+          type: af.ParagraphBlockKeys.type,
+          attributes: {
+            af.blockComponentDelta: [
+              {'insert': 'alpha'},
+              operation,
+            ],
+          },
+        );
+        final editor = af.EditorState(
+          document: af.Document(root: af.pageNode(children: [node])),
+        );
+        final original = jsonEncode(editor.document.toJson());
+        final selection = select(editor, 0, 2);
+        var accesses = 0;
+        final service = PlainTextClipboardEditor(
+          readText: () async {
+            accesses++;
+            return 'new';
+          },
+          writeText: (_) async => accesses++,
+        );
+        expect(
+          await service.paste(
+            editor: editor,
+            selection: selection,
+            canApply: () => true,
+            contextRevision: () => 0,
+          ),
+          PlainTextClipboardResult.unsupportedSelection,
+        );
+        expect(
+          await service.cut(
+            editor: editor,
+            selection: selection,
+            canApply: () => true,
+            contextRevision: () => 0,
+          ),
+          PlainTextClipboardResult.unsupportedSelection,
+        );
+        expect(accesses, 0);
+        expect(jsonEncode(editor.document.toJson()), original);
+        editor.dispose();
+      }
+    },
+  );
+
+  test('unknown delta added while reading cancels the paste', () async {
+    final editor = document(af.Delta()..insert('alpha'));
+    final selection = select(editor, 0, 2);
+    final node = editor.document.root.children.single;
+    final read = Completer<String?>();
+    final service = PlainTextClipboardEditor(
+      readText: () => read.future,
+      writeText: (_) async {},
+    );
+    final operation = service.paste(
+      editor: editor,
+      selection: selection,
+      canApply: () => true,
+      contextRevision: () => 0,
+    );
+    // An unexpected external mutation may bypass the transaction stream.
+    node.updateAttributes({
+      af.blockComponentDelta: [
+        {'insert': 'alpha'},
+        {
+          'insert': {'image': 'keep'},
+        },
+      ],
+    });
+    final original = jsonEncode(editor.document.toJson());
+    read.complete('new');
+    expect(await operation, PlainTextClipboardResult.stale);
+    expect(jsonEncode(editor.document.toJson()), original);
+    editor.dispose();
+  });
+
+  test('valid null attributes remain editable', () async {
+    final node = af.Node(
+      type: af.ParagraphBlockKeys.type,
+      attributes: {
+        af.blockComponentDelta: [
+          {'insert': 'alpha', 'attributes': null},
+        ],
+      },
+    );
+    final editor = af.EditorState(
+      document: af.Document(root: af.pageNode(children: [node])),
+    );
+    final selection = select(editor, 0, 2);
+    final service = PlainTextClipboardEditor(
+      readText: () async => 'new',
+      writeText: (_) async {},
+    );
+    expect(
+      await service.paste(
+        editor: editor,
+        selection: selection,
+        canApply: () => true,
+        contextRevision: () => 0,
+      ),
+      PlainTextClipboardResult.applied,
+    );
+    expect(body(editor), 'newpha');
     editor.dispose();
   });
 }

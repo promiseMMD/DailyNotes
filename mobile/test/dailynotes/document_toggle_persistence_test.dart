@@ -84,13 +84,15 @@ Future<void> _edit(WidgetTester tester) async {
   canvas.focusNode.requestFocus();
   canvas.editor.selection = af.Selection(
     start: af.Position(path: [1], offset: 1),
-    end: af.Position(path: [2], offset: 2),
+    end: af.Position(path: [2, 0], offset: 2),
   );
   await tester.pumpAndSettle();
   await tester.sendKeyEvent(LogicalKeyboardKey.tab);
   await tester.pumpAndSettle();
   expect(canvas.editor.document.root.children, hasLength(1));
   expect(canvas.editor.document.root.children.first.children, hasLength(3));
+  expect(canvas.editor.selection!.start.path, [0, 1]);
+  expect(canvas.editor.selection!.end.path, [0, 2, 0]);
   await tester.pump(const Duration(milliseconds: 800));
   await tester.pumpAndSettle();
 }

@@ -13,6 +13,7 @@ class CommandShortcutEvent {
     required this.command,
     required this.handler,
     required String Function()? getDescription,
+    this.allowedInReadOnly = false,
     String? windowsCommand,
     String? macOSCommand,
     String? linuxCommand,
@@ -52,6 +53,9 @@ class CommandShortcutEvent {
   final String Function()? _getDescription;
 
   final CommandShortcutEventHandler handler;
+
+  /// Only opt in for commands that cannot modify the document or its history.
+  final bool allowedInReadOnly;
 
   List<Keybinding> get keybindings => _keybindings;
   List<Keybinding> _keybindings = [];

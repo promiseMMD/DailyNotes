@@ -67,6 +67,22 @@ abstract class AppFlowyKeyboardService {
 /// If the interceptor returns `true`, the keyboard service will not perform
 /// the built-in operation.
 abstract class AppFlowyKeyboardServiceInterceptor {
+  /// Checks a single non-delta IME update before any text handler runs.
+  ///
+  /// This method must only inspect state: it must not change the document,
+  /// selection, input connection or interceptor list. If it returns true,
+  /// the complete update is rejected and [didRejectNonDeltaInput] is called
+  /// after the previous IME value has been restored. Other interception paths
+  /// continue to use the asynchronous methods below.
+  bool shouldRejectNonDeltaInput(
+    TextEditingDelta delta,
+    EditorState editorState,
+  ) =>
+      false;
+
+  /// Called after a preflight rejection has restored the previous IME value.
+  void didRejectNonDeltaInput(EditorState editorState) {}
+
   /// Intercept insert operation
   Future<bool> interceptInsert(
     TextEditingDeltaInsertion insertion,

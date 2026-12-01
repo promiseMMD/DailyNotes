@@ -1,0 +1,395 @@
+import 'package:appflowy_editor/appflowy_editor.dart' as af;
+
+import 'document_envelope.dart';
+import 'document_text_safety.dart';
+import 'document_toggle_model.dart';
+
+/// Node and attribute names used by AppFlowy 0.15.1's simple table.
+abstract final class DocumentSimpleTableKeys {
+  static const type = 'simple_table';
+  static const row = 'simple_table_row';
+  static const cell = 'simple_table_cell';
+  static const headerRow = 'enable_header_row';
+  static const headerColumn = 'enable_header_column';
+  static const rowColors = 'row_colors';
+  static const columnColors = 'column_colors';
+  static const rowAligns = 'row_aligns';
+  static const columnAligns = 'column_aligns';
+  static const rowBold = 'row_bold_attributes';
+  static const columnBold = 'column_bold_attributes';
+  static const rowTextColors = 'row_text_colors';
+  static const columnTextColors = 'column_text_colors';
+  static const columnWidths = 'column_widths';
+  static const distributeWidths = 'distribute_column_widths_evenly';
+}
+
+const _rowMaps = {
+  DocumentSimpleTableKeys.rowColors,
+  DocumentSimpleTableKeys.rowAligns,
+  DocumentSimpleTableKeys.rowBold,
+  DocumentSimpleTableKeys.rowTextColors,
+};
+const _columnMaps = {
+  DocumentSimpleTableKeys.columnColors,
+  DocumentSimpleTableKeys.columnAligns,
+  DocumentSimpleTableKeys.columnBold,
+  DocumentSimpleTableKeys.columnTextColors,
+  DocumentSimpleTableKeys.columnWidths,
+};
+const _boolKeys = {
+  DocumentSimpleTableKeys.headerRow,
+  DocumentSimpleTableKeys.headerColumn,
+  DocumentSimpleTableKeys.distributeWidths,
+};
+const _focusableTextTypes = {
+  af.ParagraphBlockKeys.type,
+  af.HeadingBlockKeys.type,
+  af.TodoListBlockKeys.type,
+  af.BulletedListBlockKeys.type,
+  af.NumberedListBlockKeys.type,
+  af.QuoteBlockKeys.type,
+  DocumentToggleKeys.type,
+};
+
+bool _fitsTableBudget(int rows, int columns) {
+  const limit = DailyNotesDocumentEnvelope.maxNodes;
+  if (rows < 1 || columns < 1 || rows > limit || columns > limit) return false;
+  // Check before multiplying so pathological dimensions cannot overflow.
+  return rows <= (limit - 1) ~/ (1 + 2 * columns);
+}
+
+af.Node _cell() =>
+    af.Node(type: DocumentSimpleTableKeys.cell, children: [af.paragraphNode()]);
+
+af.Node _row(int columns) => af.Node(
+  type: DocumentSimpleTableKeys.row,
+  children: List.generate(columns, (_) => _cell()),
+);
+
+/// Creates the same basic 2 x 2 table as AppFlowy's mobile insert menu.
+/// This model is not registered with the renderer or persistence guard yet.
+af.Node createDocumentSimpleTable({int rows = 2, int columns = 2}) {
+  if (!_fitsTableBudget(rows, columns)) {
+    throw ArgumentError('invalid_table_size');
+  }
+  return af.Node(
+    type: DocumentSimpleTableKeys.type,
+    attributes: {
+      DocumentSimpleTableKeys.headerRow: false,
+      DocumentSimpleTableKeys.headerColumn: false,
+      DocumentSimpleTableKeys.columnColors: null,
+      DocumentSimpleTableKeys.rowColors: null,
+      DocumentSimpleTableKeys.columnAligns: null,
+      DocumentSimpleTableKeys.rowAligns: null,
+      DocumentSimpleTableKeys.columnWidths: null,
+    },
+    children: List.generate(rows, (_) => _row(columns)),
+  );
+}
+
+typedef DocumentSimpleTableShape = ({int rows, int columns});
+
+/// Inspects the complete grid and indexed metadata without changing nodes.
+/// Unknown metadata is rejected for structural edits so that its meaning
+/// cannot silently become attached to the wrong row or column.
+DocumentSimpleTableShape? inspectDocumentSimpleTable(af.Node table) {
+  if (table.type != DocumentSimpleTableKeys.type || table.children.isEmpty) {
+    return null;
+  }
+  final rows = table.children;
+  final columns = rows.first.children.length;
+  if (columns == 0 ||
+      rows.any(
+        (row) =>
+            row.type != DocumentSimpleTableKeys.row ||
+            row.children.length != columns ||
+            row.children.any(
+              (cell) =>
+                  cell.type != DocumentSimpleTableKeys.cell ||
+                  cell.children.isEmpty,
+            ),
+      )) {
+    return null;
+  }
+  final attrs = table.attributes;
+  if (attrs.keys.any(
+    (key) =>
+        !_rowMaps.contains(key) &&
+        !_columnMaps.contains(key) &&
+        !_boolKeys.contains(key),
+  )) {
+    return null;
+  }
+  for (final key in _boolKeys) {
+    if (attrs[key] != null && attrs[key] is! bool) return null;
+  }
+  for (final key in {..._rowMaps, ..._columnMaps}) {
+    final value = attrs[key];
+    if (value == null) continue;
+    if (value is! Map) return null;
+    final limit = _rowMaps.contains(key) ? rows.length : columns;
+    for (final entry in value.entries) {
+      final name = entry.key;
+      if (name is! String) return null;
+      final index = int.tryParse(name);
+      if (index == null || index < 0 || index >= limit || '$index' != name) {
+        return null;
+      }
+      final item = entry.value;
+      if (key == DocumentSimpleTableKeys.rowBold ||
+          key == DocumentSimpleTableKeys.columnBold) {
+        if (item is! bool) return null;
+      } else if (key == DocumentSimpleTableKeys.columnWidths) {
+        if (item is! num || !item.isFinite || item <= 0) return null;
+      } else if (key == DocumentSimpleTableKeys.rowAligns) {
+        if (item is! String || !{'top', 'center', 'bottom'}.contains(item)) {
+          return null;
+        }
+      } else if (key == DocumentSimpleTableKeys.columnAligns) {
+        if (item is! String || !{'left', 'center', 'right'}.contains(item)) {
+          return null;
+        }
+      } else if (item is! String) {
+        return null;
+      }
+    }
+  }
+  return (rows: rows.length, columns: columns);
+}
+
+enum DocumentSimpleTableEditResult {
+  applied,
+  staleContext,
+  invalidTable,
+  invalidIndex,
+  minimumSize,
+  tooLarge,
+  unsupportedSelection,
+  commitUncertain,
+}
+
+/// Internal, synchronous-preflight table edits; not a user-facing entry.
+/// Callers must verify route, focus, fold visibility and business-page state
+/// through [canEdit]. Platform input not yet delivered is not covered by the
+/// editor's IME state, so the UI must establish that safety before calling.
+/// The table budget only bounds a newly generated grid; callers must also
+/// validate the complete document's size, depth and persistence limits.
+class DocumentSimpleTableEditor {
+  const DocumentSimpleTableEditor();
+
+  Future<DocumentSimpleTableEditResult> insertRow(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool Function() canEdit,
+  }) => _edit(editor, table, index, row: true, insert: true, canEdit: canEdit);
+
+  Future<DocumentSimpleTableEditResult> deleteRow(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool Function() canEdit,
+  }) => _edit(editor, table, index, row: true, insert: false, canEdit: canEdit);
+
+  Future<DocumentSimpleTableEditResult> insertColumn(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool Function() canEdit,
+  }) => _edit(editor, table, index, row: false, insert: true, canEdit: canEdit);
+
+  Future<DocumentSimpleTableEditResult> deleteColumn(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool Function() canEdit,
+  }) =>
+      _edit(editor, table, index, row: false, insert: false, canEdit: canEdit);
+
+  Future<DocumentSimpleTableEditResult> _edit(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool row,
+    required bool insert,
+    required bool Function() canEdit,
+  }) async {
+    try {
+      if (editor.isDisposed ||
+          !editor.editable ||
+          table.parent == null ||
+          !identical(editor.document.nodeAtPath(table.path), table) ||
+          !(editor.service.keyboardService?.isInputSettled ?? true) ||
+          !canEdit() ||
+          editor.isDisposed ||
+          !editor.editable ||
+          table.parent == null ||
+          !identical(editor.document.nodeAtPath(table.path), table)) {
+        return DocumentSimpleTableEditResult.staleContext;
+      }
+      final shape = inspectDocumentSimpleTable(table);
+      if (shape == null) return DocumentSimpleTableEditResult.invalidTable;
+      final length = row ? shape.rows : shape.columns;
+      if (index < 0 || index > length || (!insert && index == length)) {
+        return DocumentSimpleTableEditResult.invalidIndex;
+      }
+      if (!insert && length == 1) {
+        return DocumentSimpleTableEditResult.minimumSize;
+      }
+      if (insert &&
+          !_fitsTableBudget(
+            shape.rows + (row ? 1 : 0),
+            shape.columns + (row ? 0 : 1),
+          )) {
+        return DocumentSimpleTableEditResult.tooLarge;
+      }
+      final position = _selectionAfterEdit(
+        editor,
+        table,
+        shape,
+        index,
+        row: row,
+        insert: insert,
+      );
+      if (position == null) {
+        return DocumentSimpleTableEditResult.unsupportedSelection;
+      }
+      final transaction = editor.transaction;
+      if (row) {
+        if (insert) {
+          transaction.insertNode(
+            [...table.path, index],
+            _row(shape.columns),
+            deepCopy: false,
+          );
+        } else {
+          transaction.deleteNode(table.children[index]);
+        }
+      } else {
+        for (final tableRow in table.children) {
+          if (insert) {
+            transaction.insertNode(
+              [...tableRow.path, index],
+              _cell(),
+              deepCopy: false,
+            );
+          } else {
+            transaction.deleteNode(tableRow.children[index]);
+          }
+        }
+      }
+      final changes = _reindexMetadata(table, index, row: row, insert: insert);
+      if (changes.isNotEmpty) transaction.updateNode(table, changes);
+      transaction.afterSelection = af.Selection.collapsed(position);
+      if (editor.undoManager.undoStack.isNonEmpty) {
+        editor.undoManager.undoStack.last.seal();
+      }
+      try {
+        await editor.apply(transaction, skipHistoryDebounce: true);
+      } catch (_) {
+        return DocumentSimpleTableEditResult.commitUncertain;
+      }
+      return DocumentSimpleTableEditResult.applied;
+    } catch (_) {
+      return DocumentSimpleTableEditResult.staleContext;
+    }
+  }
+
+  Map<String, dynamic> _reindexMetadata(
+    af.Node table,
+    int index, {
+    required bool row,
+    required bool insert,
+  }) {
+    final attrs = table.attributes;
+    final changes = <String, dynamic>{};
+    for (final key in row ? _rowMaps : _columnMaps) {
+      final map = attrs[key];
+      if (map is! Map) continue;
+      final shifted = <String, dynamic>{};
+      for (final entry in map.entries) {
+        final oldIndex = int.parse(entry.key as String);
+        if (!insert && oldIndex == index) continue;
+        final next = insert
+            ? (oldIndex >= index ? oldIndex + 1 : oldIndex)
+            : (oldIndex > index ? oldIndex - 1 : oldIndex);
+        shifted['$next'] = entry.value;
+      }
+      changes[key] = shifted;
+    }
+    return changes;
+  }
+
+  af.Position? _selectionAfterEdit(
+    af.EditorState editor,
+    af.Node table,
+    DocumentSimpleTableShape shape,
+    int index, {
+    required bool row,
+    required bool insert,
+  }) {
+    final selection = editor.selection;
+    if (selection == null ||
+        !selection.isCollapsed ||
+        editor.selectionType == af.SelectionType.block) {
+      return null;
+    }
+    final path = selection.start.path;
+    final prefix = table.path;
+    if (path.length < prefix.length + 3) return null;
+    for (var i = 0; i < prefix.length; i++) {
+      if (path[i] != prefix[i]) return null;
+    }
+    final oldRow = path[prefix.length];
+    final oldColumn = path[prefix.length + 1];
+    if (oldRow < 0 ||
+        oldRow >= shape.rows ||
+        oldColumn < 0 ||
+        oldColumn >= shape.columns) {
+      return null;
+    }
+    final selectedNode = editor.document.nodeAtPath(path);
+    if (selectedNode == null ||
+        !_focusableTextTypes.contains(selectedNode.type) ||
+        !isSafeDocumentTextRange(
+          selectedNode,
+          selection.start.offset,
+          selection.start.offset,
+        )) {
+      return null;
+    }
+    int adjusted(int old) =>
+        insert ? (old >= index ? old + 1 : old) : (old > index ? old - 1 : old);
+    final selectedIndex = row ? oldRow : oldColumn;
+    if (!insert && selectedIndex == index) {
+      final length = row ? shape.rows : shape.columns;
+      final neighbor = index + 1 < length ? index + 1 : index - 1;
+      final targetRow = row ? neighbor : oldRow;
+      final targetColumn = row ? oldColumn : neighbor;
+      af.Node? firstVisibleText(af.Node cell) {
+        // A descendant of a nested toggle could be hidden. Only select a
+        // direct text child, which is visible when the cell itself is visible.
+        for (final child in cell.children) {
+          if (_focusableTextTypes.contains(child.type) &&
+              child.delta != null &&
+              isSafeDocumentTextRange(child, 0, 0)) {
+            return child;
+          }
+        }
+        return null;
+      }
+
+      final target = firstVisibleText(
+        table.children[targetRow].children[targetColumn],
+      );
+      if (target == null) return null;
+      final nextPath = [...target.path];
+      nextPath[prefix.length] = row ? adjusted(targetRow) : targetRow;
+      nextPath[prefix.length + 1] = row ? targetColumn : adjusted(targetColumn);
+      return af.Position(path: nextPath);
+    }
+    final nextPath = [...path];
+    nextPath[prefix.length + (row ? 0 : 1)] = adjusted(selectedIndex);
+    return selection.start.copyWith(path: nextPath);
+  }
+}

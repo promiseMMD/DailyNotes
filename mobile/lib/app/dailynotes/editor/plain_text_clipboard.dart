@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 
+import 'document_text_safety.dart';
+import 'document_toggle_model.dart';
+
 /// Result of an editor operation, not a claim that the document was saved.
 enum PlainTextClipboardResult {
   applied,
@@ -38,6 +41,9 @@ class PlainTextClipboardEditor {
     required bool Function() canApply,
     required int Function() contextRevision,
   }) async {
+    if (editor.selectionType == af.SelectionType.block) {
+      return PlainTextClipboardResult.unsupportedSelection;
+    }
     final guard = _ClipboardGuard.open(
       editor: editor,
       selection: selection,
@@ -86,6 +92,9 @@ class PlainTextClipboardEditor {
     required bool Function() canApply,
     required int Function() contextRevision,
   }) async {
+    if (editor.selectionType == af.SelectionType.block) {
+      return PlainTextClipboardResult.unsupportedSelection;
+    }
     final guard = _ClipboardGuard.open(
       editor: editor,
       selection: selection,
@@ -107,6 +116,9 @@ class PlainTextClipboardEditor {
       if (!guard.valid) return PlainTextClipboardResult.stale;
       if (text == null || text.isEmpty) {
         return PlainTextClipboardResult.emptyClipboard;
+      }
+      if (!isWellFormedDocumentText(text)) {
+        return PlainTextClipboardResult.unsupportedText;
       }
       // Unicode paragraph separators require an explicit format adapter.
       if (RegExp(r'[\u2028\u2029]').hasMatch(text)) {
@@ -132,14 +144,9 @@ class PlainTextClipboardEditor {
           attributes: attributes,
         );
       } else {
-        // Splitting a nested, styled or custom block may move children or
-        // duplicate block metadata. Wait for a structure-aware adapter.
-        if (guard.node.type != af.ParagraphBlockKeys.type ||
-            !identical(guard.node.parent, editor.document.root) ||
-            guard.node.children.isNotEmpty ||
-            guard.node.attributes.keys.any(
-              (key) => key != af.ParagraphBlockKeys.delta,
-            )) {
+        // Only split a plain leaf paragraph in a known-safe container. Keep
+        // its parent and siblings intact, including inside a toggle.
+        if (!_canSplitParagraph(editor, guard.node)) {
           return PlainTextClipboardResult.unsupportedText;
         }
         // Keep the original node and its prefix; move the unchanged suffix,
@@ -175,6 +182,29 @@ class PlainTextClipboardEditor {
     }
   }
 
+  bool _canSplitParagraph(af.EditorState editor, af.Node node) {
+    if (node.type != af.ParagraphBlockKeys.type ||
+        node.children.isNotEmpty ||
+        node.attributes.keys.any((key) => key != af.ParagraphBlockKeys.delta)) {
+      return false;
+    }
+    var parent = node.parent;
+    if (identical(parent, editor.document.root)) return true;
+    if (parent?.type != DocumentToggleKeys.type) return false;
+    const safeContainers = {
+      DocumentToggleKeys.type,
+      af.ParagraphBlockKeys.type,
+      af.BulletedListBlockKeys.type,
+      af.NumberedListBlockKeys.type,
+      af.TodoListBlockKeys.type,
+    };
+    while (parent != null && !identical(parent, editor.document.root)) {
+      if (!safeContainers.contains(parent.type)) return false;
+      parent = parent.parent;
+    }
+    return identical(parent, editor.document.root);
+  }
+
   Future<PlainTextClipboardResult> _apply(
     af.EditorState editor,
     af.Transaction transaction,
@@ -202,6 +232,7 @@ class _ClipboardGuard {
     required this.canApply,
     required this.contextRevision,
     required this.initialContextRevision,
+    required this.initialMutationRevision,
   }) {
     editor.selectionNotifier.addListener(_selectionChanged);
     editor.editableNotifier.addListener(_editableChanged);
@@ -242,6 +273,7 @@ class _ClipboardGuard {
         canApply: canApply,
         contextRevision: contextRevision,
         initialContextRevision: contextRevision(),
+        initialMutationRevision: editor.mutationRevision,
       );
     } catch (_) {
       return null;
@@ -254,16 +286,22 @@ class _ClipboardGuard {
   final bool Function() canApply;
   final int Function() contextRevision;
   final int initialContextRevision;
+  final int initialMutationRevision;
   late final StreamSubscription<dynamic> _transactions;
   bool _changed = false;
 
   bool get isTextNode {
-    final delta = node.delta;
-    if (delta == null || !selection.isSingle) return false;
-    final selected = selection.normalized;
-    return selected.start.offset >= 0 &&
-        selected.end.offset <= delta.length &&
-        delta.every((operation) => operation is af.TextInsert);
+    try {
+      if (!selection.isSingle) return false;
+      final selected = selection.normalized;
+      return isSafeDocumentTextRange(
+        node,
+        selected.start.offset,
+        selected.end.offset,
+      );
+    } catch (_) {
+      return false;
+    }
   }
 
   void _selectionChanged() {
@@ -275,15 +313,17 @@ class _ClipboardGuard {
   }
 
   bool get valid {
-    if (_changed ||
-        editor.isDisposed ||
-        !editor.editable ||
-        editor.selection != selection ||
-        !identical(editor.document.nodeAtPath(selection.start.path), node) ||
-        !isTextNode) {
-      return false;
-    }
     try {
+      if (_changed ||
+          editor.isDisposed ||
+          !editor.editable ||
+          editor.selectionType == af.SelectionType.block ||
+          editor.mutationRevision != initialMutationRevision ||
+          editor.selection != selection ||
+          !identical(editor.document.nodeAtPath(selection.start.path), node) ||
+          !isTextNode) {
+        return false;
+      }
       return contextRevision() == initialContextRevision && canApply();
     } catch (_) {
       return false;
