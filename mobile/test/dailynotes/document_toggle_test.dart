@@ -406,6 +406,130 @@ void main() {
     },
   );
 
+  testWidgets('canvas keyboard keeps nested content when a divider is unsafe', (
+    tester,
+  ) async {
+    final child = af.paragraphNode(text: '嵌套内容');
+    final paragraph = af.paragraphNode(text: '--', children: [child]);
+    final editor = af.EditorState(
+      document: af.Document(root: af.pageNode(children: [paragraph])),
+    );
+    final focus = FocusNode();
+    final scroll = af.EditorScrollController(editorState: editor);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      scroll.dispose();
+      editor.dispose();
+      focus.dispose();
+    });
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: DailyNotesDocumentCanvas(
+            editor: editor,
+            focusNode: focus,
+            scrollController: scroll,
+            editable: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    focus.requestFocus();
+    editor.selection = af.Selection.single(path: [0], startOffset: 2);
+    await tester.pumpAndSettle();
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: ' ---',
+        selection: TextSelection.collapsed(offset: 4),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+    expect(editor.document.root.children.single, same(paragraph));
+    expect(paragraph.delta!.toPlainText(), '---');
+    expect(paragraph.children.single, same(child));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('canvas backspace keeps block formatting on both keyboards', (
+    tester,
+  ) async {
+    final software = af.Node(
+      type: af.HeadingBlockKeys.type,
+      attributes: {
+        af.blockComponentDelta: (af.Delta()..insert('软件键盘')).toJson(),
+        af.HeadingBlockKeys.level: 2,
+        af.blockComponentAlign: 'center',
+        af.blockComponentBackgroundColor: '#FFF5E2',
+      },
+      children: [af.paragraphNode(text: '软件子内容')],
+    );
+    final hardware = af.Node(
+      type: af.TodoListBlockKeys.type,
+      attributes: {
+        af.blockComponentDelta: (af.Delta()..insert('外接键盘')).toJson(),
+        af.TodoListBlockKeys.checked: true,
+        af.blockComponentAlign: 'center',
+        af.blockComponentBackgroundColor: '#FFF5E2',
+      },
+      children: [af.paragraphNode(text: '外接子内容')],
+    );
+    final editor = af.EditorState(
+      document: af.Document(root: af.pageNode(children: [software, hardware])),
+    );
+    final focus = FocusNode();
+    final scroll = af.EditorScrollController(editorState: editor);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      scroll.dispose();
+      editor.dispose();
+      focus.dispose();
+    });
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: DailyNotesDocumentCanvas(
+            editor: editor,
+            focusNode: focus,
+            scrollController: scroll,
+            editable: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    focus.requestFocus();
+    editor.selection = af.Selection.single(path: [0], startOffset: 0);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.editingState?['text'], ' 软件键盘');
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '软件键盘',
+        selection: TextSelection.collapsed(offset: 0),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+    final first = editor.document.root.children[0];
+    expect(first.type, af.ParagraphBlockKeys.type);
+    expect(first.attributes[af.blockComponentAlign], 'center');
+    expect(first.attributes[af.blockComponentBackgroundColor], '#FFF5E2');
+    expect(first.children.single.delta!.toPlainText(), '软件子内容');
+
+    editor.selection = af.Selection.single(path: [1], startOffset: 0);
+    focus.requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pumpAndSettle();
+    final second = editor.document.root.children[1];
+    expect(second.type, af.ParagraphBlockKeys.type);
+    expect(second.attributes[af.blockComponentAlign], 'center');
+    expect(second.attributes[af.blockComponentBackgroundColor], '#FFF5E2');
+    expect(second.children.single.delta!.toPlainText(), '外接子内容');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('greater-space shortcut accepts actual canvas keyboard input', (
     tester,
   ) async {

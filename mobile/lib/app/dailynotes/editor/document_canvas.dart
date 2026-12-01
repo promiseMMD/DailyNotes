@@ -11,9 +11,11 @@ import 'package:moodiary_theme/moodiary_theme.dart';
 import 'package:mui/mui.dart';
 
 import '../notes/rich_editor_toolbar.dart';
+import 'document_block_conversion.dart';
 import 'document_bookmark_rebaser.dart';
 import 'document_bookmark_store.dart';
 import 'document_editor_back_controller.dart';
+import 'document_markdown_shortcuts.dart';
 import 'document_metadata_save_controller.dart';
 import 'document_outline_navigation.dart';
 import 'document_reading_position.dart';
@@ -424,7 +426,11 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
             for (final shortcut in [
               documentToggleEnter(_folds),
               documentToggleFromMarker,
-              ...af.standardCharacterShortcutEvents,
+              ...safeDocumentListNewlineShortcuts(
+                safeDocumentCharacterShortcuts(
+                  af.standardCharacterShortcutEvents,
+                ),
+              ),
             ])
               if (widget.enableSimpleTablePreview)
                 _tablePreviewGuard.protectCharacterShortcut(shortcut)
@@ -447,6 +453,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
               onBlocked: _showToggleEditBlocked,
               allowSimpleTableCell: widget.enableSimpleTablePreview,
             ),
+            documentSafeConvertToParagraph,
             ...af.standardCommandShortcutEvents,
           ],
           focusNode: widget.focusNode,
