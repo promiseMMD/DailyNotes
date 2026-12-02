@@ -12,14 +12,67 @@ import 'document_visible_text.dart';
 /// Persisted documents must not use these builders until cell editing and
 /// every supported operation can be validated without losing data.
 Map<String, af.BlockComponentBuilder> simpleTablePreviewBuilders(
+  BuildContext context,
   af.EditorState editor,
   ValueChanged<DocumentSimpleTableEditResult> onFailure, {
   required FocusNode focusNode,
-}) => {
-  DocumentSimpleTableKeys.type: _TableBuilder(editor, onFailure, focusNode),
-  DocumentSimpleTableKeys.row: _RowBuilder(editor),
-  DocumentSimpleTableKeys.cell: _CellBuilder(editor),
-};
+}) {
+  final paragraph =
+      af.standardBlockComponentBuilderMap[af.ParagraphBlockKeys.type]!
+          as af.ParagraphBlockComponentBuilder;
+  final baseConfiguration = paragraph.configuration;
+  final previewParagraph =
+      af.ParagraphBlockComponentBuilder(
+          showPlaceholder: paragraph.showPlaceholder,
+          configuration: baseConfiguration.copyWith(
+            textStyle: (node, {textSpan}) {
+              final style = baseConfiguration.textStyle(
+                node,
+                textSpan: textSpan,
+              );
+              return _isHeaderCell(node)
+                  ? style.merge(
+                      documentSimpleTableHeaderTextStyle(
+                        context.theme.typography.font,
+                      ),
+                    )
+                  : style;
+            },
+          ),
+        )
+        ..showActions = paragraph.showActions
+        ..actionBuilder = paragraph.actionBuilder
+        ..actionTrailingBuilder = paragraph.actionTrailingBuilder;
+  return {
+    // The override is installed only on the unsaved table preview canvas.
+    // Other paragraphs keep the SDK's original configuration and behavior.
+    af.ParagraphBlockKeys.type: previewParagraph,
+    DocumentSimpleTableKeys.type: _TableBuilder(editor, onFailure, focusNode),
+    DocumentSimpleTableKeys.row: _RowBuilder(editor),
+    DocumentSimpleTableKeys.cell: _CellBuilder(editor),
+  };
+}
+
+bool _isHeaderCell(af.Node node) {
+  var cell = node.type == DocumentSimpleTableKeys.cell ? node : node.parent;
+  while (cell != null && cell.type != DocumentSimpleTableKeys.cell) {
+    cell = cell.parent;
+  }
+  final row = cell?.parent;
+  final table = row?.parent;
+  if (cell == null ||
+      row?.type != DocumentSimpleTableKeys.row ||
+      table?.type != DocumentSimpleTableKeys.type) {
+    return false;
+  }
+  final attributes = table!.attributes;
+  return (attributes[DocumentSimpleTableKeys.headerRow] == true &&
+          table.children.isNotEmpty &&
+          identical(table.children.first, row)) ||
+      (attributes[DocumentSimpleTableKeys.headerColumn] == true &&
+          row!.children.isNotEmpty &&
+          identical(row.children.first, cell));
+}
 
 class _TableBuilder extends af.BlockComponentBuilder {
   _TableBuilder(this.editor, this.onFailure, this.focusNode);
@@ -60,7 +113,7 @@ class _TableWidget extends af.BlockComponentStatefulWidget {
   State<_TableWidget> createState() => _TableWidgetState();
 }
 
-enum _AxisAction { before, after, delete }
+enum _AxisAction { before, after, duplicate, delete, deleteTable, toggleHeader }
 
 class _TableWidgetState extends State<_TableWidget>
     with
@@ -188,6 +241,11 @@ class _TableWidgetState extends State<_TableWidget>
     final inputRevision = keyboard.inputRevision;
     final index = row ? selected.row : selected.column;
     final length = row ? shape.rows : shape.columns;
+    final headerEnabled =
+        table.attributes[row
+            ? DocumentSimpleTableKeys.headerRow
+            : DocumentSimpleTableKeys.headerColumn] ==
+        true;
 
     bool canEdit() {
       try {
@@ -237,52 +295,89 @@ class _TableWidgetState extends State<_TableWidget>
         builder: (sheet) {
           final text = sheet.l10n.dailynotes;
           return SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  row
-                      ? text.editorTableRowActions
-                      : text.editorTableColumnActions,
-                ),
-                ListTile(
-                  key: const ValueKey('simple-table-axis-before'),
-                  leading: Icon(
-                    row ? LucideIcons.arrowUp : LucideIcons.arrowLeft,
-                  ),
-                  title: Text(
+            child: SingleChildScrollView(
+              key: const ValueKey('simple-table-axis-actions-scroll'),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
                     row
-                        ? text.editorTableInsertAbove
-                        : text.editorTableInsertLeft,
+                        ? text.editorTableRowActions
+                        : text.editorTableColumnActions,
                   ),
-                  onTap: () => Navigator.pop(sheet, _AxisAction.before),
-                ),
-                ListTile(
-                  key: const ValueKey('simple-table-axis-after'),
-                  leading: Icon(
-                    row ? LucideIcons.arrowDown : LucideIcons.arrowRight,
+                  ListTile(
+                    key: const ValueKey('simple-table-axis-before'),
+                    leading: Icon(
+                      row ? LucideIcons.arrowUp : LucideIcons.arrowLeft,
+                    ),
+                    title: Text(
+                      row
+                          ? text.editorTableInsertAbove
+                          : text.editorTableInsertLeft,
+                    ),
+                    onTap: () => Navigator.pop(sheet, _AxisAction.before),
                   ),
-                  title: Text(
-                    row
-                        ? text.editorTableInsertBelow
-                        : text.editorTableInsertRight,
+                  ListTile(
+                    key: const ValueKey('simple-table-axis-after'),
+                    leading: Icon(
+                      row ? LucideIcons.arrowDown : LucideIcons.arrowRight,
+                    ),
+                    title: Text(
+                      row
+                          ? text.editorTableInsertBelow
+                          : text.editorTableInsertRight,
+                    ),
+                    onTap: () => Navigator.pop(sheet, _AxisAction.after),
                   ),
-                  onTap: () => Navigator.pop(sheet, _AxisAction.after),
-                ),
-                ListTile(
-                  key: const ValueKey('simple-table-axis-delete'),
-                  leading: const Icon(LucideIcons.trash2),
-                  title: Text(
-                    row
-                        ? text.editorTableDeleteRow
-                        : text.editorTableDeleteColumn,
+                  ListTile(
+                    key: const ValueKey('simple-table-axis-duplicate'),
+                    leading: const Icon(LucideIcons.copy),
+                    title: Text(
+                      row
+                          ? text.editorTableDuplicateRow
+                          : text.editorTableDuplicateColumn,
+                    ),
+                    onTap: () => Navigator.pop(sheet, _AxisAction.duplicate),
                   ),
-                  enabled: length > 1,
-                  onTap: length > 1
-                      ? () => Navigator.pop(sheet, _AxisAction.delete)
-                      : null,
-                ),
-              ],
+                  ListTile(
+                    key: const ValueKey('simple-table-axis-delete'),
+                    leading: const Icon(LucideIcons.trash2),
+                    title: Text(
+                      row
+                          ? text.editorTableDeleteRow
+                          : text.editorTableDeleteColumn,
+                    ),
+                    subtitle: length > 1
+                        ? null
+                        : Text(text.editorTablePreviewMinimum),
+                    enabled: length > 1,
+                    onTap: length > 1
+                        ? () => Navigator.pop(sheet, _AxisAction.delete)
+                        : null,
+                  ),
+                  ListTile(
+                    key: const ValueKey('simple-table-axis-delete-table'),
+                    leading: Icon(
+                      LucideIcons.trash2,
+                      color: sheet.theme.colors.error,
+                    ),
+                    title: Text(text.editorTableDeleteTable),
+                    onTap: () => Navigator.pop(sheet, _AxisAction.deleteTable),
+                  ),
+                  if (index == 0)
+                    SwitchListTile(
+                      key: const ValueKey('simple-table-axis-header'),
+                      title: Text(
+                        row
+                            ? text.editorTableHeaderRow
+                            : text.editorTableHeaderColumn,
+                      ),
+                      value: headerEnabled,
+                      onChanged: (_) =>
+                          Navigator.pop(sheet, _AxisAction.toggleHeader),
+                    ),
+                ],
+              ),
             ),
           );
         },
@@ -291,6 +386,36 @@ class _TableWidgetState extends State<_TableWidget>
       if (!canEdit()) {
         widget.onFailure(DocumentSimpleTableEditResult.staleContext);
         return;
+      }
+      if (action == _AxisAction.deleteTable) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          requestFocus: false,
+          builder: (dialog) => AlertDialog(
+            key: const ValueKey('simple-table-delete-dialog'),
+            title: Text(dialog.l10n.dailynotes.editorTableDeleteConfirmTitle),
+            content: Text(
+              dialog.l10n.dailynotes.editorTableDeleteConfirmMessage,
+            ),
+            actions: [
+              TextButton(
+                key: const ValueKey('simple-table-delete-cancel'),
+                onPressed: () => Navigator.pop(dialog, false),
+                child: Text(dialog.l10n.common.cancel),
+              ),
+              TextButton(
+                key: const ValueKey('simple-table-delete-confirm'),
+                onPressed: () => Navigator.pop(dialog, true),
+                child: Text(dialog.l10n.common.delete),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+        if (!canEdit()) {
+          widget.onFailure(DocumentSimpleTableEditResult.staleContext);
+          return;
+        }
       }
       const commands = DocumentSimpleTableEditor();
       final result = switch ((row, action)) {
@@ -328,6 +453,31 @@ class _TableWidgetState extends State<_TableWidget>
           editor,
           table,
           index,
+          canEdit: canEdit,
+        ),
+        (true, _AxisAction.duplicate) => await commands.duplicateRow(
+          editor,
+          table,
+          index,
+          canEdit: canEdit,
+        ),
+        (false, _AxisAction.duplicate) => await commands.duplicateColumn(
+          editor,
+          table,
+          index,
+          canEdit: canEdit,
+        ),
+        (_, _AxisAction.deleteTable) => await commands.deleteTable(
+          editor,
+          table,
+          confirmed: true,
+          canEdit: canEdit,
+        ),
+        (_, _AxisAction.toggleHeader) => await commands.setHeader(
+          editor,
+          table,
+          row: row,
+          enabled: !headerEnabled,
           canEdit: canEdit,
         ),
       };
@@ -615,22 +765,26 @@ class _CellWidget extends af.BlockComponentStatefulWidget {
 
 class _CellWidgetState extends State<_CellWidget> {
   @override
-  Widget build(BuildContext context) => Container(
-    width: 160,
-    constraints: const BoxConstraints(minHeight: 36),
-    padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
-    decoration: BoxDecoration(
-      border: Border.all(
-        color: documentSimpleTableBorderColor(Theme.of(context).brightness),
+  Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
+    return Container(
+      width: 160,
+      constraints: const BoxConstraints(minHeight: 36),
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
+      decoration: BoxDecoration(
+        color: _isHeaderCell(widget.node)
+            ? documentSimpleTableHeaderColor(brightness)
+            : null,
+        border: Border.all(color: documentSimpleTableBorderColor(brightness)),
       ),
-    ),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final child in widget.node.children)
-          widget.editor.renderer.build(context, child),
-      ],
-    ),
-  );
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final child in widget.node.children)
+            widget.editor.renderer.build(context, child),
+        ],
+      ),
+    );
+  }
 }

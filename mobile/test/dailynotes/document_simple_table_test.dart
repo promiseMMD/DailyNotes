@@ -335,6 +335,463 @@ void main() {
     }
   });
 
+  testWidgets('headers preserve cell content and can be undone and redone', (
+    tester,
+  ) async {
+    for (final row in [true, false]) {
+      final table = createDocumentSimpleTable();
+      fill(table);
+      table.updateAttributes({
+        DocumentSimpleTableKeys.rowColors: {'0': 'red', '1': 'blue'},
+        DocumentSimpleTableKeys.columnColors: {'0': 'green', '1': 'yellow'},
+        DocumentSimpleTableKeys.columnWidths: {'1': 180.0},
+      });
+      final editor = editorFor(table);
+      selectCell(editor, [1], 0, 0);
+      final before = jsonEncode(editor.document.toJson());
+      final selection = editor.selection;
+      final originalCell = textNode(table, 0, 0);
+      final headerKey = row
+          ? DocumentSimpleTableKeys.headerRow
+          : DocumentSimpleTableKeys.headerColumn;
+      final colorKey = row
+          ? DocumentSimpleTableKeys.rowColors
+          : DocumentSimpleTableKeys.columnColors;
+      final otherColorKey = row
+          ? DocumentSimpleTableKeys.columnColors
+          : DocumentSimpleTableKeys.rowColors;
+      final otherColors = table.attributes[otherColorKey];
+      expect(
+        await commands.setHeader(
+          editor,
+          table,
+          row: row,
+          enabled: true,
+          canEdit: () => true,
+        ),
+        DocumentSimpleTableEditResult.applied,
+      );
+      expect(table.attributes[headerKey], isTrue);
+      expect((table.attributes[colorKey] as Map).containsKey('0'), isFalse);
+      expect((table.attributes[colorKey] as Map).containsKey('1'), isTrue);
+      expect(table.attributes[otherColorKey], otherColors);
+      expect(textNode(table, 0, 0), same(originalCell));
+      expect(originalCell.delta!.first.attributes?['bold'], isTrue);
+      expect(editor.selection, selection);
+      final enabledDocument = jsonEncode(editor.document.toJson());
+      editor.undoManager.undo();
+      await tester.pump();
+      expect(jsonEncode(editor.document.toJson()), before);
+      editor.undoManager.redo();
+      await tester.pump();
+      expect(jsonEncode(editor.document.toJson()), enabledDocument);
+
+      expect(
+        await commands.setHeader(
+          editor,
+          table,
+          row: row,
+          enabled: false,
+          canEdit: () => true,
+        ),
+        DocumentSimpleTableEditResult.applied,
+      );
+      expect(table.attributes[headerKey], isFalse);
+      editor.undoManager.undo();
+      await tester.pump();
+      expect(jsonEncode(editor.document.toJson()), enabledDocument);
+      editor.dispose();
+    }
+  });
+
+  test('header changes reject stale or unsupported contexts', () async {
+    final table = createDocumentSimpleTable();
+    fill(table);
+    final editor = editorFor(table);
+    selectCell(editor, [1], 0, 0);
+    final before = jsonEncode(editor.document.toJson());
+    expect(
+      await commands.setHeader(
+        editor,
+        table,
+        row: true,
+        enabled: true,
+        canEdit: () => false,
+      ),
+      DocumentSimpleTableEditResult.staleContext,
+    );
+    editor.selection = af.Selection.single(
+      path: [1, 0, 0, 0],
+      startOffset: 0,
+      endOffset: 1,
+    );
+    expect(
+      await commands.setHeader(
+        editor,
+        table,
+        row: true,
+        enabled: true,
+        canEdit: () => true,
+      ),
+      DocumentSimpleTableEditResult.unsupportedSelection,
+    );
+    editor.selection = af.Selection.collapsed(
+      af.Position(path: [0], offset: 0),
+    );
+    expect(
+      await commands.setHeader(
+        editor,
+        table,
+        row: false,
+        enabled: true,
+        canEdit: () => true,
+      ),
+      DocumentSimpleTableEditResult.unsupportedSelection,
+    );
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(editor.undoManager.undoStack, isEmpty);
+    editor.dispose();
+  });
+
+  testWidgets(
+    'duplicating an axis copies text and indexed styles independently',
+    (tester) async {
+      for (final row in [true, false]) {
+        final table = createDocumentSimpleTable(rows: 2, columns: 3);
+        fill(table);
+        textNode(table, 0, 0).updateAttributes({
+          af.blockComponentDelta:
+              (af.Delta()..insert(
+                    '0,0',
+                    attributes: {
+                      'bold': true,
+                      'italic': true,
+                      'href': 'https://example.com',
+                    },
+                  ))
+                  .toJson(),
+          af.blockComponentAlign: 'center',
+          af.blockComponentTextDirection: af.blockComponentTextDirectionRTL,
+        });
+        table.updateAttributes({
+          DocumentSimpleTableKeys.rowColors: {'0': 'red', '1': 'blue'},
+          DocumentSimpleTableKeys.rowBold: {'0': true},
+          DocumentSimpleTableKeys.columnColors: {'0': 'green', '1': 'yellow'},
+          DocumentSimpleTableKeys.columnWidths: {'0': 120.0, '1': 180.0},
+        });
+        final editor = editorFor(table);
+        selectCell(editor, [1], 0, 0);
+        final selection = editor.selection;
+        final before = jsonEncode(editor.document.toJson());
+        final source = textNode(table, 0, 0);
+        final result = row
+            ? await commands.duplicateRow(editor, table, 0, canEdit: () => true)
+            : await commands.duplicateColumn(
+                editor,
+                table,
+                0,
+                canEdit: () => true,
+              );
+        expect(result, DocumentSimpleTableEditResult.applied);
+        final copy = textNode(table, row ? 1 : 0, row ? 0 : 1);
+        expect(copy, isNot(same(source)));
+        expect(jsonEncode(copy.toJson()), jsonEncode(source.toJson()));
+        expect(editor.selection, selection);
+        if (row) {
+          expect(inspectDocumentSimpleTable(table), (rows: 3, columns: 3));
+          expect(table.attributes[DocumentSimpleTableKeys.rowColors], {
+            '0': 'red',
+            '1': 'red',
+            '2': 'blue',
+          });
+          expect(table.attributes[DocumentSimpleTableKeys.rowBold], {
+            '0': true,
+            '1': true,
+          });
+        } else {
+          expect(inspectDocumentSimpleTable(table), (rows: 2, columns: 4));
+          expect(table.attributes[DocumentSimpleTableKeys.columnColors], {
+            '0': 'green',
+            '1': 'green',
+            '2': 'yellow',
+          });
+          expect(table.attributes[DocumentSimpleTableKeys.columnWidths], {
+            '0': 120.0,
+            '1': 120.0,
+            '2': 180.0,
+          });
+        }
+        final duplicated = jsonEncode(editor.document.toJson());
+        final transaction = editor.transaction..insertText(copy, 0, 'new ');
+        await editor.apply(transaction, skipHistoryDebounce: true);
+        expect(copy.delta!.toPlainText(), 'new 0,0');
+        expect(source.delta!.toPlainText(), '0,0');
+        editor.undoManager.undo();
+        await tester.pump();
+        expect(jsonEncode(editor.document.toJson()), duplicated);
+        editor.undoManager.undo();
+        await tester.pump();
+        expect(jsonEncode(editor.document.toJson()), before);
+        editor.undoManager.redo();
+        await tester.pump();
+        expect(jsonEncode(editor.document.toJson()), duplicated);
+        editor.dispose();
+      }
+    },
+  );
+
+  testWidgets('duplicating before the caret keeps it on the same cell', (
+    tester,
+  ) async {
+    for (final row in [true, false]) {
+      final table = createDocumentSimpleTable(rows: 2, columns: 3);
+      fill(table);
+      final editor = editorFor(table);
+      selectCell(editor, [1], 1, 2);
+      final selected = textNode(table, 1, 2);
+      final result = row
+          ? await commands.duplicateRow(editor, table, 0, canEdit: () => true)
+          : await commands.duplicateColumn(
+              editor,
+              table,
+              0,
+              canEdit: () => true,
+            );
+      expect(result, DocumentSimpleTableEditResult.applied);
+      expect(editor.selection!.start.path, row ? [1, 2, 2, 0] : [1, 1, 3, 0]);
+      expect(editor.selection!.start.offset, 1);
+      expect(
+        editor.document.nodeAtPath(editor.selection!.start.path),
+        same(selected),
+      );
+      editor.undoManager.undo();
+      await tester.pump();
+      expect(editor.selection!.start.path, [1, 1, 2, 0]);
+      editor.dispose();
+    }
+  });
+
+  test(
+    'duplicating rejects unsupported content, stale targets and bad indexes',
+    () async {
+      for (final row in [true, false]) {
+        final table = createDocumentSimpleTable();
+        fill(table);
+        final cell = table.children[1].children[1];
+        cell.insert(af.paragraphNode(text: 'extra block'));
+        final editor = editorFor(table);
+        selectCell(editor, [1], 0, 0);
+        final before = jsonEncode(editor.document.toJson());
+        final duplicate = row
+            ? commands.duplicateRow
+            : commands.duplicateColumn;
+        expect(
+          await duplicate(editor, table, 1, canEdit: () => true),
+          DocumentSimpleTableEditResult.unsupportedContent,
+        );
+        expect(
+          await duplicate(editor, table, -1, canEdit: () => true),
+          DocumentSimpleTableEditResult.invalidIndex,
+        );
+        expect(
+          await duplicate(editor, table, 0, canEdit: () => false),
+          DocumentSimpleTableEditResult.staleContext,
+        );
+        expect(jsonEncode(editor.document.toJson()), before);
+        expect(editor.undoManager.undoStack, isEmpty);
+        editor.dispose();
+      }
+    },
+  );
+
+  test('duplicating never rewrites unknown cell data', () async {
+    for (final kind in ['cell', 'paragraph', 'delta']) {
+      for (final row in [true, false]) {
+        final table = createDocumentSimpleTable();
+        fill(table);
+        final cell = table.children[1].children[1];
+        final paragraph = cell.children.single;
+        switch (kind) {
+          case 'cell':
+            cell.updateAttributes({'future_cell_setting': true});
+          case 'paragraph':
+            paragraph.updateAttributes({'future_block_setting': true});
+          case 'delta':
+            paragraph.updateAttributes({
+              af.blockComponentDelta: [
+                {'insert': '1,1', 'future_field': true},
+              ],
+            });
+        }
+        final editor = editorFor(table);
+        selectCell(editor, [1], 0, 0);
+        final before = jsonEncode(editor.document.toJson());
+        final result = row
+            ? await commands.duplicateRow(editor, table, 1, canEdit: () => true)
+            : await commands.duplicateColumn(
+                editor,
+                table,
+                1,
+                canEdit: () => true,
+              );
+        expect(
+          result,
+          DocumentSimpleTableEditResult.unsupportedContent,
+          reason: kind,
+        );
+        expect(jsonEncode(editor.document.toJson()), before, reason: kind);
+        expect(editor.undoManager.undoStack, isEmpty);
+        editor.dispose();
+      }
+    }
+  });
+
+  test(
+    'table insertion and duplication respect the whole document node limit',
+    () async {
+      final table = createDocumentSimpleTable();
+      const count = 3987;
+      final editor = af.EditorState(
+        document: af.Document(
+          root: af.pageNode(
+            children: [
+              ...List.generate(count, (_) => af.paragraphNode()),
+              table,
+            ],
+          ),
+        ),
+      );
+      editor.selection = af.Selection.collapsed(
+        af.Position(path: [count, 0, 0, 0]),
+      );
+      expect(
+        await commands.duplicateRow(editor, table, 0, canEdit: () => true),
+        DocumentSimpleTableEditResult.tooLarge,
+      );
+      expect(
+        await commands.insertColumn(editor, table, 2, canEdit: () => true),
+        DocumentSimpleTableEditResult.tooLarge,
+      );
+      expect(inspectDocumentSimpleTable(table), (rows: 2, columns: 2));
+      expect(editor.undoManager.undoStack, isEmpty);
+      editor.dispose();
+    },
+  );
+
+  testWidgets('whole-table deletion requires confirmation and restores data', (
+    tester,
+  ) async {
+    final table = createDocumentSimpleTable();
+    fill(table);
+    table.updateAttributes({
+      DocumentSimpleTableKeys.headerRow: true,
+      DocumentSimpleTableKeys.rowColors: {'1': 'blue'},
+      DocumentSimpleTableKeys.columnWidths: {'0': 120.0},
+    });
+    final editor = editorFor(table);
+    selectCell(editor, [1], 0, 0);
+    final before = jsonEncode(editor.document.toJson());
+    expect(
+      await commands.deleteTable(
+        editor,
+        table,
+        confirmed: false,
+        canEdit: () => true,
+      ),
+      DocumentSimpleTableEditResult.confirmationRequired,
+    );
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(editor.undoManager.undoStack, isEmpty);
+    expect(
+      await commands.deleteTable(
+        editor,
+        table,
+        confirmed: true,
+        canEdit: () => true,
+      ),
+      DocumentSimpleTableEditResult.applied,
+    );
+    expect(editor.document.root.children, hasLength(2));
+    expect(editor.document.root.children[0].delta!.toPlainText(), 'before');
+    expect(editor.document.root.children[1].delta!.toPlainText(), 'after');
+    expect(editor.selection!.start.path, [1]);
+    expect(editor.selection!.start.offset, 0);
+    editor.undoManager.undo();
+    await tester.pump();
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(editor.selection!.start.path, [1, 0, 0, 0]);
+    editor.undoManager.redo();
+    await tester.pump();
+    expect(editor.document.root.children, hasLength(2));
+    expect(editor.document.root.children[1].delta!.toPlainText(), 'after');
+    editor.dispose();
+  });
+
+  testWidgets('deleting the only table leaves an editable empty paragraph', (
+    tester,
+  ) async {
+    final table = createDocumentSimpleTable();
+    fill(table);
+    final editor = af.EditorState(
+      document: af.Document(root: af.pageNode(children: [table])),
+    );
+    selectCell(editor, [0], 0, 0);
+    final before = jsonEncode(editor.document.toJson());
+    expect(
+      await commands.deleteTable(
+        editor,
+        table,
+        confirmed: true,
+        canEdit: () => true,
+      ),
+      DocumentSimpleTableEditResult.applied,
+    );
+    final remaining = editor.document.root.children.single;
+    expect(remaining.type, af.ParagraphBlockKeys.type);
+    expect(remaining.delta!.toPlainText(), isEmpty);
+    expect(editor.selection!.start.path, [0]);
+    editor.undoManager.undo();
+    await tester.pump();
+    expect(jsonEncode(editor.document.toJson()), before);
+    editor.undoManager.redo();
+    await tester.pump();
+    expect(
+      editor.document.root.children.single.type,
+      af.ParagraphBlockKeys.type,
+    );
+    editor.dispose();
+  });
+
+  test('whole-table deletion rejects stale or complex content', () async {
+    final table = createDocumentSimpleTable();
+    fill(table);
+    table.children[1].children[1].insert(af.paragraphNode(text: 'extra'));
+    final editor = editorFor(table);
+    selectCell(editor, [1], 0, 0);
+    final before = jsonEncode(editor.document.toJson());
+    expect(
+      await commands.deleteTable(
+        editor,
+        table,
+        confirmed: true,
+        canEdit: () => false,
+      ),
+      DocumentSimpleTableEditResult.staleContext,
+    );
+    expect(
+      await commands.deleteTable(
+        editor,
+        table,
+        confirmed: true,
+        canEdit: () => true,
+      ),
+      DocumentSimpleTableEditResult.unsupportedContent,
+    );
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(editor.undoManager.undoStack, isEmpty);
+    editor.dispose();
+  });
+
   test(
     'invalid, stale or minimum-size edits do not change the document',
     () async {

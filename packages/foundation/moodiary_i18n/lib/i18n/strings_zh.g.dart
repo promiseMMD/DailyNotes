@@ -1884,6 +1884,27 @@ class Translations$dailynotes$zh {
 	/// zh: '删除当前列'
 	String get editorTableDeleteColumn => '删除当前列';
 
+	/// zh: '删除整张表格'
+	String get editorTableDeleteTable => '删除整张表格';
+
+	/// zh: '删除整张表格？'
+	String get editorTableDeleteConfirmTitle => '删除整张表格？';
+
+	/// zh: '将删除整张表格以及其中的行、列、单元格内容和附件引用。可通过撤销恢复。'
+	String get editorTableDeleteConfirmMessage => '将删除整张表格以及其中的行、列、单元格内容和附件引用。可通过撤销恢复。';
+
+	/// zh: '复制当前行'
+	String get editorTableDuplicateRow => '复制当前行';
+
+	/// zh: '复制当前列'
+	String get editorTableDuplicateColumn => '复制当前列';
+
+	/// zh: '表头行'
+	String get editorTableHeaderRow => '表头行';
+
+	/// zh: '表头列'
+	String get editorTableHeaderColumn => '表头列';
+
 	/// zh: '表格至少需要保留一行和一列。'
 	String get editorTablePreviewMinimum => '表格至少需要保留一行和一列。';
 
@@ -1895,6 +1916,9 @@ class Translations$dailynotes$zh {
 
 	/// zh: '表格已达到体验页面的大小上限。'
 	String get editorTablePreviewTooLarge => '表格已达到体验页面的大小上限。';
+
+	/// zh: '表格包含暂不支持此操作的复杂内容。'
+	String get editorTablePreviewUnsupportedCopy => '表格包含暂不支持此操作的复杂内容。';
 
 	/// zh: '行列操作结果暂时无法确认，请先检查表格。'
 	String get editorTablePreviewResultUncertain => '行列操作结果暂时无法确认，请先检查表格。';

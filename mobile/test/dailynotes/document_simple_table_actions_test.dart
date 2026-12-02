@@ -3,11 +3,14 @@ import 'dart:convert';
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_canvas.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_history_actions.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_simple_table.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_simple_table_palette.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
@@ -20,9 +23,13 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
-  Widget app(Widget home) => TranslationProvider(
+  Widget app(
+    Widget home, {
+    Brightness brightness = Brightness.light,
+    MuiFontConfig font = const MuiFontConfig(),
+  }) => TranslationProvider(
     child: MaterialApp(
-      theme: buildMuiTheme(brightness: Brightness.light),
+      theme: buildMuiTheme(brightness: brightness, font: font),
       localizationsDelegates: const [
         af.AppFlowyEditorLocalizations.delegate,
         ...GlobalMaterialLocalizations.delegates,
@@ -35,11 +42,15 @@ void main() {
   );
 
   Future<({af.EditorState editor, af.Node table, FocusNode focus})> mount(
-    WidgetTester tester,
-  ) async {
-    tester.view.physicalSize = const Size(430, 900);
+    WidgetTester tester, {
+    Brightness brightness = Brightness.light,
+    Size size = const Size(430, 900),
+    double keyboardInset = 300,
+    MuiFontConfig font = const MuiFontConfig(),
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
-    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    tester.view.viewInsets = FakeViewPadding(bottom: keyboardInset);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetViewInsets);
@@ -74,6 +85,9 @@ void main() {
     await tester.pumpWidget(
       app(
         Scaffold(
+          appBar: AppBar(
+            actions: [DocumentHistoryActions(editor: editor, editable: true)],
+          ),
           body: DailyNotesDocumentCanvas(
             editor: editor,
             focusNode: focus,
@@ -81,8 +95,11 @@ void main() {
             editable: true,
             autoFocus: true,
             enableSimpleTablePreview: true,
+            showHistoryActionsInToolbar: false,
           ),
         ),
+        brightness: brightness,
+        font: font,
       ),
     );
     editor.selection = af.Selection.collapsed(
@@ -116,9 +133,358 @@ void main() {
   }
 
   Future<void> choose(WidgetTester tester, String action) async {
-    await tester.tap(find.byKey(ValueKey('simple-table-axis-$action')));
+    final target = find.byKey(ValueKey('simple-table-axis-$action'));
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
     await tester.pumpAndSettle();
   }
+
+  Color? cellColor(WidgetTester tester, af.Node table, int row, int column) {
+    final cell = table.children[row].children[column];
+    final containers = tester.widgetList<Container>(
+      find.descendant(
+        of: find.byKey(cell.key),
+        matching: find.byType(Container),
+      ),
+    );
+    return (containers.first.decoration as BoxDecoration?)?.color;
+  }
+
+  TextStyle? cellTextStyle(
+    WidgetTester tester,
+    af.Node table,
+    int row,
+    int column,
+    String text,
+  ) {
+    final paragraph = table.children[row].children[column].children.single;
+    final richText = tester
+        .widgetList<RichText>(
+          find.descendant(
+            of: find.byKey(paragraph.key),
+            matching: find.byType(RichText),
+          ),
+        )
+        .firstWhere((widget) => widget.text.toPlainText() == text);
+    TextStyle? findStyle(InlineSpan span) {
+      if (span is! TextSpan) return null;
+      if (span.text == text) return span.style;
+      for (final child in span.children ?? const <InlineSpan>[]) {
+        final style = findStyle(child);
+        if (style != null) return style;
+      }
+      return null;
+    }
+
+    return findStyle(richText.text);
+  }
+
+  FontWeight? cellTextWeight(
+    WidgetTester tester,
+    af.Node table,
+    int row,
+    int column,
+    String text,
+  ) => cellTextStyle(tester, table, row, column, text)?.fontWeight;
+
+  for (final brightness in [Brightness.light, Brightness.dark]) {
+    testWidgets('header row and column render and undo in $brightness theme', (
+      tester,
+    ) async {
+      final mounted = await mount(tester, brightness: brightness);
+      final editor = mounted.editor;
+      final table = mounted.table;
+      final header = documentSimpleTableHeaderColor(brightness);
+      final before = jsonEncode(editor.document.toJson());
+      expect(cellColor(tester, table, 0, 0), isNull);
+      expect(cellTextWeight(tester, table, 0, 0, 'A'), isNot(FontWeight.bold));
+
+      await openAxis(tester, row: true, index: 0);
+      expect(
+        tester
+            .widget<SwitchListTile>(
+              find.byKey(const ValueKey('simple-table-axis-header')),
+            )
+            .value,
+        isFalse,
+      );
+      await choose(tester, 'header');
+      expect(table.attributes[DocumentSimpleTableKeys.headerRow], isTrue);
+      expect(cellColor(tester, table, 0, 0), header);
+      expect(cellColor(tester, table, 0, 1), header);
+      expect(cellColor(tester, table, 1, 0), isNull);
+      expect(cellTextWeight(tester, table, 0, 0, 'A'), FontWeight.bold);
+      expect(cellTextWeight(tester, table, 1, 0, 'C'), isNot(FontWeight.bold));
+      editor.undoManager.undo();
+      await tester.pumpAndSettle();
+      expect(jsonEncode(editor.document.toJson()), before);
+      expect(cellColor(tester, table, 0, 0), isNull);
+      editor.undoManager.redo();
+      await tester.pumpAndSettle();
+      expect(cellColor(tester, table, 0, 1), header);
+
+      await openAxis(tester, row: false, index: 0);
+      await choose(tester, 'header');
+      expect(table.attributes[DocumentSimpleTableKeys.headerColumn], isTrue);
+      expect(cellColor(tester, table, 1, 0), header);
+      expect(cellColor(tester, table, 1, 1), isNull);
+      expect(cellTextWeight(tester, table, 1, 0, 'C'), FontWeight.bold);
+      expect(cellTextWeight(tester, table, 1, 1, 'D'), isNot(FontWeight.bold));
+
+      await openAxis(tester, row: true, index: 0);
+      expect(
+        tester
+            .widget<SwitchListTile>(
+              find.byKey(const ValueKey('simple-table-axis-header')),
+            )
+            .value,
+        isTrue,
+      );
+      await choose(tester, 'header');
+      expect(table.attributes[DocumentSimpleTableKeys.headerRow], isFalse);
+      expect(cellColor(tester, table, 0, 0), header);
+      expect(cellColor(tester, table, 0, 1), isNull);
+      expect(cellTextWeight(tester, table, 0, 1, 'B'), isNot(FontWeight.bold));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('header bold follows the configured variable font axis', (
+    tester,
+  ) async {
+    final mounted = await mount(
+      tester,
+      font: const MuiFontConfig(wghtAxis: {'Regular': 380, 'Bold': 760}),
+    );
+    await openAxis(tester, row: true, index: 0);
+    await choose(tester, 'header');
+    final style = cellTextStyle(tester, mounted.table, 0, 0, 'A');
+    expect(style?.fontWeight, FontWeight.bold);
+    expect(style?.fontVariations, [const FontVariation('wght', 760)]);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('stale selection prevents toggling a header', (tester) async {
+    final mounted = await mount(tester);
+    final editor = mounted.editor;
+    final before = jsonEncode(editor.document.toJson());
+    final selection = editor.selection!;
+    await openAxis(tester, row: true, index: 0);
+    editor.selection = af.Selection.collapsed(
+      af.Position(path: [0, 1, 0, 0], offset: 1),
+    );
+    editor.selection = selection;
+    await tester.pump();
+    await choose(tester, 'header');
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(
+      mounted.table.attributes[DocumentSimpleTableKeys.headerRow],
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('duplicate row and column keep formatted cells independent', (
+    tester,
+  ) async {
+    final mounted = await mount(tester);
+    final editor = mounted.editor;
+    final table = mounted.table;
+    final original = table.children[0].children[0].children.single;
+    original.updateAttributes({
+      af.blockComponentDelta:
+          (af.Delta()..insert('A', attributes: {'bold': true})).toJson(),
+    });
+    final before = jsonEncode(editor.document.toJson());
+    await openAxis(tester, row: true, index: 0);
+    await choose(tester, 'duplicate');
+    expect(inspectDocumentSimpleTable(table), (rows: 3, columns: 2));
+    final copied = table.children[1].children[0].children.single;
+    expect(copied, isNot(same(original)));
+    expect(copied.delta!.toPlainText(), 'A');
+    expect(copied.delta!.first.attributes?['bold'], isTrue);
+    expect(cell(table, 2, 1), 'D');
+    expect(editor.selection!.start.path, [0, 0, 0, 0]);
+
+    await openAxis(tester, row: false, index: 0);
+    await choose(tester, 'duplicate');
+    expect(inspectDocumentSimpleTable(table), (rows: 3, columns: 3));
+    expect(cell(table, 0, 1), 'A');
+    expect(cell(table, 1, 1), 'A');
+    expect(cell(table, 2, 1), 'C');
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(inspectDocumentSimpleTable(table), (rows: 3, columns: 2));
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), before);
+    editor.undoManager.redo();
+    await tester.pumpAndSettle();
+    expect(inspectDocumentSimpleTable(table), (rows: 3, columns: 2));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the axis menu scrolls on a short phone screen', (tester) async {
+    final mounted = await mount(
+      tester,
+      size: const Size(320, 600),
+      keyboardInset: 240,
+    );
+    await openAxis(tester, row: true, index: 0);
+    expect(
+      find.byKey(const ValueKey('simple-table-axis-actions-scroll')),
+      findsOneWidget,
+    );
+    final header = find.byKey(const ValueKey('simple-table-axis-header'));
+    await tester.ensureVisible(header);
+    await tester.pumpAndSettle();
+    await tester.tap(header);
+    await tester.pumpAndSettle();
+    expect(mounted.table.attributes[DocumentSimpleTableKeys.headerRow], isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('copying a complex axis shows a reason and preserves it', (
+    tester,
+  ) async {
+    final mounted = await mount(tester);
+    final table = mounted.table;
+    table.children[0].children[1].insert(af.paragraphNode(text: 'extra'));
+    await tester.pumpAndSettle();
+    final before = jsonEncode(mounted.editor.document.toJson());
+    await openAxis(tester, row: true, index: 0);
+    await choose(tester, 'duplicate');
+    expect(jsonEncode(mounted.editor.document.toJson()), before);
+    expect(find.text('表格包含暂不支持此操作的复杂内容。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'deleting a whole table requires confirmation and supports undo',
+    (tester) async {
+      final mounted = await mount(tester);
+      final editor = mounted.editor;
+      final before = jsonEncode(editor.document.toJson());
+      await openAxis(tester, row: true, index: 0);
+      await choose(tester, 'delete-table');
+      expect(
+        find.byKey(const ValueKey('simple-table-delete-dialog')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('附件引用'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('simple-table-delete-cancel')),
+      );
+      await tester.pumpAndSettle();
+      expect(jsonEncode(editor.document.toJson()), before);
+
+      await openAxis(tester, row: true, index: 0);
+      await choose(tester, 'delete-table');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(jsonEncode(editor.document.toJson()), before);
+
+      await openAxis(tester, row: true, index: 0);
+      await choose(tester, 'delete-table');
+      await tester.tap(
+        find.byKey(const ValueKey('simple-table-delete-confirm')),
+      );
+      await tester.pumpAndSettle();
+      expect(editor.document.root.children, hasLength(1));
+      expect(
+        editor.document.root.children.single.delta!.toPlainText(),
+        'outside',
+      );
+      await tester.tap(find.byKey(const ValueKey('document-top-undo')));
+      await tester.pumpAndSettle();
+      expect(jsonEncode(editor.document.toJson()), before);
+      await tester.tap(find.byKey(const ValueKey('document-top-redo')));
+      await tester.pumpAndSettle();
+      expect(
+        editor.document.root.children.single.delta!.toPlainText(),
+        'outside',
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('selection changes invalidate a pending table deletion', (
+    tester,
+  ) async {
+    final mounted = await mount(tester);
+    final editor = mounted.editor;
+    final before = jsonEncode(editor.document.toJson());
+    final selection = editor.selection!;
+    await openAxis(tester, row: true, index: 0);
+    await choose(tester, 'delete-table');
+    editor.selection = af.Selection.collapsed(
+      af.Position(path: [0, 1, 1, 0], offset: 1),
+    );
+    editor.selection = selection;
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('simple-table-delete-confirm')));
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(inspectDocumentSimpleTable(mounted.table), (rows: 2, columns: 2));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('remote edits invalidate a pending table deletion', (
+    tester,
+  ) async {
+    final mounted = await mount(tester);
+    final editor = mounted.editor;
+    await openAxis(tester, row: true, index: 0);
+    await choose(tester, 'delete-table');
+    final changed = mounted.table.children[1].children[1].children.single;
+    await editor.apply(
+      editor.transaction..insertText(changed, 1, '!'),
+      isRemote: true,
+    );
+    final afterRemote = jsonEncode(editor.document.toJson());
+    await tester.tap(find.byKey(const ValueKey('simple-table-delete-confirm')));
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), afterRemote);
+    expect(cell(mounted.table, 1, 1), 'D!');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('keyboard deletion cannot bypass whole-table confirmation', (
+    tester,
+  ) async {
+    final mounted = await mount(tester);
+    final editor = mounted.editor;
+    final before = jsonEncode(editor.document.toJson());
+    editor.selection = af.Selection.single(
+      path: [0],
+      startOffset: 0,
+      endOffset: 1,
+    );
+    editor.selectionType = af.SelectionType.block;
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(inspectDocumentSimpleTable(mounted.table), (rows: 2, columns: 2));
+    expect(
+      find.byKey(const ValueKey('simple-table-delete-dialog')),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('row and column actions preserve other cells and undo', (
     tester,
@@ -188,12 +554,25 @@ void main() {
       );
       expect(delete.enabled, isFalse);
       expect(delete.onTap, isNull);
+      expect(find.text('表格至少需要保留一行和一列。'), findsOneWidget);
       Navigator.of(
         tester.element(find.byKey(const ValueKey('simple-table-axis-delete'))),
       ).pop();
       await tester.pumpAndSettle();
       expect(jsonEncode(editor.document.toJson()), before);
     }
+    await openAxis(tester, row: true, index: 0);
+    await choose(tester, 'delete-table');
+    await tester.tap(find.byKey(const ValueKey('simple-table-delete-confirm')));
+    await tester.pumpAndSettle();
+    expect(
+      editor.document.root.children.single.delta!.toPlainText(),
+      'outside',
+    );
+    editor.undoManager.undo();
+    await tester.pumpAndSettle();
+    expect(inspectDocumentSimpleTable(table), (rows: 1, columns: 1));
+    expect(cell(table, 0, 0), 'D');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

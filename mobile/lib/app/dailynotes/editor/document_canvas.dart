@@ -201,6 +201,8 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
           ? text.editorTablePreviewResultUncertain
           : result == DocumentSimpleTableEditResult.tooLarge
           ? text.editorTablePreviewTooLarge
+          : result == DocumentSimpleTableEditResult.unsupportedContent
+          ? text.editorTablePreviewUnsupportedCopy
           : result == DocumentSimpleTableEditResult.minimumSize
           ? text.editorTablePreviewMinimum
           : text.editorTablePreviewActionUnavailable,
@@ -417,6 +419,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
             DocumentToggleKeys.type: DocumentToggleBuilder(_folds),
             if (widget.enableSimpleTablePreview)
               ...simpleTablePreviewBuilders(
+                context,
                 widget.editor,
                 _showTableActionFailed,
                 focusNode: widget.focusNode,

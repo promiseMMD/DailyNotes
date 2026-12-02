@@ -304,7 +304,7 @@ List<String> _checkLegacyMaterial() {
 
 const Map<String, String> _themeAllowlist = {
   'mobile/lib/app/dailynotes/editor/document_simple_table_palette.dart':
-      'AppFlowy 0.15.1 简单表格的固定明暗边框色，单独隔离以对照官方设计',
+      'AppFlowy 0.15.1 简单表格明暗色及适配可变字体的表头粗体，单独隔离以对照官方设计',
   'mobile/lib/app/settings/storage/storage_palette.dart':
       '存储分类色板：设计稿固定的分类编码，按主题明暗切换',
   'packages/foundation/mui/lib/src/themes/': 'mui 的主题层就是色板与 token 的定义处',

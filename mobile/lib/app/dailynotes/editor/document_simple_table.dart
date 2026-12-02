@@ -67,7 +67,7 @@ af.Node _row(int columns) => af.Node(
 );
 
 /// Creates the same basic 2 x 2 table as AppFlowy's mobile insert menu.
-/// This model is not registered with the renderer or persistence guard yet.
+/// It is rendered only in the unsaved preview; persistence is not enabled.
 af.Node createDocumentSimpleTable({int rows = 2, int columns = 2}) {
   if (!_fitsTableBudget(rows, columns)) {
     throw ArgumentError('invalid_table_size');
@@ -164,7 +164,9 @@ enum DocumentSimpleTableEditResult {
   invalidIndex,
   minimumSize,
   tooLarge,
+  unsupportedContent,
   unsupportedSelection,
+  confirmationRequired,
   commitUncertain,
 }
 
@@ -172,8 +174,8 @@ enum DocumentSimpleTableEditResult {
 /// Callers must verify route, focus, fold visibility and business-page state
 /// through [canEdit]. Platform input not yet delivered is not covered by the
 /// editor's IME state, so the UI must establish that safety before calling.
-/// The table budget only bounds a newly generated grid; callers must also
-/// validate the complete document's size, depth and persistence limits.
+/// Insertions also check the document's node count; byte size, depth and
+/// persistence rules still require separate validation before formal use.
 class DocumentSimpleTableEditor {
   const DocumentSimpleTableEditor();
 
@@ -206,12 +208,199 @@ class DocumentSimpleTableEditor {
   }) =>
       _edit(editor, table, index, row: false, insert: false, canEdit: canEdit);
 
+  /// Duplicate the selected axis immediately after its source. Only the
+  /// currently supported plain cell structure can be copied in the preview.
+  Future<DocumentSimpleTableEditResult> duplicateRow(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool Function() canEdit,
+  }) => _edit(
+    editor,
+    table,
+    index + 1,
+    row: true,
+    insert: true,
+    duplicateIndex: index,
+    canEdit: canEdit,
+  );
+
+  Future<DocumentSimpleTableEditResult> duplicateColumn(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool Function() canEdit,
+  }) => _edit(
+    editor,
+    table,
+    index + 1,
+    row: false,
+    insert: true,
+    duplicateIndex: index,
+    canEdit: canEdit,
+  );
+
+  /// Remove a complete preview table after the caller obtained explicit user
+  /// confirmation. Keep the full node in the undo transaction and land on a
+  /// visible neighboring text block, creating an empty paragraph if needed.
+  Future<DocumentSimpleTableEditResult> deleteTable(
+    af.EditorState editor,
+    af.Node table, {
+    required bool confirmed,
+    required bool Function() canEdit,
+  }) async {
+    if (!confirmed) return DocumentSimpleTableEditResult.confirmationRequired;
+    try {
+      if (editor.isDisposed ||
+          !editor.editable ||
+          !identical(table.parent, editor.document.root) ||
+          !identical(editor.document.nodeAtPath(table.path), table) ||
+          !(editor.service.keyboardService?.isInputSettled ?? true) ||
+          !canEdit() ||
+          editor.isDisposed ||
+          !editor.editable ||
+          !identical(table.parent, editor.document.root) ||
+          !identical(editor.document.nodeAtPath(table.path), table)) {
+        return DocumentSimpleTableEditResult.staleContext;
+      }
+      final shape = inspectDocumentSimpleTable(table);
+      if (shape == null) return DocumentSimpleTableEditResult.invalidTable;
+      final current = _selectionAfterEdit(
+        editor,
+        table,
+        shape,
+        shape.rows,
+        row: true,
+        insert: true,
+      );
+      if (current == null) {
+        return DocumentSimpleTableEditResult.unsupportedSelection;
+      }
+      for (var index = 0; index < shape.rows; index++) {
+        if (!_canDuplicateAxis(table, index, row: true)) {
+          return DocumentSimpleTableEditResult.unsupportedContent;
+        }
+      }
+      final siblings = editor.document.root.children;
+      final index = table.path.last;
+      af.Position? textPosition(af.Node node, int index, {required bool end}) {
+        if (!_focusableTextTypes.contains(node.type)) return null;
+        final delta = node.delta;
+        if (delta == null || !isSafeDocumentTextRange(node, 0, delta.length)) {
+          return null;
+        }
+        return af.Position(path: [index], offset: end ? delta.length : 0);
+      }
+
+      final following = index + 1 < siblings.length
+          ? textPosition(siblings[index + 1], index, end: false)
+          : null;
+      final previous = index > 0
+          ? textPosition(siblings[index - 1], index - 1, end: true)
+          : null;
+      final destination = following ?? previous;
+      final transaction = editor.transaction;
+      if (destination == null) {
+        transaction.insertNode(table.path, af.paragraphNode(), deepCopy: false);
+      }
+      transaction
+        ..deleteNode(table)
+        ..afterSelection = af.Selection.collapsed(
+          destination ?? af.Position(path: List.of(table.path)),
+        );
+      if (editor.undoManager.undoStack.isNonEmpty) {
+        editor.undoManager.undoStack.last.seal();
+      }
+      try {
+        await editor.apply(transaction, skipHistoryDebounce: true);
+      } catch (_) {
+        return DocumentSimpleTableEditResult.commitUncertain;
+      }
+      return DocumentSimpleTableEditResult.applied;
+    } catch (_) {
+      return DocumentSimpleTableEditResult.staleContext;
+    }
+  }
+
+  /// Toggle the first row or column as a header. Like AppFlowy, enabling a
+  /// header removes that axis's explicit first background color, so the
+  /// standard header color becomes visible. Undo restores the old metadata.
+  Future<DocumentSimpleTableEditResult> setHeader(
+    af.EditorState editor,
+    af.Node table, {
+    required bool row,
+    required bool enabled,
+    required bool Function() canEdit,
+  }) async {
+    try {
+      if (editor.isDisposed ||
+          !editor.editable ||
+          table.parent == null ||
+          !identical(editor.document.nodeAtPath(table.path), table) ||
+          !(editor.service.keyboardService?.isInputSettled ?? true) ||
+          !canEdit() ||
+          editor.isDisposed ||
+          !editor.editable ||
+          table.parent == null ||
+          !identical(editor.document.nodeAtPath(table.path), table)) {
+        return DocumentSimpleTableEditResult.staleContext;
+      }
+      final shape = inspectDocumentSimpleTable(table);
+      if (shape == null) return DocumentSimpleTableEditResult.invalidTable;
+      // An insertion at the end leaves the selected cell unchanged and uses
+      // the same strict text/selection validation as structural table edits.
+      final position = _selectionAfterEdit(
+        editor,
+        table,
+        shape,
+        shape.rows,
+        row: true,
+        insert: true,
+      );
+      if (position == null) {
+        return DocumentSimpleTableEditResult.unsupportedSelection;
+      }
+      final attributes = table.attributes;
+      final headerKey = row
+          ? DocumentSimpleTableKeys.headerRow
+          : DocumentSimpleTableKeys.headerColumn;
+      final colorKey = row
+          ? DocumentSimpleTableKeys.rowColors
+          : DocumentSimpleTableKeys.columnColors;
+      final colors = attributes[colorKey];
+      final clearFirstColor =
+          enabled && colors is Map && colors.containsKey('0');
+      if ((attributes[headerKey] == true) == enabled && !clearFirstColor) {
+        return DocumentSimpleTableEditResult.applied;
+      }
+      final changes = <String, dynamic>{headerKey: enabled};
+      if (clearFirstColor) {
+        changes[colorKey] = Map<String, dynamic>.from(colors)..remove('0');
+      }
+      final transaction = editor.transaction
+        ..updateNode(table, changes)
+        ..afterSelection = editor.selection;
+      if (editor.undoManager.undoStack.isNonEmpty) {
+        editor.undoManager.undoStack.last.seal();
+      }
+      try {
+        await editor.apply(transaction, skipHistoryDebounce: true);
+      } catch (_) {
+        return DocumentSimpleTableEditResult.commitUncertain;
+      }
+      return DocumentSimpleTableEditResult.applied;
+    } catch (_) {
+      return DocumentSimpleTableEditResult.staleContext;
+    }
+  }
+
   Future<DocumentSimpleTableEditResult> _edit(
     af.EditorState editor,
     af.Node table,
     int index, {
     required bool row,
     required bool insert,
+    int? duplicateIndex,
     required bool Function() canEdit,
   }) async {
     try {
@@ -233,15 +422,29 @@ class DocumentSimpleTableEditor {
       if (index < 0 || index > length || (!insert && index == length)) {
         return DocumentSimpleTableEditResult.invalidIndex;
       }
+      if (duplicateIndex != null &&
+          (!insert ||
+              duplicateIndex < 0 ||
+              duplicateIndex >= length ||
+              index != duplicateIndex + 1)) {
+        return DocumentSimpleTableEditResult.invalidIndex;
+      }
       if (!insert && length == 1) {
         return DocumentSimpleTableEditResult.minimumSize;
       }
-      if (insert &&
-          !_fitsTableBudget(
-            shape.rows + (row ? 1 : 0),
-            shape.columns + (row ? 0 : 1),
-          )) {
-        return DocumentSimpleTableEditResult.tooLarge;
+      if (insert) {
+        final additionalNodes = row ? 1 + 2 * shape.columns : 2 * shape.rows;
+        if (!_fitsTableBudget(
+              shape.rows + (row ? 1 : 0),
+              shape.columns + (row ? 0 : 1),
+            ) ||
+            !_fitsDocumentNodeBudget(editor.document.root, additionalNodes)) {
+          return DocumentSimpleTableEditResult.tooLarge;
+        }
+      }
+      if (duplicateIndex != null &&
+          !_canDuplicateAxis(table, duplicateIndex, row: row)) {
+        return DocumentSimpleTableEditResult.unsupportedContent;
       }
       final position = _selectionAfterEdit(
         editor,
@@ -259,7 +462,9 @@ class DocumentSimpleTableEditor {
         if (insert) {
           transaction.insertNode(
             [...table.path, index],
-            _row(shape.columns),
+            duplicateIndex == null
+                ? _row(shape.columns)
+                : table.children[duplicateIndex].copyWith(),
             deepCopy: false,
           );
         } else {
@@ -270,7 +475,9 @@ class DocumentSimpleTableEditor {
           if (insert) {
             transaction.insertNode(
               [...tableRow.path, index],
-              _cell(),
+              duplicateIndex == null
+                  ? _cell()
+                  : tableRow.children[duplicateIndex].copyWith(),
               deepCopy: false,
             );
           } else {
@@ -279,6 +486,18 @@ class DocumentSimpleTableEditor {
         }
       }
       final changes = _reindexMetadata(table, index, row: row, insert: insert);
+      if (duplicateIndex != null) {
+        final original = table.attributes;
+        for (final key in row ? _rowMaps : _columnMaps) {
+          final source = original[key];
+          final target = changes[key];
+          if (source is Map &&
+              target is Map<String, dynamic> &&
+              source.containsKey('$duplicateIndex')) {
+            target['$index'] = source['$duplicateIndex'];
+          }
+        }
+      }
       if (changes.isNotEmpty) transaction.updateNode(table, changes);
       transaction.afterSelection = af.Selection.collapsed(position);
       if (editor.undoManager.undoStack.isNonEmpty) {
@@ -293,6 +512,35 @@ class DocumentSimpleTableEditor {
     } catch (_) {
       return DocumentSimpleTableEditResult.staleContext;
     }
+  }
+
+  bool _canDuplicateAxis(af.Node table, int index, {required bool row}) {
+    if (row && table.children[index].attributes.isNotEmpty) return false;
+    final cells = row
+        ? table.children[index].children
+        : table.children.map((tableRow) => tableRow.children[index]);
+    for (final cell in cells) {
+      if (cell.attributes.isNotEmpty || cell.children.length != 1) return false;
+      final paragraph = cell.children.single;
+      if (paragraph.type != af.ParagraphBlockKeys.type ||
+          paragraph.children.isNotEmpty ||
+          paragraph.attributes.keys.any(
+            (key) => !const {
+              af.blockComponentDelta,
+              af.blockComponentAlign,
+              af.blockComponentBackgroundColor,
+              af.blockComponentTextDirection,
+            }.contains(key),
+          )) {
+        return false;
+      }
+      final delta = paragraph.delta;
+      if (delta == null ||
+          !isSafeDocumentTextRange(paragraph, 0, delta.length)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   Map<String, dynamic> _reindexMetadata(
@@ -392,4 +640,16 @@ class DocumentSimpleTableEditor {
     nextPath[prefix.length + (row ? 0 : 1)] = adjusted(selectedIndex);
     return selection.start.copyWith(path: nextPath);
   }
+}
+
+bool _fitsDocumentNodeBudget(af.Node root, int additionalNodes) {
+  var remaining = DailyNotesDocumentEnvelope.maxNodes - additionalNodes;
+  if (remaining < 1) return false;
+  final pending = <af.Node>[root];
+  while (pending.isNotEmpty) {
+    final node = pending.removeLast();
+    if (--remaining < 0) return false;
+    pending.addAll(node.children);
+  }
+  return true;
 }
