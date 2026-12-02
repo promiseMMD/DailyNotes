@@ -14,19 +14,24 @@ import 'document_text_safety.dart';
 /// editing the source document. In particular, it never removes unsupported
 /// content to make a table appear valid.
 class DocumentSimpleTablePreviewData {
-  DocumentSimpleTablePreviewData._(List<List<String>> cells)
-    : cells = List.unmodifiable(cells.map(List<String>.unmodifiable));
+  DocumentSimpleTablePreviewData._(
+    List<List<String>> cells, {
+    required this.headerRow,
+    required this.headerColumn,
+  }) : cells = List.unmodifiable(cells.map(List<String>.unmodifiable));
 
   final List<List<String>> cells;
+  final bool headerRow;
+  final bool headerColumn;
 }
 
-/// Reads the raw node before the SDK can discard unknown fields. Styled or
-/// otherwise complex tables are rejected instead of being shown incompletely.
+/// Reads the raw node before the SDK can discard unknown fields. Header rows
+/// and columns are supported; other styles or complex cells are rejected
+/// instead of being shown incompletely.
 DocumentSimpleTablePreviewData? readPlainSimpleTablePreview(Object? value) {
-  const boolKeys = {
+  const headerKeys = {
     DocumentSimpleTableKeys.headerRow,
     DocumentSimpleTableKeys.headerColumn,
-    DocumentSimpleTableKeys.distributeWidths,
   };
   const mapKeys = {
     DocumentSimpleTableKeys.rowColors,
@@ -53,12 +58,19 @@ DocumentSimpleTablePreviewData? readPlainSimpleTablePreview(Object? value) {
   final table = value! as Map;
   final data = table['data'] as Map? ?? const {};
   if (data.keys.any(
-    (key) => !boolKeys.contains(key) && !mapKeys.contains(key),
+    (key) =>
+        !headerKeys.contains(key) &&
+        key != DocumentSimpleTableKeys.distributeWidths &&
+        !mapKeys.contains(key),
   )) {
     return null;
   }
-  for (final key in boolKeys) {
-    if (data[key] != null && data[key] != false) return null;
+  for (final key in headerKeys) {
+    if (data[key] != null && data[key] is! bool) return null;
+  }
+  if (data[DocumentSimpleTableKeys.distributeWidths] != null &&
+      data[DocumentSimpleTableKeys.distributeWidths] != false) {
+    return null;
   }
   for (final key in mapKeys) {
     final item = data[key];
@@ -133,7 +145,11 @@ DocumentSimpleTablePreviewData? readPlainSimpleTablePreview(Object? value) {
     }
     result.add(rowText);
   }
-  return DocumentSimpleTablePreviewData._(result);
+  return DocumentSimpleTablePreviewData._(
+    result,
+    headerRow: data[DocumentSimpleTableKeys.headerRow] == true,
+    headerColumn: data[DocumentSimpleTableKeys.headerColumn] == true,
+  );
 }
 
 /// Static sample for the isolated editor preview, not an editable block.
@@ -157,17 +173,32 @@ class DocumentSimpleTablePreview extends StatelessWidget {
           border: TableBorder.all(color: border),
           defaultColumnWidth: const FixedColumnWidth(columnWidth),
           children: [
-            for (final row in table.cells)
+            for (final (rowIndex, row) in table.cells.indexed)
               TableRow(
                 children: [
-                  for (final cell in row)
+                  for (final (columnIndex, cell) in row.indexed)
                     Container(
                       constraints: const BoxConstraints(minHeight: rowHeight),
                       padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
                       alignment: Alignment.centerLeft,
+                      color:
+                          (table.headerRow && rowIndex == 0) ||
+                              (table.headerColumn && columnIndex == 0)
+                          ? documentSimpleTableHeaderColor(
+                              Theme.of(context).brightness,
+                            )
+                          : null,
                       child: Text(
                         cell,
-                        style: context.theme.typography.bodyLarge.onSurface,
+                        style: context.theme.typography.bodyLarge.onSurface
+                            .merge(
+                              (table.headerRow && rowIndex == 0) ||
+                                      (table.headerColumn && columnIndex == 0)
+                                  ? documentSimpleTableHeaderTextStyle(
+                                      context.theme.typography.font,
+                                    )
+                                  : null,
+                            ),
                       ),
                     ),
                 ],

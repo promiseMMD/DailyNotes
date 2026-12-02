@@ -13,6 +13,7 @@ import '../editor/document_editor_back_controller.dart';
 import '../editor/document_envelope.dart';
 import '../editor/document_history_actions.dart';
 import '../editor/document_outline_navigation.dart';
+import '../editor/document_recovery_view.dart';
 import '../notes/document_bookmarks.dart';
 import '../notes/rich_note_outline.dart';
 import '../recovery/emergency_document_exporter.dart';
@@ -553,22 +554,9 @@ class _RichDiaryPageState extends State<RichDiaryPage>
           ],
         ),
         body: editor == null
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(t.richDocumentUnsupported),
-                      TextButton(
-                        onPressed: () => Clipboard.setData(
-                          ClipboardData(text: _base.content),
-                        ),
-                        child: Text(t.copyOriginalJson),
-                      ),
-                    ],
-                  ),
-                ),
+            ? UnsupportedDocumentRecoveryView(
+                raw: _base.content,
+                format: DocumentRecoveryFormat.envelope,
               )
             : SafeArea(
                 child: Column(

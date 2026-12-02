@@ -15,6 +15,7 @@ import '../dailynotes/editor/document_envelope.dart';
 import '../dailynotes/editor/document_history_actions.dart';
 import '../dailynotes/editor/document_metadata_save_controller.dart';
 import '../dailynotes/editor/document_outline_navigation.dart';
+import '../dailynotes/editor/document_recovery_view.dart';
 import '../dailynotes/notes/document_bookmarks.dart';
 import '../dailynotes/notes/rich_note_outline.dart';
 import '../dailynotes/recovery/emergency_document_exporter.dart';
@@ -1250,10 +1251,9 @@ class _ModMonthComposerState extends State<ModMonthComposer>
                               ),
                             )
                           : _documentEditor == null
-                          ? Center(
-                              child: Text(
-                                l10n.dailynotes.richDocumentUnsupported,
-                              ),
+                          ? UnsupportedDocumentRecoveryView(
+                              raw: _body,
+                              format: DocumentRecoveryFormat.envelope,
                             )
                           : AbsorbPointer(
                               absorbing: _locked,

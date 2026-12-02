@@ -8,15 +8,15 @@
 
 折叠区块的数据字段、基础回车行为和标题起点退格参考 AppFlowy 0.15.1 的 [Toggle 组件](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/toggle/toggle_block_component.dart)及 [快捷操作](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/toggle/toggle_block_shortcuts.dart)；AppFlowy 仓库与本项目均采用 AGPL-3.0。DailyNotes 的折叠状态采用会话内显示覆盖，并保护空标题的子树，行为不宣称与官方 APK 完全相同。
 
-表格方面，AppFlowy 0.15.1 的[简单表格](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_block_component.dart)采用表格、行、单元格的嵌套结构，移动端「+」默认[插入 2 × 2](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/mobile_toolbar_v3/add_block_menu_item_builder.dart)。项目当前依赖自带的旧 `table` 使用带坐标的单元格，不能直接视为同一种结构；独立体验页现可插入简单表格、编辑单元格、设置基础行内样式和表头，通过行列菜单插入、复制、清空或删除，并经二次确认删除整表；正式文档尚未开放表格入口或保存。菜单与表头参考 AppFlowy 0.15.1 的[移动操作面板](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_widgets/_simple_table_bottom_sheet_actions.dart)和[表头样式](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_constants.dart)，目前仍是功能子集。
+表格方面，AppFlowy 0.15.1 的[简单表格](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_block_component.dart)采用表格、行、单元格的嵌套结构，移动端「+」默认[插入 2 × 2](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/mobile_toolbar_v3/add_block_menu_item_builder.dart)。项目当前依赖自带的旧 `table` 使用带坐标的单元格，不能直接视为同一种结构；独立体验页现可插入简单表格、编辑单元格、设置基础行内样式和表头，通过行列菜单插入、复制、清空或删除，并经二次确认删除整表；正式文档尚未开放表格入口或保存。不可编辑原文的恢复界面可只读预览部分小型纯文本简单表格及其表头，明确提示其他内容可能未显示。菜单与表头参考 AppFlowy 0.15.1 的[移动操作面板](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_widgets/_simple_table_bottom_sheet_actions.dart)和[表头样式](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_constants.dart)，目前仍是功能子集。
 
 当前差异：体验页表头开关操作后会关闭面板，以便重新核验焦点、选区和输入状态；上游标签源码保持面板打开，后续需在会话状态保护成熟后对齐。行列复制、清空和纯文本复制只支持每格一个普通段落，复杂结构会提示并保留原内容；上游[清空实现](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_operations/simple_table_content_operation.dart)重建单元格，体验页目前只清除受支持的段落文字并保留段落属性。行列纯文本复制以换行连接单元格，与上游纯文本回退一致，但不支持上游富格式表格剪贴板；行列颜色、附件、正式持久历史及真实 Android 交互仍未完成，不作为最终能力删减。
 
 ## 整份规范的证据建档进度
 
-**71 / 285（24.9%）**　`[██████░░░░░░░░░░░░░░░░░░░]`
+**72 / 285（25.3%）**　`[██████░░░░░░░░░░░░░░░░░░░]`
 
-分母按 V3.99 原文中的 `DN-001`～`DN-285` 的 285 个唯一编号核对，包含已确认和仍待讨论的条目；分子仅统计下表已建立至少一条代码及测试证据的编号。这是**证据建档覆盖率，不是产品完成率或验收通过率**。其余 214 条尚未逐条建档，可能已有实现，也可能未实现或仍待讨论，不能直接归为未完成。相比此前 V3.92，规范新增 DN-279～285 的附件任务条款；本轮为体验页表格的 DN-257/258 补充证据，未宣称正式表格或附件功能完成。
+分母按 V3.99 原文中的 `DN-001`～`DN-285` 的 285 个唯一编号核对，包含已确认和仍待讨论的条目；分子仅统计下表已建立至少一条代码及测试证据的编号。这是**证据建档覆盖率，不是产品完成率或验收通过率**。其余 213 条尚未逐条建档，可能已有实现，也可能未实现或仍待讨论，不能直接归为未完成。相比此前 V3.92，规范新增 DN-279～285 的附件任务条款；本轮为不支持格式的恢复退路补充 DN-183 证据，未宣称正式表格或附件功能完成。
 
 | 规范编号 | 已建档的证据与尚缺内容 | 状态 |
 | --- | --- | --- |
@@ -44,6 +44,7 @@
 | DN-180 | 动态工具栏和选区菜单已测试；折叠内容跨块复制仅提取可见纯文本，覆盖阅读态和外接键盘；剪切/粘贴暂只在不保存的体验页提供，正式记录及真机交互未完成 | 部分实现 |
 | DN-181 | Aa 的标题顺序、格式选中态和链接/行内代码组合入口已按官方标签源码实现并测试；后续 DN-205/262 的面板与工具栏规则优先，完整原版能力及真机待验 | 部分实现 |
 | DN-182 | 移动端「+」支持普通 Toggle 和 1～3 级 Toggle Heading；无子块段落和标题可用 `> ` 快捷创建 Toggle；媒体等原版能力和真机对照仍未完成 | 部分实现 |
+| DN-183 | 笔记、日记和长期追加使用 AppFlowy JSON；不支持的笔记、日记、长期草稿及已提交长期记录提供原文复制和受限只读表格预览，不回写原文；长期月份加载失败时需经只读入口，异常版本归属会拒绝展示；完整事务历史、附件及跨端恢复待完成 | 部分实现 |
 | DN-193 | 日记、笔记和长期追加使用共享正文画布；`unified_editor_entry_test.dart` 分别覆盖正式保存、笔记保存和长期草稿/提交边界；完整编辑能力及真机待验 | 部分实现 |
 | DN-195 | 日记、笔记和长期追加保留各自业务标题/日期及共享正文画布；编辑器完整视觉及真机待验 | 部分实现 |
 | DN-196 | 自动测试覆盖三类记录业务头部与正文共同滚动；笔记文件夹和标签也随正文滚动；中文输入法及真机待验 | 部分实现 |
@@ -74,7 +75,7 @@
 | DN-243 | 横屏下限制 Aa 高度并允许面板内部滚动；极小屏幕、播放器及 Android 设备待验 | 部分实现 |
 | DN-257 | 不保存的体验页支持行列插入、复制、清空、删除及撤销；整表删除经二次确认并可撤销；清空仅支持每格一个普通段落，正式文档的 Revision/Operation 持久历史、附件及 PC 往返尚未实现 | 部分实现 |
 | DN-258 | 体验页行列操作在模型和界面均限制至少保留 1×1，禁用时说明原因；整表使用独立确认入口；正式文档、PC 和远程 API 尚未接入 | 部分实现 |
-| DN-259 | 文档入口、链接操作和剪贴板内核均拒绝会丢失未知 Delta 操作或字段的写回；旧表格额外验证行列、单元格、尺寸与内容结构，异常文档保留原文供恢复；复杂文档安全查看和 PC Web 未完成 | 部分实现 |
+| DN-259 | 文档入口、链接操作和剪贴板内核均拒绝会丢失未知 Delta 操作或字段的写回；旧表格额外验证行列、单元格、尺寸与内容结构；不支持格式的笔记、日记及长期记录可复制原文并预览部分简单表格；多版本头、损坏索引的恢复和 PC Web 未完成 | 部分实现 |
 | DN-260 | `rich_editor_toolbar_test.dart` 覆盖上下文动作和选区菜单；完整区块映射待实现 | 部分实现 |
 | DN-261 | `rich_editor_toolbar_test.dart` 覆盖键盘开合、窄屏选区菜单分行与工具栏共存；候选栏和设备旋转待验 | 部分实现 |
 | DN-262 | `rich_editor_toolbar_test.dart` 覆盖 160、192、240、320、430 逻辑像素宽度的快捷操作收纳、窗口变宽后菜单动作及收起键盘；更多区块、无障碍字号及真实设备待验 | 部分实现 |
@@ -199,7 +200,7 @@
 | 内部行列事务 | 已实现并自动化测试 | 增删、复制及清空受支持的行列、已知样式索引迁移及撤销重做；拒绝未知元数据或不安全的选区。按 DN-258 保留最后一行和一列；正式历史与跨端未实现 |
 | 体验页静态示例 | 已实现并自动化测试 | 基础纯文本网格支持横向滚动及明暗主题；尺寸与边框色参考[官方常量](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_constants.dart)；从原始结构严格解析，拒绝未知字段、格式、非矩形和超限数据；不修改体验正文 |
 | 体验页正文试用（基础） | 已实现并自动化测试 | 「+」插入 2 × 2 表格，单元格可输入、设置基础行内样式；选中行列菜单支持插入、复制行列、复制行列纯文本、清空、删除、设置表头和撤销重做，整表删除需二次确认；最后一行或列不可删除，但可清空；跨单元格、换行和边界删除暂受保护；复杂内容清空和复制暂拒绝并提示；内容不会保存，真实 Android 输入法与手势待验 |
-| 正式文档渲染与查看 | 部分实现 | 体验页已有表格、行和单元格组件及基础选区；正式正文尚未接入，复杂表格样式和内容不能只显示一部分 |
+| 正式文档渲染与查看 | 部分实现 | 不支持格式的笔记、日记及长期记录可只读预览最多 3 个顶层小型纯文本表格及其表头，并提示其他内容可能未显示；长期月份加载失败可从只读入口查看当前原文，异常版本归属或多头仍拒绝读取；正式正文渲染和复杂样式未接入 |
 | 正式存储与回读 | 未完成 | 需整篇文档限制、笔记及日记/长期记录的保存回读和未知内容保护；当前校验器仍拒绝新表格 |
 | 正式文档插入与单元格编辑 | 未完成 | 需正式正文「+」入口、输入法、选区、跨单元格删除与撤销保护 |
 | 完整表格样式和操作 | 部分实现 | 体验页已提供表头行列的明暗背景及段落粗体、受支持行列的复制、清空和整表确认删除；纯文本复制不含格式；颜色、对齐、宽度、拖动、复杂内容复制与其他操作仍待实现或对照官方行为 |
@@ -321,7 +322,9 @@
 
 ## 本机测试说明
 
-本轮对体验页表格、剪贴板、输入法、数据保护、历史栈和三类记录入口进行 207 项相关回归；补充中文、表情、链接及清空操作与此前输入分开撤销的检查后，表格专项复测 52 项，均通过，两批有重叠且不累加。测试临时关闭 fast 系列原生资源构建并在结束后恢复配置。行列清空与删除区分、富文本恢复、1×1 清空、纯文本复制及剪贴板失败、复杂内容和过期选区保护已有自动化覆盖；仅为不保存的体验页，实际 Android 设备仍未验收。进度脚本已使用 V3.99 原文核对 285 个编号和本表分母。
+本轮对记录恢复、表格只读预览、笔记和日记编辑、长期草稿与月份读写运行 134 项相关回归；补充多版本头保护后复测恢复专项 12 项，均通过，两批有重叠且不累加。覆盖原文不被写回、复制失败、页面切换、受限表格及表头、小屏滚动、已保存记录和草稿恢复、版本归属异常及多头拒绝。两项旧测试分别按历史永久保留规则及固定测试月份修正。测试临时关闭 fast 系列原生资源构建并在结束后恢复配置；真实 Android 设备、损坏索引修复及跨端恢复仍未验收。进度脚本已使用 V3.99 原文核对 285 个编号和本表分母。
+
+此前对体验页表格、剪贴板、输入法、数据保护、历史栈和三类记录入口进行 207 项相关回归；补充中文、表情、链接及清空操作与此前输入分开撤销的检查后，表格专项复测 52 项，均通过，两批有重叠且不累加。
 
 此前针对表格、剪贴板、输入法、数据保护、历史栈和三类记录入口回归 187 项；补充可变字体表头后复测 112 项，均通过，两批有重叠且不累加。
 

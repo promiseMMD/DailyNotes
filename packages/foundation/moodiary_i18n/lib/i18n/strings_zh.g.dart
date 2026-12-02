@@ -1992,6 +1992,9 @@ class Translations$dailynotes$zh {
 	/// zh: '文档格式暂不支持或内容损坏，已保留原文，请勿覆盖。'
 	String get richDocumentUnsupported => '文档格式暂不支持或内容损坏，已保留原文，请勿覆盖。';
 
+	/// zh: '以下仅预览部分可识别的小型纯文本表格，其他正文、格式和附件可能未显示；此处不能编辑。原始内容未更改。'
+	String get recoveryTablePreviewNotice => '以下仅预览部分可识别的小型纯文本表格，其他正文、格式和附件可能未显示；此处不能编辑。原始内容未更改。';
+
 	/// zh: '复制文档 JSON'
 	String get copyRichJson => '复制文档 JSON';
 
@@ -3919,6 +3922,24 @@ class Translations$month$zh {
 
 	/// zh: '读取或格式校验失败，缓存仅供查看。重新验证成功后才能编辑。'
 	String get readOnly => '读取或格式校验失败，缓存仅供查看。重新验证成功后才能编辑。';
+
+	/// zh: '查看本月原文（只读）'
+	String get recoveryBrowse => '查看本月原文（只读）';
+
+	/// zh: '只读恢复'
+	String get recoveryTitle => '只读恢复';
+
+	/// zh: '此处是打开时本月原文的只读快照，包括回收站内容。其他操作可能改变记录；返回并重新打开可读取最新内容。'
+	String get recoveryNotice => '此处是打开时本月原文的只读快照，包括回收站内容。其他操作可能改变记录；返回并重新打开可读取最新内容。';
+
+	/// zh: '记录'
+	String get recoveryEntry => '记录';
+
+	/// zh: '本月没有可读取的原文。'
+	String get recoveryEmpty => '本月没有可读取的原文。';
+
+	/// zh: '无法读取本月原文，请稍后重试。'
+	String get recoveryFailed => '无法读取本月原文，请稍后重试。';
 
 	/// zh: '未取得编辑器确认的可保存正文，或正文包含当前不支持的格式。草稿仍留在编辑器中，请重试；可复制 JSON 留存。'
 	String get snapshotFailed => '未取得编辑器确认的可保存正文，或正文包含当前不支持的格式。草稿仍留在编辑器中，请重试；可复制 JSON 留存。';

@@ -50,7 +50,7 @@ class _Repository extends ModNativeMonthRepository{
     return ModNativeMonthSnapshot(topic:Diary.create(title:'Native topic',
       content:doc('topic'),contentText:'topic',imageName:[],audioName:[],videoName:[],
       tags:[ModDiary.topicTag],type:DiaryType.tiptap).copyWith(id:topic),
-      monthKey:month,months:[month],legacyCount:0,
+      monthKey:month,months:{month,'2026-11'}.toList(),legacyCount:0,
       blocks:blocks.values.where((b)=>b.monthKey==month));
   }
   @override Future<ModStoredBlock> commit(ModMonthMutation op)async{
@@ -109,6 +109,13 @@ void main(){
 
   testWidgets('month day header opens a separate daily route and Back preserves month view',(tester)async{
     await mount(tester,day:null);
+    // The month view starts at the real current month, whereas this fixture's
+    // entries live in November 2026. Select it explicitly so the test does
+    // not depend on the calendar month in which it runs.
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2026-11').last);
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text(l10n.month.openDay).first);
     await tester.tap(find.text(l10n.month.openDay).first);
     await tester.pumpAndSettle();

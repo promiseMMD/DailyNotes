@@ -155,6 +155,7 @@
   "lockEditing": "锁定编辑",
   "unlockEditing": "解锁编辑",
   "richDocumentUnsupported": "文档格式暂不支持或内容损坏，已保留原文，请勿覆盖。",
+  "recoveryTablePreviewNotice": "以下仅预览部分可识别的小型纯文本表格，其他正文、格式和附件可能未显示；此处不能编辑。原始内容未更改。",
   "copyRichJson": "复制文档 JSON",
   "richEmergencyExportWarning": "仅包含当前富文本文档和文字，不含附件或其他记录。密码遗失后无法恢复；ZIP 文件名可能可见。",
   "richEmergencyExportPartial": "已导出部分内容：当前文档和文字，不含附件",

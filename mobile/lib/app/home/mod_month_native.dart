@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show Variable;
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 
@@ -121,6 +122,40 @@ class ModNativeMonthRepository {
       months: months, blocks: blocks,
       legacyCount: all.where((d) => d.show &&
         ModDiary.topicIdOf(d) == topicId).length);
+  });
+
+  /// Read raw current heads for an explicit recovery screen after the normal
+  /// snapshot fails validation. This never authorizes edits or treats any body
+  /// as a valid document. Check ownership before exposing a head: a damaged
+  /// index must not display a revision belonging to a different block.
+  Future<List<ModStoredBlock>> readRecoveryMonth(
+    String topicId,
+    String monthKey,
+  ) => store.db.transaction(() async {
+    await _topic(topicId);
+    final heads = await store.db.customSelect(
+      'SELECT b.block_id AS owner_block_id, r.block_id AS revision_block_id '
+      'FROM mod_month_blocks b '
+      'LEFT JOIN mod_month_heads h ON b.block_id = h.block_id '
+      'LEFT JOIN mod_month_revisions r ON h.revision_id = r.revision_id '
+      'WHERE b.topic_id = ? AND b.month_key = ?',
+      variables: [Variable.withString(topicId), Variable.withString(monthKey)],
+    ).get();
+    for (final row in heads) {
+      if (row.readNullable<String>('revision_block_id') !=
+          row.read<String>('owner_block_id')) {
+        throw const ModMonthStoreException('invalid_recovery_head');
+      }
+    }
+    final blocks = await store.readMonth(
+      topicId: topicId,
+      monthKey: monthKey,
+      includeDeleted: true,
+    );
+    if (blocks.length != heads.length) {
+      throw const ModMonthStoreException('invalid_recovery_head');
+    }
+    return List.unmodifiable(blocks);
   });
 
   Future<ModStoredBlock> commit(ModMonthMutation operation) async {

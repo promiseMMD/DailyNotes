@@ -721,6 +721,7 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get lockEditing => 'Lock editing';
 	@override String get unlockEditing => 'Unlock editing';
 	@override String get richDocumentUnsupported => 'This document is unsupported or damaged. Its original content has been preserved.';
+	@override String get recoveryTablePreviewNotice => 'Only some recognizable small plain-text tables are shown below. Other text, formatting, and attachments may be missing. This preview is read-only; the original content is unchanged.';
 	@override String get copyRichJson => 'Copy document JSON';
 	@override String get richEmergencyExportWarning => 'Includes current rich document and text only, not attachments or other records. A lost password cannot be recovered; ZIP filenames may remain visible.';
 	@override String get richEmergencyExportPartial => 'Partial export saved: current document and text, no attachments';
@@ -1426,6 +1427,12 @@ class _Translations$month$en extends Translations$month$zh {
 	@override String get empty => 'No matching records in this month.';
 	@override String get loadMore => 'Show 50 more';
 	@override String get readOnly => 'Reading or format validation failed. Cached content is read-only until verification succeeds.';
+	@override String get recoveryBrowse => 'View this month\'s originals (read-only)';
+	@override String get recoveryTitle => 'Read-only recovery';
+	@override String get recoveryNotice => 'This read-only snapshot shows the month\'s originals as they were when opened, including items in the recycle bin. Other actions may change them; go back and reopen to read the latest content.';
+	@override String get recoveryEntry => 'Record';
+	@override String get recoveryEmpty => 'There are no readable originals for this month.';
+	@override String get recoveryFailed => 'Could not read this month\'s originals. Please try again.';
 	@override String get snapshotFailed => 'No acknowledged editor document was received, or the document contains unsupported formatting. The draft remains in the editor. Retry or copy its JSON.';
 	@override String get emptyBody => 'The record body cannot be empty.';
 	@override String get conflict => 'This block changed elsewhere, was deleted, or has a summary identity conflict. No newer version was overwritten. Copy the draft, leave, refresh and edit again.';

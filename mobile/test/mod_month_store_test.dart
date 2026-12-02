@@ -251,13 +251,20 @@ void main() {
       expect(rows.map((b)=>b.blockId),[blockB,blockA]);
     });
 
-    test('whole-app reset also clears custom v4 tables', () async {
-      await create();
-      await db.clearAll();
-      final v = await db.customSelect(
+    test('whole-app reset preserves protected revision history', () async {
+      final created = await create();
+      await expectLater(db.clearAll(), throwsA(isA<HistoryRetentionException>()));
+      final blocks = await db.customSelect(
         'SELECT COUNT(*) AS n FROM mod_month_blocks',
-      ).get();
-      expect(v.single.read<int>('n'),0);
+      ).getSingle();
+      final revisions = await db.customSelect(
+        'SELECT COUNT(*) AS n FROM mod_month_revisions',
+      ).getSingle();
+      expect(blocks.read<int>('n'), 1);
+      expect(revisions.read<int>('n'), 1);
+      final remaining = await store.readMonth(topicId: topic, monthKey: month);
+      expect(remaining.single.revisionId, created.revisionId);
+      expect(remaining.single.tiptapJson, created.tiptapJson);
     });
   });
 }

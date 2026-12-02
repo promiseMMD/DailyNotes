@@ -155,6 +155,7 @@
   "lockEditing": "Lock editing",
   "unlockEditing": "Unlock editing",
   "richDocumentUnsupported": "This document is unsupported or damaged. Its original content has been preserved.",
+  "recoveryTablePreviewNotice": "Only some recognizable small plain-text tables are shown below. Other text, formatting, and attachments may be missing. This preview is read-only; the original content is unchanged.",
   "copyRichJson": "Copy document JSON",
   "richEmergencyExportWarning": "Includes current rich document and text only, not attachments or other records. A lost password cannot be recovered; ZIP filenames may remain visible.",
   "richEmergencyExportPartial": "Partial export saved: current document and text, no attachments",

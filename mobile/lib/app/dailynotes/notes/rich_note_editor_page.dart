@@ -12,6 +12,7 @@ import '../editor/document_canvas.dart';
 import '../editor/document_editor_back_controller.dart';
 import '../editor/document_history_actions.dart';
 import '../editor/document_outline_navigation.dart';
+import '../editor/document_recovery_view.dart';
 import '../recovery/emergency_document_exporter.dart';
 import '../recovery/emergency_note_export.dart';
 import 'document_bookmarks.dart';
@@ -946,30 +947,11 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
           ],
         ),
         body: editor == null
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(t.richDocumentUnsupported),
-                      if (widget.note?.documentJson != null)
-                        TextButton(
-                          onPressed: () async {
-                            await Clipboard.setData(
-                              ClipboardData(text: widget.note!.documentJson!),
-                            );
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(
-                                context,
-                              ).showSnackBar(SnackBar(content: Text(t.copied)));
-                            }
-                          },
-                          child: Text(t.copyOriginalJson),
-                        ),
-                    ],
-                  ),
-                ),
+            ? UnsupportedDocumentRecoveryView(
+                raw: widget.note?.documentJson,
+                format: widget.note?.documentVersion == 1
+                    ? DocumentRecoveryFormat.native
+                    : DocumentRecoveryFormat.unknown,
               )
             : SafeArea(
                 child: Column(

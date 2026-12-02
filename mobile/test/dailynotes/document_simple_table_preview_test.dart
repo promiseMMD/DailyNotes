@@ -52,11 +52,24 @@ void main() {
     expect(view.cells.last.last, isEmpty);
   });
 
+  test('reads supported header flags without changing cell text', () {
+    final raw = rawTable();
+    raw['data']['enable_header_row'] = true;
+    raw['data']['enable_header_column'] = true;
+    final before = jsonEncode(raw);
+    final table = readPlainSimpleTablePreview(raw)!;
+    expect(table.headerRow, isTrue);
+    expect(table.headerColumn, isTrue);
+    expect(table.cells.first.first, '0,0');
+    expect(jsonEncode(raw), before);
+  });
+
   test('rejects unknown, styled and non-rectangular table structures', () {
     final cases = <void Function(Map<String, dynamic>)>[
       (raw) => raw['unknown'] = true,
       (raw) => raw['data']['future'] = true,
-      (raw) => raw['data']['enable_header_row'] = true,
+      (raw) => raw['data']['enable_header_row'] = 'true',
+      (raw) => raw['data']['distribute_column_widths_evenly'] = true,
       (raw) => raw['data']['column_widths'] = {'0': 160},
       (raw) => raw['children'][0]['data'] = {'future': true},
       (raw) => raw['children'][0]['children'][0]['data'] = {'future': true},
@@ -136,4 +149,30 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('headers render with the reference background and bold text', (
+    tester,
+  ) async {
+    final raw = rawTable();
+    raw['data']['enable_header_row'] = true;
+    raw['data']['enable_header_column'] = true;
+    final table = readPlainSimpleTablePreview(raw)!;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMuiTheme(brightness: Brightness.light),
+        home: Scaffold(body: DocumentSimpleTablePreview(table: table)),
+      ),
+    );
+    final header = tester.widget<Text>(find.text('0,1'));
+    final normal = tester.widget<Text>(find.text('1,1'));
+    expect(header.style!.fontWeight, FontWeight.bold);
+    expect(normal.style!.fontWeight, isNot(FontWeight.bold));
+    final headerContainer = tester.widget<Container>(
+      find
+          .ancestor(of: find.text('0,1'), matching: find.byType(Container))
+          .first,
+    );
+    expect(headerContainer.color, const Color(0xFFF2F2F2));
+    expect(tester.takeException(), isNull);
+  });
 }

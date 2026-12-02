@@ -1,16 +1,17 @@
 import 'dart:async';
 
-import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_editor/moodiary_editor.dart';
+import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
 import 'mod_month_composer.dart';
+import 'mod_month_day_preview.dart';
 import 'mod_month_native.dart';
+import 'mod_month_order.dart';
+import 'mod_month_recovery.dart';
 import 'mod_month_store.dart';
 import 'mod_month_updates.dart';
-import 'mod_month_day_preview.dart';
-import 'mod_month_order.dart';
 
 class ModMonthPage extends StatefulWidget {
   final String topicId;
@@ -49,6 +50,7 @@ class _ModMonthPageState extends State<ModMonthPage>
   bool _recycle = false;
   bool _opened = false;
   bool _composing = false;
+  bool _recovering = false;
   List<ModAppendDraft> _drafts = const [];
   bool _draftLoadFailed = false;
   int _generation = 0;
@@ -128,6 +130,44 @@ class _ModMonthPageState extends State<ModMonthPage>
         _loading = false;
         _error = l10n.month.readOnly;
       });
+    }
+  }
+
+  Future<void> _openRecovery() async {
+    if (_loading || _recovering) return;
+    final month = _month;
+    final topicId = widget.topicId;
+    final route = ModalRoute.of(context);
+    setState(() => _recovering = true);
+    try {
+      final blocks = await widget.repository.readRecoveryMonth(topicId, month);
+      if (!mounted ||
+          _month != month ||
+          widget.topicId != topicId ||
+          !identical(ModalRoute.of(context), route) ||
+          route?.isCurrent != true) {
+        return;
+      }
+      unawaited(
+        Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => ModMonthRecoveryPage(month: month, blocks: blocks),
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted ||
+          _month != month ||
+          widget.topicId != topicId ||
+          !identical(ModalRoute.of(context), route) ||
+          route?.isCurrent != true) {
+        return;
+      }
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(context.l10n.month.recoveryFailed)),
+      );
+    } finally {
+      if (mounted) setState(() => _recovering = false);
     }
   }
 
@@ -409,6 +449,19 @@ class _ModMonthPageState extends State<ModMonthPage>
                 ],
               ),
             ),
+          if (_error != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: TextButton.icon(
+                  key: const ValueKey('month-recovery-open'),
+                  onPressed: _loading || _recovering ? null : _openRecovery,
+                  icon: const Icon(LucideIcons.fileSearch),
+                  label: Text(l10n.month.recoveryBrowse),
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: TextField(
@@ -557,12 +610,8 @@ class _ModMonthPageState extends State<ModMonthPage>
                                 _query.isEmpty &&
                                 previewByDay.containsKey(shown[i].dayKey))
                               Text(
-                                (previewByDay[shown[i].dayKey]?.count ?? 0)
-                                        .toString() +
-                                    ' · ' +
-                                    (previewByDay[shown[i].dayKey]
-                                            ?.previewText ??
-                                        ''),
+                                '${previewByDay[shown[i].dayKey]?.count ?? 0}'
+                                ' · ${previewByDay[shown[i].dayKey]?.previewText ?? ''}',
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: context
