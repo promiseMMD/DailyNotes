@@ -7,7 +7,9 @@ permissions:
   contents: read
 concurrency:
   group: dailynotes-preview-${{ github.ref }}
-  cancel-in-progress: true
+  # Let a build already producing a preview finish; the latest pending run
+  # waits instead of cancelling it when another commit reaches this branch.
+  cancel-in-progress: false
 jobs:
   apk:
     runs-on: ubuntu-latest

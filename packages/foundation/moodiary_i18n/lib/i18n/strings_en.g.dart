@@ -690,6 +690,10 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get editorTableDeleteConfirmMessage => 'The table and its rows, columns, cell contents and attachment references will be removed. You can undo this action.';
 	@override String get editorTableDuplicateRow => 'Duplicate current row';
 	@override String get editorTableDuplicateColumn => 'Duplicate current column';
+	@override String get editorTableCopyRowText => 'Copy current row as plain text';
+	@override String get editorTableCopyColumnText => 'Copy current column as plain text';
+	@override String get editorTableClearRow => 'Clear current row contents';
+	@override String get editorTableClearColumn => 'Clear current column contents';
 	@override String get editorTableHeaderRow => 'Header row';
 	@override String get editorTableHeaderColumn => 'Header column';
 	@override String get editorTablePreviewMinimum => 'The table must keep at least one row and one column.';

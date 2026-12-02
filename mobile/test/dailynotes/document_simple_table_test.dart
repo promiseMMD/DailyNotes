@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
@@ -94,6 +95,249 @@ void main() {
     reopened.dispose();
     document.dispose();
   });
+
+  test(
+    'copy an axis captures plain text without changing the document',
+    () async {
+      final table = createDocumentSimpleTable();
+      fill(table);
+      final editor = editorFor(table);
+      selectCell(editor, [1], 0, 0);
+      final before = jsonEncode(editor.document.toJson());
+      final written = <String>[];
+      Future<void> write(String text) async => written.add(text);
+      expect(
+        await commands.copyAxisText(
+          editor,
+          table,
+          0,
+          row: true,
+          canEdit: () => true,
+          writeText: write,
+        ),
+        DocumentSimpleTableEditResult.applied,
+      );
+      expect(
+        await commands.copyAxisText(
+          editor,
+          table,
+          1,
+          row: false,
+          canEdit: () => true,
+          writeText: write,
+        ),
+        DocumentSimpleTableEditResult.applied,
+      );
+      expect(written, ['0,0\n0,1', '0,1\n1,1']);
+      expect(jsonEncode(editor.document.toJson()), before);
+      expect(editor.undoManager.undoStack.isEmpty, isTrue);
+      expect(
+        await commands.copyAxisText(
+          editor,
+          table,
+          0,
+          row: true,
+          canEdit: () => true,
+          writeText: (_) async => throw StateError('clipboard unavailable'),
+        ),
+        DocumentSimpleTableEditResult.clipboardFailed,
+      );
+      expect(jsonEncode(editor.document.toJson()), before);
+      expect(editor.undoManager.undoStack.isEmpty, isTrue);
+      editor.dispose();
+    },
+  );
+
+  testWidgets('an in-flight plain text copy cannot rewrite a later edit', (
+    tester,
+  ) async {
+    final table = createDocumentSimpleTable();
+    fill(table);
+    final editor = editorFor(table);
+    selectCell(editor, [1], 0, 0);
+    final waiting = Completer<void>();
+    String? copied;
+    final result = commands.copyAxisText(
+      editor,
+      table,
+      0,
+      row: true,
+      canEdit: () => true,
+      writeText: (text) {
+        copied = text;
+        return waiting.future;
+      },
+    );
+    await editor.insertText(0, 'new ', path: [1, 0, 0, 0]);
+    waiting.complete();
+    expect(await result, DocumentSimpleTableEditResult.applied);
+    expect(copied, '0,0\n0,1');
+    expect(textNode(table, 0, 0).delta!.toPlainText(), 'new 0,0');
+    editor.undoManager.undo();
+    await tester.pump();
+    expect(textNode(table, 0, 0).delta!.toPlainText(), '0,0');
+    editor.dispose();
+  });
+
+  testWidgets('clear row and column preserve the grid and undo rich text', (
+    tester,
+  ) async {
+    final table = createDocumentSimpleTable();
+    fill(table);
+    table.updateAttributes({
+      DocumentSimpleTableKeys.headerRow: true,
+      DocumentSimpleTableKeys.rowColors: {'0': 'red'},
+      DocumentSimpleTableKeys.columnWidths: {'1': 180},
+    });
+    textNode(table, 0, 0).updateAttributes({af.blockComponentAlign: 'center'});
+    textNode(table, 0, 1).updateAttributes({
+      af.blockComponentDelta:
+          (af.Delta()
+                ..insert('中文😀', attributes: {'bold': true})
+                ..insert('链接', attributes: {'href': 'https://example.com'}))
+              .toJson(),
+    });
+    final editor = editorFor(table);
+    selectCell(editor, [1], 0, 0);
+    final original = jsonEncode(editor.document.toJson());
+
+    expect(
+      await commands.clearRow(editor, table, 0, canEdit: () => true),
+      DocumentSimpleTableEditResult.applied,
+    );
+    expect(inspectDocumentSimpleTable(table), (rows: 2, columns: 2));
+    expect(textNode(table, 0, 0).delta!.toPlainText(), isEmpty);
+    expect(textNode(table, 0, 1).delta!.toPlainText(), isEmpty);
+    expect(textNode(table, 1, 0).delta!.toPlainText(), '1,0');
+    expect(textNode(table, 0, 0).attributes[af.blockComponentAlign], 'center');
+    expect(table.attributes[DocumentSimpleTableKeys.headerRow], isTrue);
+    expect(table.attributes[DocumentSimpleTableKeys.rowColors], {'0': 'red'});
+    expect(editor.selection!.start.path, [1, 0, 0, 0]);
+    expect(editor.selection!.start.offset, 0);
+    final cleared = jsonEncode(editor.document.toJson());
+    editor.undoManager.undo();
+    await tester.pump();
+    expect(jsonEncode(editor.document.toJson()), original);
+    expect(editor.selection!.start.offset, 1);
+    editor.undoManager.redo();
+    await tester.pump();
+    expect(jsonEncode(editor.document.toJson()), cleared);
+    editor.undoManager.undo();
+    await tester.pump();
+
+    selectCell(editor, [1], 1, 1);
+    expect(
+      await commands.clearColumn(editor, table, 1, canEdit: () => true),
+      DocumentSimpleTableEditResult.applied,
+    );
+    expect(textNode(table, 0, 1).delta!.toPlainText(), isEmpty);
+    expect(textNode(table, 1, 1).delta!.toPlainText(), isEmpty);
+    expect(textNode(table, 1, 0).delta!.toPlainText(), '1,0');
+    expect(table.attributes[DocumentSimpleTableKeys.columnWidths], {'1': 180});
+    expect(editor.selection!.start.offset, 0);
+    editor.undoManager.undo();
+    await tester.pump();
+    expect(jsonEncode(editor.document.toJson()), original);
+    expect(textNode(table, 1, 1).delta!.first.attributes?['bold'], true);
+    editor.dispose();
+  });
+
+  testWidgets('clearing an axis is separate from preceding text input', (
+    tester,
+  ) async {
+    final table = createDocumentSimpleTable();
+    fill(table);
+    final editor = editorFor(table);
+    selectCell(editor, [1], 0, 0);
+    final original = jsonEncode(editor.document.toJson());
+    await editor.insertText(1, 'new', path: [1, 0, 0, 0]);
+    final afterTyping = jsonEncode(editor.document.toJson());
+    expect(
+      await commands.clearRow(editor, table, 0, canEdit: () => true),
+      DocumentSimpleTableEditResult.applied,
+    );
+    editor.undoManager.undo();
+    await tester.pump();
+    expect(jsonEncode(editor.document.toJson()), afterTyping);
+    editor.undoManager.undo();
+    await tester.pump();
+    expect(jsonEncode(editor.document.toJson()), original);
+    editor.dispose();
+  });
+
+  testWidgets('clear works on a 1 x 1 table and an empty clear adds no undo', (
+    tester,
+  ) async {
+    final table = createDocumentSimpleTable(rows: 1, columns: 1);
+    fill(table);
+    final editor = editorFor(table);
+    selectCell(editor, [1], 0, 0);
+    final original = jsonEncode(editor.document.toJson());
+    expect(
+      await commands.clearColumn(editor, table, 0, canEdit: () => true),
+      DocumentSimpleTableEditResult.applied,
+    );
+    expect(inspectDocumentSimpleTable(table), (rows: 1, columns: 1));
+    expect(textNode(table, 0, 0).delta!.toPlainText(), isEmpty);
+    final undoItem = editor.undoManager.undoStack.last;
+    expect(
+      await commands.clearRow(editor, table, 0, canEdit: () => true),
+      DocumentSimpleTableEditResult.applied,
+    );
+    expect(editor.undoManager.undoStack.last, same(undoItem));
+    editor.undoManager.undo();
+    await tester.pump();
+    expect(jsonEncode(editor.document.toJson()), original);
+    expect(editor.undoManager.undoStack.isEmpty, isTrue);
+    editor.dispose();
+  });
+
+  test(
+    'clear rejects complex cells, stale state and unsupported selections',
+    () async {
+      final table = createDocumentSimpleTable();
+      fill(table);
+      table.children[0].children[1].insert(af.paragraphNode(text: 'extra'));
+      final editor = editorFor(table);
+      selectCell(editor, [1], 0, 0);
+      final original = jsonEncode(editor.document.toJson());
+      expect(
+        await commands.clearRow(editor, table, 0, canEdit: () => true),
+        DocumentSimpleTableEditResult.unsupportedContent,
+      );
+      expect(
+        await commands.copyAxisText(
+          editor,
+          table,
+          0,
+          row: true,
+          canEdit: () => true,
+          writeText: (_) async => fail('complex data must not be copied'),
+        ),
+        DocumentSimpleTableEditResult.unsupportedContent,
+      );
+      expect(
+        await commands.clearColumn(editor, table, 0, canEdit: () => false),
+        DocumentSimpleTableEditResult.staleContext,
+      );
+      expect(
+        await commands.clearRow(editor, table, 2, canEdit: () => true),
+        DocumentSimpleTableEditResult.invalidIndex,
+      );
+      editor.selection = af.Selection.single(
+        path: [1, 0, 0, 0],
+        startOffset: 0,
+        endOffset: 1,
+      );
+      expect(
+        await commands.clearColumn(editor, table, 0, canEdit: () => true),
+        DocumentSimpleTableEditResult.unsupportedSelection,
+      );
+      expect(jsonEncode(editor.document.toJson()), original);
+      expect(editor.undoManager.undoStack, isEmpty);
+      editor.dispose();
+    },
+  );
 
   testWidgets(
     'row and column insertions preserve selection and metadata with independent undo',

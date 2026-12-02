@@ -366,6 +366,132 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('row and column clear have distinct labels and undo', (
+    tester,
+  ) async {
+    final mounted = await mount(tester);
+    final editor = mounted.editor;
+    final table = mounted.table;
+    final before = jsonEncode(editor.document.toJson());
+
+    await openAxis(tester, row: true, index: 0);
+    expect(find.text('清空当前行内容'), findsOneWidget);
+    expect(find.text('删除当前行'), findsOneWidget);
+    await choose(tester, 'clear');
+    expect(inspectDocumentSimpleTable(table), (rows: 2, columns: 2));
+    expect([cell(table, 0, 0), cell(table, 0, 1)], ['', '']);
+    expect([cell(table, 1, 0), cell(table, 1, 1)], ['C', 'D']);
+    await tester.tap(find.byKey(const ValueKey('document-top-undo')));
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), before);
+
+    await openAxis(tester, row: false, index: 0);
+    expect(find.text('清空当前列内容'), findsOneWidget);
+    expect(find.text('删除当前列'), findsOneWidget);
+    await choose(tester, 'clear');
+    expect(inspectDocumentSimpleTable(table), (rows: 2, columns: 2));
+    expect([cell(table, 0, 0), cell(table, 1, 0)], ['', '']);
+    expect([cell(table, 0, 1), cell(table, 1, 1)], ['B', 'D']);
+    await tester.tap(find.byKey(const ValueKey('document-top-undo')));
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), before);
+    await tester.tap(find.byKey(const ValueKey('document-top-redo')));
+    await tester.pumpAndSettle();
+    expect([cell(table, 0, 0), cell(table, 1, 0)], ['', '']);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('row and column copy clearly state the plain text format', (
+    tester,
+  ) async {
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final mounted = await mount(tester);
+    final before = jsonEncode(mounted.editor.document.toJson());
+    await openAxis(tester, row: true, index: 0);
+    expect(find.text('复制当前行纯文本'), findsOneWidget);
+    await choose(tester, 'copy-text');
+    expect(copied, ['A\nB']);
+    expect(jsonEncode(mounted.editor.document.toJson()), before);
+    expect(mounted.editor.undoManager.undoStack.isEmpty, isTrue);
+
+    await openAxis(tester, row: false, index: 0);
+    expect(find.text('复制当前列纯文本'), findsOneWidget);
+    await choose(tester, 'copy-text');
+    expect(copied, ['A\nB', 'A\nC']);
+    expect(jsonEncode(mounted.editor.document.toJson()), before);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('clipboard failure does not change the table', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          throw PlatformException(code: 'clipboard-unavailable');
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final mounted = await mount(tester);
+    final before = jsonEncode(mounted.editor.document.toJson());
+    await openAxis(tester, row: true, index: 0);
+    await choose(tester, 'copy-text');
+    expect(jsonEncode(mounted.editor.document.toJson()), before);
+    expect(find.text(l10n.dailynotes.editorClipboardFailed), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('clear refuses complex content and stale selection', (
+    tester,
+  ) async {
+    final mounted = await mount(tester);
+    final editor = mounted.editor;
+    final table = mounted.table;
+    table.children[0].children[1].insert(af.paragraphNode(text: 'extra'));
+    await tester.pumpAndSettle();
+    final before = jsonEncode(editor.document.toJson());
+    await openAxis(tester, row: true, index: 0);
+    await choose(tester, 'clear');
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(find.text('表格包含暂不支持此操作的复杂内容。'), findsOneWidget);
+
+    await openAxis(tester, row: false, index: 0);
+    final selection = editor.selection!;
+    editor.selection = af.Selection.collapsed(
+      af.Position(path: [0, 1, 0, 0], offset: 1),
+    );
+    editor.selection = selection;
+    await tester.pump();
+    await choose(tester, 'clear');
+    expect(jsonEncode(editor.document.toJson()), before);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'deleting a whole table requires confirmation and supports undo',
     (tester) async {
@@ -561,6 +687,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(jsonEncode(editor.document.toJson()), before);
     }
+    await openAxis(tester, row: true, index: 0);
+    await choose(tester, 'clear');
+    expect(inspectDocumentSimpleTable(table), (rows: 1, columns: 1));
+    expect(cell(table, 0, 0), isEmpty);
+    await tester.tap(find.byKey(const ValueKey('document-top-undo')));
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), before);
     await openAxis(tester, row: true, index: 0);
     await choose(tester, 'delete-table');
     await tester.tap(find.byKey(const ValueKey('simple-table-delete-confirm')));

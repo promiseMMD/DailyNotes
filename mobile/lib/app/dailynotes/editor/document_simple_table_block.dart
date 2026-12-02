@@ -113,7 +113,16 @@ class _TableWidget extends af.BlockComponentStatefulWidget {
   State<_TableWidget> createState() => _TableWidgetState();
 }
 
-enum _AxisAction { before, after, duplicate, delete, deleteTable, toggleHeader }
+enum _AxisAction {
+  before,
+  after,
+  duplicate,
+  copyText,
+  clear,
+  delete,
+  deleteTable,
+  toggleHeader,
+}
 
 class _TableWidgetState extends State<_TableWidget>
     with
@@ -340,6 +349,26 @@ class _TableWidgetState extends State<_TableWidget>
                     onTap: () => Navigator.pop(sheet, _AxisAction.duplicate),
                   ),
                   ListTile(
+                    key: const ValueKey('simple-table-axis-copy-text'),
+                    leading: const Icon(LucideIcons.clipboard),
+                    title: Text(
+                      row
+                          ? text.editorTableCopyRowText
+                          : text.editorTableCopyColumnText,
+                    ),
+                    onTap: () => Navigator.pop(sheet, _AxisAction.copyText),
+                  ),
+                  ListTile(
+                    key: const ValueKey('simple-table-axis-clear'),
+                    leading: const Icon(LucideIcons.eraser),
+                    title: Text(
+                      row
+                          ? text.editorTableClearRow
+                          : text.editorTableClearColumn,
+                    ),
+                    onTap: () => Navigator.pop(sheet, _AxisAction.clear),
+                  ),
+                  ListTile(
                     key: const ValueKey('simple-table-axis-delete'),
                     leading: const Icon(LucideIcons.trash2),
                     title: Text(
@@ -467,6 +496,26 @@ class _TableWidgetState extends State<_TableWidget>
           index,
           canEdit: canEdit,
         ),
+        (_, _AxisAction.copyText) => await commands.copyAxisText(
+          editor,
+          table,
+          index,
+          row: row,
+          canEdit: canEdit,
+          writeText: (text) => af.AppFlowyClipboard.setData(text: text),
+        ),
+        (true, _AxisAction.clear) => await commands.clearRow(
+          editor,
+          table,
+          index,
+          canEdit: canEdit,
+        ),
+        (false, _AxisAction.clear) => await commands.clearColumn(
+          editor,
+          table,
+          index,
+          canEdit: canEdit,
+        ),
         (_, _AxisAction.deleteTable) => await commands.deleteTable(
           editor,
           table,
@@ -483,6 +532,12 @@ class _TableWidgetState extends State<_TableWidget>
       };
       if (mounted && result != DocumentSimpleTableEditResult.applied) {
         widget.onFailure(result);
+      } else if (mounted &&
+          action == _AxisAction.copyText &&
+          route?.isCurrent == true) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(context.l10n.dailynotes.copied)),
+        );
       }
     } finally {
       _changing = false;

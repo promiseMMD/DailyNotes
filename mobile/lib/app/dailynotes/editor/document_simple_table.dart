@@ -167,6 +167,7 @@ enum DocumentSimpleTableEditResult {
   unsupportedContent,
   unsupportedSelection,
   confirmationRequired,
+  clipboardFailed,
   commitUncertain,
 }
 
@@ -240,6 +241,163 @@ class DocumentSimpleTableEditor {
     canEdit: canEdit,
   );
 
+  /// Copy the selected axis as plain text. This never clears or edits cells;
+  /// AppFlowy's richer table clipboard format is not implemented yet.
+  Future<DocumentSimpleTableEditResult> copyAxisText(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool row,
+    required bool Function() canEdit,
+    required Future<void> Function(String text) writeText,
+  }) async {
+    String text;
+    try {
+      if (editor.isDisposed ||
+          !editor.editable ||
+          table.parent == null ||
+          !identical(editor.document.nodeAtPath(table.path), table) ||
+          !(editor.service.keyboardService?.isInputSettled ?? true) ||
+          !canEdit() ||
+          editor.isDisposed ||
+          !editor.editable ||
+          table.parent == null ||
+          !identical(editor.document.nodeAtPath(table.path), table)) {
+        return DocumentSimpleTableEditResult.staleContext;
+      }
+      final shape = inspectDocumentSimpleTable(table);
+      if (shape == null) return DocumentSimpleTableEditResult.invalidTable;
+      final length = row ? shape.rows : shape.columns;
+      if (index < 0 || index >= length) {
+        return DocumentSimpleTableEditResult.invalidIndex;
+      }
+      if (!_canEditPlainAxis(table, index, row: row)) {
+        return DocumentSimpleTableEditResult.unsupportedContent;
+      }
+      if (_selectionAfterEdit(
+            editor,
+            table,
+            shape,
+            shape.rows,
+            row: true,
+            insert: true,
+          ) ==
+          null) {
+        return DocumentSimpleTableEditResult.unsupportedSelection;
+      }
+      final cells = row
+          ? table.children[index].children
+          : table.children.map((tableRow) => tableRow.children[index]);
+      // AppFlowy 0.15.1's plain-text fallback joins cells with newlines.
+      // Snapshot before the asynchronous platform call; there is no later
+      // document mutation if the page, selection or table changes.
+      text = cells
+          .map((cell) => cell.children.single.delta!.toPlainText())
+          .join('\n');
+    } catch (_) {
+      return DocumentSimpleTableEditResult.staleContext;
+    }
+    try {
+      await writeText(text).timeout(const Duration(seconds: 10));
+      return DocumentSimpleTableEditResult.applied;
+    } catch (_) {
+      return DocumentSimpleTableEditResult.clipboardFailed;
+    }
+  }
+
+  /// Clear text without removing cells or their paragraph and table metadata.
+  /// The preview supports one ordinary paragraph per cell; complex content
+  /// must remain untouched until it can be restored completely by undo.
+  Future<DocumentSimpleTableEditResult> clearRow(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool Function() canEdit,
+  }) => _clearAxis(editor, table, index, row: true, canEdit: canEdit);
+
+  Future<DocumentSimpleTableEditResult> clearColumn(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool Function() canEdit,
+  }) => _clearAxis(editor, table, index, row: false, canEdit: canEdit);
+
+  Future<DocumentSimpleTableEditResult> _clearAxis(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool row,
+    required bool Function() canEdit,
+  }) async {
+    try {
+      if (editor.isDisposed ||
+          !editor.editable ||
+          table.parent == null ||
+          !identical(editor.document.nodeAtPath(table.path), table) ||
+          !(editor.service.keyboardService?.isInputSettled ?? true) ||
+          !canEdit() ||
+          editor.isDisposed ||
+          !editor.editable ||
+          table.parent == null ||
+          !identical(editor.document.nodeAtPath(table.path), table)) {
+        return DocumentSimpleTableEditResult.staleContext;
+      }
+      final shape = inspectDocumentSimpleTable(table);
+      if (shape == null) return DocumentSimpleTableEditResult.invalidTable;
+      final length = row ? shape.rows : shape.columns;
+      if (index < 0 || index >= length) {
+        return DocumentSimpleTableEditResult.invalidIndex;
+      }
+      if (!_canEditPlainAxis(table, index, row: row)) {
+        return DocumentSimpleTableEditResult.unsupportedContent;
+      }
+      // Validate the selection using the same strict checks as other table
+      // actions. An insertion after the final row does not change its path.
+      final selectedPosition = _selectionAfterEdit(
+        editor,
+        table,
+        shape,
+        shape.rows,
+        row: true,
+        insert: true,
+      );
+      if (selectedPosition == null) {
+        return DocumentSimpleTableEditResult.unsupportedSelection;
+      }
+      final cells = row
+          ? table.children[index].children
+          : table.children.map((tableRow) => tableRow.children[index]);
+      final transaction = editor.transaction;
+      var changed = false;
+      for (final cell in cells) {
+        final paragraph = cell.children.single;
+        final size = paragraph.delta!.length;
+        if (size == 0) continue;
+        transaction.deleteText(paragraph, 0, size);
+        changed = true;
+      }
+      if (!changed) return DocumentSimpleTableEditResult.applied;
+      final selectedIndex =
+          selectedPosition.path[table.path.length + (row ? 0 : 1)];
+      transaction.afterSelection = af.Selection.collapsed(
+        selectedIndex == index
+            ? selectedPosition.copyWith(offset: 0)
+            : selectedPosition,
+      );
+      if (editor.undoManager.undoStack.isNonEmpty) {
+        editor.undoManager.undoStack.last.seal();
+      }
+      try {
+        await editor.apply(transaction, skipHistoryDebounce: true);
+      } catch (_) {
+        return DocumentSimpleTableEditResult.commitUncertain;
+      }
+      return DocumentSimpleTableEditResult.applied;
+    } catch (_) {
+      return DocumentSimpleTableEditResult.staleContext;
+    }
+  }
+
   /// Remove a complete preview table after the caller obtained explicit user
   /// confirmation. Keep the full node in the undo transaction and land on a
   /// visible neighboring text block, creating an empty paragraph if needed.
@@ -277,7 +435,7 @@ class DocumentSimpleTableEditor {
         return DocumentSimpleTableEditResult.unsupportedSelection;
       }
       for (var index = 0; index < shape.rows; index++) {
-        if (!_canDuplicateAxis(table, index, row: true)) {
+        if (!_canEditPlainAxis(table, index, row: true)) {
           return DocumentSimpleTableEditResult.unsupportedContent;
         }
       }
@@ -443,7 +601,7 @@ class DocumentSimpleTableEditor {
         }
       }
       if (duplicateIndex != null &&
-          !_canDuplicateAxis(table, duplicateIndex, row: row)) {
+          !_canEditPlainAxis(table, duplicateIndex, row: row)) {
         return DocumentSimpleTableEditResult.unsupportedContent;
       }
       final position = _selectionAfterEdit(
@@ -514,7 +672,7 @@ class DocumentSimpleTableEditor {
     }
   }
 
-  bool _canDuplicateAxis(af.Node table, int index, {required bool row}) {
+  bool _canEditPlainAxis(af.Node table, int index, {required bool row}) {
     if (row && table.children[index].attributes.isNotEmpty) return false;
     final cells = row
         ? table.children[index].children

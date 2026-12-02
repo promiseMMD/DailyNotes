@@ -1893,11 +1893,23 @@ class Translations$dailynotes$zh {
 	/// zh: '将删除整张表格以及其中的行、列、单元格内容和附件引用。可通过撤销恢复。'
 	String get editorTableDeleteConfirmMessage => '将删除整张表格以及其中的行、列、单元格内容和附件引用。可通过撤销恢复。';
 
-	/// zh: '复制当前行'
-	String get editorTableDuplicateRow => '复制当前行';
+	/// zh: '复制并插入当前行'
+	String get editorTableDuplicateRow => '复制并插入当前行';
 
-	/// zh: '复制当前列'
-	String get editorTableDuplicateColumn => '复制当前列';
+	/// zh: '复制并插入当前列'
+	String get editorTableDuplicateColumn => '复制并插入当前列';
+
+	/// zh: '复制当前行纯文本'
+	String get editorTableCopyRowText => '复制当前行纯文本';
+
+	/// zh: '复制当前列纯文本'
+	String get editorTableCopyColumnText => '复制当前列纯文本';
+
+	/// zh: '清空当前行内容'
+	String get editorTableClearRow => '清空当前行内容';
+
+	/// zh: '清空当前列内容'
+	String get editorTableClearColumn => '清空当前列内容';
 
 	/// zh: '表头行'
 	String get editorTableHeaderRow => '表头行';

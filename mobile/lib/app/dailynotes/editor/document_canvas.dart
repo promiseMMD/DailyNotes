@@ -203,6 +203,8 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
           ? text.editorTablePreviewTooLarge
           : result == DocumentSimpleTableEditResult.unsupportedContent
           ? text.editorTablePreviewUnsupportedCopy
+          : result == DocumentSimpleTableEditResult.clipboardFailed
+          ? text.editorClipboardFailed
           : result == DocumentSimpleTableEditResult.minimumSize
           ? text.editorTablePreviewMinimum
           : text.editorTablePreviewActionUnavailable,
