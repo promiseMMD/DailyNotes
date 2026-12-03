@@ -216,6 +216,8 @@
   "editorTextColor": "文字颜色",
   "editorHighlightColor": "文字高亮",
   "editorFormatDone": "完成",
+  "editorFormatExpand": "展开更多格式",
+  "editorFormatCollapse": "收起更多格式",
   "editorAlignLeft": "左对齐",
   "editorAlignCenter": "居中",
   "editorAlignRight": "右对齐",

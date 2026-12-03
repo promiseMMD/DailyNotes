@@ -488,6 +488,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
   Timer? _formatRefreshTimer;
   bool _disposing = false;
   double _formatHeight = 280;
+  double _formatCollapsedHeight = 280;
+  bool _formatExpanded = false;
   double? _formatAnchorBottom;
   int _formatAnchorRevision = 0;
   int _focusRevision = 0;
@@ -1850,6 +1852,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     _formatKeyboardWasVisible = keyboardWasVisible;
     _formatNeedsInputReconnect = false;
     _formatHeight = initialHeight;
+    _formatCollapsedHeight = initialHeight;
+    _formatExpanded = false;
     _formatAnchorBottom = initialBottom;
     _formatAnchorRevision++;
     late final LocalHistoryEntry entry;
@@ -2349,12 +2353,40 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                     outdent: _outdent,
                     anchorBottom: _formatAnchorBottom,
                     anchorRevision: _formatAnchorRevision,
+                    expanded: _formatExpanded,
                     onClose: () => _closeFormatPanel(restoreKeyboard: true),
+                    onToggleExpanded: () {
+                      if (!_formatValid(session)) return;
+                      final current = _formatHeight.clamp(minPanel, maxPanel);
+                      final rects = widget.editor.selectionRects();
+                      setState(() {
+                        _formatAnchorBottom = rects.isEmpty
+                            ? null
+                            : rects
+                                  .map((rect) => rect.bottom)
+                                  .reduce((a, b) => a > b ? a : b);
+                        _formatAnchorRevision++;
+                        if (_formatExpanded) {
+                          _formatExpanded = false;
+                          _formatHeight = _formatCollapsedHeight.clamp(
+                            minPanel,
+                            maxPanel,
+                          );
+                        } else {
+                          _formatCollapsedHeight = current;
+                          _formatExpanded = true;
+                          _formatHeight = maxPanel;
+                        }
+                      });
+                    },
                     onResize: (delta) {
                       if (!_formatValid(session)) return;
                       final current = _formatHeight.clamp(minPanel, maxPanel);
                       final next = (current - delta).clamp(minPanel, maxPanel);
-                      if ((next - current).abs() <= .1) return;
+                      if ((next - current).abs() <= .1 &&
+                          !(delta < 0 && !_formatExpanded)) {
+                        return;
+                      }
                       final rects = widget.editor.selectionRects();
                       setState(() {
                         _formatAnchorBottom = rects.isEmpty
@@ -2364,6 +2396,15 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                                   .reduce((a, b) => a > b ? a : b);
                         _formatAnchorRevision++;
                         _formatHeight = next;
+                        if (delta < 0 && !_formatExpanded) {
+                          _formatCollapsedHeight = current;
+                          _formatExpanded = true;
+                        } else if (delta > 0 &&
+                            _formatExpanded &&
+                            next < _formatCollapsedHeight) {
+                          _formatExpanded = false;
+                          _formatCollapsedHeight = next;
+                        }
                       });
                     },
                     openColor: _openColor,
@@ -3308,6 +3349,7 @@ class _LinkDialogState extends State<_LinkDialog> {
 }
 
 typedef _FormatCommand = Future<void> Function(af.Selection selection);
+typedef _FormatOption = ({double width, Widget child});
 
 class _FormatSheet extends StatefulWidget {
   const _FormatSheet({
@@ -3329,7 +3371,9 @@ class _FormatSheet extends StatefulWidget {
     required this.outdent,
     required this.anchorBottom,
     required this.anchorRevision,
+    required this.expanded,
     required this.onClose,
+    required this.onToggleExpanded,
     required this.onResize,
     required this.openColor,
     required this.openFonts,
@@ -3350,7 +3394,9 @@ class _FormatSheet extends StatefulWidget {
   final Future<void> Function(af.Selection) outdent;
   final double? anchorBottom;
   final int anchorRevision;
+  final bool expanded;
   final VoidCallback onClose;
+  final VoidCallback onToggleExpanded;
   final ValueChanged<double> onResize;
   final VoidCallback openColor;
   final VoidCallback openFonts;
@@ -3555,11 +3601,6 @@ class _FormatSheetState extends State<_FormatSheet> {
     ),
   );
 
-  Widget _row(List<Widget> children) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(children: children),
-  );
-
   void _showInlineMenu() {
     if (!mounted || _running || _expired || !widget.valid()) return;
     if (!widget.inlineMenuController.isOpen) widget.inlineMenuController.open();
@@ -3629,7 +3670,7 @@ class _FormatSheetState extends State<_FormatSheet> {
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
-              width: 42,
+              width: 48,
               child: Tooltip(
                 message: e.link,
                 triggerMode: TooltipTriggerMode.manual,
@@ -3644,7 +3685,7 @@ class _FormatSheetState extends State<_FormatSheet> {
               ),
             ),
             SizedBox(
-              width: 30,
+              width: 48,
               child: Tooltip(
                 message: e.inlineCode,
                 triggerMode: TooltipTriggerMode.manual,
@@ -3669,22 +3710,26 @@ class _FormatSheetState extends State<_FormatSheet> {
     required String keyName,
     required bool selected,
     required VoidCallback? onPressed,
-  }) => Semantics(
-    key: ValueKey('rich-format-$keyName'),
-    label: label,
-    button: true,
-    enabled: onPressed != null,
-    selected: selected,
-    onTap: onPressed,
-    child: ExcludeSemantics(
-      child: TextButton(
-        onPressed: onPressed,
-        style: selected
-            ? TextButton.styleFrom(
-                backgroundColor: context.theme.colors.secondaryContainer,
-              )
-            : null,
-        child: Text(label),
+    required double width,
+  }) => SizedBox(
+    width: width,
+    child: Semantics(
+      key: ValueKey('rich-format-$keyName'),
+      label: label,
+      button: true,
+      enabled: onPressed != null,
+      selected: selected,
+      onTap: onPressed,
+      child: ExcludeSemantics(
+        child: TextButton(
+          onPressed: onPressed,
+          style: selected
+              ? TextButton.styleFrom(
+                  backgroundColor: context.theme.colors.secondaryContainer,
+                )
+              : null,
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
       ),
     ),
   );
@@ -3721,292 +3766,396 @@ class _FormatSheetState extends State<_FormatSheet> {
     _lastViewInset = inset;
     _lastViewSize = viewSize;
     _scheduleVisibilityCheck();
+    final textScale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
+      1.0,
+      2.0,
+    );
+    final headingWidth = 56.0 * textScale;
+    final paragraphWidth = 96.0 * textScale;
+    final fontWidth = 112.0 * textScale;
+    _FormatOption option(Widget child, {double width = 48}) =>
+        (width: width, child: child);
+
+    // The specification leaves individual positions open. Keep each group
+    // stable and move its trailing actions into the expanded area as needed.
+    final groups = <List<_FormatOption>>[
+      [
+        option(
+          _icon(
+            e.bold,
+            LucideIcons.bold,
+            enabled
+                ? () => _perform(
+                    (s) => widget.toggle(s, af.AppFlowyRichTextKeys.bold),
+                  )
+                : null,
+            selected:
+                selection != null &&
+                _styleActive(
+                  widget.editor,
+                  selection,
+                  af.AppFlowyRichTextKeys.bold,
+                  folds: widget.folds,
+                ),
+          ),
+        ),
+        option(
+          _icon(
+            e.italic,
+            LucideIcons.italic,
+            enabled
+                ? () => _perform(
+                    (s) => widget.toggle(s, af.AppFlowyRichTextKeys.italic),
+                  )
+                : null,
+            selected:
+                selection != null &&
+                _styleActive(
+                  widget.editor,
+                  selection,
+                  af.AppFlowyRichTextKeys.italic,
+                  folds: widget.folds,
+                ),
+          ),
+        ),
+        option(
+          _icon(
+            e.underline,
+            LucideIcons.underline,
+            enabled
+                ? () => _perform(
+                    (s) => widget.toggle(s, af.AppFlowyRichTextKeys.underline),
+                  )
+                : null,
+            selected:
+                selection != null &&
+                _styleActive(
+                  widget.editor,
+                  selection,
+                  af.AppFlowyRichTextKeys.underline,
+                  folds: widget.folds,
+                ),
+          ),
+        ),
+        option(
+          _icon(
+            e.strike,
+            LucideIcons.strikethrough,
+            enabled
+                ? () => _perform(
+                    (s) =>
+                        widget.toggle(s, af.AppFlowyRichTextKeys.strikethrough),
+                  )
+                : null,
+            selected:
+                selection != null &&
+                _styleActive(
+                  widget.editor,
+                  selection,
+                  af.AppFlowyRichTextKeys.strikethrough,
+                  folds: widget.folds,
+                ),
+          ),
+        ),
+        option(
+          _icon(
+            e.taskList,
+            LucideIcons.listTodo,
+            canBlock
+                ? () => _perform(
+                    (s) => widget.convert(s, af.TodoListBlockKeys.type),
+                  )
+                : null,
+            selected: blockSelected(af.TodoListBlockKeys.type),
+          ),
+        ),
+        option(
+          _icon(
+            e.bulletList,
+            LucideIcons.list,
+            canBlock
+                ? () => _perform(
+                    (s) => widget.convert(s, af.BulletedListBlockKeys.type),
+                  )
+                : null,
+            selected: blockSelected(af.BulletedListBlockKeys.type),
+          ),
+        ),
+        option(
+          _icon(
+            e.orderedList,
+            LucideIcons.listOrdered,
+            canBlock
+                ? () => _perform(
+                    (s) => widget.convert(s, af.NumberedListBlockKeys.type),
+                  )
+                : null,
+            selected: blockSelected(af.NumberedListBlockKeys.type),
+          ),
+        ),
+        option(
+          _icon(
+            e.quote,
+            LucideIcons.quote,
+            canBlock
+                ? () =>
+                      _perform((s) => widget.convert(s, af.QuoteBlockKeys.type))
+                : null,
+            selected: blockSelected(af.QuoteBlockKeys.type),
+          ),
+        ),
+      ],
+      [
+        for (final level in [1, 2, 3])
+          option(
+            _blockButton(
+              label: 'H$level',
+              keyName: 'heading-$level',
+              selected: blockSelected(af.HeadingBlockKeys.type, level: level),
+              onPressed: canBlock
+                  ? () => _perform(
+                      (s) => widget.convert(
+                        s,
+                        af.HeadingBlockKeys.type,
+                        level: level,
+                      ),
+                    )
+                  : null,
+              width: headingWidth,
+            ),
+            width: headingWidth,
+          ),
+        option(
+          _blockButton(
+            label: e.paragraph,
+            keyName: 'paragraph',
+            selected: blockSelected(af.ParagraphBlockKeys.type),
+            onPressed: canBlock
+                ? () => _perform(
+                    (s) => widget.convert(s, af.ParagraphBlockKeys.type),
+                  )
+                : null,
+            width: paragraphWidth,
+          ),
+          width: paragraphWidth,
+        ),
+        option(
+          _icon(
+            e.outdent,
+            LucideIcons.outdent,
+            enabled && widget.canOutdent()
+                ? () => _perform(widget.outdent, move: true)
+                : null,
+          ),
+        ),
+        option(
+          _icon(
+            e.indent,
+            LucideIcons.indent,
+            enabled && widget.canIndent()
+                ? () => _perform(widget.indent, move: true)
+                : null,
+          ),
+        ),
+      ],
+      [
+        option(
+          _icon(
+            t.editorAlignLeft,
+            LucideIcons.alignLeft,
+            enabled ? () => _perform((s) => widget.align(s, 'left')) : null,
+            selected: aligned('left'),
+          ),
+        ),
+        option(
+          _icon(
+            t.editorAlignCenter,
+            LucideIcons.alignCenter,
+            enabled ? () => _perform((s) => widget.align(s, 'center')) : null,
+            selected: aligned('center'),
+          ),
+        ),
+        option(
+          _icon(
+            t.editorAlignRight,
+            LucideIcons.alignRight,
+            enabled ? () => _perform((s) => widget.align(s, 'right')) : null,
+            selected: aligned('right'),
+          ),
+        ),
+        option(
+          SizedBox(
+            width: fontWidth,
+            child: TextButton.icon(
+              key: const ValueKey('rich-format-font'),
+              onPressed: enabled ? widget.openFonts : null,
+              icon: const Icon(LucideIcons.type, size: 20),
+              label: Text(
+                t.editorFont,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          width: fontWidth,
+        ),
+        option(
+          _icon(
+            t.editorTextColor,
+            LucideIcons.baseline,
+            enabled ? widget.openColor : null,
+          ),
+        ),
+        option(
+          _linkAndCode(
+            enabled,
+            canLink,
+            selection != null &&
+                _styleActive(
+                  widget.editor,
+                  selection,
+                  af.AppFlowyRichTextKeys.code,
+                  folds: widget.folds,
+                ),
+          ),
+          width: 96,
+        ),
+      ],
+    ];
+
     return KeyedSubtree(
       key: const ValueKey('rich-format-main'),
       child: Material(
         key: _surfaceKey,
+        color: context.theme.colors.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
         clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            Semantics(
-              label: e.format,
-              onIncrease: enabled ? () => widget.onResize(-80) : null,
-              onDecrease: enabled ? () => widget.onResize(80) : null,
-              child: GestureDetector(
-                key: const ValueKey('rich-format-drag-handle'),
-                behavior: HitTestBehavior.opaque,
-                onVerticalDragUpdate: enabled
-                    ? (details) => widget.onResize(details.delta.dy)
-                    : null,
-                child: SizedBox(
-                  height: 20,
-                  width: double.infinity,
-                  child: Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: context.theme.colors.outline,
-                        borderRadius: BorderRadius.circular(2),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final available = (constraints.maxWidth - 24).clamp(
+              0.0,
+              double.infinity,
+            );
+            final rows = <List<_FormatOption>>[];
+            final overflow = <_FormatOption>[];
+            for (final group in groups) {
+              final row = <_FormatOption>[];
+              var width = 0.0;
+              var full = false;
+              for (final item in group) {
+                if (!full && width + item.width <= available) {
+                  row.add(item);
+                  width += item.width;
+                } else {
+                  full = true;
+                  overflow.add(item);
+                }
+              }
+              rows.add(row);
+            }
+            return Column(
+              children: [
+                Semantics(
+                  label: e.format,
+                  onIncrease: enabled ? () => widget.onResize(-80) : null,
+                  onDecrease: enabled ? () => widget.onResize(80) : null,
+                  child: GestureDetector(
+                    key: const ValueKey('rich-format-drag-handle'),
+                    behavior: HitTestBehavior.opaque,
+                    onVerticalDragUpdate: enabled
+                        ? (details) => widget.onResize(details.delta.dy)
+                        : null,
+                    child: SizedBox(
+                      height: 20,
+                      width: double.infinity,
+                      child: Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: context.theme.colors.outline,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
-            ListTile(
-              title: Text(e.format),
-              trailing: TextButton(
-                key: const ValueKey('rich-format-done'),
-                onPressed: widget.onClose,
-                child: Text(t.editorFormatDone),
-              ),
-            ),
-            if (!selectionValid && !_running)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(t.editorSelectionChanged),
-              ),
-            Expanded(
-              child: ListView(
-                controller: _contentController,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                children: [
-                  _row([
-                    for (final level in [1, 2, 3])
-                      _blockButton(
-                        label: 'H$level',
-                        keyName: 'heading-$level',
-                        selected: blockSelected(
-                          af.HeadingBlockKeys.type,
-                          level: level,
+                SizedBox(
+                  height: 56,
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Text(
+                          e.format,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        onPressed: canBlock
-                            ? () => _perform(
-                                (s) => widget.convert(
-                                  s,
-                                  af.HeadingBlockKeys.type,
-                                  level: level,
-                                ),
-                              )
-                            : null,
                       ),
-                    _blockButton(
-                      label: e.paragraph,
-                      keyName: 'paragraph',
-                      selected: blockSelected(af.ParagraphBlockKeys.type),
-                      onPressed: canBlock
-                          ? () => _perform(
-                              (s) =>
-                                  widget.convert(s, af.ParagraphBlockKeys.type),
-                            )
-                          : null,
-                    ),
-                  ]),
-                  const Divider(height: 1),
-                  _row([
-                    _icon(
-                      e.bold,
-                      LucideIcons.bold,
-                      enabled
-                          ? () => _perform(
-                              (s) => widget.toggle(
-                                s,
-                                af.AppFlowyRichTextKeys.bold,
-                              ),
-                            )
-                          : null,
-                      selected:
-                          selectionValid &&
-                          widget.editor.selection != null &&
-                          _styleActive(
-                            widget.editor,
-                            widget.editor.selection!,
-                            af.AppFlowyRichTextKeys.bold,
-                            folds: widget.folds,
+                      if (overflow.isNotEmpty)
+                        IconButton(
+                          key: const ValueKey('rich-format-expand'),
+                          tooltip: widget.expanded
+                              ? t.editorFormatCollapse
+                              : t.editorFormatExpand,
+                          icon: Icon(
+                            widget.expanded
+                                ? LucideIcons.chevronUp
+                                : LucideIcons.chevronDown,
                           ),
-                    ),
-                    _icon(
-                      e.italic,
-                      LucideIcons.italic,
-                      enabled
-                          ? () => _perform(
-                              (s) => widget.toggle(
-                                s,
-                                af.AppFlowyRichTextKeys.italic,
-                              ),
-                            )
-                          : null,
-                      selected:
-                          selectionValid &&
-                          widget.editor.selection != null &&
-                          _styleActive(
-                            widget.editor,
-                            widget.editor.selection!,
-                            af.AppFlowyRichTextKeys.italic,
-                            folds: widget.folds,
+                          onPressed: enabled ? widget.onToggleExpanded : null,
+                        ),
+                      TextButton(
+                        key: const ValueKey('rich-format-done'),
+                        onPressed: widget.onClose,
+                        child: Text(t.editorFormatDone),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!selectionValid && !_running)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(t.editorSelectionChanged),
+                  ),
+                Expanded(
+                  child: ListView(
+                    controller: _contentController,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    children: [
+                      for (var index = 0; index < rows.length; index++) ...[
+                        if (index > 0) const Divider(height: 1),
+                        SizedBox(
+                          height: 48,
+                          child: Row(
+                            key: ValueKey('rich-format-common-row-$index'),
+                            children: [
+                              for (final item in rows[index]) item.child,
+                            ],
                           ),
-                    ),
-                    _icon(
-                      e.underline,
-                      LucideIcons.underline,
-                      enabled
-                          ? () => _perform(
-                              (s) => widget.toggle(
-                                s,
-                                af.AppFlowyRichTextKeys.underline,
+                        ),
+                      ],
+                      if (widget.expanded && overflow.isNotEmpty) ...[
+                        const Divider(height: 1),
+                        Wrap(
+                          key: const ValueKey('rich-format-extra'),
+                          children: [
+                            for (final item in overflow)
+                              SizedBox(
+                                width: item.width.clamp(0.0, available),
+                                height: 48,
+                                child: item.child,
                               ),
-                            )
-                          : null,
-                      selected:
-                          selectionValid &&
-                          widget.editor.selection != null &&
-                          _styleActive(
-                            widget.editor,
-                            widget.editor.selection!,
-                            af.AppFlowyRichTextKeys.underline,
-                            folds: widget.folds,
-                          ),
-                    ),
-                    _icon(
-                      e.strike,
-                      LucideIcons.strikethrough,
-                      enabled
-                          ? () => _perform(
-                              (s) => widget.toggle(
-                                s,
-                                af.AppFlowyRichTextKeys.strikethrough,
-                              ),
-                            )
-                          : null,
-                      selected:
-                          selectionValid &&
-                          widget.editor.selection != null &&
-                          _styleActive(
-                            widget.editor,
-                            widget.editor.selection!,
-                            af.AppFlowyRichTextKeys.strikethrough,
-                            folds: widget.folds,
-                          ),
-                    ),
-                    _icon(
-                      t.editorTextColor,
-                      LucideIcons.baseline,
-                      enabled ? widget.openColor : null,
-                    ),
-                  ]),
-                  const Divider(height: 1),
-                  _row([
-                    _icon(
-                      e.taskList,
-                      LucideIcons.listTodo,
-                      canBlock
-                          ? () => _perform(
-                              (s) =>
-                                  widget.convert(s, af.TodoListBlockKeys.type),
-                            )
-                          : null,
-                      selected: blockSelected(af.TodoListBlockKeys.type),
-                    ),
-                    _icon(
-                      e.bulletList,
-                      LucideIcons.list,
-                      canBlock
-                          ? () => _perform(
-                              (s) => widget.convert(
-                                s,
-                                af.BulletedListBlockKeys.type,
-                              ),
-                            )
-                          : null,
-                      selected: blockSelected(af.BulletedListBlockKeys.type),
-                    ),
-                    _icon(
-                      e.orderedList,
-                      LucideIcons.listOrdered,
-                      canBlock
-                          ? () => _perform(
-                              (s) => widget.convert(
-                                s,
-                                af.NumberedListBlockKeys.type,
-                              ),
-                            )
-                          : null,
-                      selected: blockSelected(af.NumberedListBlockKeys.type),
-                    ),
-                    _icon(
-                      e.quote,
-                      LucideIcons.quote,
-                      canBlock
-                          ? () => _perform(
-                              (s) => widget.convert(s, af.QuoteBlockKeys.type),
-                            )
-                          : null,
-                      selected: blockSelected(af.QuoteBlockKeys.type),
-                    ),
-                    _linkAndCode(
-                      enabled,
-                      canLink,
-                      selection != null &&
-                          _styleActive(
-                            widget.editor,
-                            selection,
-                            af.AppFlowyRichTextKeys.code,
-                            folds: widget.folds,
-                          ),
-                    ),
-                    _icon(
-                      t.editorAlignLeft,
-                      LucideIcons.alignLeft,
-                      enabled
-                          ? () => _perform((s) => widget.align(s, 'left'))
-                          : null,
-                      selected: aligned('left'),
-                    ),
-                    _icon(
-                      t.editorAlignCenter,
-                      LucideIcons.alignCenter,
-                      enabled
-                          ? () => _perform((s) => widget.align(s, 'center'))
-                          : null,
-                      selected: aligned('center'),
-                    ),
-                    _icon(
-                      t.editorAlignRight,
-                      LucideIcons.alignRight,
-                      enabled
-                          ? () => _perform((s) => widget.align(s, 'right'))
-                          : null,
-                      selected: aligned('right'),
-                    ),
-                  ]),
-                  const Divider(height: 1),
-                  _row([
-                    TextButton.icon(
-                      key: const ValueKey('rich-format-font'),
-                      onPressed: enabled ? widget.openFonts : null,
-                      icon: const Icon(LucideIcons.type, size: 20),
-                      label: Text(t.editorFont),
-                    ),
-                    _icon(
-                      e.outdent,
-                      LucideIcons.outdent,
-                      enabled && widget.canOutdent()
-                          ? () => _perform(widget.outdent, move: true)
-                          : null,
-                    ),
-                    _icon(
-                      e.indent,
-                      LucideIcons.indent,
-                      enabled && widget.canIndent()
-                          ? () => _perform(widget.indent, move: true)
-                          : null,
-                    ),
-                  ]),
-                ],
-              ),
-            ),
-          ],
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );

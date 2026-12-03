@@ -132,10 +132,230 @@ void main() {
 
   Future<void> openInlineCodeMenu(WidgetTester tester) async {
     final arrow = find.byKey(const ValueKey('rich-format-code-more'));
+    if (arrow.evaluate().isEmpty) {
+      await tester.tap(find.byKey(const ValueKey('rich-format-expand')));
+      await tester.pumpAndSettle();
+    }
     await tester.ensureVisible(arrow);
     await tester.tap(arrow);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('Aa presents existing controls in three fixed rows', (
+    tester,
+  ) async {
+    final editor = document('alpha beta');
+    await mount(tester, editor);
+    final selection = af.Selection.single(
+      path: [0],
+      startOffset: 0,
+      endOffset: 5,
+    );
+    editor.selection = selection;
+    await tester.pumpAndSettle();
+    tester.testTextInput.log.clear();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    final sheet = find.byKey(const ValueKey('rich-format-main'));
+    for (var row = 0; row < 3; row++) {
+      expect(
+        find.byKey(ValueKey('rich-format-common-row-$row')),
+        findsOneWidget,
+      );
+    }
+    expect(find.byKey(const ValueKey('rich-format-expand')), findsNothing);
+    expect(find.byKey(const ValueKey('rich-format-link')), findsOneWidget);
+    expect(find.byKey(const ValueKey('rich-format-font')), findsOneWidget);
+    final horizontal = tester
+        .widgetList<SingleChildScrollView>(
+          find.descendant(
+            of: sheet,
+            matching: find.byType(SingleChildScrollView),
+          ),
+        )
+        .where((scroll) => scroll.scrollDirection == Axis.horizontal);
+    expect(horizontal, isEmpty);
+    final bold = find.byKey(
+      ValueKey('rich-format-${l10n.editor.toolbar.bold}'),
+    );
+    await tester.tap(bold);
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), contains('"bold":true'));
+    expect(editor.selection, selection);
+    expect(tester.widget<IconButton>(bold).isSelected, isTrue);
+    expect(
+      tester.testTextInput.log.map((call) => call.method),
+      isNot(contains('TextInput.hide')),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
+
+  testWidgets('narrow Aa expands overflow and restores it after subpanels', (
+    tester,
+  ) async {
+    final editor = document('alpha beta');
+    await mount(
+      tester,
+      editor,
+      loadFonts: () async => (families: <String>[], hasUnavailable: false),
+    );
+    tester.view.physicalSize = const Size(192, 600);
+    tester.view.viewInsets = FakeViewPadding.zero;
+    final selection = af.Selection.single(
+      path: [0],
+      startOffset: 0,
+      endOffset: 5,
+    );
+    editor.selection = selection;
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-floating-format')));
+    await tester.pumpAndSettle();
+    for (var row = 0; row < 3; row++) {
+      final bounds = tester.getRect(
+        find.byKey(ValueKey('rich-format-common-row-$row')),
+      );
+      expect(bounds.left, greaterThanOrEqualTo(0));
+      expect(bounds.right, lessThanOrEqualTo(192));
+    }
+    final expand = find.byKey(const ValueKey('rich-format-expand'));
+    expect(find.byKey(const ValueKey('rich-format-extra')), findsNothing);
+    expect(find.byKey(const ValueKey('rich-format-font')), findsNothing);
+    final panel = find.byKey(const ValueKey('rich-format-panel'));
+    final compactHeight = tester.getSize(panel).height;
+    tester.testTextInput.log.clear();
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+    final expandedHeight = tester.getSize(panel).height;
+    expect(expandedHeight, greaterThan(compactHeight));
+    expect(find.byKey(const ValueKey('rich-format-extra')), findsOneWidget);
+    final font = find.byKey(const ValueKey('rich-format-font'));
+    await tester.ensureVisible(font);
+    await tester.tap(font);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rich-format-font-page')), findsOneWidget);
+    expect(tester.getSize(panel).height, expandedHeight);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rich-format-extra')), findsOneWidget);
+    expect(tester.getSize(panel).height, expandedHeight);
+    final link = find.byKey(const ValueKey('rich-format-link'));
+    await tester.ensureVisible(link);
+    expect(tester.getSize(link).width, greaterThanOrEqualTo(48));
+    expect(editor.selection, selection);
+    expect(
+      tester.testTextInput.log.map((call) => call.method),
+      isNot(contains('TextInput.show')),
+    );
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rich-format-extra')), findsNothing);
+    expect(tester.getSize(panel).height, compactHeight);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
+
+  testWidgets('Aa overflow works with the keyboard open and screen resizing', (
+    tester,
+  ) async {
+    final editor = document('alpha beta');
+    await mount(tester, editor);
+    tester.view.physicalSize = const Size(320, 700);
+    final selection = af.Selection.single(
+      path: [0],
+      startOffset: 0,
+      endOffset: 5,
+    );
+    editor.selection = selection;
+    editor.service.keyboardService!.enableKeyBoard(selection);
+    await tester.pumpAndSettle();
+    tester.testTextInput.log.clear();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    final panel = find.byKey(const ValueKey('rich-format-panel'));
+    final initialHeight = tester.getSize(panel).height;
+    await tester.tap(find.byKey(const ValueKey('rich-format-expand')));
+    await tester.pumpAndSettle();
+    // With the keyboard present the panel may already be at its height limit.
+    expect(tester.getSize(panel).height, initialHeight);
+    final color = find.byKey(
+      ValueKey('rich-format-${l10n.dailynotes.editorTextColor}'),
+    );
+    expect(tester.widget<IconButton>(color).onPressed, isNotNull);
+    await tester.ensureVisible(color);
+    await tester.pumpAndSettle();
+    await tester.tap(color);
+    await tester.pumpAndSettle();
+    final red = find.byKey(const ValueKey('rich-quick-color-text-0xffdb3636'));
+    await tester.ensureVisible(red);
+    await tester.pumpAndSettle();
+    await tester.tap(red);
+    await tester.pumpAndSettle();
+    final back = find.byKey(const ValueKey('rich-color-back'));
+    await tester.ensureVisible(back);
+    await tester.pumpAndSettle();
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(jsonEncode(editor.document.toJson()), contains('0xffdb3636'));
+    expect(find.byKey(const ValueKey('rich-format-extra')), findsOneWidget);
+    tester.view.physicalSize = const Size(430, 700);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rich-format-expand')), findsNothing);
+    expect(find.byKey(const ValueKey('rich-format-link')), findsOneWidget);
+    tester.view.physicalSize = const Size(320, 700);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rich-format-extra')), findsOneWidget);
+    expect(editor.selection, selection);
+    final methods = tester.testTextInput.log.map((call) => call.method);
+    expect(methods, isNot(contains('TextInput.hide')));
+    expect(methods, isNot(contains('TextInput.show')));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
+
+  testWidgets('larger text moves Aa controls into the expanded area', (
+    tester,
+  ) async {
+    final editor = document('alpha beta');
+    await mount(tester, editor);
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.viewInsets = FakeViewPadding.zero;
+    tester.binding.platformDispatcher.textScaleFactorTestValue = 1.8;
+    addTearDown(
+      tester.binding.platformDispatcher.clearTextScaleFactorTestValue,
+    );
+    editor.selection = af.Selection.single(
+      path: [0],
+      startOffset: 0,
+      endOffset: 5,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-floating-format')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rich-format-expand')), findsOneWidget);
+    expect(find.byKey(const ValueKey('rich-format-font')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('rich-format-expand')));
+    await tester.pumpAndSettle();
+    final font = find.byKey(const ValueKey('rich-format-font'));
+    await tester.ensureVisible(font);
+    expect(tester.getSize(font).width, greaterThanOrEqualTo(48));
+    final link = find.byKey(const ValueKey('rich-format-link'));
+    await tester.ensureVisible(link);
+    expect(tester.getSize(link).width, greaterThanOrEqualTo(48));
+    for (var row = 0; row < 3; row++) {
+      final bounds = tester.getRect(
+        find.byKey(ValueKey('rich-format-common-row-$row')),
+      );
+      expect(bounds.left, greaterThanOrEqualTo(0));
+      expect(bounds.right, lessThanOrEqualTo(320));
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
 
   testWidgets(
     'AppFlowy color panel has six text and eighteen highlight choices',

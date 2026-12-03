@@ -2175,6 +2175,12 @@ class Translations$dailynotes$zh {
 	/// zh: '完成'
 	String get editorFormatDone => '完成';
 
+	/// zh: '展开更多格式'
+	String get editorFormatExpand => '展开更多格式';
+
+	/// zh: '收起更多格式'
+	String get editorFormatCollapse => '收起更多格式';
+
 	/// zh: '左对齐'
 	String get editorAlignLeft => '左对齐';
 

@@ -782,6 +782,8 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get editorTextColor => 'Text color';
 	@override String get editorHighlightColor => 'Highlight color';
 	@override String get editorFormatDone => 'Done';
+	@override String get editorFormatExpand => 'Show more formatting';
+	@override String get editorFormatCollapse => 'Show fewer formatting options';
 	@override String get editorAlignLeft => 'Align left';
 	@override String get editorAlignCenter => 'Align center';
 	@override String get editorAlignRight => 'Align right';

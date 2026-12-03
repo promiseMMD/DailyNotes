@@ -216,6 +216,8 @@
   "editorTextColor": "Text color",
   "editorHighlightColor": "Highlight color",
   "editorFormatDone": "Done",
+  "editorFormatExpand": "Show more formatting",
+  "editorFormatCollapse": "Show fewer formatting options",
   "editorAlignLeft": "Align left",
   "editorAlignCenter": "Align center",
   "editorAlignRight": "Align right",
