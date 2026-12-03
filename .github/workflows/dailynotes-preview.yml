@@ -2,7 +2,7 @@ name: DailyNotes preview APK
 on:
   workflow_dispatch:
   push:
-    branches: [bootstrap/moodiary-baseline, feat/appflowy-editor-preview]
+    branches: [feat/appflowy-editor-preview]
 permissions:
   contents: read
 concurrency:
@@ -12,21 +12,35 @@ concurrency:
   cancel-in-progress: false
 jobs:
   apk:
+    if: github.ref == 'refs/heads/feat/appflowy-editor-preview'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
       RUSTUP_TOOLCHAIN: 1.99.1
-      DAILYNOTES_PREVIEW_KEYSTORE: ${{ github.workspace }}/work/preview.jks
-      DAILYNOTES_PREVIEW_STORE_PASSWORD: android
-      DAILYNOTES_PREVIEW_KEY_PASSWORD: android
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+      - name: Verify fixed signing identity
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.DAILYNOTES_SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.DAILYNOTES_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SIGNING_KEYSTORE_BASE64" || -z "$SIGNING_PASSWORD" ]]; then
+            echo "::error::Configure DAILYNOTES_SIGNING_KEYSTORE_BASE64 and DAILYNOTES_SIGNING_PASSWORD before building."
+            exit 1
+          fi
+          umask 077
+          DAILYNOTES_PREVIEW_KEYSTORE="$RUNNER_TEMP/dailynotes-preview.jks"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$DAILYNOTES_PREVIEW_KEYSTORE"
+          fingerprint="$(keytool -exportcert -keystore "$DAILYNOTES_PREVIEW_KEYSTORE" -storepass:env SIGNING_PASSWORD -alias dailynotes-preview | sha256sum | cut -d' ' -f1)"
+          test "$fingerprint" = "$(cat tool/dailynotes-signing.sha256)"
+          printf 'DAILYNOTES_PREVIEW_KEYSTORE=%s\n' "$DAILYNOTES_PREVIEW_KEYSTORE" >> "$GITHUB_ENV"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.8'
@@ -43,10 +57,9 @@ jobs:
           cargo install cargo-about --version 0.9.2 --locked --features cli
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           corepack enable
-      - name: Prepare preview identity and build settings
+      - name: Prepare preview build settings
         run: |
           mkdir -p work "$HOME/.gradle"
-          keytool -genkeypair -keystore "$DAILYNOTES_PREVIEW_KEYSTORE" -storepass android -keypass android -alias dailynotes-preview -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=DailyNotes Preview,OU=Development,O=DailyNotes,C=CN'
           printf 'org.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G\norg.gradle.workers.max=2\norg.gradle.parallel=false\n' > "$HOME/.gradle/gradle.properties"
           flutter pub get
       - name: Generate translations
@@ -54,20 +67,28 @@ jobs:
         run: dart run slang
       - name: Build Android arm64 preview
         working-directory: mobile
+        env:
+          DAILYNOTES_PREVIEW_STORE_PASSWORD: ${{ secrets.DAILYNOTES_SIGNING_PASSWORD }}
+          DAILYNOTES_PREVIEW_KEY_PASSWORD: ${{ secrets.DAILYNOTES_SIGNING_PASSWORD }}
         run: |
           command -v cargo
           command -v cargo-about
           cargo about --version
-          bash "$GITHUB_WORKSPACE/tool/retry_android_build.sh" flutter build apk --flavor dailynotes --release --target-platform android-arm64 --dart-define=DAILYNOTES_PREVIEW=true
+          bash "$GITHUB_WORKSPACE/tool/retry_android_build.sh" flutter build apk --flavor dailynotes --release --target-platform android-arm64 --dart-define=DAILYNOTES_PREVIEW=true --build-number "$((100000 + GITHUB_RUN_NUMBER))"
       - name: Verify and package preview
         run: |
           cp mobile/build/app/outputs/flutter-apk/app-dailynotes-release.apk work/DailyNotes-0.1.0-preview-arm64.apk
           sha256sum work/*.apk > work/SHA256SUMS.txt
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs work/DailyNotes-0.1.0-preview-arm64.apk > work/SIGNATURE.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging work/DailyNotes-0.1.0-preview-arm64.apk > work/APK-METADATA.txt
-          grep -q "name='io.github.promisemmd.dailynotes'" work/APK-METADATA.txt
+          fingerprint="$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest: / {print $2}' work/SIGNATURE.txt)"
+          test "$fingerprint" = "$(cat tool/dailynotes-signing.sha256)"
+          grep -Fq "name='io.github.promisemmd.dailynotes' versionCode='$((100000 + GITHUB_RUN_NUMBER))'" work/APK-METADATA.txt
           printf 'source_commit=%s\npreview=true\n' "$GITHUB_SHA" > work/BUILD-PROVENANCE.txt
           cp docs/PREVIEW.md work/
+      - name: Remove runner signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/dailynotes-preview.jks"
       - uses: actions/upload-artifact@v4
         with:
           name: DailyNotes-preview-arm64
