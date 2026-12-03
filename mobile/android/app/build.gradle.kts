@@ -24,6 +24,9 @@ val previewKeyPassword = providers.environmentVariable("DAILYNOTES_PREVIEW_KEY_P
 val hasPreviewSigning = previewKeystorePath != null && file(previewKeystorePath).isFile &&
     !previewStorePassword.isNullOrBlank() && !previewKeyPassword.isNullOrBlank()
 
+// CI builds an unsigned candidate, then applies the pinned signing key separately.
+val unsignedCandidate = providers.environmentVariable("DAILYNOTES_UNSIGNED_CANDIDATE").orNull == "true"
+
 android {
     namespace = "cn.yooss.moodiary"
     compileSdk = 36
@@ -109,7 +112,7 @@ android {
 
     buildTypes {
         release {
-            signingConfig = appSigningConfig
+            signingConfig = if (unsignedCandidate) null else appSigningConfig
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

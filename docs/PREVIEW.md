@@ -20,7 +20,7 @@
 
 固定签名版沿用包名 `io.github.promisemmd.dailynotes`。此后的 GitHub 交付构建使用同一证书，并以工作流运行编号生成递增的 `versionCode`。构建会核对签名指纹、包名和版本号。使用旧临时签名的 APK 无法直接覆盖为固定签名版，已有重要数据时先验证备份与恢复。
 
-GitHub 仓库需配置 `DAILYNOTES_SIGNING_KEYSTORE_BASE64` 与 `DAILYNOTES_SIGNING_PASSWORD` 两项 Actions Secrets。密钥别名为 `dailynotes-preview`，签名密码与密钥库密码相同。加密密钥库与密码应分开备份。首次连贯升级需在 Android 上安装首版、写入测试记录，再覆盖安装较高版本以核对记录仍在。
+GitHub 自动签名需配置 `DAILYNOTES_SIGNING_KEYSTORE_BASE64` 与 `DAILYNOTES_SIGNING_PASSWORD` 两项 Actions Secrets。未配置时 CI 只生成明确标识的未签名中间产物，交付前使用同一固定密钥签名。密钥别名为 `dailynotes-preview`，签名密码与密钥库密码相同。加密密钥库与密码应分开备份。首次连贯升级需在 Android 上安装首版、写入测试记录，再覆盖安装较高版本以核对记录仍在。
 
 同一分支的预览构建会等待正在运行的构建完成；GitHub 可能用更新的提交替换尚未开始的排队任务。下载时应核对产物附带的源码提交，确认包含所需改动。
 

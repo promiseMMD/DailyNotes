@@ -25,22 +25,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Verify fixed signing identity
-        env:
-          SIGNING_KEYSTORE_BASE64: ${{ secrets.DAILYNOTES_SIGNING_KEYSTORE_BASE64 }}
-          SIGNING_PASSWORD: ${{ secrets.DAILYNOTES_SIGNING_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$SIGNING_KEYSTORE_BASE64" || -z "$SIGNING_PASSWORD" ]]; then
-            echo "::error::Configure DAILYNOTES_SIGNING_KEYSTORE_BASE64 and DAILYNOTES_SIGNING_PASSWORD before building."
-            exit 1
-          fi
-          umask 077
-          DAILYNOTES_PREVIEW_KEYSTORE="$RUNNER_TEMP/dailynotes-preview.jks"
-          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$DAILYNOTES_PREVIEW_KEYSTORE"
-          fingerprint="$(keytool -exportcert -keystore "$DAILYNOTES_PREVIEW_KEYSTORE" -storepass:env SIGNING_PASSWORD -alias dailynotes-preview | sha256sum | cut -d' ' -f1)"
-          test "$fingerprint" = "$(cat tool/dailynotes-signing.sha256)"
-          printf 'DAILYNOTES_PREVIEW_KEYSTORE=%s\n' "$DAILYNOTES_PREVIEW_KEYSTORE" >> "$GITHUB_ENV"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.8'
@@ -65,38 +49,71 @@ jobs:
       - name: Generate translations
         working-directory: packages/foundation/moodiary_i18n
         run: dart run slang
-      - name: Build Android arm64 preview
+      - name: Build Android ARM64 candidate
         working-directory: mobile
         env:
-          DAILYNOTES_PREVIEW_STORE_PASSWORD: ${{ secrets.DAILYNOTES_SIGNING_PASSWORD }}
-          DAILYNOTES_PREVIEW_KEY_PASSWORD: ${{ secrets.DAILYNOTES_SIGNING_PASSWORD }}
+          DAILYNOTES_UNSIGNED_CANDIDATE: 'true'
         run: |
-          command -v cargo
-          command -v cargo-about
-          cargo about --version
           bash "$GITHUB_WORKSPACE/tool/retry_android_build.sh" flutter build apk --flavor dailynotes --release --target-platform android-arm64 --dart-define=DAILYNOTES_PREVIEW=true --build-number "$((100000 + GITHUB_RUN_NUMBER))"
-      - name: Verify and package preview
+      - name: Verify candidate metadata
         run: |
-          cp mobile/build/app/outputs/flutter-apk/app-dailynotes-release.apk work/DailyNotes-0.1.0-preview-arm64.apk
-          sha256sum work/*.apk > work/SHA256SUMS.txt
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs work/DailyNotes-0.1.0-preview-arm64.apk > work/SIGNATURE.txt
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging work/DailyNotes-0.1.0-preview-arm64.apk > work/APK-METADATA.txt
-          fingerprint="$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest: / {print $2}' work/SIGNATURE.txt)"
+          set -euo pipefail
+          mkdir -p work/candidate
+          cp mobile/build/app/outputs/flutter-apk/app-dailynotes-release.apk work/candidate/DailyNotes-preview-arm64.unsigned.apk
+          cd work/candidate
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging DailyNotes-preview-arm64.unsigned.apk > APK-METADATA.txt
+          grep -Fq "name='io.github.promisemmd.dailynotes' versionCode='$((100000 + GITHUB_RUN_NUMBER))'" APK-METADATA.txt
+          sha256sum DailyNotes-preview-arm64.unsigned.apk > SHA256SUMS.txt
+          printf 'source_commit=%s\npreview=true\n' "$GITHUB_SHA" > BUILD-PROVENANCE.txt
+      - name: Sign and verify the preview APK
+        id: sign
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.DAILYNOTES_SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.DAILYNOTES_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SIGNING_KEYSTORE_BASE64" && -z "$SIGNING_PASSWORD" ]]; then
+            echo "::notice::Signing secrets are unavailable. Uploading only an unsigned build candidate for external signing."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "$SIGNING_KEYSTORE_BASE64" || -z "$SIGNING_PASSWORD" ]]; then
+            echo "::error::Both DailyNotes signing secrets are required."
+            exit 1
+          fi
+          umask 077
+          keystore="$(mktemp "$RUNNER_TEMP/dailynotes.XXXXXX.jks")"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          fingerprint="$(keytool -exportcert -keystore "$keystore" -storepass:env SIGNING_PASSWORD -alias dailynotes-preview | sha256sum | cut -d' ' -f1)"
           test "$fingerprint" = "$(cat tool/dailynotes-signing.sha256)"
-          grep -Fq "name='io.github.promisemmd.dailynotes' versionCode='$((100000 + GITHUB_RUN_NUMBER))'" work/APK-METADATA.txt
-          printf 'source_commit=%s\npreview=true\n' "$GITHUB_SHA" > work/BUILD-PROVENANCE.txt
-          cp docs/PREVIEW.md work/
-      - name: Remove runner signing material
-        if: always()
-        run: rm -f "$RUNNER_TEMP/dailynotes-preview.jks"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=DailyNotes-0.1.0-preview-arm64.apk
+          mkdir -p work/delivery
+          "$tools/zipalign" -P 16 -f 4 work/candidate/DailyNotes-preview-arm64.unsigned.apk "$RUNNER_TEMP/dailynotes-aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias dailynotes-preview --ks-pass env:SIGNING_PASSWORD --key-pass env:SIGNING_PASSWORD --out "work/delivery/$apk" "$RUNNER_TEMP/dailynotes-aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs "work/delivery/$apk" > work/delivery/SIGNATURE.txt
+          "$tools/zipalign" -c -P 16 4 "work/delivery/$apk"
+          fingerprint="$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest: / {print $2}' work/delivery/SIGNATURE.txt)"
+          test "$fingerprint" = "$(cat tool/dailynotes-signing.sha256)"
+          cp work/candidate/{APK-METADATA,BUILD-PROVENANCE}.txt work/delivery/
+          cp docs/PREVIEW.md work/delivery/
+          (cd work/delivery && sha256sum "$apk" > SHA256SUMS.txt)
+          echo "signed=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.signed == 'true'
         with:
           name: DailyNotes-preview-arm64
           path: |
-            work/*.apk
-            work/SHA256SUMS.txt
-            work/SIGNATURE.txt
-            work/APK-METADATA.txt
-            work/BUILD-PROVENANCE.txt
-            work/PREVIEW.md
+            work/delivery/*.apk
+            work/delivery/*.txt
+            work/delivery/PREVIEW.md
+          if-no-files-found: error
           retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.signed == 'false'
+        with:
+          name: DailyNotes-unsigned-signing-input
+          path: work/candidate/
+          if-no-files-found: error
+          retention-days: 7
