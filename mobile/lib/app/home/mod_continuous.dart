@@ -294,112 +294,31 @@ String _date(DateTime d) => '${d.year}-${_two(d.month)}-${_two(d.day)}';
 String _clock(DateTime d) => '${_two(d.hour)}:${_two(d.minute)}';
 String _dateTime(DateTime d) => '${_date(d)} ${_clock(d)}';
 
-/// The home header is intentionally tiny: at most three cards are visible.
-class ModPinnedStrip extends StatefulWidget {
-  const ModPinnedStrip({super.key});
-  @override
-  State<ModPinnedStrip> createState() => _ModPinnedStripState();
-}
-
-class _ModPinnedStripState extends State<ModPinnedStrip> {
-  List<Diary> _pins = const [];
-  bool _adding = false;
-  StreamSubscription<DiaryEvent>? _sub;
-  int _generation = 0;
-  @override
-  void initState() {
-    super.initState();
-    _sub = ModDiary.repo.diaryEvents.listen((_) => _reload());
-    _reload();
-  }
-  Future<void> _reload() async {
-    final n = ++_generation;
-    try {
-      final data = ModDiary.pinned(await ModDiary.repo.getAllDiaries());
-      if (mounted && n == _generation) setState(() => _pins = data);
-    } catch (_) { /* Home remains usable if mod data is unavailable. */ }
-  }
-  @override
-  void dispose() { _sub?.cancel(); super.dispose(); }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_pins.isEmpty) return const SizedBox.shrink();
-    final visible = _pins.take(3).toList();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          const Icon(Icons.push_pin_outlined, size: 16),
-          const SizedBox(width: 6),
-          Text('常用日记', style: context.theme.typography.titleSmall.emphasized.onSurface),
-          const Spacer(),
-          TextButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ModHubPage())), child: const Text('管理')),
-        ]),
-        ...visible.map((d) => Padding(
-          padding: const EdgeInsets.only(bottom: 5),
-          child: Material(
-            color: context.theme.colors.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(12),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: () => _open(context, d),
-              child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7), child: Row(children: [
-                Icon(ModDiary.isTopic(d) ? Icons.menu_book_outlined : Icons.note_outlined, size: 19),
-                const SizedBox(width: 10),
-                Expanded(child: Text(d.title.isEmpty ? '无标题' : d.title, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                Text(ModDiary.isTopic(d) ? '长期记录' : '置顶', style: context.theme.typography.labelSmall.onSurfaceVariant),
-                const SizedBox(width: 6),
-                IconButton(
-                  icon: Icon(ModDiary.isTopic(d) ? Icons.add_circle_outline : Icons.open_in_new, size: 22),
-                  tooltip: ModDiary.isTopic(d) ? '追加记录' : '查看日记',
-                  constraints: const BoxConstraints(minHeight: 34, minWidth: 34),
-                  padding: EdgeInsets.zero,
-                  onPressed: () => ModDiary.isTopic(d)
-                    ? _quickAppend(context, d.id, d.title)
-                    : _open(context, d),
-                ),
-              ])),
-            ),
-          ),
-        )),
-        if (_pins.length > 3) Center(child: TextButton(
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ModHubPage())),
-          child: Text('查看全部 ${_pins.length} 篇常用日记'),
-        )),
-        const Divider(height: 10),
-      ]),
+Future<void> openLongRecordAppend(BuildContext context, Diary topic) async {
+  final now = DateTime.now();
+  final saved = await showModMonthComposer(
+    context: context,
+    repository: ModNativeMonthRepository(
+      store: ModMonthStore(getIt<MoodiaryDatabase>()),
+      diaries: ModDiary.repo,
+      onCommitted: ModLanServer.instance.notifyMonthCommitted,
+    ),
+    topicId: topic.id,
+    topicTitle: topic.title,
+    monthKey: modMonthKey(now),
+    initialDayKey: modDayKey(now),
+  );
+  if (saved != null && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.l10n.month.savedLocal)),
     );
-  }
-  Future<void> _quickAppend(BuildContext context, String topicId, String topicTitle) async {
-    if (_adding) return;
-    _adding = true;
-    try {
-      final now = DateTime.now();
-      final saved = await showModMonthComposer(context: context,
-        repository: ModNativeMonthRepository(
-          store: ModMonthStore(getIt<MoodiaryDatabase>()),
-          diaries: ModDiary.repo,
-          onCommitted: ModLanServer.instance.notifyMonthCommitted),
-        topicId: topicId, topicTitle: topicTitle, monthKey: modMonthKey(now), initialDayKey: modDayKey(now));
-      if (saved != null && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.month.savedLocal)));
-      }
-    } finally { _adding = false; }
-  }
-
-  void _open(BuildContext context, Diary d) {
-    if (ModDiary.isTopic(d)) {
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ModTopicPage(topicId: d.id)));
-    } else {
-      DiaryRoute(diaryId: d.id).push(context);
-    }
   }
 }
 
 class ModHubPage extends StatefulWidget {
-  const ModHubPage({super.key});
+  const ModHubPage({super.key, this.dailyRecords});
+
+  final Widget? dailyRecords;
   @override
   State<ModHubPage> createState() => _ModHubPageState();
 }
@@ -501,6 +420,7 @@ class _ModHubPageState extends State<ModHubPage> {
           onTap: () => Navigator.push(context, MaterialPageRoute<void>(
             builder: (_) => const ModLanWebPage())),
         ),
+        ?widget.dailyRecords,
         const ListTile(title: Text('长期记录 · 月度视图'),
           subtitle: Text('按月份显示旧独立记录；真实月度日记迁移尚未启用')),
         ...topics.map((t) => ListTile(

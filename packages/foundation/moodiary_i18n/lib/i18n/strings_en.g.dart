@@ -565,6 +565,13 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	final TranslationsEn _root; // ignore: unused_field
 
 	// Translations
+	@override String get diaryHomeTab => 'Home';
+	@override String get diaryLongRecords => 'Long-term records';
+	@override String get diaryLongRecordsEmpty => 'No long-term records yet';
+	@override String get diaryLongRecordsLoadFailed => 'Could not load long-term records';
+	@override String get diaryLongRecordRead => 'Read';
+	@override String get diaryLongRecordSortCreation => 'Creation time';
+	@override String get diaryLongRecordSortTitle => 'Title';
 	@override String get notesTitle => 'Notes';
 	@override String get ordinaryNotes => 'Notes';
 	@override String get knowledgeBase => 'Knowledge';

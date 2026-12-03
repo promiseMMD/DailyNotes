@@ -8,11 +8,12 @@ import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_router/moodiary_router.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_sync/moodiary_sync.dart';
-import 'mod_continuous.dart';
 import 'package:mui/mui.dart';
 
-import 'mod_day_home_panel.dart';
 import 'daily_notes_sort_sheet.dart';
+import 'diary_long_records.dart';
+import 'mod_continuous.dart';
+import 'mod_day_home_panel.dart';
 
 class _DiaryListView extends ConsumerStatefulWidget {
   final VoidCallback? onOpenDrawer;
@@ -23,7 +24,25 @@ class _DiaryListView extends ConsumerStatefulWidget {
   ConsumerState<_DiaryListView> createState() => _DiaryListViewState();
 }
 
-class _DiaryListViewState extends ConsumerState<_DiaryListView> {
+class _DiaryListViewState extends ConsumerState<_DiaryListView>
+    with SingleTickerProviderStateMixin {
+  late final _tabs = TabController(length: 2, vsync: this)
+    ..addListener(_tabChanged);
+  bool _showLongRecords = false;
+
+  void _tabChanged() {
+    final showLongRecords = _tabs.index == 1;
+    if (showLongRecords != _showLongRecords) {
+      setState(() => _showLongRecords = showLongRecords);
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
   Widget _buildDiaryView(DiaryFilter filter) {
     return ValueListenableBuilder(
       valueListenable: MoodiaryKVs.homeViewMode.getNotifier(),
@@ -70,15 +89,6 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView> {
       }
     });
 
-    final ordinaryBody = _buildDiaryView(filter);
-    // W9 daily blocks stay out of the native Diary model until the
-    // complete block/history/media archive can be safely restored.
-    final body = filter.isAll && !selecting
-        ? Column(children: [
-            const ModDayHomePanel(),
-            Expanded(child: ordinaryBody),
-          ])
-        : ordinaryBody;
     return PopScope(
       canPop: !selecting,
       onPopInvokedWithResult: (didPop, _) {
@@ -88,7 +98,11 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView> {
         appBar: selecting
             ? _selectionAppBar(context, selection.length)
             : _normalAppBar(context, filter),
-        body: Column(children: [const ModPinnedStrip(), Expanded(child: body)]),
+        body: DiaryLongRecords(
+          showAll: _showLongRecords && !selecting,
+          selecting: selecting,
+          home: _buildDiaryView(filter),
+        ),
       ),
     );
   }
@@ -127,13 +141,24 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView> {
         ),
       ),
       titleSpacing: 0,
-      title: _FilterTitle(filter: filter),
+      title: _FilterTitle(
+        filter: _showLongRecords ? const DiaryFilter.all() : filter,
+      ),
+      bottom: TabBar(
+        controller: _tabs,
+        tabs: [
+          Tab(text: context.l10n.dailynotes.diaryHomeTab),
+          Tab(text: context.l10n.dailynotes.diaryLongRecords),
+        ],
+      ),
       actions: [
         IconButton(
           tooltip: '常用日记与长期记录',
           icon: const Icon(LucideIcons.pin),
           onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const ModHubPage()),
+            MaterialPageRoute<void>(
+              builder: (_) => const ModHubPage(dailyRecords: ModDayHomePanel()),
+            ),
           ),
         ),
         IconButton(
@@ -142,11 +167,12 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView> {
           onPressed: () => const DiarySearchRoute().push(context),
         ),
         const SyncStatusButton(),
-        IconButton(
-          tooltip: context.l10n.diary.sortTitle,
-          icon: const Icon(LucideIcons.arrowDownUp),
-          onPressed: () => showDailyNotesDiarySort(context),
-        ),
+        if (!_showLongRecords)
+          IconButton(
+            tooltip: context.l10n.diary.sortTitle,
+            icon: const Icon(LucideIcons.arrowDownUp),
+            onPressed: () => showDailyNotesDiarySort(context),
+          ),
       ],
     );
   }

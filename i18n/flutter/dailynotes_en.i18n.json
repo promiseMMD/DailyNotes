@@ -1,4 +1,11 @@
 {
+  "diaryHomeTab": "Home",
+  "diaryLongRecords": "Long-term records",
+  "diaryLongRecordsEmpty": "No long-term records yet",
+  "diaryLongRecordsLoadFailed": "Could not load long-term records",
+  "diaryLongRecordRead": "Read",
+  "diaryLongRecordSortCreation": "Creation time",
+  "diaryLongRecordSortTitle": "Title",
   "notesTitle": "Notes",
   "ordinaryNotes": "Notes",
   "knowledgeBase": "Knowledge",

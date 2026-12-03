@@ -20,6 +20,13 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
   DateTime _selectedDay = taskCalendarDay(DateTime.now());
   bool _calendarVisible = false;
   final Set<String> _mutating = {};
+  final _groupScroll = ScrollController(keepScrollOffset: false);
+
+  @override
+  void dispose() {
+    _groupScroll.dispose();
+    super.dispose();
+  }
 
   Future<void> createTodo() => _openEditor();
 
@@ -83,8 +90,25 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
           listenable: widget.store,
           builder: (context, _) {
             final tasks = widget.store.tasks;
+            final today = taskCalendarDay(DateTime.now());
+            final overdue = tasks.where(
+              (task) =>
+                  !task.completed &&
+                  taskDateGroup(task.dueAt, today) == TaskDateGroup.overdue,
+            );
             return TabBarView(
-              children: [_todayView(tasks), _groupedView(tasks)],
+              children: [
+                _todayView(
+                  tasks,
+                  today,
+                  overdue.length,
+                  onOverdue: () {
+                    if (_groupScroll.hasClients) _groupScroll.jumpTo(0);
+                    DefaultTabController.of(context).animateTo(1);
+                  },
+                ),
+                _groupedView(tasks, today),
+              ],
             );
           },
         ),
@@ -92,8 +116,12 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
     );
   }
 
-  Widget _todayView(List<DailyTask> tasks) {
-    final today = taskCalendarDay(DateTime.now());
+  Widget _todayView(
+    List<DailyTask> tasks,
+    DateTime today,
+    int overdueCount, {
+    required VoidCallback onOverdue,
+  }) {
     final active = tasks.where((task) => !task.completed);
     final onDay = _sorted(
       active.where(
@@ -101,14 +129,6 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
             task.dueAt != null && taskCalendarDay(task.dueAt!) == _selectedDay,
       ),
     );
-    final overdue = _selectedDay == today
-        ? _sorted(
-            active.where(
-              (task) =>
-                  taskDateGroup(task.dueAt, today) == TaskDateGroup.overdue,
-            ),
-          )
-        : <DailyTask>[];
     final undated = _selectedDay == today
         ? _sorted(active.where((task) => task.dueAt == null))
         : <DailyTask>[];
@@ -154,6 +174,15 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
               ),
           ],
         ),
+        if (_selectedDay == today && overdueCount > 0)
+          ListTile(
+            key: const ValueKey('todo-overdue-shortcut'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            leading: const Icon(LucideIcons.clock),
+            title: Text('${context.l10n.dailynotes.overdue} · $overdueCount'),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: onOverdue,
+          ),
         if (_calendarVisible)
           CalendarDatePicker(
             key: ValueKey(_selectedDay),
@@ -162,8 +191,6 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
             lastDate: DateTime(2100, 12, 31),
             onDateChanged: (date) => setState(() => _selectedDay = date),
           ),
-        if (overdue.isNotEmpty)
-          _section(context.l10n.dailynotes.overdue, overdue),
         if (onDay.isNotEmpty)
           _section(
             _selectedDay == today
@@ -174,17 +201,17 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
           ),
         if (undated.isNotEmpty)
           _section(context.l10n.dailynotes.noDate, undated),
-        if (overdue.isEmpty && onDay.isEmpty && undated.isEmpty) _empty(),
+        if (onDay.isEmpty && undated.isEmpty) _empty(),
         if (completed.isNotEmpty) _completedSection(completed),
       ],
     );
   }
 
-  Widget _groupedView(List<DailyTask> tasks) {
-    final now = DateTime.now();
+  Widget _groupedView(List<DailyTask> tasks, DateTime today) {
     final active = tasks.where((task) => !task.completed);
     final completed = _sorted(tasks.where((task) => task.completed));
     return ListView(
+      controller: _groupScroll,
       padding: EdgeInsets.fromLTRB(
         16,
         12,
@@ -194,11 +221,13 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
       children: [
         if (active.isEmpty) _empty(),
         for (final group in TaskDateGroup.values)
-          if (active.any((task) => taskDateGroup(task.dueAt, now) == group))
+          if (active.any((task) => taskDateGroup(task.dueAt, today) == group))
             _section(
               _groupLabel(group),
               _sorted(
-                active.where((task) => taskDateGroup(task.dueAt, now) == group),
+                active.where(
+                  (task) => taskDateGroup(task.dueAt, today) == group,
+                ),
               ),
             ),
         if (completed.isNotEmpty) _completedSection(completed),

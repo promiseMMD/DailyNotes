@@ -1,4 +1,11 @@
 {
+  "diaryHomeTab": "首页",
+  "diaryLongRecords": "长期记录",
+  "diaryLongRecordsEmpty": "暂无长期记录",
+  "diaryLongRecordsLoadFailed": "无法读取长期记录",
+  "diaryLongRecordRead": "阅读",
+  "diaryLongRecordSortCreation": "创建时间",
+  "diaryLongRecordSortTitle": "标题名称",
   "notesTitle": "笔记",
   "ordinaryNotes": "普通笔记",
   "knowledgeBase": "知识库",

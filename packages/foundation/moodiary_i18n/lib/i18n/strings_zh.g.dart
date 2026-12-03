@@ -1524,6 +1524,27 @@ class Translations$dailynotes$zh {
 
 	// Translations
 
+	/// zh: '首页'
+	String get diaryHomeTab => '首页';
+
+	/// zh: '长期记录'
+	String get diaryLongRecords => '长期记录';
+
+	/// zh: '暂无长期记录'
+	String get diaryLongRecordsEmpty => '暂无长期记录';
+
+	/// zh: '无法读取长期记录'
+	String get diaryLongRecordsLoadFailed => '无法读取长期记录';
+
+	/// zh: '阅读'
+	String get diaryLongRecordRead => '阅读';
+
+	/// zh: '创建时间'
+	String get diaryLongRecordSortCreation => '创建时间';
+
+	/// zh: '标题名称'
+	String get diaryLongRecordSortTitle => '标题名称';
+
 	/// zh: '笔记'
 	String get notesTitle => '笔记';
 
