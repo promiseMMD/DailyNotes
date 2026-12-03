@@ -4364,6 +4364,42 @@ class Translations$sync$zh {
 
 	// Translations
 
+	/// zh: '状态总览'
+	String get overviewTitle => '状态总览';
+
+	/// zh: '正在读取配置'
+	String get overviewChecking => '正在读取配置';
+
+	/// zh: '无法读取配置'
+	String get overviewConfigurationUnknown => '无法读取配置';
+
+	/// zh: '最近同步结果'
+	String get overviewLastResult => '最近同步结果';
+
+	/// zh: '当前连接暂无已知结果'
+	String get overviewNoCurrentResult => '当前连接暂无已知结果';
+
+	/// zh: '同步已停止'
+	String get overviewStopped => '同步已停止';
+
+	/// zh: '本机记录的最近成功：{time}'
+	String overviewDeviceLastSuccess({required Object time}) => '本机记录的最近成功：${time}';
+
+	/// zh: '备份验证'
+	String get overviewBackupVerification => '备份验证';
+
+	/// zh: '尚无已验证的恢复结果'
+	String get overviewBackupUnverified => '尚无已验证的恢复结果';
+
+	/// zh: '备份与恢复'
+	String get backupRestoreSection => '备份与恢复';
+
+	/// zh: '日记备份工具'
+	String get diaryBackupTools => '日记备份工具';
+
+	/// zh: '现有归档覆盖日记和媒体。笔记、待办等完整备份待接入。'
+	String get diaryBackupToolsScope => '现有归档覆盖日记和媒体。笔记、待办等完整备份待接入。';
+
 	/// zh: 'WebDAV'
 	String get backupSyncWebdav => 'WebDAV';
 

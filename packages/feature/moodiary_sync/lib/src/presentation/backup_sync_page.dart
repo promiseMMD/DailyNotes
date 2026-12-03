@@ -12,6 +12,7 @@ import 'package:moodiary_sync/src/data/sync.dart';
 import 'package:moodiary_sync/src/data/sync_cancellation.dart';
 import 'package:moodiary_sync/src/data/sync_key_manager.dart';
 import 'package:moodiary_sync/src/data/sync_provider_scope.dart';
+import 'package:moodiary_sync/src/presentation/widget/backup_sync_overview.dart';
 import 'package:moodiary_sync/src/presentation/widget/s3_form_sheet.dart';
 import 'package:moodiary_sync/src/presentation/widget/sync_key_guard.dart';
 import 'package:moodiary_sync/src/presentation/widget/sync_labels.dart';
@@ -46,6 +47,7 @@ class BackupSyncPage extends ConsumerWidget {
         child: CustomScrollView(
           slivers: [
             const _RemoteSection(),
+            const _BackupSection(),
             const _LanSection(),
             const _EncryptionSection(),
             const _AutoSyncSection(),
@@ -160,18 +162,92 @@ class _RemoteSectionState extends ConsumerState<_RemoteSection> {
 
   @override
   Widget build(BuildContext context) {
+    final running = ref.watch(syncControllerProvider) is SyncRunning;
     return FutureBuilder(
       future: _configured,
-      builder: (context, snapshot) => _build(context, snapshot.data ?? false),
+      builder: (context, snapshot) => SliverMainAxisGroup(
+        slivers: [
+          ValueListenableBuilder(
+            valueListenable: getIt<SyncRunner>().status,
+            builder: (context, status, _) => ValueListenableBuilder(
+              valueListenable: MoodiaryKVs.lastSyncTime.getNotifier(),
+              builder: (context, millis, _) => BackupSyncOverview(
+                backendName: SyncProviderType.current().label,
+                configuration: snapshot,
+                status: status,
+                lastSuccessMillis: millis,
+              ),
+            ),
+          ),
+          _build(
+            context,
+            snapshot.connectionState == ConnectionState.done &&
+                snapshot.data == true,
+            running: running,
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _build(BuildContext context, bool configured) {
+  Widget _build(
+    BuildContext context,
+    bool configured, {
+    required bool running,
+  }) {
     final current = SyncProviderType.current();
     final backend = getIt<IRemoteSyncBackend>();
     return MSliverSettingGroup(
       title: context.l10n.sync.cloudSection,
       children: [
+        if (running)
+          ValueListenableBuilder(
+            valueListenable: getIt<SyncCancellation>().listenable,
+            builder: (context, stopping, _) => SettingListTile(
+              title: stopping
+                  ? context.l10n.sync.stopping
+                  : context.l10n.sync.stop,
+              subtitle: stopping
+                  ? context.l10n.sync.stoppingSubtitle
+                  : context.l10n.sync.stopSubtitle,
+              leading: const Icon(LucideIcons.circleStop),
+              trailing: const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              onTap: stopping
+                  ? null
+                  : () {
+                      ref.read(syncControllerProvider.notifier).stop();
+                      toast.info(message: l10n.sync.willStop);
+                    },
+            ),
+          )
+        else
+          SettingListTile(
+            title: context.l10n.sync.syncNow,
+            subtitle: context.l10n.sync.manualOnlyNotice,
+            leading: const Icon(LucideIcons.refreshCw),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: configured
+                ? () async {
+                    final backend = getIt<IRemoteSyncBackend>();
+                    if (!await ensureSyncKeyReady(
+                          context: context,
+                          ref: ref,
+                          backend: backend,
+                        ) ||
+                        !context.mounted ||
+                        !identical(backend, getIt<IRemoteSyncBackend>())) {
+                      return;
+                    }
+                    await ref
+                        .read(syncControllerProvider.notifier)
+                        .sync(backend);
+                  }
+                : null,
+          ),
         SettingListTile(
           title: context.l10n.sync.method,
           leading: const Icon(LucideIcons.arrowRightLeft),
@@ -179,7 +255,7 @@ class _RemoteSectionState extends ConsumerState<_RemoteSection> {
             current.label,
             style: context.theme.typography.bodySmall.primary,
           ),
-          onTap: () => _pickProvider(context, current),
+          onTap: running ? null : () => _pickProvider(context, current),
         ),
         SettingListTile(
           title: context.l10n.sync.methodConfig(name: current.label),
@@ -188,24 +264,28 @@ class _RemoteSectionState extends ConsumerState<_RemoteSection> {
           ),
           subtitle: _backendSubtitle(context, configured),
           trailing: const Icon(LucideIcons.chevronRight),
-          onTap: () async {
-            if (!await AppAuth.verify(context, .syncConfig) ||
-                !context.mounted) {
-              return;
-            }
-            final ok = current == .webdav
-                ? await WebDavFormSheet.show(context)
-                : await S3FormSheet.show(context);
-            if (ok != true || !mounted) return;
-            getIt<SyncRunner>().resetHealth();
-            setState(() => _configured = getIt<IRemoteSyncBackend>().isReady());
-            if (!context.mounted) return;
-            await ensureSyncKeyReady(
-              context: context,
-              ref: ref,
-              backend: getIt<IRemoteSyncBackend>(),
-            );
-          },
+          onTap: running
+              ? null
+              : () async {
+                  if (!await AppAuth.verify(context, .syncConfig) ||
+                      !context.mounted) {
+                    return;
+                  }
+                  final ok = current == .webdav
+                      ? await WebDavFormSheet.show(context)
+                      : await S3FormSheet.show(context);
+                  if (ok != true || !mounted) return;
+                  getIt<SyncRunner>().resetHealth();
+                  setState(
+                    () => _configured = getIt<IRemoteSyncBackend>().isReady(),
+                  );
+                  if (!context.mounted) return;
+                  await ensureSyncKeyReady(
+                    context: context,
+                    ref: ref,
+                    backend: getIt<IRemoteSyncBackend>(),
+                  );
+                },
         ),
         if (SyncKeyManager.hasKeyConflict(backend.persistentBackendId))
           SettingListTile(
@@ -222,68 +302,7 @@ class _RemoteSectionState extends ConsumerState<_RemoteSection> {
           title: context.l10n.sync.testConnection,
           leading: const Icon(LucideIcons.plugZap),
           trailing: const Icon(LucideIcons.chevronRight),
-          onTap: configured ? _testConnection : null,
-        ),
-        ValueListenableBuilder(
-          valueListenable: MoodiaryKVs.lastSyncTime.getNotifier(),
-          builder: (context, millis, _) {
-            final syncState = ref.watch(syncControllerProvider);
-            final running = syncState is SyncRunning;
-            if (running) {
-              return ValueListenableBuilder(
-                valueListenable: getIt<SyncCancellation>().listenable,
-                builder: (context, stopping, _) {
-                  return SettingListTile(
-                    title: stopping
-                        ? context.l10n.sync.stopping
-                        : context.l10n.sync.stop,
-                    subtitle: stopping
-                        ? context.l10n.sync.stoppingSubtitle
-                        : context.l10n.sync.stopSubtitle,
-                    leading: const Icon(LucideIcons.circleStop),
-                    trailing: const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    onTap: stopping
-                        ? null
-                        : () {
-                            ref.read(syncControllerProvider.notifier).stop();
-                            toast.info(message: l10n.sync.willStop);
-                          },
-                  );
-                },
-              );
-            }
-            return SettingListTile(
-              title: context.l10n.sync.syncNow,
-              subtitle: millis > 0
-                  ? context.l10n.sync.lastSync(
-                      time: TimeFormat.listDateTime(
-                        .fromMillisecondsSinceEpoch(millis),
-                      ),
-                    )
-                  : context.l10n.sync.neverSynced,
-              leading: const Icon(LucideIcons.refreshCw),
-              trailing: const Icon(LucideIcons.chevronRight),
-              onTap: configured
-                  ? () async {
-                      final backend = getIt<IRemoteSyncBackend>();
-                      if (!await ensureSyncKeyReady(
-                        context: context,
-                        ref: ref,
-                        backend: backend,
-                      )) {
-                        return;
-                      }
-                      await ref
-                          .read(syncControllerProvider.notifier)
-                          .sync(backend);
-                    }
-                  : null,
-            );
-          },
+          onTap: configured && !running ? _testConnection : null,
         ),
         SettingListTile(
           title: context.l10n.sync.logEntry,
@@ -313,6 +332,24 @@ class _RemoteSectionState extends ConsumerState<_RemoteSection> {
     if (picked == null || picked == current) return;
     await _switchProvider(picked);
   }
+}
+
+class _BackupSection extends StatelessWidget {
+  const _BackupSection();
+
+  @override
+  Widget build(BuildContext context) => MSliverSettingGroup(
+    title: context.l10n.sync.backupRestoreSection,
+    children: [
+      SettingListTile(
+        title: context.l10n.sync.diaryBackupTools,
+        subtitle: context.l10n.sync.diaryBackupToolsScope,
+        leading: const Icon(LucideIcons.archiveRestore),
+        trailing: const Icon(LucideIcons.chevronRight),
+        onTap: () => const ExportRoute().push(context),
+      ),
+    ],
+  );
 }
 
 class _LanSection extends StatelessWidget {

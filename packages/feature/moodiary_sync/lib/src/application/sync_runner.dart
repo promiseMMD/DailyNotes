@@ -89,13 +89,14 @@ class SyncStatus {
     SyncActivity? running,
     bool clearRunning = false,
     SyncOutcome? last,
+    bool clearLast = false,
     SyncHealth? health,
     DateTime? healthSince,
     String? healthDetail,
     bool clearHealthDetail = false,
   }) => SyncStatus(
     running: clearRunning ? null : (running ?? this.running),
-    last: last ?? this.last,
+    last: clearLast ? null : (last ?? this.last),
     health: health ?? this.health,
     healthSince: healthSince ?? this.healthSince,
     healthDetail: clearHealthDetail
@@ -235,6 +236,7 @@ class SyncRunner {
 
   void resetHealth() {
     _status.value = _status.value.copyWith(
+      clearLast: true,
       health: .unknown,
       healthSince: DateTime.now(),
       clearHealthDetail: true,

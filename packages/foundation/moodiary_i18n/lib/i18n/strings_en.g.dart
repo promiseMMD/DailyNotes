@@ -1598,6 +1598,18 @@ class _Translations$sync$en extends Translations$sync$zh {
 	final TranslationsEn _root; // ignore: unused_field
 
 	// Translations
+	@override String get overviewTitle => 'Status overview';
+	@override String get overviewChecking => 'Reading configuration';
+	@override String get overviewConfigurationUnknown => 'Configuration unavailable';
+	@override String get overviewLastResult => 'Latest sync result';
+	@override String get overviewNoCurrentResult => 'No known result for this connection';
+	@override String get overviewStopped => 'Sync stopped';
+	@override String overviewDeviceLastSuccess({required Object time}) => 'Last success recorded on this device: ${time}';
+	@override String get overviewBackupVerification => 'Backup verification';
+	@override String get overviewBackupUnverified => 'No verified restore result';
+	@override String get backupRestoreSection => 'Backup and restore';
+	@override String get diaryBackupTools => 'Diary backup tools';
+	@override String get diaryBackupToolsScope => 'The existing archive covers diaries and media. Full backup for notes and tasks is pending.';
 	@override String get backupSyncWebdav => 'WebDAV';
 	@override String get backupSyncWebdavNoOption => 'Not Configured';
 	@override String get backupSyncWebdavOption => 'Configured';
