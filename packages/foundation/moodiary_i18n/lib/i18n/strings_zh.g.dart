@@ -4364,6 +4364,42 @@ class Translations$sync$zh {
 
 	// Translations
 
+	/// zh: 'WebDAV 连接设置'
+	String get webdavConnectionSettings => 'WebDAV 连接设置';
+
+	/// zh: '坚果云 / WebDAV'
+	String get webdavService => '坚果云 / WebDAV';
+
+	/// zh: '连接尚未测试'
+	String get webdavUntested => '连接尚未测试';
+
+	/// zh: '已验证目录可读取'
+	String get webdavReadAccessConfirmed => '已验证目录可读取';
+
+	/// zh: '无法读取 WebDAV 目录，请检查地址和应用专用密码。'
+	String get webdavProbeFailed => '无法读取 WebDAV 目录，请检查地址和应用专用密码。';
+
+	/// zh: '应用专用密码'
+	String get webdavAppPassword => '应用专用密码';
+
+	/// zh: '坚果云请使用应用专用密码'
+	String get webdavAppPasswordHint => '坚果云请使用应用专用密码';
+
+	/// zh: '请使用坚果云官方 HTTPS /dav/ 地址'
+	String get webdavOfficialEndpoint => '请使用坚果云官方 HTTPS /dav/ 地址';
+
+	/// zh: '连接测试仅支持 HTTPS'
+	String get webdavTestHttpsOnly => '连接测试仅支持 HTTPS';
+
+	/// zh: '保存配置'
+	String get webdavSaveConfiguration => '保存配置';
+
+	/// zh: '无法确认配置已保存，请重试或返回后检查。'
+	String get webdavSaveFailed => '无法确认配置已保存，请重试或返回后检查。';
+
+	/// zh: '高级设置'
+	String get webdavAdvanced => '高级设置';
+
 	/// zh: '状态总览'
 	String get overviewTitle => '状态总览';
 

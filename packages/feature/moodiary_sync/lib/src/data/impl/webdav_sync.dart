@@ -8,11 +8,12 @@ import 'package:fast_core/sync.dart' as rust;
 import 'package:injectable/injectable.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_sync/src/data/model/sync_provider.dart';
-import 'package:moodiary_sync/src/data/remote_lease.dart';
 import 'package:moodiary_sync/src/data/nutstore_webdav_policy.dart';
+import 'package:moodiary_sync/src/data/remote_lease.dart';
 import 'package:moodiary_sync/src/data/secure_options.dart';
 import 'package:moodiary_sync/src/data/sync.dart';
 import 'package:moodiary_sync/src/data/sync_key_manager.dart';
+import 'package:moodiary_sync/src/data/webdav_connection_probe.dart';
 
 @Named(SyncProviderIds.webdav)
 @LazySingleton(as: IRemoteSyncBackend)
@@ -74,15 +75,17 @@ class WebDavSyncBackend implements IRemoteSyncBackend {
   Future<void> testConnection() async {
     if (!await isReady()) throw notReadyError;
     try {
-      final client = await _client();
-      if (!await client.testConnection()) {
-        throw SyncException(
-          l10n.sync.connectFailed(error: l10n.sync.healthUnreachableShort),
-          kind: .http,
-        );
-      }
-    } catch (e) {
-      throw SyncException.wrap(e, (d) => l10n.sync.connectFailed(error: d));
+      final options = await _read();
+      await probeWebDavConnection([_at(options, 0), _at(options, 1), _at(options, 2)]);
+    } catch (error) {
+      final kind = switch (error) {
+        WebDavProbeRejected(statusCode: 401 || 403) => SyncErrorKind.auth,
+        WebDavProbeRejected(:final statusCode) when statusCode >= 500 =>
+          SyncErrorKind.server,
+        SocketException() || TimeoutException() => SyncErrorKind.network,
+        _ => SyncErrorKind.http,
+      };
+      throw SyncException(l10n.sync.webdavProbeFailed, kind: kind);
     }
   }
 

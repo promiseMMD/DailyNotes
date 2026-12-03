@@ -17,7 +17,7 @@ import 'package:moodiary_sync/src/presentation/widget/s3_form_sheet.dart';
 import 'package:moodiary_sync/src/presentation/widget/sync_key_guard.dart';
 import 'package:moodiary_sync/src/presentation/widget/sync_labels.dart';
 import 'package:moodiary_sync/src/presentation/widget/user_key_tile.dart';
-import 'package:moodiary_sync/src/presentation/widget/webdav_form_sheet.dart';
+import 'package:moodiary_sync/src/presentation/widget/webdav_connection_page.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
 
 class BackupSyncPage extends ConsumerWidget {
@@ -272,14 +272,14 @@ class _RemoteSectionState extends ConsumerState<_RemoteSection> {
                     return;
                   }
                   final ok = current == .webdav
-                      ? await WebDavFormSheet.show(context)
+                      ? await WebDavConnectionPage.show(context)
                       : await S3FormSheet.show(context);
                   if (ok != true || !mounted) return;
                   getIt<SyncRunner>().resetHealth();
                   setState(
                     () => _configured = getIt<IRemoteSyncBackend>().isReady(),
                   );
-                  if (!context.mounted) return;
+                  if (!context.mounted || current == .webdav) return;
                   await ensureSyncKeyReady(
                     context: context,
                     ref: ref,
