@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:ui' show Tristate;
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_di/moodiary_di.dart';
@@ -586,6 +588,7 @@ void main() {
       );
       editor.selection = selection;
       await tester.pumpAndSettle();
+      tester.testTextInput.log.clear();
       await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
       await tester.pumpAndSettle();
       final sheet = find.byKey(const ValueKey('rich-format-panel'));
@@ -644,6 +647,10 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('rich-color-done')));
       await tester.pumpAndSettle();
+      expect(
+        tester.testTextInput.log.map((call) => call.method),
+        isNot(contains('TextInput.hide')),
+      );
       await tester.tap(
         find.descendant(
           of: sheet,
@@ -2343,6 +2350,7 @@ void main() {
     );
     editor.selection = selection;
     await tester.pumpAndSettle();
+    tester.testTextInput.log.clear();
     await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('rich-format-font')));
@@ -2371,6 +2379,10 @@ void main() {
     );
     expect(editor.selection, selection);
     expect(find.byKey(const ValueKey('rich-format-font')), findsOneWidget);
+    expect(
+      tester.testTextInput.log.map((call) => call.method),
+      isNot(contains('TextInput.hide')),
+    );
     await tester.pumpWidget(const SizedBox());
     editor.dispose();
   });
@@ -2869,6 +2881,15 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('rich-floating-format')));
     await tester.pumpAndSettle();
     expect(editor.selectionRects().single.top, closeTo(before.top, .1));
+    editor.selection = af.Selection.single(
+      path: [31],
+      startOffset: 0,
+      endOffset: 4,
+    );
+    final moved = editor.selectionRects().single;
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+    expect(editor.selectionRects().single.top, closeTo(moved.top, .1));
     await tester.pumpWidget(const SizedBox());
     scroll.dispose();
     editor.dispose();
@@ -2921,7 +2942,7 @@ void main() {
     editor.dispose();
   });
 
-  testWidgets('Aa starts at half height, resizes, and Done restores keyboard', (
+  testWidgets('Aa keeps an open keyboard and resizes without reopening it', (
     tester,
   ) async {
     final editor = document('alpha beta');
@@ -2939,7 +2960,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.testTextInput.log.map((call) => call.method),
-      contains('TextInput.hide'),
+      isNot(contains('TextInput.hide')),
     );
     expect(
       tester.getSize(find.byType(af.AppFlowyEditor)).height,
@@ -2972,7 +2993,7 @@ void main() {
     expect(panel, findsNothing);
     expect(
       tester.testTextInput.log.map((call) => call.method),
-      contains('TextInput.show'),
+      isNot(contains('TextInput.show')),
     );
     expect(editor.selection, selection);
     expect(tester.takeException(), isNull);
@@ -3006,6 +3027,83 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     editor.dispose();
   });
+
+  testWidgets(
+    'Aa keeps keyboard input and safely follows committed composition',
+    (tester) async {
+      final previousPlatform = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final editor = document('a');
+      try {
+        await mount(tester, editor);
+        editor.selection = af.Selection.collapsed(
+          af.Position(path: [0], offset: 1),
+        );
+        editor.service.keyboardService!.enableKeyBoard(editor.selection!);
+        await tester.pumpAndSettle();
+        tester.testTextInput.log.clear();
+        await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.isRegistered, isTrue);
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: ' a你',
+            selection: TextSelection.collapsed(offset: 3),
+            composing: TextRange(start: 2, end: 3),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+        expect(editor.document.root.children.single.delta!.toPlainText(), 'a你');
+        expect(find.byKey(const ValueKey('rich-format-panel')), findsOneWidget);
+        final bold = find.byKey(
+          ValueKey('rich-format-${l10n.editor.toolbar.bold}'),
+        );
+        expect(tester.widget<IconButton>(bold).onPressed, isNull);
+        // Android may commit composition without another selection callback.
+        for (var i = 0; i < 35; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: ' a你',
+            selection: TextSelection.collapsed(offset: 3),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pumpAndSettle();
+        expect(tester.widget<IconButton>(bold).onPressed, isNotNull);
+        await tester.tap(bold);
+        await tester.pumpAndSettle();
+        expect(editor.toggledStyle[af.AppFlowyRichTextKeys.bold], isTrue);
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: ' a你好',
+            selection: TextSelection.collapsed(offset: 4),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+        final delta = editor.document.root.children.single.delta!;
+        expect(delta.toPlainText(), 'a你好');
+        expect(
+          delta.slice(2, 3).first.attributes?[af.AppFlowyRichTextKeys.bold],
+          isTrue,
+        );
+        expect(
+          tester.testTextInput.log.map((call) => call.method),
+          isNot(contains('TextInput.hide')),
+        );
+        expect(tester.testTextInput.isRegistered, isTrue);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(milliseconds: 300));
+        editor.dispose();
+        debugDefaultTargetPlatformOverride = previousPlatform;
+      }
+    },
+  );
 
   testWidgets('after system back, tapping the caret reopens the keyboard', (
     tester,
@@ -3161,44 +3259,58 @@ void main() {
     editor.dispose();
   });
 
-  testWidgets('late keyboard hide cannot open Aa for an old selection', (
-    tester,
-  ) async {
-    final editor = document('alpha beta');
-    await mount(tester, editor);
-    final originalSelection = af.Selection.single(
-      path: [0],
-      startOffset: 0,
-      endOffset: 5,
-    );
-    editor.selection = originalSelection;
-    await tester.pumpAndSettle();
-    final original = jsonEncode(editor.document.toJson());
-    final hide = Completer<void>();
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.textInput,
-      (call) async {
-        if (call.method == 'TextInput.hide') await hide.future;
-        return null;
-      },
-    );
-    addTearDown(tester.testTextInput.register);
-    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
-    await tester.pump();
-    editor.selection = af.Selection.single(
-      path: [0],
-      startOffset: 6,
-      endOffset: 10,
-    );
-    editor.selection = originalSelection;
-    hide.complete();
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('rich-format-panel')), findsNothing);
-    expect(jsonEncode(editor.document.toJson()), original);
-    tester.testTextInput.register();
-    await tester.pumpWidget(const SizedBox());
-    editor.dispose();
-  });
+  testWidgets(
+    'Aa follows a new settled selection without hiding the keyboard',
+    (tester) async {
+      final editor = document('alpha beta');
+      await mount(tester, editor);
+      final originalSelection = af.Selection.single(
+        path: [0],
+        startOffset: 0,
+        endOffset: 5,
+      );
+      editor.selection = originalSelection;
+      await tester.pumpAndSettle();
+      tester.testTextInput.log.clear();
+      await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+      await tester.pumpAndSettle();
+      final bold = find.byKey(
+        ValueKey('rich-format-${l10n.editor.toolbar.bold}'),
+      );
+      final oldBold = tester.widget<IconButton>(bold).onPressed!;
+      editor.selection = af.Selection.single(
+        path: [0],
+        startOffset: 6,
+        endOffset: 10,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('rich-format-panel')), findsOneWidget);
+      oldBold();
+      await tester.pump();
+      expect(
+        jsonEncode(editor.document.toJson()),
+        isNot(contains('"bold":true')),
+      );
+      await tester.tap(bold);
+      await tester.pumpAndSettle();
+      final delta = editor.document.root.children.single.delta!;
+      expect(
+        delta.slice(0, 5).first.attributes?[af.AppFlowyRichTextKeys.bold],
+        isNot(true),
+      );
+      expect(
+        delta.slice(6, 10).first.attributes?[af.AppFlowyRichTextKeys.bold],
+        isTrue,
+      );
+      expect(
+        tester.testTextInput.log.map((call) => call.method),
+        isNot(contains('TextInput.hide')),
+      );
+      await tester.pumpWidget(const SizedBox());
+      editor.dispose();
+    },
+  );
 
   testWidgets(
     'returning from another route cannot reactivate an old Aa session',
@@ -5482,6 +5594,12 @@ void main() {
       editor.transaction..deleteText(node, 10, 1),
       isRemote: true,
     );
+    editor.selection = af.Selection.single(
+      path: [0],
+      startOffset: 6,
+      endOffset: 10,
+    );
+    await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();
     expect(tester.widget<IconButton>(bold).onPressed, isNull);
     previousAction();

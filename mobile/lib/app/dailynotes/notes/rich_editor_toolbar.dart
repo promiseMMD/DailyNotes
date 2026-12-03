@@ -518,9 +518,9 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
   LocalHistoryEntry? _formatInlineHistory;
   final MenuController _formatMoreController = MenuController();
   final MenuController _formatInlineController = MenuController();
-  bool _formatOpening = false;
   bool _formatKeyboardWasVisible = false;
   bool _formatNeedsInputReconnect = false;
+  Timer? _formatRefreshTimer;
   bool _disposing = false;
   double _formatHeight = 280;
   double? _formatAnchorBottom;
@@ -565,6 +565,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     _transactions = widget.editor.transactionStream.listen((event) {
       if (event.$1 == af.TransactionTime.after) {
         _revision++;
+        _scheduleFormatRefresh();
         _scheduleFloatingGeometry();
         if (mounted) setState(() {});
       }
@@ -713,10 +714,63 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     if (_observedSelection != current) {
       _selectionRevision++;
       _observedSelection = _selectionSnapshot(current);
+      _scheduleFormatRefresh();
     }
     // The SDK may notify with the same selection when a drag ends.
     _scheduleFloatingGeometry();
     if (mounted) setState(() {});
+  }
+
+  // While the keyboard remains open, a user can keep typing or move the
+  // caret. Follow the latest settled selection only in the current Aa main
+  // panel; child routes and in-flight commands retain their captured session.
+  void _scheduleFormatRefresh([int attempt = 0]) {
+    final session = _formatSession;
+    if (session == null || _formatRefreshTimer?.isActive == true) return;
+    final delay = Duration(milliseconds: attempt < 10 ? 80 : 500);
+    _formatRefreshTimer = Timer(delay, () {
+      _formatRefreshTimer = null;
+      if (!mounted ||
+          !identical(_formatSession, session) ||
+          !identical(_formatEditor, widget.editor) ||
+          !identical(_formatFocus, widget.focusNode) ||
+          !_editable ||
+          !widget.focusNode.hasFocus ||
+          _formatFocusRevision != _focusRevision ||
+          _formatEditableRevision != _editableRevision ||
+          _formatRouteRevision != _routeRevision ||
+          _formatRoute?.isCurrent != true ||
+          _formatChildRoute != null ||
+          _formatInlineController.isOpen ||
+          _formatMoreController.isOpen ||
+          _busy ||
+          session.expired ||
+          widget.editor.transactionRevision - session.transactionRevision !=
+              _revision - session.revision ||
+          !identical(session.folds, widget.toggleNesting?.folds) ||
+          session.foldRevision != widget.toggleNesting?.folds.revision) {
+        return;
+      }
+      if (!(widget.editor.service.keyboardService?.isInputSettled ?? true)) {
+        // Some Android IMEs finish composing without sending a new selection
+        // event. Keep a bounded, low-frequency check for a delayed commit.
+        if (attempt < 130) _scheduleFormatRefresh(attempt + 1);
+        return;
+      }
+      final refreshed = _capture();
+      if (refreshed == null || !_canFormatText(refreshed.selection)) return;
+      if (_sessionValid(session)) return;
+      // Replace the session so an old button callback cannot act on a newer
+      // selection. The editor itself stays mounted and keeps its input.
+      final rects = widget.editor.selectionRects();
+      setState(() {
+        _formatSession = refreshed;
+        _formatAnchorBottom = rects.isEmpty
+            ? null
+            : rects.map((rect) => rect.bottom).reduce((a, b) => a > b ? a : b);
+        _formatAnchorRevision++;
+      });
+    });
   }
 
   bool get _editable =>
@@ -1676,9 +1730,12 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     final shouldRestore =
         restoreKeyboard &&
         _formatKeyboardWasVisible &&
+        _formatNeedsInputReconnect &&
         widget.focusNode.hasFocus &&
         _formatValid(session);
     final reconnectInput = _formatNeedsInputReconnect;
+    _formatRefreshTimer?.cancel();
+    _formatRefreshTimer = null;
     _formatNeedsInputReconnect = false;
     _formatSession = null;
     _formatEditor = null;
@@ -1731,12 +1788,11 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     }
   }
 
-  Future<void> _openFormat() async {
+  void _openFormat() {
     if (_formatSession != null) {
       _handleFormatBack();
       return;
     }
-    if (_formatOpening) return;
     final session = _capture();
     final route = ModalRoute.of(context);
     if (session == null ||
@@ -1760,19 +1816,6 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     final keyboardHeight = view.viewInsets.bottom / view.devicePixelRatio;
     final keyboardWasVisible = keyboardHeight > 0;
     final initialHeight = MediaQuery.sizeOf(context).height * .5;
-    _formatOpening = true;
-    try {
-      await SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
-    } catch (error, stack) {
-      logger.e(
-        'Unable to hide the editor keyboard',
-        error: error,
-        stackTrace: stack,
-      );
-      return;
-    } finally {
-      _formatOpening = false;
-    }
     if (!mounted ||
         !identical(editor, widget.editor) ||
         !identical(focus, widget.focusNode) ||
@@ -2244,9 +2287,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         final available = constraints.maxHeight.isFinite
             ? constraints.maxHeight
             : _formatHeight + _keyboardToolbarHeight + 48;
-        // TextInput.hide completes before Android has necessarily reported
-        // the final inset. Leave a usable editor viewport during that
-        // transition; the panel expands to its chosen height once it ends.
+        // Leave a usable editor viewport when the keyboard and panel share
+        // the screen; the panel expands when more space becomes available.
         final keyboardVisible = View.of(context).viewInsets.bottom > 0;
         final editorReserve = keyboardVisible
             ? (available * .3).clamp(48.0, 160.0)
@@ -2266,6 +2308,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
               SizedBox(
                 height: height,
                 child: _FormatSheet(
+                  key: ObjectKey(session),
                   editor: widget.editor,
                   folds: widget.toggleNesting?.folds,
                   valid: () => _formatValid(session),
@@ -3231,6 +3274,7 @@ typedef _FormatCommand = Future<void> Function(af.Selection selection);
 
 class _FormatSheet extends StatefulWidget {
   const _FormatSheet({
+    super.key,
     required this.editor,
     required this.folds,
     required this.valid,
