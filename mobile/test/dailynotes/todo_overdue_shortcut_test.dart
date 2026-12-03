@@ -63,4 +63,91 @@ void main() {
     expect(store.tasks.where((t) => !t.completed), hasLength(1));
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('both tabs open read-only history across completion months', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var now = DateTime(2025, 12, 20, 12);
+    final store = DailyNotesStore(db, clock: () => now);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    await tester.runAsync(() async {
+      await store.open();
+      final task = await store.saveTask(
+        title: 'Winter task',
+        dueAt: DateTime(2024, 9, 6),
+      );
+      await store.toggleTask(task.id);
+      now = DateTime(2026, 1, 3, 12);
+      await store.saveTask(title: 'January task', completed: true);
+      await store.saveTask(
+        id: task.id,
+        title: 'Winter task edited',
+        completed: true,
+      );
+      expect(
+        store.tasks.singleWhere((t) => t.id == task.id).completedAt,
+        DateTime(2025, 12, 20, 12).toUtc(),
+      );
+      final reopened = DailyNotesStore(db);
+      try {
+        await reopened.open();
+        expect(
+          reopened.tasks.singleWhere((t) => t.id == task.id).completedAt,
+          DateTime(2025, 12, 20, 12).toUtc(),
+        );
+      } finally {
+        reopened.dispose();
+      }
+    });
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesTodosPage(store: store),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    final history = find.byTooltip(t.todoHistory);
+    for (final tab in [t.todayTodos, t.groupedTodos]) {
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+      final activeTab = DefaultTabController.of(
+        tester.element(find.byType(TabBar)),
+      );
+      final index = activeTab.index;
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      expect(find.text('Winter task edited'), findsOneWidget);
+      expect(find.text('January task'), findsOneWidget);
+      expect(find.byType(Checkbox), findsNothing);
+      final dates = MaterialLocalizations.of(
+        tester.element(find.byType(TextField)),
+      );
+      expect(
+        find.text(dates.formatMonthYear(DateTime(2025, 12))),
+        findsOneWidget,
+      );
+      expect(
+        find.text(dates.formatMonthYear(DateTime(2026, 1))),
+        findsOneWidget,
+      );
+      await tester.enterText(find.byType(TextField), 'winter');
+      await tester.pumpAndSettle();
+      expect(find.text('January task'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(activeTab.index, index);
+    }
+    expect(store.tasks.where((task) => task.completed), hasLength(2));
+    await tester.pumpWidget(const SizedBox());
+  });
 }

@@ -189,7 +189,7 @@ class DailyTask {
   final String id, title, body, listName;
   final bool completed;
   final DateTime createdAt, updatedAt;
-  final DateTime? dueAt, deletedAt;
+  final DateTime? dueAt, deletedAt, completedAt;
   const DailyTask({
     required this.id,
     required this.title,
@@ -200,6 +200,7 @@ class DailyTask {
     required this.updatedAt,
     this.dueAt,
     this.deletedAt,
+    this.completedAt,
   });
   String get details => body;
   factory DailyTask.fromJson(Map<String, dynamic> value) => DailyTask(
@@ -212,6 +213,7 @@ class DailyTask {
     updatedAt: _date(value, 'updatedAt'),
     dueAt: _optionalDate(value, 'dueAt'),
     deletedAt: _optionalDate(value, 'deletedAt'),
+    completedAt: _optionalDate(value, 'completedAt'),
   );
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -219,6 +221,7 @@ class DailyTask {
     'body': body,
     'listName': listName,
     'completed': completed,
+    if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
     'dueAt': dueAt?.toIso8601String(),
@@ -1052,6 +1055,11 @@ class DailyNotesStore extends ChangeNotifier {
       dueAt: dueAt,
       listName: listName,
       completed: completed,
+      completedAt: !completed
+          ? null
+          : old?['completed'] == true
+          ? _optionalDate(old!, 'completedAt')
+          : now,
       createdAt: old == null ? now : _date(old, 'createdAt'),
       updatedAt: now,
     );
@@ -1061,7 +1069,13 @@ class DailyNotesStore extends ChangeNotifier {
 
   Future<void> toggleTask(String id) => _commit((state, now) {
     final value = {...state.require(id, 'task')};
-    value['completed'] = !(value['completed'] as bool);
+    final complete = !(value['completed'] as bool);
+    value['completed'] = complete;
+    if (complete) {
+      value['completedAt'] = now.toIso8601String();
+    } else {
+      value.remove('completedAt');
+    }
     value['updatedAt'] = now.toIso8601String();
     state.put('task', value);
   });

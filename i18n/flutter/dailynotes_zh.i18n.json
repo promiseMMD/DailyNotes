@@ -1,4 +1,10 @@
 {
+  "todoHistory": "历史已完成",
+  "todoHistoryUnknownDate": "完成日期未知",
+  "todoHistoryEmpty": "暂无已完成任务",
+  "todoHistorySearch": "搜索已完成任务",
+  "todoHistoryAllMonths": "全部月份",
+  "todoHistoryNoMatches": "没有匹配的已完成任务",
   "diaryHomeTab": "首页",
   "diaryLongRecords": "长期记录",
   "diaryLongRecordsEmpty": "暂无长期记录",

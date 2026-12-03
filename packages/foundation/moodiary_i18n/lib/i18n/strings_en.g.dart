@@ -565,6 +565,12 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	final TranslationsEn _root; // ignore: unused_field
 
 	// Translations
+	@override String get todoHistory => 'Completed task history';
+	@override String get todoHistoryUnknownDate => 'Unknown completion date';
+	@override String get todoHistoryEmpty => 'No completed tasks yet';
+	@override String get todoHistorySearch => 'Search completed tasks';
+	@override String get todoHistoryAllMonths => 'All months';
+	@override String get todoHistoryNoMatches => 'No matching completed tasks';
 	@override String get diaryHomeTab => 'Home';
 	@override String get diaryLongRecords => 'Long-term records';
 	@override String get diaryLongRecordsEmpty => 'No long-term records yet';

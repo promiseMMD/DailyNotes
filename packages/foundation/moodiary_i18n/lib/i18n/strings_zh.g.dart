@@ -1524,6 +1524,24 @@ class Translations$dailynotes$zh {
 
 	// Translations
 
+	/// zh: '历史已完成'
+	String get todoHistory => '历史已完成';
+
+	/// zh: '完成日期未知'
+	String get todoHistoryUnknownDate => '完成日期未知';
+
+	/// zh: '暂无已完成任务'
+	String get todoHistoryEmpty => '暂无已完成任务';
+
+	/// zh: '搜索已完成任务'
+	String get todoHistorySearch => '搜索已完成任务';
+
+	/// zh: '全部月份'
+	String get todoHistoryAllMonths => '全部月份';
+
+	/// zh: '没有匹配的已完成任务'
+	String get todoHistoryNoMatches => '没有匹配的已完成任务';
+
 	/// zh: '首页'
 	String get diaryHomeTab => '首页';
 

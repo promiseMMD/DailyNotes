@@ -1,4 +1,10 @@
 {
+  "todoHistory": "Completed task history",
+  "todoHistoryUnknownDate": "Unknown completion date",
+  "todoHistoryEmpty": "No completed tasks yet",
+  "todoHistorySearch": "Search completed tasks",
+  "todoHistoryAllMonths": "All months",
+  "todoHistoryNoMatches": "No matching completed tasks",
   "diaryHomeTab": "Home",
   "diaryLongRecords": "Long-term records",
   "diaryLongRecordsEmpty": "No long-term records yet",

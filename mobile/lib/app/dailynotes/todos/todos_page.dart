@@ -3,6 +3,7 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 import 'task_groups.dart';
+import 'todo_completion_history_page.dart';
 import 'todo_editor_page.dart';
 
 /// Both views read the same records. Creating a task never creates a second
@@ -79,6 +80,18 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(context.l10n.dailynotes.todosTitle),
+          actions: [
+            IconButton(
+              tooltip: context.l10n.dailynotes.todoHistory,
+              icon: const Icon(LucideIcons.history),
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      TodoCompletionHistoryPage(store: widget.store),
+                ),
+              ),
+            ),
+          ],
           bottom: TabBar(
             tabs: [
               Tab(text: context.l10n.dailynotes.todayTodos),
@@ -136,9 +149,8 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
       tasks.where(
         (task) =>
             task.completed &&
-            (task.dueAt == null
-                ? _selectedDay == today
-                : taskCalendarDay(task.dueAt!) == _selectedDay),
+            task.completedAt != null &&
+            taskCalendarDay(task.completedAt!.toLocal()) == _selectedDay,
       ),
     );
     return ListView(
