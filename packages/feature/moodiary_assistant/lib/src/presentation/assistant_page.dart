@@ -13,8 +13,8 @@ import 'package:moodiary_assistant/src/application/tool_approval.dart';
 import 'package:moodiary_assistant/src/data/assistant.dart';
 import 'package:moodiary_assistant/src/data/assistant_defs.dart';
 import 'package:moodiary_assistant/src/data/assistant_tools.dart';
-import 'package:moodiary_assistant/src/data/dailynotes_preview_policy.dart';
 import 'package:moodiary_assistant/src/data/chat_repository.dart';
+import 'package:moodiary_assistant/src/data/dailynotes_preview_policy.dart';
 import 'package:moodiary_assistant/src/data/llm_preset_repository.dart';
 import 'package:moodiary_assistant/src/data/llm_provider_repository.dart';
 import 'package:moodiary_assistant/src/data/memory_repository.dart';
@@ -66,12 +66,14 @@ class AssistantPage extends StatefulWidget {
   final String? initialTitle;
 
   final String? citedDiaryId;
+  final Widget? homeActions;
 
   const AssistantPage({
     super.key,
     this.initialSessionId,
     this.initialTitle,
     this.citedDiaryId,
+    this.homeActions,
   });
 
   factory AssistantPage.fromRoute(GoRouterState state) => AssistantPage(
@@ -264,7 +266,7 @@ class _AssistantPageState extends State<AssistantPage> {
     }
     _chat.addListener(_syncDerivedFromItems);
     _inputFocusNode.addListener(_onInputFocusChanged);
-    if (!_disclaimerAccepted) {
+    if (!_disclaimerAccepted && widget.homeActions == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _showDisclaimer();
       });
@@ -1455,6 +1457,19 @@ class _AssistantPageState extends State<AssistantPage> {
       appBar: AppBar(
         title: Text(_titleText(l10n), maxLines: 1, overflow: .ellipsis),
         actions: [
+          if (widget.homeActions != null)
+            IconButton(
+              tooltip: l10n.dailynotes.assistantHistory,
+              icon: const Icon(LucideIcons.history),
+              onPressed: () {
+                _inputFocusNode.unfocus();
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => const AssistantSessionListPage(),
+                  ),
+                );
+              },
+            ),
           MMenuButton<_ConversationAction>(
             tooltip: l10n.common.more,
             entries: [
@@ -1492,6 +1507,7 @@ class _AssistantPageState extends State<AssistantPage> {
       ),
       body: Column(
         children: [
+          ?widget.homeActions,
           if (dailyNotesPreview) _DailyNotesPreviewNotice(),
           Expanded(child: chatArea),
         ],
@@ -2574,7 +2590,7 @@ class AssistantSessionListPage extends StatelessWidget {
     final l10n = context.l10n;
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.assistant.settingFunctionAIAssistant),
+        title: Text(l10n.dailynotes.assistantHistory),
         actions: [
           IconButton(
             tooltip: l10n.assistant.menuSettings,

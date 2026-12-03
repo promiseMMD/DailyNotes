@@ -1,4 +1,9 @@
 {
+  "assistantHistory": "Conversation history",
+  "assistantKnowledgeSearch": "Search knowledge",
+  "assistantKnowledgeOrganize": "Organize knowledge",
+  "assistantKnowledgeSearchHint": "Search notes and topics on this device",
+  "assistantKnowledgeNoMatches": "No matching notes or topics",
   "todoHistory": "Completed task history",
   "todoHistoryUnknownDate": "Unknown completion date",
   "todoHistoryEmpty": "No completed tasks yet",

@@ -1,4 +1,9 @@
 {
+  "assistantHistory": "对话历史",
+  "assistantKnowledgeSearch": "知识检索",
+  "assistantKnowledgeOrganize": "知识整理",
+  "assistantKnowledgeSearchHint": "输入关键词检索本机笔记和知识主题",
+  "assistantKnowledgeNoMatches": "没有匹配的笔记或主题",
   "todoHistory": "历史已完成",
   "todoHistoryUnknownDate": "完成日期未知",
   "todoHistoryEmpty": "暂无已完成任务",

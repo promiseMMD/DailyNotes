@@ -1524,6 +1524,21 @@ class Translations$dailynotes$zh {
 
 	// Translations
 
+	/// zh: '对话历史'
+	String get assistantHistory => '对话历史';
+
+	/// zh: '知识检索'
+	String get assistantKnowledgeSearch => '知识检索';
+
+	/// zh: '知识整理'
+	String get assistantKnowledgeOrganize => '知识整理';
+
+	/// zh: '输入关键词检索本机笔记和知识主题'
+	String get assistantKnowledgeSearchHint => '输入关键词检索本机笔记和知识主题';
+
+	/// zh: '没有匹配的笔记或主题'
+	String get assistantKnowledgeNoMatches => '没有匹配的笔记或主题';
+
 	/// zh: '历史已完成'
 	String get todoHistory => '历史已完成';
 

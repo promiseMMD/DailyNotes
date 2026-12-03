@@ -565,6 +565,11 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	final TranslationsEn _root; // ignore: unused_field
 
 	// Translations
+	@override String get assistantHistory => 'Conversation history';
+	@override String get assistantKnowledgeSearch => 'Search knowledge';
+	@override String get assistantKnowledgeOrganize => 'Organize knowledge';
+	@override String get assistantKnowledgeSearchHint => 'Search notes and topics on this device';
+	@override String get assistantKnowledgeNoMatches => 'No matching notes or topics';
 	@override String get todoHistory => 'Completed task history';
 	@override String get todoHistoryUnknownDate => 'Unknown completion date';
 	@override String get todoHistoryEmpty => 'No completed tasks yet';

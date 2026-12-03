@@ -1,22 +1,19 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:moodiary_assistant/moodiary_assistant.dart'
-    show AssistantSessionListPage;
+import 'package:moodiary_assistant/moodiary_assistant.dart' show AssistantPage;
+import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_diary/moodiary_diary.dart'
     show diarySelectionProvider, homeDiaryFilterProvider;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
-import 'package:moodiary_data/moodiary_data.dart';
-import 'package:moodiary_di/moodiary_di.dart';
-
-import '../dailynotes/data/daily_notes_store.dart';
-import '../dailynotes/notes/notes_page.dart';
-import '../dailynotes/todos/todos_page.dart';
-import '../dailynotes/navigation/daily_notes_drawer.dart';
-
-import 'package:moodiary_mobile/app/home/diary_home_page.dart'
-    show DiaryHomePage;
 import 'package:moodiary_router/moodiary_router.dart';
 import 'package:mui/mui.dart';
 
+import '../dailynotes/assistant/assistant_knowledge_actions.dart';
+import '../dailynotes/data/daily_notes_store.dart';
+import '../dailynotes/navigation/daily_notes_drawer.dart';
+import '../dailynotes/notes/notes_page.dart';
+import '../dailynotes/todos/todos_page.dart';
+import '../home/diary_home_page.dart';
 import 'mood_upgrade_notice.dart';
 
 enum _ShellTab { diary, todos, notes, assistant }
@@ -85,7 +82,7 @@ class _MobileRootShellState extends ConsumerState<MobileRootShell> {
     DiaryHomePage(onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer()),
     DailyNotesTodosPage(key: _todosKey, store: store),
     DailyNotesNotesPage(key: _notesKey, store: store),
-    const AssistantSessionListPage(),
+    AssistantPage(homeActions: AssistantKnowledgeActions(store: store)),
   ];
 
   @override
