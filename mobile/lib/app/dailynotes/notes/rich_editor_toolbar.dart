@@ -289,46 +289,6 @@ class _ToolbarAction {
   final bool selected;
 }
 
-// A child format route may be covered by another document route while its
-// owner remains offstage. Record that transition so it cannot later revive
-// the old selection when the covering route is popped.
-class _FormatColorRoute extends ModalBottomSheetRoute<bool> {
-  _FormatColorRoute({
-    required super.builder,
-    required super.capturedThemes,
-    required super.barrierLabel,
-    required super.barrierOnTapHint,
-    required this.onCovered,
-  }) : super(
-         isScrollControlled: true,
-         requestFocus: false,
-         useSafeArea: true,
-         showDragHandle: true,
-         modalBarrierColor: Colors.transparent,
-       );
-
-  final VoidCallback onCovered;
-
-  @override
-  void didChangeNext(Route<dynamic>? nextRoute) {
-    super.didChangeNext(nextRoute);
-    if (nextRoute != null) onCovered();
-  }
-}
-
-class _FormatFontRoute extends MaterialPageRoute<void> {
-  _FormatFontRoute({required super.builder, required this.onCovered})
-    : super(requestFocus: false);
-
-  final VoidCallback onCovered;
-
-  @override
-  void didChangeNext(Route<dynamic>? nextRoute) {
-    super.didChangeNext(nextRoute);
-    if (nextRoute != null) onCovered();
-  }
-}
-
 typedef _LinkResult = ({bool remove, String value, String text});
 
 class _FormatLinkRoute extends ModalBottomSheetRoute<_LinkResult> {
@@ -371,6 +331,8 @@ enum _InsertBlock {
   code,
   simpleTable,
 }
+
+enum _FormatSubpanel { color, font }
 
 bool _styleActive(
   af.EditorState editor,
@@ -514,6 +476,9 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
   ModalRoute<dynamic>? _formatRoute;
   LocalHistoryEntry? _formatHistory;
   TransitionRoute<dynamic>? _formatChildRoute;
+  _FormatSubpanel? _formatSubpanel;
+  int _formatSubpanelRevision = 0;
+  LocalHistoryEntry? _formatSubpanelHistory;
   LocalHistoryEntry? _formatMenuHistory;
   LocalHistoryEntry? _formatInlineHistory;
   final MenuController _formatMoreController = MenuController();
@@ -759,7 +724,14 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       }
       final refreshed = _capture();
       if (refreshed == null || !_canFormatText(refreshed.selection)) return;
-      if (_sessionValid(session)) return;
+      if (_sessionValid(session)) {
+        if (_formatSubpanel != null) setState(() {});
+        return;
+      }
+      // A selection-only change while a subpanel is open must not revive an
+      // asynchronously loaded picker for a different range. Actual input has
+      // a document transaction and can safely establish a fresh session.
+      if (_formatSubpanel != null && _revision == session.revision) return;
       // Replace the session so an old button callback cannot act on a newer
       // selection. The editor itself stays mounted and keeps its input.
       final rects = widget.editor.selectionRects();
@@ -1696,6 +1668,10 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       _formatMoreController.close();
       return true;
     }
+    if (_formatSubpanel != null) {
+      _closeFormatSubpanel();
+      return true;
+    }
     _closeFormatPanel(restoreKeyboard: false);
     return true;
   }
@@ -1705,24 +1681,56 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     _routeRevision++;
   }
 
-  void _pushFormatChild(TransitionRoute<dynamic> child) {
+  void _openFormatSubpanel(_FormatSubpanel subpanel) {
     final session = _formatSession;
+    final route = _formatRoute;
     if (session == null ||
         !_formatValid(session) ||
-        _formatRoute?.isCurrent != true ||
-        _formatChildRoute != null) {
+        route?.isCurrent != true ||
+        _formatChildRoute != null ||
+        _formatSubpanel != null) {
       return;
     }
-    final navigator = Navigator.of(context);
-    _formatChildRoute = child;
-    unawaited(() async {
-      await navigator.push(child);
-      await child.completed;
-      if (mounted && identical(_formatChildRoute, child)) {
-        setState(() => _formatChildRoute = null);
-      }
-    }());
+    final revision = ++_formatSubpanelRevision;
+    _formatSubpanel = subpanel;
+    late final LocalHistoryEntry entry;
+    entry = LocalHistoryEntry(
+      impliesAppBarDismissal: false,
+      onRemove: () {
+        if (!identical(_formatSubpanelHistory, entry)) return;
+        _formatSubpanelHistory = null;
+        _closeFormatSubpanel(revision: revision);
+      },
+    );
+    _formatSubpanelHistory = entry;
+    route!.addLocalHistoryEntry(entry);
+    setState(() {});
+    _scheduleFormatRefresh();
   }
+
+  void _closeFormatSubpanel({int? revision}) {
+    if (_formatSubpanel == null ||
+        (revision != null && revision != _formatSubpanelRevision)) {
+      return;
+    }
+    final history = _formatSubpanelHistory;
+    _formatSubpanelHistory = null;
+    _formatSubpanel = null;
+    _formatSubpanelRevision++;
+    history?.remove();
+    if (mounted && !_disposing) setState(() {});
+    _scheduleFormatRefresh();
+  }
+
+  bool _formatSubpanelValid(
+    _SelectionSession session,
+    _FormatSubpanel subpanel,
+    int revision,
+  ) =>
+      _formatSubpanel == subpanel &&
+      _formatSubpanelRevision == revision &&
+      _formatValid(session) &&
+      (widget.editor.service.keyboardService?.isInputSettled ?? true);
 
   void _closeFormatPanel({required bool restoreKeyboard}) {
     final session = _formatSession;
@@ -1743,15 +1751,20 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     _formatRoute = null;
     _formatAnchorBottom = null;
     final child = _formatChildRoute;
+    final subpanelHistory = _formatSubpanelHistory;
     final history = _formatHistory;
     final menuHistory = _formatMenuHistory;
     final inlineHistory = _formatInlineHistory;
     _formatChildRoute = null;
+    _formatSubpanelHistory = null;
+    _formatSubpanel = null;
+    _formatSubpanelRevision++;
     _formatHistory = null;
     _formatMenuHistory = null;
     _formatInlineHistory = null;
     menuHistory?.remove();
     inlineHistory?.remove();
+    subpanelHistory?.remove();
     if (_formatMoreController.isOpen) _formatMoreController.close();
     if (_formatInlineController.isOpen) _formatInlineController.close();
     if (child != null) {
@@ -1855,31 +1868,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
 
   Future<void> _openColor() async {
     if (_formatSession != null) {
-      final session = _formatSession!;
-      if (!_formatValid(session)) return;
-      final navigator = Navigator.of(context);
-      final localizations = MaterialLocalizations.of(context);
-      late final _FormatColorRoute child;
-      child = _FormatColorRoute(
-        onCovered: () => _formatChildCovered(child),
-        capturedThemes: InheritedTheme.capture(
-          from: context,
-          to: navigator.context,
-        ),
-        barrierLabel: localizations.scrimLabel,
-        barrierOnTapHint: localizations.scrimOnTapHint(
-          localizations.bottomSheetLabel,
-        ),
-        builder: (_) => _QuickColorSheet(
-          key: const ValueKey('rich-format-color-sheet'),
-          editor: widget.editor,
-          folds: widget.toggleNesting?.folds,
-          valid: () => _formatValid(session),
-          execute: (command) => _runSession(session, command),
-          color: _color,
-        ),
-      );
-      _pushFormatChild(child);
+      _openFormatSubpanel(_FormatSubpanel.color);
       return;
     }
     final session = _capture();
@@ -1913,28 +1902,15 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
   }
 
   void _openFormatFonts() {
-    final session = _formatSession;
-    if (session == null || !_formatValid(session)) return;
-    late final _FormatFontRoute child;
-    child = _FormatFontRoute(
-      onCovered: () => _formatChildCovered(child),
-      builder: (_) => _FormatFontPage(
-        editor: widget.editor,
-        folds: widget.toggleNesting?.folds,
-        valid: () => _formatValid(session),
-        execute: (command) => _runSession(session, command),
-        color: _color,
-        loadFonts: widget.loadFonts,
-      ),
-    );
-    _pushFormatChild(child);
+    _openFormatSubpanel(_FormatSubpanel.font);
   }
 
   Future<void> _openFormatLink() async {
     final session = _formatSession;
     if (session == null ||
         !_formatValid(session) ||
-        _formatChildRoute != null) {
+        _formatChildRoute != null ||
+        _formatSubpanel != null) {
       return;
     }
     final editor = widget.editor;
@@ -2300,57 +2276,104 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                 .clamp(0.0, available);
         final minPanel = maxPanel < 160 ? maxPanel : 160.0;
         final height = _formatHeight.clamp(0.0, maxPanel);
+        final subpanelRevision = _formatSubpanelRevision;
+        void closeSubpanel() {
+          if (identical(_formatSession, session)) {
+            _closeFormatSubpanel(revision: subpanelRevision);
+          }
+        }
+
         return Column(
           children: [
             Expanded(child: widget.child),
             ?toolbar,
             if (session != null && hasPanel && height >= 64)
               SizedBox(
+                key: const ValueKey('rich-format-panel'),
                 height: height,
-                child: _FormatSheet(
-                  key: ObjectKey(session),
-                  editor: widget.editor,
-                  folds: widget.toggleNesting?.folds,
-                  valid: () => _formatValid(session),
-                  execute: (command) => _runSession(session, command),
-                  executeMove: (command) =>
-                      _runSession(session, command, allowMovedSelection: true),
-                  toggle: _toggle,
-                  convert: _convert,
-                  align: _align,
-                  scrollController: widget.scrollController,
-                  canConvert: () => _canConvert(session.selection),
-                  canLink: (selection) => _linkSpansFor(selection) != null,
-                  canIndent: _canIndent,
-                  canOutdent: _canOutdent,
-                  indent: _indent,
-                  outdent: _outdent,
-                  anchorBottom: _formatAnchorBottom,
-                  anchorRevision: _formatAnchorRevision,
-                  onClose: () => _closeFormatPanel(restoreKeyboard: true),
-                  onResize: (delta) {
-                    if (!_formatValid(session)) return;
-                    final current = _formatHeight.clamp(minPanel, maxPanel);
-                    final next = (current - delta).clamp(minPanel, maxPanel);
-                    if ((next - current).abs() <= .1) return;
-                    final rects = widget.editor.selectionRects();
-                    setState(() {
-                      _formatAnchorBottom = rects.isEmpty
-                          ? null
-                          : rects
-                                .map((rect) => rect.bottom)
-                                .reduce((a, b) => a > b ? a : b);
-                      _formatAnchorRevision++;
-                      _formatHeight = next;
-                    });
-                  },
-                  openColor: _openColor,
-                  openFonts: _openFormatFonts,
-                  openLink: _openFormatLink,
-                  inlineMenuController: _formatInlineController,
-                  onInlineMenuOpen: _openFormatInlineMenu,
-                  onInlineMenuClose: _closeFormatInlineMenu,
-                ),
+                child: switch (_formatSubpanel) {
+                  _FormatSubpanel.color => KeyedSubtree(
+                    key: ObjectKey(session),
+                    child: Material(
+                      child: _QuickColorSheet(
+                        key: const ValueKey('rich-format-color-sheet'),
+                        editor: widget.editor,
+                        folds: widget.toggleNesting?.folds,
+                        valid: () => _formatSubpanelValid(
+                          session,
+                          _FormatSubpanel.color,
+                          subpanelRevision,
+                        ),
+                        execute: (command) => _runSession(session, command),
+                        color: _color,
+                        onClose: closeSubpanel,
+                      ),
+                    ),
+                  ),
+                  _FormatSubpanel.font => KeyedSubtree(
+                    key: ObjectKey(session),
+                    child: _FormatFontPage(
+                      editor: widget.editor,
+                      folds: widget.toggleNesting?.folds,
+                      valid: () => _formatSubpanelValid(
+                        session,
+                        _FormatSubpanel.font,
+                        subpanelRevision,
+                      ),
+                      execute: (command) => _runSession(session, command),
+                      color: _color,
+                      loadFonts: widget.loadFonts,
+                      onClose: closeSubpanel,
+                    ),
+                  ),
+                  null => _FormatSheet(
+                    key: ObjectKey(session),
+                    editor: widget.editor,
+                    folds: widget.toggleNesting?.folds,
+                    valid: () => _formatValid(session),
+                    execute: (command) => _runSession(session, command),
+                    executeMove: (command) => _runSession(
+                      session,
+                      command,
+                      allowMovedSelection: true,
+                    ),
+                    toggle: _toggle,
+                    convert: _convert,
+                    align: _align,
+                    scrollController: widget.scrollController,
+                    canConvert: () => _canConvert(session.selection),
+                    canLink: (selection) => _linkSpansFor(selection) != null,
+                    canIndent: _canIndent,
+                    canOutdent: _canOutdent,
+                    indent: _indent,
+                    outdent: _outdent,
+                    anchorBottom: _formatAnchorBottom,
+                    anchorRevision: _formatAnchorRevision,
+                    onClose: () => _closeFormatPanel(restoreKeyboard: true),
+                    onResize: (delta) {
+                      if (!_formatValid(session)) return;
+                      final current = _formatHeight.clamp(minPanel, maxPanel);
+                      final next = (current - delta).clamp(minPanel, maxPanel);
+                      if ((next - current).abs() <= .1) return;
+                      final rects = widget.editor.selectionRects();
+                      setState(() {
+                        _formatAnchorBottom = rects.isEmpty
+                            ? null
+                            : rects
+                                  .map((rect) => rect.bottom)
+                                  .reduce((a, b) => a > b ? a : b);
+                        _formatAnchorRevision++;
+                        _formatHeight = next;
+                      });
+                    },
+                    openColor: _openColor,
+                    openFonts: _openFormatFonts,
+                    openLink: _openFormatLink,
+                    inlineMenuController: _formatInlineController,
+                    onInlineMenuOpen: _openFormatInlineMenu,
+                    onInlineMenuClose: _closeFormatInlineMenu,
+                  ),
+                },
               ),
           ],
         );
@@ -2844,12 +2867,14 @@ class _QuickColorSheet extends StatefulWidget {
     required this.valid,
     required this.execute,
     required this.color,
+    this.onClose,
   });
   final af.EditorState editor;
   final DocumentToggleController? folds;
   final bool Function() valid;
   final Future<bool> Function(_FormatCommand) execute;
   final Future<void> Function(af.Selection, String, String?) color;
+  final VoidCallback? onClose;
 
   @override
   State<_QuickColorSheet> createState() => _QuickColorSheetState();
@@ -2901,7 +2926,12 @@ class _QuickColorSheetState extends State<_QuickColorSheet> {
 
   void _close() {
     if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.pop(context, true);
+      final close = widget.onClose;
+      if (close == null) {
+        Navigator.pop(context, true);
+      } else {
+        close();
+      }
     }
   }
 
@@ -3015,6 +3045,13 @@ class _QuickColorSheetState extends State<_QuickColorSheet> {
           children: [
             Row(
               children: [
+                if (widget.onClose != null)
+                  IconButton(
+                    key: const ValueKey('rich-color-back'),
+                    tooltip: t.editorBackToFormat,
+                    icon: const Icon(LucideIcons.arrowLeft),
+                    onPressed: _close,
+                  ),
                 Expanded(
                   child: Text(
                     t.editorTextColor,
@@ -3685,7 +3722,7 @@ class _FormatSheetState extends State<_FormatSheet> {
     _lastViewSize = viewSize;
     _scheduleVisibilityCheck();
     return KeyedSubtree(
-      key: const ValueKey('rich-format-panel'),
+      key: const ValueKey('rich-format-main'),
       child: Material(
         key: _surfaceKey,
         clipBehavior: Clip.antiAlias,
@@ -3984,6 +4021,7 @@ class _FormatFontPage extends StatefulWidget {
     required this.execute,
     required this.color,
     required this.loadFonts,
+    required this.onClose,
   });
 
   final af.EditorState editor;
@@ -3993,6 +4031,7 @@ class _FormatFontPage extends StatefulWidget {
   final Future<void> Function(af.Selection, String, String?) color;
   final Future<({List<String> families, bool hasUnavailable})> Function()?
   loadFonts;
+  final VoidCallback onClose;
 
   @override
   State<_FormatFontPage> createState() => _FormatFontPageState();
@@ -4061,13 +4100,13 @@ class _FormatFontPageState extends State<_FormatFontPage> {
     if (success &&
         widget.valid() &&
         ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.of(context).pop();
+      widget.onClose();
     }
   }
 
   void _close() {
     if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.of(context).pop();
+      widget.onClose();
     }
   }
 
@@ -4103,51 +4142,61 @@ class _FormatFontPageState extends State<_FormatFontPage> {
         : (known: false, value: null);
     final seen = <String?>{};
     final uniqueOptions = options.where((option) => seen.add(option.$2));
-    return Scaffold(
+    return Material(
       key: const ValueKey('rich-format-font-page'),
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: t.editorBackToFormat,
-          icon: const Icon(LucideIcons.arrowLeft),
-          onPressed: _close,
-        ),
-        title: Text(t.editorFont),
-        actions: [
-          TextButton(
-            key: const ValueKey('rich-font-done'),
-            onPressed: _close,
-            child: Text(t.editorFormatDone),
-          ),
-        ],
-      ),
-      body: ListView(
+      child: Column(
         children: [
-          if (_loading) const LinearProgressIndicator(),
-          if (_loadFailed)
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(t.editorFontLoadFailed),
-            ),
-          if (!valid && !_running)
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(t.editorSelectionChanged),
-            ),
-          for (final (label, family) in uniqueOptions)
-            ListTile(
-              key: ValueKey('rich-font-${family ?? 'default'}'),
-              selected: current.known && current.value == family,
-              trailing: current.known && current.value == family
-                  ? const Icon(LucideIcons.check)
-                  : null,
-              title: Text(
-                label,
-                style: context.theme.typography.bodyLarge.onSurface.copyWith(
-                  fontFamily: family,
+          Row(
+            children: [
+              IconButton(
+                tooltip: t.editorBackToFormat,
+                icon: const Icon(LucideIcons.arrowLeft),
+                onPressed: _close,
+              ),
+              Expanded(
+                child: Text(
+                  t.editorFont,
+                  style: context.theme.typography.titleMedium.onSurface,
                 ),
               ),
-              onTap: enabled ? () => _select(family) : null,
+              TextButton(
+                key: const ValueKey('rich-font-done'),
+                onPressed: _close,
+                child: Text(t.editorFormatDone),
+              ),
+            ],
+          ),
+          Expanded(
+            child: ListView(
+              children: [
+                if (_loading) const LinearProgressIndicator(),
+                if (_loadFailed)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(t.editorFontLoadFailed),
+                  ),
+                if (!valid && !_running)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(t.editorSelectionChanged),
+                  ),
+                for (final (label, family) in uniqueOptions)
+                  ListTile(
+                    key: ValueKey('rich-font-${family ?? 'default'}'),
+                    selected: current.known && current.value == family,
+                    trailing: current.known && current.value == family
+                        ? const Icon(LucideIcons.check)
+                        : null,
+                    title: Text(
+                      label,
+                      style: context.theme.typography.bodyLarge.onSurface
+                          .copyWith(fontFamily: family),
+                    ),
+                    onTap: enabled ? () => _select(family) : null,
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );

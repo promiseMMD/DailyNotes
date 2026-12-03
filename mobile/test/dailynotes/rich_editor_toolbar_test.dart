@@ -2268,17 +2268,15 @@ void main() {
       find.byKey(const ValueKey('rich-format-color-sheet')),
       findsOneWidget,
     );
-    expect(find.byType(BottomSheet), findsOneWidget);
-    final sheetContext = tester.element(
-      find.byKey(const ValueKey('rich-format-color-sheet')),
-    );
-    final route = ModalRoute.of(sheetContext)! as ModalBottomSheetRoute<bool>;
-    expect(route.capturedThemes, isNotNull);
+    expect(find.byType(BottomSheet), findsNothing);
     expect(
-      route.barrierLabel,
-      MaterialLocalizations.of(sheetContext).scrimLabel,
+      find.descendant(
+        of: find.byKey(const ValueKey('rich-format-panel')),
+        matching: find.byKey(const ValueKey('rich-format-color-sheet')),
+      ),
+      findsOneWidget,
     );
-    expect(route.barrierOnTapHint, isNotNull);
+    expect(find.byKey(const ValueKey('rich-format-main')), findsNothing);
     tester.testTextInput.log.clear();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -2293,6 +2291,219 @@ void main() {
       tester.testTextInput.log.map((call) => call.method),
       isNot(contains('TextInput.show')),
     );
+    await tester.pumpWidget(const SizedBox());
+    editor.dispose();
+  });
+
+  testWidgets(
+    'Aa subpanels return to the same expanded height and reject old actions',
+    (tester) async {
+      final editor = document('alpha beta');
+      await mount(tester, editor);
+      tester.view.viewInsets = FakeViewPadding.zero;
+      editor.selection = af.Selection.single(
+        path: [0],
+        startOffset: 0,
+        endOffset: 5,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rich-floating-format')));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const ValueKey('rich-format-drag-handle')),
+        const Offset(0, -120),
+      );
+      await tester.pumpAndSettle();
+      final panel = find.byKey(const ValueKey('rich-format-panel'));
+      final height = tester.getSize(panel).height;
+      expect(height, greaterThan(450));
+      tester.testTextInput.log.clear();
+      final colorButton = find.byKey(
+        ValueKey('rich-format-${l10n.dailynotes.editorTextColor}'),
+      );
+      await tester.tap(colorButton);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(panel).height, height);
+      final color = find.byKey(
+        const ValueKey('rich-quick-color-text-0xffdb3636'),
+      );
+      final oldAction = tester.widget<InkWell>(color).onTap!;
+      final original = jsonEncode(editor.document.toJson());
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.getSize(panel).height, height);
+      await tester.tap(colorButton);
+      await tester.pumpAndSettle();
+      oldAction();
+      await tester.pump();
+      expect(jsonEncode(editor.document.toJson()), original);
+      expect(
+        find.byKey(const ValueKey('rich-format-color-sheet')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('rich-color-done')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rich-format-font')));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(panel).height, height);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.getSize(panel).height, height);
+      expect(find.byKey(const ValueKey('rich-format-main')), findsOneWidget);
+      expect(
+        tester.testTextInput.log.map((call) => call.method),
+        isNot(contains('TextInput.show')),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      editor.dispose();
+    },
+  );
+
+  testWidgets(
+    'Aa color follows committed Android input without hiding the keyboard',
+    (tester) async {
+      final previousPlatform = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final editor = document('a');
+      try {
+        await mount(tester, editor);
+        editor.selection = af.Selection.collapsed(
+          af.Position(path: [0], offset: 1),
+        );
+        editor.service.keyboardService!.enableKeyBoard(editor.selection!);
+        await tester.pumpAndSettle();
+        tester.testTextInput.log.clear();
+        await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(
+            ValueKey('rich-format-${l10n.dailynotes.editorTextColor}'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final color = find.byKey(
+          const ValueKey('rich-quick-color-text-0xffdb3636'),
+        );
+        final oldAction = tester.widget<InkWell>(color).onTap!;
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: ' a你',
+            selection: TextSelection.collapsed(offset: 3),
+            composing: TextRange(start: 2, end: 3),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+        expect(editor.document.root.children.single.delta!.toPlainText(), 'a你');
+        expect(tester.widget<InkWell>(color).onTap, isNull);
+        for (var i = 0; i < 35; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: ' a你',
+            selection: TextSelection.collapsed(offset: 3),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pumpAndSettle();
+        oldAction();
+        await tester.pump();
+        expect(editor.toggledStyle[af.AppFlowyRichTextKeys.textColor], isNull);
+        expect(tester.widget<InkWell>(color).onTap, isNotNull);
+        await tester.tap(color);
+        await tester.pumpAndSettle();
+        expect(
+          editor.toggledStyle[af.AppFlowyRichTextKeys.textColor],
+          '0xffdb3636',
+        );
+        await tester.tap(find.byKey(const ValueKey('rich-color-back')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('rich-format-main')), findsOneWidget);
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: ' a你好',
+            selection: TextSelection.collapsed(offset: 4),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+        final delta = editor.document.root.children.single.delta!;
+        expect(delta.toPlainText(), 'a你好');
+        expect(
+          delta
+              .slice(2, 3)
+              .first
+              .attributes?[af.AppFlowyRichTextKeys.textColor],
+          '0xffdb3636',
+        );
+        expect(
+          tester.testTextInput.log.map((call) => call.method),
+          isNot(contains('TextInput.hide')),
+        );
+        expect(tester.testTextInput.isRegistered, isTrue);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(milliseconds: 300));
+        editor.dispose();
+        debugDefaultTargetPlatformOverride = previousPlatform;
+      }
+    },
+  );
+
+  testWidgets('Aa returns from an expired subpanel to the current selection', (
+    tester,
+  ) async {
+    final editor = document('alpha beta');
+    await mount(tester, editor);
+    editor.selection = af.Selection.single(
+      path: [0],
+      startOffset: 0,
+      endOffset: 5,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(ValueKey('rich-format-${l10n.dailynotes.editorTextColor}')),
+    );
+    await tester.pumpAndSettle();
+    final color = find.byKey(
+      const ValueKey('rich-quick-color-text-0xffdb3636'),
+    );
+    final oldAction = tester.widget<InkWell>(color).onTap!;
+    editor.selection = af.Selection.single(
+      path: [0],
+      startOffset: 6,
+      endOffset: 10,
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pumpAndSettle();
+    expect(tester.widget<InkWell>(color).onTap, isNull);
+    await tester.tap(find.byKey(const ValueKey('rich-color-back')));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pumpAndSettle();
+    oldAction();
+    await tester.pump();
+    final bold = find.byKey(
+      ValueKey('rich-format-${l10n.editor.toolbar.bold}'),
+    );
+    expect(tester.widget<IconButton>(bold).onPressed, isNotNull);
+    await tester.tap(bold);
+    await tester.pumpAndSettle();
+    final delta = editor.document.root.children.single.delta!;
+    expect(
+      delta.slice(0, 5).first.attributes?[af.AppFlowyRichTextKeys.bold],
+      isNot(true),
+    );
+    expect(
+      delta.slice(6, 10).first.attributes?[af.AppFlowyRichTextKeys.bold],
+      isTrue,
+    );
+    expect(jsonEncode(editor.document.toJson()), isNot(contains('0xffdb3636')));
     await tester.pumpWidget(const SizedBox());
     editor.dispose();
   });
@@ -2353,11 +2564,21 @@ void main() {
     tester.testTextInput.log.clear();
     await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
     await tester.pumpAndSettle();
+    final parentRoute = ModalRoute.of(
+      tester.element(find.byKey(const ValueKey('rich-format-panel'))),
+    );
     await tester.tap(find.byKey(const ValueKey('rich-format-font')));
     await tester.pumpAndSettle();
     final fontPage = find.byKey(const ValueKey('rich-format-font-page'));
     expect(fontPage, findsOneWidget);
-    expect(ModalRoute.of(tester.element(fontPage)), isA<PageRoute<void>>());
+    expect(ModalRoute.of(tester.element(fontPage)), same(parentRoute));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('rich-format-panel')),
+        matching: fontPage,
+      ),
+      findsOneWidget,
+    );
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('rich-font-Imported Font')),
       100,
@@ -2640,91 +2861,98 @@ void main() {
   });
 
   for (final child in ['font', 'color']) {
-    testWidgets('covering the Aa $child route invalidates the old session', (
-      tester,
-    ) async {
-      final editor = document('alpha beta');
-      await mount(tester, editor);
-      editor.selection = af.Selection.single(
-        path: [0],
-        startOffset: 0,
-        endOffset: 5,
-      );
-      await tester.pumpAndSettle();
-      final original = jsonEncode(editor.document.toJson());
-      await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
-      await tester.pumpAndSettle();
-      final opener = child == 'font'
-          ? find.byKey(const ValueKey('rich-format-font'))
-          : find.byKey(
-              ValueKey('rich-format-${l10n.dailynotes.editorTextColor}'),
-            );
-      await tester.tap(opener);
-      await tester.pumpAndSettle();
-      final childView = find.byKey(
-        ValueKey(
-          child == 'font' ? 'rich-format-font-page' : 'rich-format-color-sheet',
-        ),
-      );
-      final oldAction = child == 'font'
-          ? tester
+    testWidgets(
+      'covering the page with Aa $child open invalidates the old session',
+      (tester) async {
+        final editor = document('alpha beta');
+        await mount(tester, editor);
+        editor.selection = af.Selection.single(
+          path: [0],
+          startOffset: 0,
+          endOffset: 5,
+        );
+        await tester.pumpAndSettle();
+        final original = jsonEncode(editor.document.toJson());
+        await tester.tap(find.byKey(const ValueKey('rich-toolbar-format')));
+        await tester.pumpAndSettle();
+        final opener = child == 'font'
+            ? find.byKey(const ValueKey('rich-format-font'))
+            : find.byKey(
+                ValueKey('rich-format-${l10n.dailynotes.editorTextColor}'),
+              );
+        await tester.tap(opener);
+        await tester.pumpAndSettle();
+        final childView = find.byKey(
+          ValueKey(
+            child == 'font'
+                ? 'rich-format-font-page'
+                : 'rich-format-color-sheet',
+          ),
+        );
+        final oldAction = child == 'font'
+            ? tester
+                  .widget<ListTile>(
+                    find.byKey(const ValueKey('rich-font-serif')),
+                  )
+                  .onTap!
+            : tester
+                  .widget<InkWell>(
+                    find.byKey(
+                      const ValueKey('rich-quick-color-text-0xffdb3636'),
+                    ),
+                  )
+                  .onTap!;
+        final navigator = Navigator.of(tester.element(childView));
+        unawaited(
+          navigator.push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('another record')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        navigator.pop();
+        await tester.pumpAndSettle();
+        if (child == 'font') {
+          expect(
+            tester
                 .widget<ListTile>(find.byKey(const ValueKey('rich-font-serif')))
-                .onTap!
-          : tester
+                .onTap,
+            isNull,
+          );
+        } else {
+          expect(
+            tester
                 .widget<InkWell>(
                   find.byKey(
                     const ValueKey('rich-quick-color-text-0xffdb3636'),
                   ),
                 )
-                .onTap!;
-      final navigator = Navigator.of(tester.element(childView));
-      unawaited(
-        navigator.push<void>(
-          MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(body: Text('another record')),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      navigator.pop();
-      await tester.pumpAndSettle();
-      if (child == 'font') {
-        expect(
-          tester
-              .widget<ListTile>(find.byKey(const ValueKey('rich-font-serif')))
-              .onTap,
-          isNull,
+                .onTap,
+            isNull,
+          );
+        }
+        tester.testTextInput.log.clear();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        final bold = tester.widget<IconButton>(
+          find.byKey(ValueKey('rich-format-${l10n.editor.toolbar.bold}')),
         );
-      } else {
+        expect(bold.onPressed, isNull);
+        await tester.tap(find.byKey(const ValueKey('rich-format-done')));
+        await tester.pumpAndSettle();
+        oldAction();
+        await tester.pump();
+        expect(jsonEncode(editor.document.toJson()), original);
+        expect(tester.takeException(), isNull);
         expect(
-          tester
-              .widget<InkWell>(
-                find.byKey(const ValueKey('rich-quick-color-text-0xffdb3636')),
-              )
-              .onTap,
-          isNull,
+          tester.testTextInput.log.map((call) => call.method),
+          isNot(contains('TextInput.show')),
         );
-      }
-      tester.testTextInput.log.clear();
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      final bold = tester.widget<IconButton>(
-        find.byKey(ValueKey('rich-format-${l10n.editor.toolbar.bold}')),
-      );
-      expect(bold.onPressed, isNull);
-      await tester.tap(find.byKey(const ValueKey('rich-format-done')));
-      await tester.pumpAndSettle();
-      oldAction();
-      await tester.pump();
-      expect(jsonEncode(editor.document.toJson()), original);
-      expect(tester.takeException(), isNull);
-      expect(
-        tester.testTextInput.log.map((call) => call.method),
-        isNot(contains('TextInput.show')),
-      );
-      await tester.pumpWidget(const SizedBox());
-      editor.dispose();
-    });
+        await tester.pumpWidget(const SizedBox());
+        editor.dispose();
+      },
+    );
   }
 
   testWidgets('selection link validates and writes the AppFlowy href', (
