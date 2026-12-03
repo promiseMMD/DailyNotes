@@ -7,6 +7,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:mui/mui.dart';
 
+import '../editor/document_code_model.dart';
 import '../editor/document_editor_back_controller.dart';
 import '../editor/document_simple_table.dart';
 import '../editor/document_toggle_block.dart';
@@ -367,6 +368,7 @@ enum _InsertBlock {
   toggleH2,
   toggleH3,
   divider,
+  code,
   simpleTable,
 }
 
@@ -756,7 +758,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     return selection != null &&
         !selection.isCollapsed &&
         _validSelection(selection, allowReadOnly: true) &&
-        (_editable ? _canFormatText(selection) : _copyableText(selection));
+        (_canFormatText(selection) || _copyableText(selection));
   }
 
   void _scheduleFloatingGeometry() {
@@ -799,7 +801,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       const itemHeight = 44.0;
       const gap = 8.0;
       final editable = _editable;
-      final baseItemCount = !editable
+      final baseItemCount = !editable || !_canFormatText(session.selection)
           ? 2
           : _isPreviewTableCell(session.selection)
           ? 4
@@ -904,6 +906,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
               child: Wrap(
                 children: [
                   if (_editable &&
+                      _canFormatText(floating.session.selection) &&
                       !_isPreviewTableCell(floating.session.selection))
                     SizedBox(
                       width: 42,
@@ -916,7 +919,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                         _openFormat,
                       ),
                     ),
-                  if (_editable)
+                  if (_editable && _canFormatText(floating.session.selection))
                     SizedBox(
                       width: 42,
                       height: 44,
@@ -930,7 +933,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                         ),
                       ),
                     ),
-                  if (_editable)
+                  if (_editable && _canFormatText(floating.session.selection))
                     SizedBox(
                       width: 42,
                       height: 44,
@@ -1138,6 +1141,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           selection,
           folds: widget.toggleNesting?.folds,
           allowBlockSelection: true,
+          allowCodeBlock: true,
           allowSimpleTableCell: widget.enableSimpleTablePreview,
         ) !=
         null;
@@ -1503,6 +1507,29 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       await _applyInsertedBlock(transaction);
       return;
     }
+    if (item == _InsertBlock.code) {
+      if (!(widget.editor.service.keyboardService?.isInputSettled ?? true)) {
+        throw StateError('invalid_code_context');
+      }
+      final emptyParagraph =
+          current.type == af.ParagraphBlockKeys.type &&
+          current.delta!.isEmpty &&
+          current.children.isEmpty &&
+          current.attributes.keys.every((key) => key == af.blockComponentDelta);
+      final nextPath = [...path]..last += 1;
+      final codePath = emptyParagraph ? path : nextPath;
+      final transaction = widget.editor.transaction
+        ..insertNodes(nextPath, [
+          documentCodeNode(),
+          if (current.next == null) af.paragraphNode(),
+        ]);
+      if (emptyParagraph) transaction.deleteNode(current);
+      transaction.afterSelection = af.Selection.collapsed(
+        af.Position(path: codePath),
+      );
+      await _applyInsertedBlock(transaction);
+      return;
+    }
     if (item == _InsertBlock.divider) {
       // An empty paragraph is already the editable block after the divider.
       // Reuse it, including any attributes and descendants, instead of
@@ -1539,6 +1566,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       _InsertBlock.toggleH2 => documentToggleNode(level: 2),
       _InsertBlock.toggleH3 => documentToggleNode(level: 3),
       _InsertBlock.divider => throw StateError('unreachable'),
+      _InsertBlock.code => throw StateError('unreachable'),
       _InsertBlock.simpleTable => throw StateError('unreachable'),
     };
     final emptyParagraph =
@@ -2998,6 +3026,7 @@ class _InsertSheet extends StatelessWidget {
       (_InsertBlock.toggleH2, t.editorToggleHeading2, LucideIcons.heading2),
       (_InsertBlock.toggleH3, t.editorToggleHeading3, LucideIcons.heading3),
       (_InsertBlock.divider, e.divider, LucideIcons.minus),
+      (_InsertBlock.code, t.editorCodeBlock, LucideIcons.code),
       if (enableSimpleTablePreview)
         (
           _InsertBlock.simpleTable,

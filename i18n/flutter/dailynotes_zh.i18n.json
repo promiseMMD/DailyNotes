@@ -109,6 +109,8 @@
   "simpleTablePreview": "表格示例",
   "simpleTablePreviewNotice": "这是静态示例，可在体验页的「+」中插入表格；体验内容不会保存。",
   "editorSimpleTablePreview": "表格（体验）",
+  "editorCodeBlock": "代码块",
+  "editorCodeGuard": "暂不支持跨代码块编辑或在边界处合并，请分别编辑各区块。",
   "editorAddTableRow": "添加表格行",
   "editorAddTableColumn": "添加表格列",
   "editorTableRowActions": "当前行操作",

@@ -1854,6 +1854,12 @@ class Translations$dailynotes$zh {
 	/// zh: '表格（体验）'
 	String get editorSimpleTablePreview => '表格（体验）';
 
+	/// zh: '代码块'
+	String get editorCodeBlock => '代码块';
+
+	/// zh: '暂不支持跨代码块编辑或在边界处合并，请分别编辑各区块。'
+	String get editorCodeGuard => '暂不支持跨代码块编辑或在边界处合并，请分别编辑各区块。';
+
 	/// zh: '添加表格行'
 	String get editorAddTableRow => '添加表格行';
 

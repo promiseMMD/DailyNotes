@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 
+import '../editor/document_code_model.dart';
+import '../editor/document_text_safety.dart';
 import '../editor/document_toggle_model.dart';
 
 // The editor's legacy table renderer assumes a rectangular grid, exactly one
@@ -105,7 +107,8 @@ Map<String, dynamic> validateRichDocument(String raw) {
     final type = value['type'];
     if (type is! String ||
         (!standardBlockComponentBuilderMap.containsKey(type) &&
-            type != DocumentToggleKeys.type)) {
+            type != DocumentToggleKeys.type &&
+            type != DocumentCodeKeys.type)) {
       throw const FormatException('unsupported_node_type');
     }
     if (value.containsKey('data') && value['data'] is! Map) {
@@ -116,6 +119,20 @@ Map<String, dynamic> validateRichDocument(String raw) {
     // delta again, permanently dropping them. Keep unsupported data outside
     // the editable path instead of letting an unrelated edit overwrite it.
     final data = value['data'];
+    if (type == DocumentCodeKeys.type &&
+        (data is! Map ||
+            data[DocumentCodeKeys.delta] is! List ||
+            data.keys.any(
+              (key) =>
+                  key != DocumentCodeKeys.delta &&
+                  key != DocumentCodeKeys.language,
+            ) ||
+            (data[DocumentCodeKeys.language] != null &&
+                data[DocumentCodeKeys.language] is! String) ||
+            (value['children'] is List &&
+                (value['children'] as List).isNotEmpty))) {
+      throw const FormatException('unsupported_code_block');
+    }
     if (type == TableBlockKeys.type) {
       _validateLegacyTable(data, value['children']);
     } else if (type == TableCellBlockKeys.type &&
@@ -147,6 +164,10 @@ Map<String, dynamic> validateRichDocument(String raw) {
             (operation['attributes'] != null &&
                 operation['attributes'] is! Map)) {
           throw const FormatException('unsupported_delta_operation');
+        }
+        if (type == DocumentCodeKeys.type &&
+            !isWellFormedDocumentText(operation['insert'] as String)) {
+          throw const FormatException('unsupported_code_text');
         }
       }
     }

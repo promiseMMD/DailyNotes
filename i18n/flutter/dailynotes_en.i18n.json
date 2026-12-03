@@ -109,6 +109,8 @@
   "simpleTablePreview": "Table example",
   "simpleTablePreviewNotice": "This is a static example. Use + on the preview page to insert a table; preview content is not saved.",
   "editorSimpleTablePreview": "Table (preview)",
+  "editorCodeBlock": "Code block",
+  "editorCodeGuard": "Editing across code blocks or merging their boundaries is not supported yet. Edit each block separately.",
   "editorAddTableRow": "Add table row",
   "editorAddTableColumn": "Add table column",
   "editorTableRowActions": "Current row actions",

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:flutter/widgets.dart';
 
+import 'document_code_model.dart';
 import 'document_simple_table.dart';
 import 'document_text_safety.dart';
 import 'document_toggle_block.dart';
@@ -64,6 +65,7 @@ List<DocumentTextSpan>? visibleDocumentTextSpans(
   DocumentToggleController? folds,
   bool allowBlockSelection = false,
   bool allowSimpleTableCell = false,
+  bool allowCodeBlock = false,
 }) {
   if (editor.isDisposed ||
       (!allowBlockSelection &&
@@ -114,7 +116,11 @@ List<DocumentTextSpan>? visibleDocumentTextSpans(
         if (identical(node, first) || identical(node, last)) return null;
         continue;
       }
-      if (unsupportedAncestor || !supported.contains(node.type)) return null;
+      if (unsupportedAncestor ||
+          (!supported.contains(node.type) &&
+              !(allowCodeBlock && node.type == DocumentCodeKeys.type))) {
+        return null;
+      }
       final delta = node.delta;
       if (delta == null) return null;
       final start = identical(node, first) ? normalized.start.offset : 0;
@@ -160,6 +166,7 @@ Future<void> copyVisibleDocumentText(
     folds: folds,
     allowBlockSelection: true,
     allowSimpleTableCell: allowSimpleTableCell,
+    allowCodeBlock: true,
   );
   if (spans == null) throw StateError('invalid_copy_selection');
   final text = spans

@@ -14,6 +14,9 @@ import '../notes/rich_editor_toolbar.dart';
 import 'document_block_conversion.dart';
 import 'document_bookmark_rebaser.dart';
 import 'document_bookmark_store.dart';
+import 'document_code_block.dart';
+import 'document_code_edit_guard.dart';
+import 'document_code_model.dart';
 import 'document_editor_back_controller.dart';
 import 'document_markdown_shortcuts.dart';
 import 'document_metadata_save_controller.dart';
@@ -92,6 +95,10 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
   af.AppFlowyKeyboardService? _guardedKeyboard;
   bool _toggleNoticePending = false;
   bool _tableNoticePending = false;
+  bool _codeNoticePending = false;
+  late final DocumentCodeEditGuard _codeEditGuard = DocumentCodeEditGuard(
+    onBlocked: _showCodeEditBlocked,
+  );
   late final DocumentSimpleTablePreviewGuard _tablePreviewGuard =
       DocumentSimpleTablePreviewGuard(onBlocked: _showTableEditBlocked);
   StreamSubscription<dynamic>? _toggleTransactions;
@@ -181,6 +188,19 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
         .whenComplete(() => _toggleNoticePending = false);
   }
 
+  void _showCodeEditBlocked() {
+    if (!mounted || _codeNoticePending) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    _codeNoticePending = true;
+    messenger
+        .showSnackBar(
+          SnackBar(content: Text(context.l10n.dailynotes.editorCodeGuard)),
+        )
+        .closed
+        .whenComplete(() => _codeNoticePending = false);
+  }
+
   void _showCopyFailed(af.EditorState editor) {
     if (!mounted || !identical(widget.editor, editor)) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -231,6 +251,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       if (identical(keyboard, _guardedKeyboard)) return;
       _detachKeyboardGuard();
       keyboard?.registerInterceptor(_toggleEditGuard);
+      keyboard?.registerInterceptor(_codeEditGuard);
       if (widget.enableSimpleTablePreview) {
         keyboard?.registerInterceptor(_tablePreviewGuard);
       }
@@ -240,6 +261,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
 
   void _detachKeyboardGuard() {
     _guardedKeyboard?.unregisterInterceptor(_toggleEditGuard);
+    _guardedKeyboard?.unregisterInterceptor(_codeEditGuard);
     _guardedKeyboard?.unregisterInterceptor(_tablePreviewGuard);
     _guardedKeyboard = null;
   }
@@ -419,6 +441,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
           blockComponentBuilders: {
             ...af.standardBlockComponentBuilderMap,
             DocumentToggleKeys.type: DocumentToggleBuilder(_folds),
+            DocumentCodeKeys.type: DocumentCodeBuilder(),
             if (widget.enableSimpleTablePreview)
               ...simpleTablePreviewBuilders(
                 context,
@@ -428,6 +451,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
               ),
           },
           characterShortcutEvents: [
+            documentCodeEnter,
             for (final shortcut in [
               documentToggleEnter(_folds),
               documentToggleFromMarker,
@@ -438,13 +462,16 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
               ),
             ])
               if (widget.enableSimpleTablePreview)
-                _tablePreviewGuard.protectCharacterShortcut(shortcut)
+                _tablePreviewGuard.protectCharacterShortcut(
+                  _codeEditGuard.protectCharacterShortcut(shortcut),
+                )
               else
-                shortcut,
+                _codeEditGuard.protectCharacterShortcut(shortcut),
           ],
           commandShortcutEvents: [
             if (widget.enableSimpleTablePreview)
               ..._tablePreviewGuard.shortcuts(),
+            ..._codeEditGuard.shortcuts(),
             documentToggleHeadingBackspace,
             ..._toggleEditGuard.shortcuts(),
             ...toggleNesting.shortcuts(),
