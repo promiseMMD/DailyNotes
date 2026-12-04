@@ -5,6 +5,7 @@ import 'package:mui/mui.dart';
 
 import '../../home/mod_continuous.dart' show ModDiary;
 import '../editor/document_envelope.dart';
+import '../navigation/recent_visits.dart';
 import 'rich_diary_page.dart';
 
 /// Keeps unsupported historical diary formats on their original reader and
@@ -34,7 +35,7 @@ class _DailyNotesDiaryEntryGatewayState
   @override
   void initState() {
     super.initState();
-    _diary = widget.repository.getDiaryByBusinessId(widget.diaryId);
+    _diary = _loadDiary();
   }
 
   @override
@@ -42,21 +43,36 @@ class _DailyNotesDiaryEntryGatewayState
     super.didUpdateWidget(oldWidget);
     if (oldWidget.diaryId != widget.diaryId ||
         oldWidget.repository != widget.repository) {
-      _diary = widget.repository.getDiaryByBusinessId(widget.diaryId);
+      _diary = _loadDiary();
     }
   }
 
+  Future<Diary?> _loadDiary() async {
+    final id = widget.diaryId;
+    final diary = await widget.repository.getDiaryByBusinessId(id);
+    if (mounted &&
+        widget.diaryId == id &&
+        diary != null &&
+        diary.show &&
+        !ModDiary.hideFromOrdinaryList(diary)) {
+      recordRecentVisit(RecentRecordKind.diary, id);
+    }
+    return diary;
+  }
+
   bool _supported(Diary diary) {
-    if (DailyNotesDocumentEnvelope.hasNativeDocument(diary.content))
+    if (DailyNotesDocumentEnvelope.hasNativeDocument(diary.content)) {
       return true;
+    }
     if (diary.type != DiaryType.tiptap.value ||
         ModDiary.isTopic(diary) ||
         ModDiary.isChild(diary) ||
         diary.imageName.isNotEmpty ||
         diary.audioName.isNotEmpty ||
         diary.videoName.isNotEmpty ||
-        diary.fileName.isNotEmpty)
+        diary.fileName.isNotEmpty) {
       return false;
+    }
     try {
       DailyNotesDocumentEnvelope.decode(diary.content);
       return true;

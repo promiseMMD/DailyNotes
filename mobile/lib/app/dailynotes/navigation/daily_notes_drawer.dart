@@ -1,8 +1,11 @@
+import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_diary/moodiary_diary.dart'
     show CategoryDrawer, ViewModeSheet;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/settings/setting_routes.dart';
 import 'package:moodiary_router/moodiary_router.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
@@ -10,6 +13,8 @@ import 'daily_notes_archive_page.dart';
 import 'daily_notes_calendar_page.dart';
 import 'daily_notes_health_page.dart';
 import 'daily_notes_profile_page.dart';
+import 'daily_notes_recent_page.dart';
+import 'recent_visits.dart';
 
 class DailyNotesDrawer extends StatelessWidget {
   final DailyNotesStore store;
@@ -36,7 +41,6 @@ class DailyNotesDrawer extends StatelessWidget {
       title: Text(label),
       onTap: action,
     );
-    void pending(String title) => open(DailyNotesPendingPage(title: title));
 
     return Drawer(
       width: MediaQuery.sizeOf(context).width * .75,
@@ -166,7 +170,13 @@ class DailyNotesDrawer extends StatelessWidget {
                   item(
                     text.recent,
                     LucideIcons.history,
-                    () => pending(text.recent),
+                    () => open(
+                      DailyNotesRecentPage(
+                        store: store,
+                        diaries: getIt<DiaryRepository>(),
+                        history: RecentVisits(getIt<IKVStorage>()),
+                      ),
+                    ),
                   ),
                   item(
                     text.privacy,
@@ -202,18 +212,4 @@ class DailyNotesDrawer extends StatelessWidget {
       ),
     );
   }
-}
-
-class DailyNotesPendingPage extends StatelessWidget {
-  final String title;
-  const DailyNotesPendingPage({super.key, required this.title});
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(title)),
-    body: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Text(context.l10n.dailynotesNavigation.planned),
-    ),
-  );
 }

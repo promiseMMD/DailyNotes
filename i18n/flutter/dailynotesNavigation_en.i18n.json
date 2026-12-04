@@ -1,4 +1,6 @@
 {
+  "recentEmpty": "No recent records to open yet.",
+  "recentDiaryReadFailed": "Could not load recent diaries",
   "calendarNoTasks": "No tasks scheduled for this date.",
   "calendarDiaryReadFailed": "Could not load diaries for this date",
   "preview": "Development preview",

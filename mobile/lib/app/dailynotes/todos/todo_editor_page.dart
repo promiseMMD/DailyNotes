@@ -2,6 +2,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
+import '../navigation/recent_visits.dart';
 
 /// Planned dates are metadata only; this editor never enables notifications.
 class DailyNotesTodoEditorPage extends StatefulWidget {
@@ -32,6 +33,9 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.task case final existing?) {
+      recordRecentVisit(RecentRecordKind.task, existing.id);
+    }
     _title = TextEditingController(text: widget.task?.title ?? '');
     _body = TextEditingController(text: widget.task?.body ?? '');
     _dueAt = widget.task?.dueAt ?? widget.initialDueDate;

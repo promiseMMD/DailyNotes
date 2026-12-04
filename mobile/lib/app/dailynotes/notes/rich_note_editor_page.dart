@@ -13,6 +13,7 @@ import '../editor/document_editor_back_controller.dart';
 import '../editor/document_history_actions.dart';
 import '../editor/document_outline_navigation.dart';
 import '../editor/document_recovery_view.dart';
+import '../navigation/recent_visits.dart';
 import '../recovery/emergency_document_exporter.dart';
 import '../recovery/emergency_note_export.dart';
 import 'document_bookmarks.dart';
@@ -84,6 +85,9 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
   @override
   void initState() {
     super.initState();
+    if (widget.note case final existing?) {
+      recordRecentVisit(RecentRecordKind.note, existing.id);
+    }
     WidgetsBinding.instance.addObserver(this);
     _id = widget.note?.id;
     _storageRevision = widget.note?.storageRevision;

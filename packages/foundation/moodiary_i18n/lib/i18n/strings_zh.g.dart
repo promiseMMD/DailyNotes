@@ -2382,6 +2382,12 @@ class Translations$dailynotesNavigation$zh {
 
 	// Translations
 
+	/// zh: '暂时没有可打开的访问记录。'
+	String get recentEmpty => '暂时没有可打开的访问记录。';
+
+	/// zh: '无法读取日记访问记录'
+	String get recentDiaryReadFailed => '无法读取日记访问记录';
+
 	/// zh: '这一天没有安排待办。'
 	String get calendarNoTasks => '这一天没有安排待办。';
 
