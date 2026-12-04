@@ -2568,8 +2568,35 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '已完成待办'
 	String get tasksCompleted => '已完成待办';
 
-	/// zh: '分类趋势、年度回顾及累计使用时长仍在开发。字数统计不包含回收站内容。'
-	String get reviewPending => '分类趋势、年度回顾及累计使用时长仍在开发。字数统计不包含回收站内容。';
+	/// zh: '近六个月趋势'
+	String get reviewTrend => '近六个月趋势';
+
+	/// zh: '写作'
+	String get reviewWriting => '写作';
+
+	/// zh: '知识'
+	String get reviewKnowledge => '知识';
+
+	/// zh: '待办'
+	String get reviewTasks => '待办';
+
+	/// zh: '使用'
+	String get reviewUsage => '使用';
+
+	/// zh: '日记及长期追加篇数'
+	String get reviewWritingScope => '日记及长期追加篇数';
+
+	/// zh: '新增笔记和知识主题数'
+	String get reviewKnowledgeScope => '新增笔记和知识主题数';
+
+	/// zh: '有完成日期的已完成待办数'
+	String get reviewTasksScope => '有完成日期的已完成待办数';
+
+	/// zh: '当前版本尚未统计使用时长。'
+	String get reviewUsageUnavailable => '当前版本尚未统计使用时长。';
+
+	/// zh: '{year} 年记录回顾'
+	String reviewAnnual({required Object year}) => '${year} 年记录回顾';
 
 	/// zh: '回收站'
 	String get recycle => '回收站';

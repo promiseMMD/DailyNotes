@@ -24,27 +24,34 @@ class _ProfileStats {
   final int diaryWords;
   final int longCount;
   final int longWords;
-  final Set<DateTime> writingDays;
+  final List<DateTime> writingDates;
 
   const _ProfileStats({
     required this.diaryCount,
     required this.diaryWords,
     required this.longCount,
     required this.longWords,
-    required this.writingDays,
+    required this.writingDates,
   });
 }
 
 class _DailyNotesProfilePageState extends State<DailyNotesProfilePage> {
   late Future<_ProfileStats> _stats = _load();
   bool _expandedWords = false;
+  var _trend = _ReviewTrend.writing;
 
   Future<_ProfileStats> _load() async {
     final diaries = (await getIt<DiaryRepository>().getAllDiaries())
         .where((d) => d.show)
         .toList();
     final ordinary = diaries.where((d) => !ModDiary.hideFromOrdinaryList(d));
-    final children = diaries.where(ModDiary.isChild);
+    final topics = diaries.where(ModDiary.isTopic);
+    final liveParents = topics.map((diary) => diary.id).toSet();
+    final children = diaries.where(
+      (diary) =>
+          ModDiary.isChild(diary) &&
+          liveParents.contains(ModDiary.topicIdOf(diary)),
+    );
     // Ambiguous current heads cannot produce trustworthy word statistics.
     final conflicts = await widget.store.database
         .customSelect(
@@ -58,36 +65,30 @@ class _DailyNotesProfilePageState extends State<DailyNotesProfilePage> {
     }
     // Read only current, live monthly revisions, retaining all original rows.
     final blocks = await widget.store.database.customSelect('''
-SELECT r.body_json, r.occurred_at_ms
+SELECT r.body_json, r.occurred_at_ms, b.kind
 FROM mod_month_heads h
 JOIN mod_month_revisions r ON r.revision_id = h.revision_id
 JOIN mod_month_blocks b ON b.block_id = h.block_id
 JOIN diaries d ON d.id = b.topic_id
 WHERE r.deleted = 0 AND d.show = 1
 ''').get();
-    final days = <DateTime>{};
-    void addDay(DateTime date) {
-      final local = date.toLocal();
-      days.add(DateTime(local.year, local.month, local.day));
-    }
-
-    for (final diary in ordinary) {
-      addDay(diary.time);
-    }
-    for (final entry in children) {
-      addDay(entry.time);
-    }
+    final writingDates = [
+      for (final diary in ordinary) diary.time,
+      for (final entry in children) entry.time,
+    ];
     var monthWords = 0;
     for (final block in blocks) {
       monthWords += TiptapContent.countCharacters(
         TiptapContent.parse(block.read<String>('body_json')).plainText,
       );
-      addDay(
-        DateTime.fromMillisecondsSinceEpoch(
-          block.read<int>('occurred_at_ms'),
-          isUtc: true,
-        ),
-      );
+      if (block.read<String>('kind') == 'entry') {
+        writingDates.add(
+          DateTime.fromMillisecondsSinceEpoch(
+            block.read<int>('occurred_at_ms'),
+            isUtc: true,
+          ),
+        );
+      }
     }
     return _ProfileStats(
       diaryCount: ordinary.length,
@@ -95,14 +96,14 @@ WHERE r.deleted = 0 AND d.show = 1
         0,
         (sum, d) => sum + TiptapContent.countCharacters(d.contentText),
       ),
-      longCount: diaries.where(ModDiary.isTopic).length,
+      longCount: topics.length,
       longWords:
           children.fold<int>(
             0,
             (sum, d) => sum + TiptapContent.countCharacters(d.contentText),
           ) +
           monthWords,
-      writingDays: days,
+      writingDates: writingDates,
     );
   }
 
@@ -116,7 +117,12 @@ WHERE r.deleted = 0 AND d.show = 1
           IconButton(
             tooltip: text.refresh,
             icon: const Icon(LucideIcons.refreshCw),
-            onPressed: () => setState(() => _stats = _load()),
+            onPressed: () {
+              final stats = _load();
+              setState(() {
+                _stats = stats;
+              });
+            },
           ),
         ],
       ),
@@ -127,6 +133,9 @@ WHERE r.deleted = 0 AND d.show = 1
           builder: (context, result) {
             final stats = result.data;
             final notes = widget.store.notes;
+            final topics = widget.store.topics;
+            final tasks = widget.store.tasks;
+            final now = DateTime.now();
             final noteWords = notes.fold<int>(
               0,
               (sum, note) => sum + TiptapContent.countCharacters(note.body),
@@ -158,11 +167,28 @@ WHERE r.deleted = 0 AND d.show = 1
                     ),
                   )
                 else ...[
-                  _WritingHeatmap(days: stats.writingDays),
-                  const SizedBox(height: 6),
-                  Text(
-                    text.heatmapScope,
-                    style: context.theme.typography.bodySmall.onSurfaceVariant,
+                  Card.filled(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _WritingHeatmap(
+                            dates: stats.writingDates,
+                            today: now,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            text.heatmapScope,
+                            style: context
+                                .theme
+                                .typography
+                                .bodySmall
+                                .onSurfaceVariant,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
                 const SizedBox(height: 18),
@@ -198,21 +224,30 @@ WHERE r.deleted = 0 AND d.show = 1
                       _count(text.diaries, stats?.diaryCount),
                       _count(text.notes, notes.length),
                       _count(text.longRecords, stats?.longCount),
-                      _count(text.topics, widget.store.topics.length),
-                      _count(text.tasks, widget.store.tasks.length),
+                      _count(text.topics, topics.length),
+                      _count(text.tasks, tasks.length),
                       _count(
                         text.tasksCompleted,
-                        widget.store.tasks
-                            .where((task) => task.completed)
-                            .length,
+                        tasks.where((task) => task.completed).length,
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 12),
-                Text(
-                  text.reviewPending,
-                  style: context.theme.typography.bodySmall.onSurfaceVariant,
+                _ProfileReview(
+                  trend: _trend,
+                  onTrendChanged: (trend) => setState(() => _trend = trend),
+                  now: now,
+                  writingDates: stats?.writingDates,
+                  knowledgeDates: [
+                    for (final note in notes) note.createdAt,
+                    for (final topic in topics) topic.createdAt,
+                  ],
+                  completionDates: [
+                    for (final task in tasks)
+                      if (task.completedAt case final time? when task.completed)
+                        time,
+                  ],
                 ),
                 const SizedBox(height: 16),
                 Card.filled(
@@ -277,13 +312,16 @@ WHERE r.deleted = 0 AND d.show = 1
 }
 
 class _WritingHeatmap extends StatelessWidget {
-  final Set<DateTime> days;
-  const _WritingHeatmap({required this.days});
+  final List<DateTime> dates;
+  final DateTime today;
+  const _WritingHeatmap({required this.dates, required this.today});
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+    final days = {
+      for (final local in dates.map((date) => date.toLocal()))
+        DateTime(local.year, local.month, local.day),
+    };
     final colors = context.theme.colors;
     return Wrap(
       spacing: 4,
@@ -310,6 +348,153 @@ class _WritingHeatmap extends StatelessWidget {
               );
             },
           ),
+      ],
+    );
+  }
+}
+
+enum _ReviewTrend { writing, knowledge, tasks, usage }
+
+class _ProfileReview extends StatelessWidget {
+  final _ReviewTrend trend;
+  final ValueChanged<_ReviewTrend> onTrendChanged;
+  final DateTime now;
+  final List<DateTime>? writingDates;
+  final List<DateTime> knowledgeDates;
+  final List<DateTime> completionDates;
+
+  const _ProfileReview({
+    required this.trend,
+    required this.onTrendChanged,
+    required this.now,
+    required this.writingDates,
+    required this.knowledgeDates,
+    required this.completionDates,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final text = context.l10n.dailynotesNavigation;
+    final categories = {
+      _ReviewTrend.writing: text.reviewWriting,
+      _ReviewTrend.knowledge: text.reviewKnowledge,
+      _ReviewTrend.tasks: text.reviewTasks,
+      _ReviewTrend.usage: text.reviewUsage,
+    };
+    final end = DateTime(now.year, now.month, now.day + 1);
+    Map<DateTime, int> bucket(Iterable<DateTime> dates) {
+      final counts = <DateTime, int>{};
+      for (final local in dates.map((date) => date.toLocal())) {
+        if (!local.isBefore(end)) continue;
+        final month = DateTime(local.year, local.month);
+        counts.update(month, (count) => count + 1, ifAbsent: () => 1);
+      }
+      return counts;
+    }
+
+    final writing = writingDates == null ? null : bucket(writingDates!);
+    final knowledge = bucket(knowledgeDates);
+    final tasks = bucket(completionDates);
+    final (counts, scope) = switch (trend) {
+      .writing => (writing, text.reviewWritingScope),
+      .knowledge => (knowledge, text.reviewKnowledgeScope),
+      .tasks => (tasks, text.reviewTasksScope),
+      .usage => (null, text.reviewUsageUnavailable),
+    };
+    final months = [
+      for (var offset = 5; offset >= 0; offset--)
+        DateTime(now.year, now.month - offset),
+    ];
+    final monthlyCounts = [for (final month in months) counts?[month] ?? 0];
+    final peak = monthlyCounts.reduce((a, b) => a > b ? a : b);
+
+    String annualTotal(Map<DateTime, int>? counts) => counts == null
+        ? text.notAvailable
+        : counts.entries
+              .where((entry) => entry.key.year == now.year)
+              .fold(0, (total, entry) => total + entry.value)
+              .toString();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Card.filled(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  text.reviewTrend,
+                  style: context.theme.typography.titleMedium.onSurface,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final category in categories.entries)
+                      ChoiceChip(
+                        label: Text(category.value),
+                        selected: category.key == trend,
+                        onSelected: (_) => onTrendChanged(category.key),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  scope,
+                  style: context.theme.typography.bodySmall.onSurfaceVariant,
+                ),
+                if (counts != null)
+                  for (var i = 0; i < months.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 92,
+                            child: Text(
+                              MaterialLocalizations.of(context)
+                                  .formatMonthYear(months[i]),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ExcludeSemantics(
+                              child: LinearProgressIndicator(
+                                value: peak == 0 ? 0 : monthlyCounts[i] / peak,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(monthlyCounts[i].toString()),
+                        ],
+                      ),
+                    )
+                else if (trend != .usage)
+                  Text(text.notAvailable),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card.filled(
+          child: Column(
+            children: [
+              ListTile(title: Text(text.reviewAnnual(year: now.year))),
+              for (final (label, values) in [
+                (text.reviewWritingScope, writing),
+                (text.reviewKnowledgeScope, knowledge),
+                (text.reviewTasksScope, tasks),
+              ])
+                ListTile(
+                  dense: true,
+                  title: Text(label),
+                  trailing: Text(annualTotal(values)),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }

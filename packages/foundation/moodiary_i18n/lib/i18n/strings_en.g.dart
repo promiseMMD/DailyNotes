@@ -919,7 +919,16 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get topics => 'Knowledge topics';
 	@override String get tasks => 'Tasks';
 	@override String get tasksCompleted => 'Completed tasks';
-	@override String get reviewPending => 'Category trends, yearly review and usage duration are in development. Character counts exclude deleted content.';
+	@override String get reviewTrend => 'Last six months';
+	@override String get reviewWriting => 'Writing';
+	@override String get reviewKnowledge => 'Knowledge';
+	@override String get reviewTasks => 'Tasks';
+	@override String get reviewUsage => 'Usage';
+	@override String get reviewWritingScope => 'Diary and long-record entries';
+	@override String get reviewKnowledgeScope => 'Notes and topics created';
+	@override String get reviewTasksScope => 'Completed tasks with a recorded date';
+	@override String get reviewUsageUnavailable => 'Usage time is unavailable in this preview.';
+	@override String reviewAnnual({required Object year}) => '${year} review';
 	@override String get recycle => 'Recycle bin';
 	@override String get originalReview => 'Existing diary insights & management';
 	@override String get restoreFailed => 'Restore failed; content retained';
