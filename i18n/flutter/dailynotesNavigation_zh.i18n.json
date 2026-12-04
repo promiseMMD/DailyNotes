@@ -1,4 +1,9 @@
 {
+  "manageDiaryCategories": "日记分类",
+  "manageTaskLists": "待办清单",
+  "manageNoteFolders": "笔记文件夹",
+  "manageNoTaskLists": "尚无待办清单",
+  "manageTaskListsScope": "清单从已有待办读取",
   "recentEmpty": "暂时没有可打开的访问记录。",
   "recentDiaryReadFailed": "无法读取日记访问记录",
   "calendarNoTasks": "这一天没有安排待办。",

@@ -1,0 +1,128 @@
+import 'package:moodiary_diary/moodiary_diary.dart' show CategoryDrawer;
+import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_router/moodiary_router.dart';
+import 'package:mui/mui.dart';
+
+import '../data/daily_notes_store.dart';
+import '../notes/notes_page.dart';
+import '../todos/todo_editor_page.dart';
+
+class DailyNotesCategoryPage extends StatelessWidget {
+  const DailyNotesCategoryPage({super.key, required this.store});
+
+  final DailyNotesStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.l10n.dailynotesNavigation;
+    void open(Widget page) =>
+        Navigator.of(context)
+            .push<void>(MaterialPageRoute(builder: (_) => page));
+    return Scaffold(
+      appBar: AppBar(title: Text(t.categories)),
+      body: ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        children: [
+          ListTile(
+            title: Text(t.manageDiaryCategories),
+            leading: const Icon(LucideIcons.bookOpen),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => const CategoryManagerRoute().push(context),
+          ),
+          ListTile(
+            title: Text(t.categoryFilter),
+            leading: const Icon(LucideIcons.listFilter),
+            onTap: () => showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              useSafeArea: true,
+              builder: (context) => SizedBox(
+                height: MediaQuery.sizeOf(context).height * .8,
+                child: const CategoryDrawer(),
+              ),
+            ),
+          ),
+          const Divider(),
+          ListTile(
+            title: Text(t.manageTaskLists),
+            subtitle: Text(t.manageTaskListsScope),
+            leading: const Icon(LucideIcons.listTodo),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => open(_TaskListsPage(store: store)),
+          ),
+          const Divider(),
+          ListTile(
+            title: Text(t.manageNoteFolders),
+            leading: const Icon(LucideIcons.folderTree),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => open(DailyNotesFolderManagementPage(store: store)),
+          ),
+          const Divider(),
+          ListTile(
+            title: Text(t.topics),
+            leading: const Icon(LucideIcons.network),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => open(DailyNotesNotesPage.manageTopics(store: store)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TaskListsPage extends StatelessWidget {
+  const _TaskListsPage({required this.store});
+  final DailyNotesStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.l10n;
+    return Scaffold(
+      appBar: AppBar(title: Text(t.dailynotesNavigation.manageTaskLists)),
+      body: ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          final groups = <String, List<DailyTask>>{};
+          for (final task in store.tasks) {
+            if (task.listName.trim().isEmpty) continue;
+            (groups[task.listName] ??= []).add(task);
+          }
+          if (groups.isEmpty) {
+            return Center(
+              child: Text(t.dailynotesNavigation.manageNoTaskLists),
+            );
+          }
+          return ListView(
+            children: [
+              for (final group in groups.entries)
+                ExpansionTile(
+                  key: PageStorageKey(group.key),
+                  title: Text(group.key),
+                  children: [
+                    for (final task in group.value)
+                      ListTile(
+                        leading: Icon(
+                          task.completed
+                              ? LucideIcons.check
+                              : LucideIcons.circle,
+                        ),
+                        title: Text(task.title),
+                        trailing: const Icon(LucideIcons.chevronRight),
+                        onTap: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => DailyNotesTodoEditorPage(
+                              store: store,
+                              task: task,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}

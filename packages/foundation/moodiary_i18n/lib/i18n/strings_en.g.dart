@@ -857,6 +857,11 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	final TranslationsEn _root; // ignore: unused_field
 
 	// Translations
+	@override String get manageDiaryCategories => 'Diary categories';
+	@override String get manageTaskLists => 'Task lists';
+	@override String get manageNoteFolders => 'Note folders';
+	@override String get manageNoTaskLists => 'No task lists yet';
+	@override String get manageTaskListsScope => 'Lists are drawn from existing tasks';
 	@override String get recentEmpty => 'No recent records to open yet.';
 	@override String get recentDiaryReadFailed => 'Could not load recent diaries';
 	@override String get calendarNoTasks => 'No tasks scheduled for this date.';

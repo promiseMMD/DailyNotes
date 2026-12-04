@@ -1,4 +1,9 @@
 {
+  "manageDiaryCategories": "Diary categories",
+  "manageTaskLists": "Task lists",
+  "manageNoteFolders": "Note folders",
+  "manageNoTaskLists": "No task lists yet",
+  "manageTaskListsScope": "Lists are drawn from existing tasks",
   "recentEmpty": "No recent records to open yet.",
   "recentDiaryReadFailed": "Could not load recent diaries",
   "calendarNoTasks": "No tasks scheduled for this date.",

@@ -1,7 +1,6 @@
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
-import 'package:moodiary_diary/moodiary_diary.dart'
-    show CategoryDrawer, ViewModeSheet;
+import 'package:moodiary_diary/moodiary_diary.dart' show ViewModeSheet;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/settings/setting_routes.dart';
 import 'package:moodiary_router/moodiary_router.dart';
@@ -11,6 +10,7 @@ import 'package:mui/mui.dart';
 import '../data/daily_notes_store.dart';
 import 'daily_notes_archive_page.dart';
 import 'daily_notes_calendar_page.dart';
+import 'daily_notes_category_page.dart';
 import 'daily_notes_health_page.dart';
 import 'daily_notes_profile_page.dart';
 import 'daily_notes_recent_page.dart';
@@ -114,44 +114,11 @@ class DailyNotesDrawer extends StatelessWidget {
                       ),
                     );
                   }),
-                  item(text.categories, LucideIcons.folders, () {
-                    final navigator = Navigator.of(context);
-                    navigator.pop();
-                    showModalBottomSheet<void>(
-                      context: context,
-                      builder: (sheetContext) => SafeArea(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ListTile(
-                              leading: const Icon(LucideIcons.listFilter),
-                              title: Text(text.categoryFilter),
-                              onTap: () {
-                                Navigator.of(sheetContext).pop();
-                                showModalBottomSheet<void>(
-                                  context: context,
-                                  isScrollControlled: true,
-                                  builder: (_) => SizedBox(
-                                    height:
-                                        MediaQuery.sizeOf(context).height * .8,
-                                    child: const CategoryDrawer(),
-                                  ),
-                                );
-                              },
-                            ),
-                            ListTile(
-                              leading: const Icon(LucideIcons.folders),
-                              title: Text(text.categories),
-                              onTap: () {
-                                Navigator.of(sheetContext).pop();
-                                const CategoryManagerRoute().push(context);
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }),
+                  item(
+                    text.categories,
+                    LucideIcons.folders,
+                    () => open(DailyNotesCategoryPage(store: store)),
+                  ),
                   item(
                     text.archive,
                     LucideIcons.archive,

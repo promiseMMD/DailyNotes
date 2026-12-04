@@ -2382,6 +2382,21 @@ class Translations$dailynotesNavigation$zh {
 
 	// Translations
 
+	/// zh: '日记分类'
+	String get manageDiaryCategories => '日记分类';
+
+	/// zh: '待办清单'
+	String get manageTaskLists => '待办清单';
+
+	/// zh: '笔记文件夹'
+	String get manageNoteFolders => '笔记文件夹';
+
+	/// zh: '尚无待办清单'
+	String get manageNoTaskLists => '尚无待办清单';
+
+	/// zh: '清单从已有待办读取'
+	String get manageTaskListsScope => '清单从已有待办读取';
+
 	/// zh: '暂时没有可打开的访问记录。'
 	String get recentEmpty => '暂时没有可打开的访问记录。';
 

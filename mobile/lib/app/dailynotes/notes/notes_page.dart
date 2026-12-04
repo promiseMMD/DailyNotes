@@ -2,11 +2,17 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
-import 'rich_note_editor_page.dart';
 import 'appflowy_preview_page.dart';
+import 'rich_note_editor_page.dart';
 
 class DailyNotesNotesPage extends StatefulWidget {
-  const DailyNotesNotesPage({super.key, required this.store});
+  const DailyNotesNotesPage({super.key, required this.store})
+    : manageTopics = false;
+
+  const DailyNotesNotesPage.manageTopics({super.key, required this.store})
+    : manageTopics = true;
+
+  final bool manageTopics;
 
   final DailyNotesStore store;
 
@@ -30,7 +36,11 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this);
+    _tabs = TabController(
+      length: 2,
+      initialIndex: widget.manageTopics ? 1 : 0,
+      vsync: this,
+    );
     _tabs.addListener(_contextChanged);
   }
 
@@ -71,56 +81,20 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     ).showSnackBar(SnackBar(content: Text(context.l10n.dailynotes.saveFailed)));
   }
 
-  Future<String?> _askName(String title) async {
-    final controller = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 120,
-          onSubmitted: (name) {
-            if (name.trim().isNotEmpty) Navigator.pop(c, name.trim());
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: Text(context.l10n.dailynotes.cancel),
-          ),
-          TextButton(
-            onPressed: () {
-              if (controller.text.trim().isNotEmpty)
-                Navigator.pop(c, controller.text.trim());
-            },
-            child: Text(context.l10n.dailynotes.confirm),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _createFolder({String? parentId}) async {
-    final name = await _askName(context.l10n.dailynotes.newFolder);
-    if (name == null) return;
-    try {
-      await widget.store.createFolder(name, parentId: parentId);
-    } catch (_) {
-      _error();
-    }
-  }
+  Future<void> _createFolder({String? parentId}) =>
+      _createFolderIn(context, widget.store, parentId: parentId);
 
   Future<void> _createTopic() async {
+    final parentId = currentTopicId;
     final name = await _askName(
+      context,
       currentTopicId == null
           ? context.l10n.dailynotes.newTopic
           : context.l10n.dailynotes.newSubtopic,
     );
-    if (name == null) return;
+    if (name == null || !mounted) return;
     try {
-      await widget.store.createTopic(name, parentId: currentTopicId);
+      await widget.store.createTopic(name, parentId: parentId);
     } catch (_) {
       _error();
     }
@@ -160,9 +134,8 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         return Scaffold(
           appBar: AppBar(
             leading: isKnowledgeContext && currentTopicId != null
-                ? IconButton(
+                ? BackButton(
                     onPressed: () => setState(() => _topicPath.removeLast()),
-                    icon: const Icon(LucideIcons.arrowLeft),
                   )
                 : null,
             title: Text(
@@ -171,6 +144,14 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                   : l10n.dailynotes.notesTitle,
             ),
             actions: [
+              if (widget.manageTopics)
+                IconButton(
+                  tooltip: topic == null
+                      ? l10n.dailynotes.newTopic
+                      : l10n.dailynotes.newSubtopic,
+                  icon: const Icon(LucideIcons.plus),
+                  onPressed: _createTopic,
+                ),
               if (!isKnowledgeContext)
                 IconButton(
                   tooltip: l10n.dailynotes.searchNotes,
@@ -205,18 +186,22 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                   icon: const Icon(LucideIcons.trash2),
                 ),
             ],
-            bottom: TabBar(
-              controller: _tabs,
-              tabs: [
-                Tab(text: l10n.dailynotes.ordinaryNotes),
-                Tab(text: l10n.dailynotes.knowledgeBase),
-              ],
-            ),
+            bottom: widget.manageTopics
+                ? null
+                : TabBar(
+                    controller: _tabs,
+                    tabs: [
+                      Tab(text: l10n.dailynotes.ordinaryNotes),
+                      Tab(text: l10n.dailynotes.knowledgeBase),
+                    ],
+                  ),
           ),
-          body: TabBarView(
-            controller: _tabs,
-            children: [_notes(context), _knowledge(context)],
-          ),
+          body: widget.manageTopics
+              ? _knowledge(context)
+              : TabBarView(
+                  controller: _tabs,
+                  children: [_notes(context), _knowledge(context)],
+                ),
         );
       },
     );
@@ -395,7 +380,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           DailyNotesEmptyState(
             icon: LucideIcons.network,
             title: l10n.dailynotes.noTopics,
-            message: l10n.dailynotes.noTopicsHint,
+            message: widget.manageTopics
+                ? l10n.dailynotes.newTopic
+                : l10n.dailynotes.noTopicsHint,
           )
         else
           for (final topic in topics)
@@ -698,8 +685,75 @@ class DailyNotesEmptyState extends StatelessWidget {
   );
 }
 
+Future<String?> _askName(BuildContext context, String title) {
+  var input = '';
+  return showDialog<String>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(title),
+      content: TextField(
+        onChanged: (value) => input = value,
+        autofocus: true,
+        maxLength: 120,
+        onSubmitted: (name) {
+          if (name.trim().isNotEmpty) Navigator.pop(c, name.trim());
+        },
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c),
+          child: Text(context.l10n.dailynotes.cancel),
+        ),
+        TextButton(
+          onPressed: () {
+            if (input.trim().isNotEmpty) Navigator.pop(c, input.trim());
+          },
+          child: Text(context.l10n.dailynotes.confirm),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<void> _createFolderIn(
+  BuildContext context,
+  DailyNotesStore store, {
+  String? parentId,
+}) async {
+  final name = await _askName(context, context.l10n.dailynotes.newFolder);
+  if (name == null || !context.mounted) return;
+  try {
+    await store.createFolder(name, parentId: parentId);
+  } catch (_) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(context.l10n.dailynotes.saveFailed)));
+  }
+}
+
+/// Opens the same folder browser used by the notes workspace in manage mode.
+class DailyNotesFolderManagementPage extends StatelessWidget {
+  const DailyNotesFolderManagementPage({super.key, required this.store});
+
+  final DailyNotesStore store;
+
+  @override
+  Widget build(BuildContext context) => _FolderBrowser(
+    store: store,
+    manage: true,
+    onCreate: ({parentId}) =>
+        _createFolderIn(context, store, parentId: parentId),
+  );
+}
+
 class _FolderBrowser extends StatefulWidget {
-  const _FolderBrowser({required this.store, required this.onCreate});
+  const _FolderBrowser({
+    required this.store,
+    required this.onCreate,
+    this.manage = false,
+  });
+  final bool manage;
   final DailyNotesStore store;
   final Future<void> Function({String? parentId}) onCreate;
 
@@ -878,6 +932,14 @@ class _FolderBrowserState extends State<_FolderBrowser> {
   }
 
   void _selectFolder(String id) {
+    if (widget.manage) {
+      setState(() {
+        _branchId = id;
+        _search.clear();
+        _searchOpen = false;
+      });
+      return;
+    }
     if (_branchId == null) {
       Navigator.pop(context, id);
       return;
@@ -1138,12 +1200,16 @@ class _FolderBrowserState extends State<_FolderBrowser> {
                   onSelect: _selectFolder,
                 ),
               ] else ...[
-                if (branchId == null)
+                if (branchId == null && !widget.manage)
                   ListTile(
                     title: Text(context.l10n.dailynotes.uncategorized),
                     leading: const Icon(LucideIcons.folder),
                     onTap: () => _selectFolder(''),
                   ),
+                if (widget.manage &&
+                    branchId == null &&
+                    widget.store.folders.isEmpty)
+                  ListTile(title: Text(context.l10n.dailynotes.noFolders)),
                 ..._children(context, branchId, <String>{}, 0),
               ],
             ],
