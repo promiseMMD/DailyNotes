@@ -72,6 +72,72 @@ void main() {
     expect(store.deletedTasks.single.title, 'Deleted task');
   });
 
+  testWidgets('batch restore is scoped and keeps individual failed notes', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var failNextWrite = false;
+    final store = DailyNotesStore(
+      db,
+      beforeOutboxWrite: () async {
+        if (!failNextWrite) return;
+        failNextWrite = false;
+        throw StateError('injected write failure');
+      },
+    );
+    addTearDown(store.dispose);
+    addTearDown(db.close);
+    await tester.runAsync(() async {
+      await store.open();
+      for (final title in ['Note one', 'Note two']) {
+        final note = await store.saveNote(title: title, body: 'Saved content');
+        await store.deleteNote(note.id);
+      }
+      final task = await store.saveTask(title: 'Keep in recycle bin');
+      await store.deleteTask(task.id);
+    });
+    final outboxBefore = store.pendingOperationCount;
+    final failedTitle = store.deletedNotes.first.title;
+    final restoredTitle = store.deletedNotes.last.title;
+    await showPage(tester, DailyNotesRecyclePage(store: store));
+    final text = l10n.dailynotesNavigation;
+
+    expect(find.byType(CheckboxListTile), findsNothing);
+    await tester.tap(find.text(text.recycleManage));
+    await tester.pumpAndSettle();
+    expect(find.byType(CheckboxListTile), findsNWidgets(2));
+    expect(find.text('Keep in recycle bin'), findsNothing);
+
+    await tester.tap(find.text(text.recycleSelectAll));
+    await tester.pumpAndSettle();
+    expect(find.text(text.recycleRestoreSelected(count: 2)), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, text.archiveNotes));
+    await tester.pumpAndSettle();
+    expect(find.text(text.recycleRestoreSelected(count: 0)), findsOneWidget);
+    await tester.tap(find.text(text.recycleSelectAll));
+    await tester.pumpAndSettle();
+
+    failNextWrite = true;
+    await tester.runAsync(() async {
+      await tester.tap(find.text(text.recycleRestoreSelected(count: 2)));
+      await store.open();
+      await store.open();
+      await tester.pumpAndSettle();
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.text(text.recycleRestoreResult), findsOneWidget);
+    expect(
+      find.text(text.recycleRestoreCounts(restored: 1, failed: 1)),
+      findsOneWidget,
+    );
+    expect(find.textContaining('$failedTitle\n'), findsOneWidget);
+    expect(store.notes.single.title, restoredTitle);
+    expect(store.deletedNotes.single.title, failedTitle);
+    expect(store.deletedTasks.single.title, 'Keep in recycle bin');
+    expect(store.pendingOperationCount, outboxBefore + 1);
+  });
+
   testWidgets('database check updates only its own verification status', (
     tester,
   ) async {

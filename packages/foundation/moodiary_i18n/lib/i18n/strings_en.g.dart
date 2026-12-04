@@ -929,6 +929,17 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get reviewTasksScope => 'Completed tasks with a recorded date';
 	@override String get reviewUsageUnavailable => 'Usage time is unavailable in this preview.';
 	@override String reviewAnnual({required Object year}) => '${year} review';
+	@override String get recycleManage => 'Manage';
+	@override String get recycleDone => 'Done';
+	@override String get recycleManageNotes => 'Manage notes in the current filter.';
+	@override String get recycleSelectAll => 'Select all';
+	@override String get recycleDeselectAll => 'Deselect all';
+	@override String recycleRestoreSelected({required Object count}) => 'Restore selected (${count})';
+	@override String get recycleRestoring => 'Restoring…';
+	@override String get recycleRestoreResult => 'Batch restore results';
+	@override String recycleRestoreCounts({required Object restored, required Object failed}) => 'Restored: ${restored}. Incomplete: ${failed}.';
+	@override String get recycleRevisionConflict => 'The note changed. Review it before selecting it again.';
+	@override String get recycleFolderConflict => 'The original folder is unavailable. Recheck it before restoring the note individually.';
 	@override String get recycle => 'Recycle bin';
 	@override String get originalReview => 'Existing diary insights & management';
 	@override String get restoreFailed => 'Restore failed; content retained';

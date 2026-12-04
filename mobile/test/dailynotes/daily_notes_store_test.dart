@@ -55,6 +55,54 @@ void main() {
   );
 
   test(
+    'conditional restore refuses a note re-deleted since selection',
+    () async {
+      final note = await store.saveNote(title: 'Original', body: 'Body');
+      await store.deleteNote(note.id);
+      final selectedRevision = store.deletedNotes.single.storageRevision!;
+      await store.restoreNote(note.id);
+      await store.deleteNote(note.id);
+      final pending = store.pendingOperationCount;
+
+      await expectLater(
+        store.restoreNote(note.id, expectedRevision: selectedRevision),
+        throwsA(isA<DailyNoteRevisionConflict>()),
+      );
+      expect(store.deletedNotes.single.id, note.id);
+      expect(store.pendingOperationCount, pending);
+    },
+  );
+
+  test(
+    'conditional restore preserves a note whose old folder is gone',
+    () async {
+      final folder = await store.createFolder('Old folder');
+      final note = await store.saveNote(
+        title: 'Old note',
+        body: 'Body',
+        folderId: folder.id,
+      );
+      await store.deleteNote(note.id);
+      final selectedRevision = store.deletedNotes.single.storageRevision!;
+      // Simulate an older import retaining a reference to a removed folder.
+      await db.customStatement('DELETE FROM dn_records WHERE id = ?', [
+        folder.id,
+      ]);
+      final pending = store.pendingOperationCount;
+
+      await expectLater(
+        store.restoreNote(note.id, expectedRevision: selectedRevision),
+        throwsA(isA<DailyNoteRestoreFolderConflict>()),
+      );
+      expect(store.deletedNotes.single.id, note.id);
+      expect(store.pendingOperationCount, pending);
+
+      await store.restoreNote(note.id);
+      expect(store.notes.single.folderId, isNull);
+    },
+  );
+
+  test(
     'folder removal moves notes and promotes children without merging names',
     () async {
       final parent = await store.createFolder('Projects');

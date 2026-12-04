@@ -75,6 +75,10 @@ class DailyNoteRevisionConflict implements Exception {
   const DailyNoteRevisionConflict();
 }
 
+class DailyNoteRestoreFolderConflict implements Exception {
+  const DailyNoteRestoreFolderConflict();
+}
+
 /// A confirmed destination was changed before the note could be committed.
 class DailyFolderPathConflict implements Exception {
   const DailyFolderPathConflict();
@@ -1083,7 +1087,9 @@ class DailyNotesStore extends ChangeNotifier {
   Future<void> deleteNote(String id, {int? expectedRevision}) =>
       _trash(id, 'note', expectedRevision: expectedRevision);
   Future<void> deleteTask(String id) => _trash(id, 'task');
-  Future<void> restoreNote(String id) => _restore(id, 'note');
+  /// A selected revision must still be in the bin with a valid folder.
+  Future<void> restoreNote(String id, {int? expectedRevision}) =>
+      _restore(id, 'note', expectedRevision: expectedRevision);
   Future<void> restoreTask(String id) => _restore(id, 'task');
 
   Future<void> _trash(String id, String kind, {int? expectedRevision}) =>
@@ -1101,19 +1107,30 @@ class DailyNotesStore extends ChangeNotifier {
         state.put(kind, value);
       });
 
-  Future<void> _restore(String id, String kind) => _commit((state, now) {
-    final value = {...state.require(id, kind, deleted: true)};
-    if (value['deletedAt'] == null) return;
-    if (kind == 'note' && value['folderId'] != null) {
-      final folder = state.records[value['folderId']];
-      if (folder == null || folder.value['deletedAt'] != null) {
-        value['folderId'] = null;
-      }
-    }
-    value['deletedAt'] = null;
-    value['updatedAt'] = now.toIso8601String();
-    state.put(kind, value);
-  });
+  Future<void> _restore(String id, String kind, {int? expectedRevision}) =>
+      _commit((state, now) {
+        final record = state.records[id];
+        if (expectedRevision != null &&
+            (record?.kind != kind ||
+                record?.value['deletedAt'] == null ||
+                record?.revision != expectedRevision)) {
+          throw const DailyNoteRevisionConflict();
+        }
+        final value = {...state.require(id, kind, deleted: true)};
+        if (value['deletedAt'] == null) return;
+        if (kind == 'note' && value['folderId'] != null) {
+          final folder = state.records[value['folderId']];
+          if (folder == null || folder.value['deletedAt'] != null) {
+            if (expectedRevision != null) {
+              throw const DailyNoteRestoreFolderConflict();
+            }
+            value['folderId'] = null;
+          }
+        }
+        value['deletedAt'] = null;
+        value['updatedAt'] = now.toIso8601String();
+        state.put(kind, value);
+      });
 
   Future<void> deleteTopic(String id, {bool includeChildren = true}) =>
       _commit((state, now) {

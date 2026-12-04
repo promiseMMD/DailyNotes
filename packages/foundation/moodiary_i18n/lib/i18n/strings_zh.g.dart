@@ -2598,6 +2598,39 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '{year} 年记录回顾'
 	String reviewAnnual({required Object year}) => '${year} 年记录回顾';
 
+	/// zh: '管理'
+	String get recycleManage => '管理';
+
+	/// zh: '完成'
+	String get recycleDone => '完成';
+
+	/// zh: '管理当前筛选中的普通笔记。'
+	String get recycleManageNotes => '管理当前筛选中的普通笔记。';
+
+	/// zh: '全选'
+	String get recycleSelectAll => '全选';
+
+	/// zh: '取消全选'
+	String get recycleDeselectAll => '取消全选';
+
+	/// zh: '恢复所选（{count}）'
+	String recycleRestoreSelected({required Object count}) => '恢复所选（${count}）';
+
+	/// zh: '正在恢复…'
+	String get recycleRestoring => '正在恢复…';
+
+	/// zh: '批量恢复结果'
+	String get recycleRestoreResult => '批量恢复结果';
+
+	/// zh: '已恢复 {restored} 项，未完成 {failed} 项。'
+	String recycleRestoreCounts({required Object restored, required Object failed}) => '已恢复 ${restored} 项，未完成 ${failed} 项。';
+
+	/// zh: '笔记状态已变化，请核对后重新选择。'
+	String get recycleRevisionConflict => '笔记状态已变化，请核对后重新选择。';
+
+	/// zh: '原文件夹不可用，请单独恢复并检查归属。'
+	String get recycleFolderConflict => '原文件夹不可用，请单独恢复并检查归属。';
+
 	/// zh: '回收站'
 	String get recycle => '回收站';
 

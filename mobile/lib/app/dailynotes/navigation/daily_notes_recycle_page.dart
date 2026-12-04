@@ -16,6 +16,71 @@ class DailyNotesRecyclePage extends StatefulWidget {
 
 class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
   var _filter = _RecycleFilter.all;
+  var _managing = false;
+  var _restoring = false;
+  final _selectedNotes = <String, DailyNote>{};
+
+  Future<void> _restoreSelected(List<DailyNote> visibleNotes) async {
+    final selected = [
+      for (final note in visibleNotes) ?_selectedNotes[note.id],
+    ];
+    if (_restoring || selected.isEmpty) return;
+    setState(() => _restoring = true);
+    final text = context.l10n.dailynotesNavigation;
+    final failures = <(String, String)>[];
+    for (final note in selected) {
+      try {
+        await widget.store.restoreNote(
+          note.id,
+          expectedRevision: note.storageRevision!,
+        );
+      } on DailyNoteRevisionConflict {
+        failures.add((note.title, text.recycleRevisionConflict));
+      } on DailyNoteRestoreFolderConflict {
+        failures.add((note.title, text.recycleFolderConflict));
+      } catch (_) {
+        failures.add((note.title, text.restoreFailed));
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _restoring = false;
+      _selectedNotes.clear();
+    });
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(text.recycleRestoreResult),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                text.recycleRestoreCounts(
+                  restored: selected.length - failures.length,
+                  failed: failures.length,
+                ),
+              ),
+              for (final (title, reason) in failures)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    '${title.isEmpty ? text.untitled : title}\n$reason',
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(text.recycleDone),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,18 +122,36 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
           ),
         );
     return Scaffold(
-      appBar: AppBar(title: Text(text.recycle)),
+      appBar: AppBar(
+        title: Text(text.recycle),
+        actions: [
+          if (_filter != .diaries)
+            TextButton(
+              onPressed: _restoring
+                  ? null
+                  : () => setState(() {
+                      _managing = !_managing;
+                      _selectedNotes.clear();
+                    }),
+              child: Text(_managing ? text.recycleDone : text.recycleManage),
+            ),
+        ],
+      ),
       body: ListenableBuilder(
         listenable: store,
         builder: (context, _) {
-          final showDiaries = _filter != .notes;
+          final showDiaries = !_managing && _filter != .notes;
           final showNotes = _filter != .diaries;
-          final showOther = _filter == .all;
+          final showOther = !_managing && _filter == .all;
           final notes = showNotes ? store.deletedNotes : const <DailyNote>[];
           final tasks = showOther ? store.deletedTasks : const <DailyTask>[];
           final topics = showOther
               ? store.deletedTopics
               : const <KnowledgeTopic>[];
+          final selectedCount = notes
+              .where((note) => _selectedNotes.containsKey(note.id))
+              .length;
+          final allSelected = notes.isNotEmpty && selectedCount == notes.length;
           final labels = {
             _RecycleFilter.all: text.recycleAll,
             _RecycleFilter.diaries: text.archiveDiary,
@@ -84,11 +167,60 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                     ChoiceChip(
                       label: Text(entry.value),
                       selected: _filter == entry.key,
-                      onSelected: (_) => setState(() => _filter = entry.key),
+                      onSelected: _restoring
+                          ? null
+                          : (_) => setState(() {
+                              if (_filter == entry.key) return;
+                              _filter = entry.key;
+                              _selectedNotes.clear();
+                              if (_filter == .diaries) _managing = false;
+                            }),
                     ),
                 ],
               ),
               const SizedBox(height: 8),
+              if (_managing) ...[
+                Text(
+                  text.recycleManageNotes,
+                  style: context.theme.typography.bodySmall.onSurfaceVariant,
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: _restoring || notes.isEmpty
+                          ? null
+                          : () => setState(() {
+                              if (allSelected) {
+                                _selectedNotes.clear();
+                              } else {
+                                for (final note in notes) {
+                                  _selectedNotes.putIfAbsent(
+                                    note.id,
+                                    () => note,
+                                  );
+                                }
+                              }
+                            }),
+                      child: Text(
+                        allSelected
+                            ? text.recycleDeselectAll
+                            : text.recycleSelectAll,
+                      ),
+                    ),
+                    FilledButton(
+                      onPressed: _restoring || selectedCount == 0
+                          ? null
+                          : () => _restoreSelected(notes),
+                      child: Text(
+                        _restoring
+                            ? text.recycleRestoring
+                            : text.recycleRestoreSelected(count: selectedCount),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               if (showDiaries)
                 Card.filled(
                   child: ListTile(
@@ -100,13 +232,15 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                   ),
                 ),
               if (showNotes) ...[
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(
-                    text.recycleScope,
-                    style: context.theme.typography.bodySmall.onSurfaceVariant,
+                if (!_managing)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      text.recycleScope,
+                      style:
+                          context.theme.typography.bodySmall.onSurfaceVariant,
+                    ),
                   ),
-                ),
                 if (notes.isEmpty && tasks.isEmpty && topics.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(24),
@@ -118,11 +252,29 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                   ),
               ],
               for (final note in notes)
-                deleted(
-                  note.title,
-                  text.archiveNotes,
-                  () => store.restoreNote(note.id),
-                ),
+                if (_managing)
+                  CheckboxListTile(
+                    dense: true,
+                    title: Text(
+                      note.title.isEmpty ? text.untitled : note.title,
+                    ),
+                    value: _selectedNotes.containsKey(note.id),
+                    onChanged: _restoring
+                        ? null
+                        : (checked) => setState(() {
+                            if (checked == true) {
+                              _selectedNotes[note.id] = note;
+                            } else {
+                              _selectedNotes.remove(note.id);
+                            }
+                          }),
+                  )
+                else
+                  deleted(
+                    note.title,
+                    text.archiveNotes,
+                    () => store.restoreNote(note.id),
+                  ),
               for (final task in tasks)
                 deleted(
                   task.title,
