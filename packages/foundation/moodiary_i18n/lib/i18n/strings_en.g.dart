@@ -884,6 +884,12 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get planned => 'This feature is in the specification and is not implemented in this preview yet.';
 	@override String get localOnlyWarning => 'New notes, knowledge topics and tasks are local only in this preview; WebDAV and export backup are not connected yet.';
 	@override String get diaryViewMode => 'Diary display';
+	@override String get healthOverview => 'Check overview';
+	@override String healthIssues({required Object count}) => 'Issues: ${count}';
+	@override String healthPending({required Object count}) => 'Pending verification: ${count}';
+	@override String healthLastCheck({required Object time}) => 'Last check: ${time}';
+	@override String get recycleAll => 'All';
+	@override String get recycleNotesEmpty => 'No deleted notes';
 	@override String get readOnlyCheck => 'This inspection is read-only. It does not repair, overwrite or delete data.';
 	@override String get checking => 'Checking';
 	@override String get checkFailed => 'Inspection failed or found an issue';

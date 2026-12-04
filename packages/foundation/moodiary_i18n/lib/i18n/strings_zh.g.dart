@@ -2463,6 +2463,24 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '日记显示方式'
 	String get diaryViewMode => '日记显示方式';
 
+	/// zh: '检查概览'
+	String get healthOverview => '检查概览';
+
+	/// zh: '异常：{count}'
+	String healthIssues({required Object count}) => '异常：${count}';
+
+	/// zh: '待确认：{count}'
+	String healthPending({required Object count}) => '待确认：${count}';
+
+	/// zh: '最近检查：{time}'
+	String healthLastCheck({required Object time}) => '最近检查：${time}';
+
+	/// zh: '全部'
+	String get recycleAll => '全部';
+
+	/// zh: '没有已删除的笔记'
+	String get recycleNotesEmpty => '没有已删除的笔记';
+
 	/// zh: '本页只读检查，不自动修复、覆盖或删除数据。'
 	String get readOnlyCheck => '本页只读检查，不自动修复、覆盖或删除数据。';
 

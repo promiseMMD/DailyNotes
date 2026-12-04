@@ -4,14 +4,23 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 
-/// Soft-deleted preview entities stay recoverable. No permanent deletion here.
-class DailyNotesRecyclePage extends StatelessWidget {
+enum _RecycleFilter { all, diaries, notes }
+
+class DailyNotesRecyclePage extends StatefulWidget {
   final DailyNotesStore store;
   const DailyNotesRecyclePage({super.key, required this.store});
 
   @override
+  State<DailyNotesRecyclePage> createState() => _DailyNotesRecyclePageState();
+}
+
+class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
+  var _filter = _RecycleFilter.all;
+
+  @override
   Widget build(BuildContext context) {
     final text = context.l10n.dailynotesNavigation;
+    final store = widget.store;
     Future<void> restore(Future<void> Function() action) async {
       try {
         await action();
@@ -35,7 +44,12 @@ class DailyNotesRecyclePage extends StatelessWidget {
 
     Widget deleted(String title, String kind, Future<void> Function() action) =>
         ListTile(
-          title: Text(title.isEmpty ? text.untitled : title),
+          dense: true,
+          title: Text(
+            title.isEmpty ? text.untitled : title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           subtitle: Text(kind),
           trailing: TextButton(
             onPressed: () => restore(action),
@@ -46,41 +60,84 @@ class DailyNotesRecyclePage extends StatelessWidget {
       appBar: AppBar(title: Text(text.recycle)),
       body: ListenableBuilder(
         listenable: store,
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            Card.filled(
-              child: ListTile(
-                leading: const Icon(LucideIcons.bookText),
-                title: Text(text.diaryRecycle),
-                trailing: const Icon(LucideIcons.chevronRight),
-                onTap: () => const RecycleRoute().push(context),
+        builder: (context, _) {
+          final showDiaries = _filter != .notes;
+          final showNotes = _filter != .diaries;
+          final showOther = _filter == .all;
+          final notes = showNotes ? store.deletedNotes : const <DailyNote>[];
+          final tasks = showOther ? store.deletedTasks : const <DailyTask>[];
+          final topics = showOther
+              ? store.deletedTopics
+              : const <KnowledgeTopic>[];
+          final labels = {
+            _RecycleFilter.all: text.recycleAll,
+            _RecycleFilter.diaries: text.archiveDiary,
+            _RecycleFilter.notes: text.archiveNotes,
+          };
+          return ListView(
+            padding: const EdgeInsets.all(12),
+            children: [
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final entry in labels.entries)
+                    ChoiceChip(
+                      label: Text(entry.value),
+                      selected: _filter == entry.key,
+                      onSelected: (_) => setState(() => _filter = entry.key),
+                    ),
+                ],
               ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              text.recycleScope,
-              style: context.theme.typography.bodySmall.onSurfaceVariant,
-            ),
-            if (store.deletedNotes.isEmpty &&
-                store.deletedTasks.isEmpty &&
-                store.deletedTopics.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(24),
-                child: Center(child: Text(text.recycleEmpty)),
-              ),
-            for (final note in store.deletedNotes)
-              deleted(note.title, text.notes, () => store.restoreNote(note.id)),
-            for (final task in store.deletedTasks)
-              deleted(task.title, text.tasks, () => store.restoreTask(task.id)),
-            for (final topic in store.deletedTopics)
-              deleted(
-                topic.title,
-                text.topics,
-                () => store.restoreTopic(topic.id),
-              ),
-          ],
-        ),
+              const SizedBox(height: 8),
+              if (showDiaries)
+                Card.filled(
+                  child: ListTile(
+                    dense: true,
+                    leading: const Icon(LucideIcons.bookText),
+                    title: Text(text.diaryRecycle),
+                    trailing: const Icon(LucideIcons.chevronRight),
+                    onTap: () => const RecycleRoute().push(context),
+                  ),
+                ),
+              if (showNotes) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    text.recycleScope,
+                    style: context.theme.typography.bodySmall.onSurfaceVariant,
+                  ),
+                ),
+                if (notes.isEmpty && tasks.isEmpty && topics.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Center(
+                      child: Text(
+                        showOther ? text.recycleEmpty : text.recycleNotesEmpty,
+                      ),
+                    ),
+                  ),
+              ],
+              for (final note in notes)
+                deleted(
+                  note.title,
+                  text.archiveNotes,
+                  () => store.restoreNote(note.id),
+                ),
+              for (final task in tasks)
+                deleted(
+                  task.title,
+                  context.l10n.dailynotes.todosTitle,
+                  () => store.restoreTask(task.id),
+                ),
+              for (final topic in topics)
+                deleted(
+                  topic.title,
+                  text.topics,
+                  () => store.restoreTopic(topic.id),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
