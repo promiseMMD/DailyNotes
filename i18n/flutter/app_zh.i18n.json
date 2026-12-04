@@ -33,6 +33,8 @@
   "themeMode": "主题模式",
   "fontStyle": "字体样式",
   "sectionPrivacy": "隐私",
+  "privacyAccessControl": "访问控制",
+  "privacyScreen": "屏幕内容保护",
   "backgroundPrivacy": "后台隐私保护",
   "backgroundPrivacySubtitle": "退到后台时遮罩内容",
   "sectionMore": "更多",

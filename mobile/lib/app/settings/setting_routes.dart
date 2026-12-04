@@ -2,10 +2,17 @@ import 'package:moodiary_mobile/app/settings/presentation/about_page.dart';
 import 'package:moodiary_mobile/app/settings/presentation/accent_page.dart';
 import 'package:moodiary_mobile/app/settings/presentation/diary_setting_page.dart';
 import 'package:moodiary_mobile/app/settings/presentation/font_page.dart';
+import 'package:moodiary_mobile/app/settings/presentation/privacy_security_page.dart';
 import 'package:moodiary_mobile/app/settings/presentation/services_page.dart';
 import 'package:moodiary_mobile/app/settings/presentation/setting_page.dart';
 import 'package:moodiary_mobile/app/settings/storage/storage_page.dart';
 import 'package:moodiary_router/moodiary_router.dart';
+
+class PrivacySecurityRoute extends MoodiaryRouteBase {
+  static const String path = '/setting/privacy';
+
+  const PrivacySecurityRoute() : super(path);
+}
 
 class StorageRoute extends MoodiaryRouteBase {
   static const String path = '/setting/storage';
@@ -45,6 +52,10 @@ class DiarySettingRoute extends MoodiaryRouteBase {
 List<RouteBase> settingRoutes() => [
   GoRoute(path: StorageRoute.path, builder: (_, _) => const StoragePage()),
   GoRoute(path: SettingRoute.path, builder: (_, _) => const SettingPage()),
+  GoRoute(
+    path: PrivacySecurityRoute.path,
+    builder: (_, _) => const PrivacySecurityPage(),
+  ),
   GoRoute(
     path: DiarySettingRoute.path,
     builder: (_, _) => const DiarySettingPage(),

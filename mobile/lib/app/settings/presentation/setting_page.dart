@@ -3,6 +3,7 @@ import 'package:gap/gap.dart';
 import 'package:moodiary_components/moodiary_components.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_lock/moodiary_lock.dart';
+import 'package:moodiary_mobile/app/settings/presentation/privacy_security_page.dart';
 import 'package:moodiary_mobile/app/settings/presentation/widget/accent_sheet.dart';
 import 'package:moodiary_mobile/app/settings/presentation/widget/data_repair_tile.dart';
 import 'package:moodiary_mobile/app/settings/presentation/widget/image_optimize_tile.dart';
@@ -159,21 +160,7 @@ class _PrivacySection extends StatelessWidget {
   Widget build(BuildContext context) {
     return MSliverSettingGroup(
       title: context.l10n.app.sectionPrivacy,
-      children: [
-        const AppLockTile(),
-        ValueListenableBuilder(
-          valueListenable: MoodiaryKVs.backendPrivacy.getNotifier(),
-          builder: (context, on, _) {
-            return SettingSwitchListTile(
-              title: context.l10n.app.backgroundPrivacy,
-              subtitle: context.l10n.app.backgroundPrivacySubtitle,
-              secondary: _lead(context, LucideIcons.eyeOff),
-              value: on,
-              onChanged: (v) => MoodiaryKVs.backendPrivacy.set(v),
-            );
-          },
-        ),
-      ],
+      children: const [AppLockTile(), BackgroundPrivacyTile()],
     );
   }
 }

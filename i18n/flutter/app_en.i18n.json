@@ -33,6 +33,8 @@
   "themeMode": "Theme",
   "fontStyle": "Font",
   "sectionPrivacy": "Privacy",
+  "privacyAccessControl": "Access control",
+  "privacyScreen": "Screen privacy",
   "backgroundPrivacy": "Hide content in the app switcher",
   "backgroundPrivacySubtitle": "Blur the screen when the app goes to the background",
   "sectionMore": "More",

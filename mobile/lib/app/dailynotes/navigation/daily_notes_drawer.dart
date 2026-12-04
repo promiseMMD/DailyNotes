@@ -148,7 +148,7 @@ class DailyNotesDrawer extends StatelessWidget {
                   item(
                     text.privacy,
                     LucideIcons.shield,
-                    () => route(const SettingRoute()),
+                    () => route(const PrivacySecurityRoute()),
                   ),
                   item(
                     text.importExport,

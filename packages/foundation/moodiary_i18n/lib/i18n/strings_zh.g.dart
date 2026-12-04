@@ -165,6 +165,12 @@ class Translations$app$zh {
 	/// zh: '隐私'
 	String get sectionPrivacy => '隐私';
 
+	/// zh: '访问控制'
+	String get privacyAccessControl => '访问控制';
+
+	/// zh: '屏幕内容保护'
+	String get privacyScreen => '屏幕内容保护';
+
 	/// zh: '后台隐私保护'
 	String get backgroundPrivacy => '后台隐私保护';
 

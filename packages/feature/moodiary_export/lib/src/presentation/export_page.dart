@@ -22,9 +22,8 @@ class ExportPage extends StatelessWidget {
         padding: const .symmetric(horizontal: 8.0),
         child: CustomScrollView(
           slivers: [
+            const _ImportSection(),
             const _ExportSection(),
-            const _MarkdownImportSection(),
-            const _BackupSection(),
             SliverGap(context.safeBottom),
           ],
         ),
@@ -65,6 +64,7 @@ class _ExportSection extends StatelessWidget {
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: () => _open(context, .pdf),
         ),
+        const _ExportBackupTile(),
       ],
     );
   }
@@ -75,8 +75,8 @@ class _ExportSection extends StatelessWidget {
   }
 }
 
-class _MarkdownImportSection extends StatelessWidget {
-  const _MarkdownImportSection();
+class _ImportSection extends StatelessWidget {
+  const _ImportSection();
 
   @override
   Widget build(BuildContext context) {
@@ -90,13 +90,14 @@ class _MarkdownImportSection extends StatelessWidget {
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: () => const ImportMarkdownRoute().push(context),
         ),
+        const _RestoreBackupTile(),
       ],
     );
   }
 }
 
-class _BackupSection extends StatelessWidget {
-  const _BackupSection();
+class _RestoreBackupTile extends StatelessWidget {
+  const _RestoreBackupTile();
 
   Future<void> _restoreBackup(BuildContext context) async {
     final l10n = context.l10n;
@@ -147,6 +148,21 @@ class _BackupSection extends StatelessWidget {
     }
   }
 
+  @override
+  Widget build(BuildContext context) {
+    return SettingListTile(
+      title: context.l10n.export.restoreFromBackup,
+      subtitle: context.l10n.export.backupRestoreSubtitle,
+      leading: const Icon(LucideIcons.archiveRestore),
+      trailing: const Icon(LucideIcons.chevronRight),
+      onTap: () => _restoreBackup(context),
+    );
+  }
+}
+
+class _ExportBackupTile extends StatelessWidget {
+  const _ExportBackupTile();
+
   Future<void> _exportBackup(BuildContext context) async {
     final l10n = context.l10n;
     if (!await AppAuth.verify(context, .dataExport)) return;
@@ -165,24 +181,12 @@ class _BackupSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MSliverSettingGroup(
-      title: context.l10n.export.sectionBackup,
-      children: [
-        SettingListTile(
-          title: context.l10n.export.backupExport,
-          subtitle: context.l10n.export.backupExportSubtitle,
-          leading: const Icon(LucideIcons.archive),
-          trailing: const Icon(LucideIcons.chevronRight),
-          onTap: () => _exportBackup(context),
-        ),
-        SettingListTile(
-          title: context.l10n.export.restoreFromBackup,
-          subtitle: context.l10n.export.backupRestoreSubtitle,
-          leading: const Icon(LucideIcons.archiveRestore),
-          trailing: const Icon(LucideIcons.chevronRight),
-          onTap: () => _restoreBackup(context),
-        ),
-      ],
+    return SettingListTile(
+      title: context.l10n.export.backupExport,
+      subtitle: context.l10n.export.backupExportSubtitle,
+      leading: const Icon(LucideIcons.archive),
+      trailing: const Icon(LucideIcons.chevronRight),
+      onTap: () => _exportBackup(context),
     );
   }
 }

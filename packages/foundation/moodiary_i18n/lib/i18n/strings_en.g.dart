@@ -94,6 +94,8 @@ class _Translations$app$en extends Translations$app$zh {
 	@override String get themeMode => 'Theme';
 	@override String get fontStyle => 'Font';
 	@override String get sectionPrivacy => 'Privacy';
+	@override String get privacyAccessControl => 'Access control';
+	@override String get privacyScreen => 'Screen privacy';
 	@override String get backgroundPrivacy => 'Hide content in the app switcher';
 	@override String get backgroundPrivacySubtitle => 'Blur the screen when the app goes to the background';
 	@override String get sectionMore => 'More';
