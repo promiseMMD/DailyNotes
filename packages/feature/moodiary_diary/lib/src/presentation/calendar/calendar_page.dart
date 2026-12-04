@@ -67,7 +67,10 @@ int pageForYear(int anchorYear, int year) =>
     _kYearAnchorPage + year - anchorYear;
 
 class CalendarPage extends ConsumerStatefulWidget {
-  const CalendarPage({super.key});
+  const CalendarPage({super.key, this.daySupplement});
+
+  /// Optional app content for the selected day, inside the journal list.
+  final Widget Function(BuildContext context, DateTime day)? daySupplement;
 
   @override
   ConsumerState<CalendarPage> createState() => _CalendarPageState();
@@ -244,8 +247,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final byDay = ref.watch(dashboardControllerProvider).value?.byDay;
-    _syncDayEntries(byDay?[_current]);
+    final dashboard = ref.watch(dashboardControllerProvider);
+    final byDay = dashboard.value?.byDay;
+    if (byDay != null) _syncDayEntries(byDay[_current]);
 
     final count = _periodCount(byDay);
 
@@ -321,7 +325,12 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
           if (_scope != _Scope.year) ...[
             const SizedBox(height: 4),
             Expanded(
-              child: _DayEntries(day: _current, entries: _dayEntries),
+              child: _DayEntries(
+                day: _current,
+                entries: byDay == null ? null : _dayEntries,
+                indexFailed: byDay == null && dashboard.hasError,
+                supplement: widget.daySupplement?.call(context, _current),
+              ),
             ),
           ],
         ],
@@ -999,7 +1008,15 @@ class _DayEntries extends StatelessWidget {
   final DateTime day;
   final Future<List<Diary>>? entries;
 
-  const _DayEntries({required this.day, required this.entries});
+  final Widget? supplement;
+  final bool indexFailed;
+
+  const _DayEntries({
+    required this.day,
+    required this.entries,
+    this.supplement,
+    required this.indexFailed,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1021,6 +1038,17 @@ class _DayEntries extends StatelessWidget {
                 child: FutureBuilder<List<Diary>>(
                   future: future,
                   builder: (context, snapshot) {
+                    if (indexFailed || snapshot.hasError) {
+                      return Text(
+                        context
+                            .l10n
+                            .dailynotesNavigation
+                            .calendarDiaryReadFailed,
+                      );
+                    }
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const SizedBox.shrink();
+                    }
                     final n = snapshot.data?.length;
                     if (n == null) return const SizedBox.shrink();
                     return Text(
@@ -1039,17 +1067,24 @@ class _DayEntries extends StatelessWidget {
           child: FutureBuilder<List<Diary>>(
             future: future,
             builder: (context, snapshot) {
-              final list = snapshot.data;
-              if (list == null || list.isEmpty) return const SizedBox.shrink();
+              // FutureBuilder retains its previous data while the next date
+              // is loading. Never list those journal entries under a new date.
+              final list = snapshot.connectionState == ConnectionState.done
+                  ? snapshot.data ?? const <Diary>[]
+                  : const <Diary>[];
+              final extra = supplement;
+              if (list.isEmpty && extra == null) return const SizedBox.shrink();
               return ListView.builder(
+                key: ValueKey(day),
                 padding: .fromLTRB(
                   12,
                   0,
                   12,
                   12 + MediaQuery.paddingOf(context).bottom,
                 ),
-                itemCount: list.length,
-                itemBuilder: (context, i) => DiaryEntryTile(diary: list[i]),
+                itemCount: list.length + (extra == null ? 0 : 1),
+                itemBuilder: (context, i) =>
+                    i == list.length ? extra! : DiaryEntryTile(diary: list[i]),
               );
             },
           ),

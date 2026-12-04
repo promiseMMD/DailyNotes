@@ -7,6 +7,7 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 import 'daily_notes_archive_page.dart';
+import 'daily_notes_calendar_page.dart';
 import 'daily_notes_health_page.dart';
 import 'daily_notes_profile_page.dart';
 
@@ -155,7 +156,7 @@ class DailyNotesDrawer extends StatelessWidget {
                   item(
                     text.calendar,
                     LucideIcons.calendarDays,
-                    () => route(const CalendarRoute()),
+                    () => open(DailyNotesCalendarPage(store: store)),
                   ),
                   item(
                     text.health,

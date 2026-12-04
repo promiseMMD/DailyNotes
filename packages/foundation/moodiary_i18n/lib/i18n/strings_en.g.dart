@@ -857,6 +857,8 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	final TranslationsEn _root; // ignore: unused_field
 
 	// Translations
+	@override String get calendarNoTasks => 'No tasks scheduled for this date.';
+	@override String get calendarDiaryReadFailed => 'Could not load diaries for this date';
 	@override String get preview => 'Development preview';
 	@override String get profile => 'My records';
 	@override String get sync => 'Sync & backup';

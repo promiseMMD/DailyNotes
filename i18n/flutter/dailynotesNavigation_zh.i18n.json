@@ -1,4 +1,6 @@
 {
+  "calendarNoTasks": "这一天没有安排待办。",
+  "calendarDiaryReadFailed": "无法读取这一天的日记",
   "preview": "开发预览",
   "profile": "我的",
   "sync": "数据同步与备份",

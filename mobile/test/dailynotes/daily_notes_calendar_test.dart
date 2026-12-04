@@ -1,0 +1,108 @@
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_di/moodiary_di.dart';
+import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_calendar_page.dart';
+import 'package:moodiary_mobile/app/dailynotes/todos/todo_editor_page.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
+import 'package:moodiary_storage/testing.dart';
+import 'package:mui/mui.dart';
+
+class _EmptyDashboard extends DashboardController {
+  @override
+  Future<DashboardStats> build() async => const DashboardStats(
+    journalDays: 0,
+    diaryCount: 0,
+    wordCount: 0,
+    categoryCount: 0,
+    streakDays: 0,
+    thisMonthCount: 0,
+    tagCount: 0,
+    byDay: {},
+    lastYearCount: 0,
+  );
+}
+
+void main() {
+  setUpAll(() async {
+    getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
+    await setupPluralResolvers();
+    await LocaleSettings.setLocale(AppLocale.zh);
+  });
+  tearDownAll(() => getIt.reset());
+
+  testWidgets(
+    'changing calendar date selects real tasks and opens the original task',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+      });
+      final now = DateTime.now();
+      final otherDay = now.day == 1 ? 2 : 1;
+      final original = await tester.runAsync(() async {
+        await store.open();
+        await store.saveTask(title: 'Today item', dueAt: now);
+        await store.saveTask(title: 'Unscheduled item');
+        final date = DateTime(now.year, now.month, otherDay, 15);
+        final removed = await store.saveTask(
+          title: 'Deleted item',
+          dueAt: date,
+        );
+        await store.deleteTask(removed.id);
+        return store.saveTask(
+          title: 'Selected item',
+          dueAt: date,
+          completed: true,
+        );
+      });
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            dashboardControllerProvider.overrideWith(_EmptyDashboard.new),
+          ],
+          child: TranslationProvider(
+            child: MaterialApp(
+              theme: buildMuiTheme(brightness: Brightness.light),
+              localizationsDelegates: const [
+                ...GlobalMaterialLocalizations.delegates,
+                GlobalMuiLocalizations.delegate,
+              ],
+              home: DailyNotesCalendarPage(store: store),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Today item'), findsOneWidget);
+      expect(find.text('Selected item'), findsNothing);
+
+      await tester.tap(find.text('$otherDay').hitTestable().first);
+      await tester.pumpAndSettle();
+      expect(find.text('Today item'), findsNothing);
+      expect(find.text('Unscheduled item'), findsNothing);
+      expect(find.text('Deleted item'), findsNothing);
+      expect(find.text(l10n.dailynotes.completed), findsOneWidget);
+      await tester.tap(find.text('Selected item'));
+      await tester.pumpAndSettle();
+      final editor = tester.widget<DailyNotesTodoEditorPage>(
+        find.byType(DailyNotesTodoEditorPage),
+      );
+      expect(editor.task?.id, original!.id);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Selected item'), findsOneWidget);
+      expect(find.text('Today item'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+}

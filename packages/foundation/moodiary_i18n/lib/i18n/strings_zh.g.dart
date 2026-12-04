@@ -2382,6 +2382,12 @@ class Translations$dailynotesNavigation$zh {
 
 	// Translations
 
+	/// zh: '这一天没有安排待办。'
+	String get calendarNoTasks => '这一天没有安排待办。';
+
+	/// zh: '无法读取这一天的日记'
+	String get calendarDiaryReadFailed => '无法读取这一天的日记';
+
 	/// zh: '开发预览'
 	String get preview => '开发预览';
 
