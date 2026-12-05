@@ -14,7 +14,7 @@ import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
 
 void main() {
-  testWidgets('recycle restores the parent before an individual append', (
+  testWidgets('day restore previews the scope and preserves a conflicting append', (
     tester,
   ) async {
     await LocaleSettings.setLocale(AppLocale.zh);
@@ -73,8 +73,21 @@ void main() {
       await repository.commit(
         create('append-later', laterBody, sameDay + 1000),
       );
+      final sibling = await repository.commit(
+        create('append-conflict', laterBody, sameDay + 2000),
+      );
+      await repository.commit(
+        ModMonthMutation.fromBlock(
+          sibling,
+          operationId: 'op-delete-sibling',
+          revisionId: 'rev-deleted-sibling',
+          deleted: true,
+        ),
+      );
       await diaryRepository.setVisibility(topic, show: false);
-      selected = (await repository.listTrashedAppends()).single;
+      selected = (await repository.listTrashedAppends()).singleWhere(
+        (row) => row.blockId == 'append-original',
+      );
       await expectLater(
         repository.restoreAppend(selected),
         throwsA(
@@ -120,7 +133,7 @@ void main() {
       await waitForSnapshot();
     });
     await tester.pumpAndSettle();
-    expect(find.textContaining(text.longRecycleNeedsParent), findsOneWidget);
+    expect(find.textContaining(text.longRecycleNeedsParent), findsNWidgets(2));
     Finder restoreButton(String id) => find.descendant(
       of: find.byKey(ValueKey(id)),
       matching: find.widgetWithText(TextButton, text.restore),
@@ -143,14 +156,42 @@ void main() {
     );
 
     await tester.runAsync(() async {
-      await tester.tap(restoreButton('append-original'));
-      for (var i = 0; i < 3; i++) {
+      await tester.tap(find.text(text.longRecycleRestoreDay));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(text.longRecycleDayPreview(day: date, count: 2)),
+        findsOneWidget,
+      );
+      final blocks = await repository.store.readMonth(
+        topicId: topic.id,
+        monthKey: month,
+        includeDeleted: true,
+      );
+      final conflict = blocks.singleWhere(
+        (block) => block.blockId == 'append-conflict',
+      );
+      await repository.commit(
+        ModMonthMutation.fromBlock(
+          conflict,
+          operationId: 'op-alter-sibling',
+          revisionId: 'rev-altered-sibling',
+          deleted: true,
+        ),
+      );
+      await tester.tap(find.widgetWithText(FilledButton, text.restore));
+      final result = find.text(text.recycleRestoreResult);
+      for (var i = 0; i < 25 && result.evaluate().isEmpty; i++) {
         await repository.listTrashedAppends();
+        await tester.pump(const Duration(milliseconds: 20));
       }
       await waitForSnapshot();
     });
     await tester.pumpAndSettle();
-    expect(find.text(text.longRecycleEmpty), findsOneWidget);
+    expect(
+      find.text(text.recycleRestoreCounts(restored: 1, failed: 1)),
+      findsOneWidget,
+    );
+    expect(find.textContaining(text.recycleRevisionConflict), findsOneWidget);
     await tester.runAsync(() async {
       final active = await repository.store.readMonth(
         topicId: topic.id,
@@ -179,6 +220,16 @@ void main() {
           ),
         ),
       );
+      final remaining = (await repository.listTrashedAppends()).single;
+      expect(remaining.blockId, 'append-conflict');
+      expect(remaining.revisionId, 'rev-altered-sibling');
+      final duplicate = await repository.restoreDay(
+        topicId: topic.id,
+        dayKey: date,
+        appends: [remaining, remaining],
+      );
+      expect(duplicate.restored, 1);
+      expect(duplicate.failures, isEmpty);
       expect(await repository.listTrashedAppends(), isEmpty);
     });
   });

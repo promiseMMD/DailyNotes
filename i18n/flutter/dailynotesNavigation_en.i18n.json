@@ -80,6 +80,8 @@
   "recycleRestoreCounts": "Restored: {restored}. Incomplete: {failed}.",
   "recycleRevisionConflict": "The record changed. Review it before selecting it again.",
   "recycleFolderConflict": "The original folder is unavailable. Recheck it before restoring the note individually.",
+  "longRecycleRestoreDay": "Restore this day",
+  "longRecycleDayPreview": "{day} · Entries to restore: {count}",
   "longRecycle": "Long record recycle bin",
   "longRecycleTopics": "Deleted long records",
   "longRecycleAppends": "Deleted entries",

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart' show Variable;
 import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_utils/moodiary_utils.dart' show uuidV7;
 
@@ -74,6 +75,11 @@ typedef ModTrashedAppend = ({
   String monthKey,
   String? dayKey,
   int occurredAtMs,
+});
+
+typedef ModDayRestoreResult = ({
+  int restored,
+  Map<ModTrashedAppend, String> failures,
 });
 
 /// Same DB connection and CAS store as the PC HTTP handler; never creates a
@@ -207,22 +213,59 @@ class ModNativeMonthRepository {
   }
 
   Future<ModStoredBlock> restoreAppend(ModTrashedAppend selected) async {
-    final month = await load(selected.topicId, selected.monthKey);
-    for (final block in month.blocks) {
-      if (block.blockId != selected.blockId) continue;
-      if (block.kind == 'entry' &&
-          block.deleted &&
-          block.revisionId == selected.revisionId) {
-        return commit(ModMonthMutation.fromBlock(
-          block,
-          operationId: uuidV7(),
-          revisionId: uuidV7(),
-          deleted: false,
-        ));
-      }
-      break;
+    await _topic(selected.topicId);
+    final block = await store.readCurrentRevision(
+      topicId: selected.topicId,
+      blockId: selected.blockId,
+      revisionId: selected.revisionId,
+    );
+    if (block.kind != 'entry' ||
+        !block.deleted ||
+        block.monthKey != selected.monthKey ||
+        block.dayKey != selected.dayKey) {
+      throw const ModMonthStoreException('stale_revision');
     }
-    throw const ModMonthStoreException('stale_revision');
+    // Imported timestamps can be outside Dart's supported range.
+    DateTime.fromMillisecondsSinceEpoch(block.occurredAtMs, isUtc: true);
+    return commit(
+      ModMonthMutation.fromBlock(
+        block,
+        operationId: uuidV7(),
+        revisionId: uuidV7(),
+        deleted: false,
+      ),
+    );
+  }
+
+  /// Restores only the exact entries shown in the day preview. Each entry
+  /// commits independently, so a conflict cannot roll back successful entries.
+  Future<ModDayRestoreResult> restoreDay({
+    required String topicId,
+    required String dayKey,
+    required List<ModTrashedAppend> appends,
+  }) async {
+    final selection = <String, ModTrashedAppend>{};
+    for (final append in appends) {
+      if (append.topicId != topicId || append.dayKey != dayKey) {
+        throw ArgumentError('Append does not belong to the selected day');
+      }
+      selection.putIfAbsent(append.blockId, () => append);
+    }
+    final failures = <ModTrashedAppend, String>{};
+    for (final append in selection.values) {
+      try {
+        await restoreAppend(append);
+      } on ModMonthStoreException catch (error) {
+        failures[append] = error.code;
+      } catch (error, stack) {
+        logger.e('Long record entry restore failed', error: error, stackTrace: stack);
+        failures[append] = 'write_failed';
+      }
+    }
+    return (
+      restored: selection.length - failures.length,
+      failures: Map<ModTrashedAppend, String>.unmodifiable(failures),
+    );
   }
 
   Future<ModStoredBlock> commit(ModMonthMutation operation) async {

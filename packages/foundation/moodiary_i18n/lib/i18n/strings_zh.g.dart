@@ -2631,6 +2631,12 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '原文件夹不可用，请单独恢复并检查归属。'
 	String get recycleFolderConflict => '原文件夹不可用，请单独恢复并检查归属。';
 
+	/// zh: '恢复当天'
+	String get longRecycleRestoreDay => '恢复当天';
+
+	/// zh: '{day} · {count} 条待恢复追加'
+	String longRecycleDayPreview({required Object day, required Object count}) => '${day} · ${count} 条待恢复追加';
+
 	/// zh: '长期记录回收站'
 	String get longRecycle => '长期记录回收站';
 

@@ -47,29 +47,121 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     });
   }
 
+  String _failureText(String code, Translations translations) {
+    final text = translations.dailynotesNavigation;
+    return switch (code) {
+      'topic_not_available' => text.longRecycleNeedsParent,
+      'stale_revision' => text.recycleRevisionConflict,
+      _ => text.restoreFailed,
+    };
+  }
+
+  void _reloadAfterRestore() {
+    setState(() {
+      _restoring = false;
+      _snapshot = _load();
+    });
+  }
+
+  Future<void> _restoreDay(
+    Diary topic,
+    String day,
+    List<ModTrashedAppend> appends,
+  ) async {
+    if (_restoring) return;
+    final translations = context.l10n;
+    final text = translations.dailynotesNavigation;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(text.longRecycleRestoreDay),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(topic.title.isEmpty ? text.untitled : topic.title),
+              Text(text.longRecycleDayPreview(day: day, count: appends.length)),
+              for (final append in appends) Text(_when(append)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(translations.common.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(text.restore),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _restoring) return;
+    setState(() => _restoring = true);
+    final result = await widget.repository.restoreDay(
+      topicId: topic.id,
+      dayKey: day,
+      appends: appends,
+    );
+    if (!mounted) return;
+    _reloadAfterRestore();
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(text.recycleRestoreResult),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                text.recycleRestoreCounts(
+                  restored: result.restored,
+                  failed: result.failures.length,
+                ),
+              ),
+              for (final failure in result.failures.entries)
+                Padding(
+                  padding: const .only(top: 8),
+                  child: Text(
+                    [
+                      _when(failure.key),
+                      _failureText(failure.value, translations),
+                    ].join('\n'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(text.recycleDone),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _restore(Future<void> Function() action) async {
     if (_restoring) return;
     setState(() => _restoring = true);
-    final text = context.l10n.dailynotesNavigation;
+    final translations = context.l10n;
+    final text = translations.dailynotesNavigation;
     String? failure;
     try {
       await action();
     } on ModMonthStoreException catch (error, stack) {
-      failure = switch (error.code) {
-        'topic_not_available' => text.longRecycleNeedsParent,
-        'stale_revision' => text.recycleRevisionConflict,
-        _ => text.restoreFailed,
-      };
+      failure = _failureText(error.code, translations);
       logger.e('Long record restore failed', error: error, stackTrace: stack);
     } catch (error, stack) {
       failure = text.restoreFailed;
       logger.e('Long record restore failed', error: error, stackTrace: stack);
     }
     if (!mounted) return;
-    setState(() {
-      _restoring = false;
-      _snapshot = _load();
-    });
+    _reloadAfterRestore();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(failure ?? text.longRecycleRestored)),
     );
@@ -115,6 +207,12 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
             return Center(child: Text(text.longRecycleLoadFailed));
           }
           final topics = data.topics.values.where((topic) => !topic.show);
+          final days = <(String, String?), List<ModTrashedAppend>>{};
+          for (final append in data.appends) {
+            days
+                .putIfAbsent((append.topicId, append.dayKey), () => [])
+                .add(append);
+          }
           return ListView(
             padding: const .all(12),
             children: [
@@ -143,31 +241,51 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
               ],
               if (data.appends.isNotEmpty) ...[
                 ListTile(title: Text(text.longRecycleAppends)),
-                for (final append in data.appends)
-                  ListTile(
-                    key: ValueKey(append.blockId),
-                    dense: true,
-                    title: Text(title(data.topics[append.topicId])),
-                    subtitle: Text(
-                      [
-                        _when(append),
-                        if (data.topics[append.topicId]?.show == false)
-                          text.longRecycleNeedsParent,
-                        if (!data.topics.containsKey(append.topicId))
-                          text.longRecycleMissingParent,
-                      ].join('\n'),
+                for (final group in days.entries) ...[
+                  if (group.key.$2 case final day?)
+                    ListTile(
+                      dense: true,
+                      title: Text(day),
+                      subtitle: Text(title(data.topics[group.key.$1])),
+                      trailing: TextButton(
+                        onPressed:
+                            _restoring ||
+                                data.topics[group.key.$1]?.show != true
+                            ? null
+                            : () => _restoreDay(
+                                data.topics[group.key.$1]!,
+                                day,
+                                group.value,
+                              ),
+                        child: Text(text.longRecycleRestoreDay),
+                      ),
                     ),
-                    trailing: TextButton(
-                      onPressed:
-                          _restoring ||
-                              data.topics[append.topicId]?.show != true
-                          ? null
-                          : () => _restore(() async {
-                              await repository.restoreAppend(append);
-                            }),
-                      child: Text(text.restore),
+                  for (final append in group.value)
+                    ListTile(
+                      key: ValueKey(append.blockId),
+                      dense: true,
+                      title: Text(title(data.topics[append.topicId])),
+                      subtitle: Text(
+                        [
+                          _when(append),
+                          if (data.topics[append.topicId]?.show == false)
+                            text.longRecycleNeedsParent,
+                          if (!data.topics.containsKey(append.topicId))
+                            text.longRecycleMissingParent,
+                        ].join('\n'),
+                      ),
+                      trailing: TextButton(
+                        onPressed:
+                            _restoring ||
+                                data.topics[append.topicId]?.show != true
+                            ? null
+                            : () => _restore(() async {
+                                await repository.restoreAppend(append);
+                              }),
+                        child: Text(text.restore),
+                      ),
                     ),
-                  ),
+                ],
               ],
             ],
           );

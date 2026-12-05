@@ -940,6 +940,8 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String recycleRestoreCounts({required Object restored, required Object failed}) => 'Restored: ${restored}. Incomplete: ${failed}.';
 	@override String get recycleRevisionConflict => 'The record changed. Review it before selecting it again.';
 	@override String get recycleFolderConflict => 'The original folder is unavailable. Recheck it before restoring the note individually.';
+	@override String get longRecycleRestoreDay => 'Restore this day';
+	@override String longRecycleDayPreview({required Object day, required Object count}) => '${day} · Entries to restore: ${count}';
 	@override String get longRecycle => 'Long record recycle bin';
 	@override String get longRecycleTopics => 'Deleted long records';
 	@override String get longRecycleAppends => 'Deleted entries';

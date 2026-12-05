@@ -381,6 +381,28 @@ class ModMonthStore {
     deleted: r.read<int>('deleted') != 0,
   );
 
+  /// Loads only the exact current revision selected for an append action.
+  Future<ModStoredBlock> readCurrentRevision({
+    required String topicId,
+    required String blockId,
+    required String revisionId,
+  }) => db.transaction(() async {
+    final heads = await db.customSelect(
+      'SELECT h.revision_id, b.month_key FROM mod_month_heads h'
+      ' JOIN mod_month_blocks b ON b.block_id = h.block_id WHERE h.block_id = ?',
+      variables: [Variable.withString(blockId)],
+    ).get();
+    if (heads.length != 1 ||
+        heads.single.read<String>('revision_id') != revisionId) {
+      _bad('stale_revision');
+    }
+    final block = await _readRevision(blockId, revisionId, topicId);
+    if (block.monthKey != heads.single.read<String>('month_key')) {
+      _bad('head_month_mismatch');
+    }
+    return block;
+  });
+
   Future<List<ModStoredBlock>> readMonth({
     required String topicId, required String monthKey,
     bool includeDeleted = false,
