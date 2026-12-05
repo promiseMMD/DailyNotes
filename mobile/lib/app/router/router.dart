@@ -11,6 +11,7 @@ import 'package:moodiary_migration/moodiary_migration.dart'
     show EngineMigrationService;
 import 'package:moodiary_mobile/app/dailynotes/diary/diary_entry_gateway.dart';
 import 'package:moodiary_mobile/app/dailynotes/diary/rich_diary_page.dart';
+import 'package:moodiary_mobile/app/home/mod_continuous.dart' show ModDiary;
 import 'package:moodiary_mobile/app/router/route_error_page.dart';
 import 'package:moodiary_mobile/app/settings/setting_routes.dart';
 import 'package:moodiary_mobile/app/shell/root_shell.dart' show MobileRootShell;
@@ -63,7 +64,9 @@ List<RouteBase> _mobileRoutes() => [
     path: DiaryHomeRoute.path,
     builder: (_, _) => const MobileRootShell(),
   ),
-  ...diaryRoutes().map((route) {
+  ...diaryRoutes(
+    recycleRestoreFilter: (diary) => !ModDiary.hideFromOrdinaryList(diary),
+  ).map((route) {
     if (route is! GoRoute) return route;
     if (route.path == NewDiaryRoute.path) {
       return GoRoute(

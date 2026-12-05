@@ -1,5 +1,6 @@
 library;
 
+import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_router/moodiary_router.dart';
 
 import 'src/presentation/calendar/calendar_page.dart';
@@ -23,7 +24,7 @@ export 'src/presentation/widget/feed_view.dart';
 export 'src/presentation/widget/timeline_view.dart';
 export 'src/presentation/widget/view_mode_sheet.dart';
 
-List<RouteBase> diaryRoutes() => [
+List<RouteBase> diaryRoutes({bool Function(Diary)? recycleRestoreFilter}) => [
   GoRoute(
     path: MoodInsightsRoute.path,
     builder: (_, state) => MoodInsightsPage.fromRoute(state),
@@ -40,7 +41,10 @@ List<RouteBase> diaryRoutes() => [
     path: DiarySearchRoute.path,
     builder: (_, _) => const DiarySearchPage(),
   ),
-  GoRoute(path: RecycleRoute.path, builder: (_, _) => const RecyclePage()),
+  GoRoute(
+    path: RecycleRoute.path,
+    builder: (_, _) => RecyclePage(restoreFilter: recycleRestoreFilter),
+  ),
   GoRoute(
     path: CategoryManagerRoute.path,
     builder: (_, _) => const CategoryManagerPage(),

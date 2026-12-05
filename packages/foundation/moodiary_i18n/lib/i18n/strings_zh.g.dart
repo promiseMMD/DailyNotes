@@ -2625,8 +2625,8 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '已恢复 {restored} 项，未完成 {failed} 项。'
 	String recycleRestoreCounts({required Object restored, required Object failed}) => '已恢复 ${restored} 项，未完成 ${failed} 项。';
 
-	/// zh: '笔记状态已变化，请核对后重新选择。'
-	String get recycleRevisionConflict => '笔记状态已变化，请核对后重新选择。';
+	/// zh: '记录状态已变化，请核对后重新选择。'
+	String get recycleRevisionConflict => '记录状态已变化，请核对后重新选择。';
 
 	/// zh: '原文件夹不可用，请单独恢复并检查归属。'
 	String get recycleFolderConflict => '原文件夹不可用，请单独恢复并检查归属。';

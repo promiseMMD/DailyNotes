@@ -938,7 +938,7 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get recycleRestoring => 'Restoring…';
 	@override String get recycleRestoreResult => 'Batch restore results';
 	@override String recycleRestoreCounts({required Object restored, required Object failed}) => 'Restored: ${restored}. Incomplete: ${failed}.';
-	@override String get recycleRevisionConflict => 'The note changed. Review it before selecting it again.';
+	@override String get recycleRevisionConflict => 'The record changed. Review it before selecting it again.';
 	@override String get recycleFolderConflict => 'The original folder is unavailable. Recheck it before restoring the note individually.';
 	@override String get recycle => 'Recycle bin';
 	@override String get originalReview => 'Existing diary insights & management';
