@@ -84,6 +84,7 @@
   "longRecycleDayPreview": "{day} · Entries to restore: {count}",
   "longRecycle": "Long record recycle bin",
   "longRecycleTopics": "Deleted long records",
+  "longRecycleLegacyAppends": "Legacy entries",
   "longRecycleAppends": "Deleted entries",
   "longRecycleNeedsParent": "Restore the parent long record first.",
   "longRecycleMissingParent": "The parent long record could not be found.",

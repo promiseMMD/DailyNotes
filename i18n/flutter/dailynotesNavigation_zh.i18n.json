@@ -84,6 +84,7 @@
   "longRecycleDayPreview": "{day} · {count} 条待恢复追加",
   "longRecycle": "长期记录回收站",
   "longRecycleTopics": "已删除的整条记录",
+  "longRecycleLegacyAppends": "旧格式追加",
   "longRecycleAppends": "已删除的单次追加",
   "longRecycleNeedsParent": "请先恢复所属长期记录。",
   "longRecycleMissingParent": "找不到所属长期记录。",

@@ -18,6 +18,8 @@ import 'media_item.dart';
 
 enum IndexMode { inline, skip }
 
+enum LinkedDiaryRestoreResult { restored, stale, parentUnavailable }
+
 typedef PlaceFootprint = ({int count, DateTime first, DateTime last});
 
 @lazySingleton
@@ -296,6 +298,40 @@ class DiaryRepository {
     });
     if (updated) _events.add(DiaryUpdated(canonical));
     return updated;
+  }
+
+  /// Restores a linked diary only while its original snapshot and a valid
+  /// visible parent still exist. [matchesParent] is a pure domain check.
+  Future<LinkedDiaryRestoreResult> restoreLinkedDiary({
+    required Diary expectedSnapshot,
+    required String parentId,
+    required bool Function(Diary) matchesParent,
+  }) async {
+    if (expectedSnapshot.show || expectedSnapshot.id == parentId) {
+      return .stale;
+    }
+    Diary? restored;
+    final result = await _db.transaction<LinkedDiaryRestoreResult>(() async {
+      final current = await getDiaryByBusinessId(expectedSnapshot.id);
+      if (current != expectedSnapshot) return .stale;
+      final parent = await getDiaryByBusinessId(parentId);
+      if (parent == null || !parent.show || !matchesParent(parent)) {
+        return .parentUnavailable;
+      }
+      final next = touched(expectedSnapshot.copyWith(show: true));
+      await (_db.update(
+        _db.diaries,
+      )..where((row) => row.id.equals(next.id))).write(
+        DiariesCompanion(
+          show: const Value(1),
+          lastModified: Value(dbTime(next.lastModified)),
+        ),
+      );
+      restored = next;
+      return .restored;
+    });
+    if (restored case final diary?) _events.add(DiaryUpdated(diary));
+    return result;
   }
 
   Future<void> updateADiary({

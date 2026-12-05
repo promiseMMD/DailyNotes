@@ -213,6 +213,34 @@ class ModNativeMonthRepository {
     );
   }
 
+  static String? legacyAppendParentId(Diary diary) {
+    if (ModDiary.isTopic(diary)) return null;
+    final links = diary.tags.where((tag) => tag.startsWith(ModDiary.entryPrefix));
+    final link = links.singleOrNull;
+    if (link == null || link.length == ModDiary.entryPrefix.length) return null;
+    return link.substring(ModDiary.entryPrefix.length);
+  }
+
+  Future<void> restoreLegacyAppend(Diary selected) async {
+    final parentId = legacyAppendParentId(selected);
+    if (parentId == null) {
+      throw const ModMonthStoreException('invalid_legacy_parent');
+    }
+    final result = await diaries.restoreLinkedDiary(
+      expectedSnapshot: selected,
+      parentId: parentId,
+      matchesParent: (diary) => ModDiary.isTopic(diary) && !ModDiary.isChild(diary),
+    );
+    switch (result) {
+      case .restored:
+        _notifyCommitted(parentId);
+      case .stale:
+        throw const ModMonthStoreException('stale_revision');
+      case .parentUnavailable:
+        throw const ModMonthStoreException('topic_not_available');
+    }
+  }
+
   Future<ModStoredBlock> restoreAppend(ModTrashedAppend selected) async {
     await _topic(selected.topicId);
     final block = await store.readCurrentRevision(

@@ -20,6 +20,7 @@ class LongRecordRecyclePage extends StatefulWidget {
 typedef _LongRecycleSnapshot = ({
   Map<String, Diary> topics,
   List<ModTrashedAppend> appends,
+  List<Diary> legacyAppends,
 });
 
 class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
@@ -37,6 +38,16 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
               diary.id: diary,
         },
         appends: await repository.listTrashedAppends(),
+        legacyAppends:
+            diaries
+                .where(
+                  (diary) =>
+                      !diary.show &&
+                      ModDiary.isChild(diary) &&
+                      !ModDiary.isTopic(diary),
+                )
+                .toList()
+              ..sort((a, b) => b.time.compareTo(a.time)),
       );
     });
   }
@@ -179,6 +190,35 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     }
   }
 
+  Widget _legacyRow(Diary append, Map<String, Diary> topics) {
+    final text = context.l10n.dailynotesNavigation;
+    final parent =
+        topics[ModNativeMonthRepository.legacyAppendParentId(append)];
+    return ListTile(
+      key: ValueKey(append.id),
+      dense: true,
+      title: Text(append.title.isEmpty ? text.untitled : append.title),
+      subtitle: Text(
+        [
+          TimeFormat.listDateTime(append.time),
+          if (parent == null)
+            text.longRecycleMissingParent
+          else if (!parent.show)
+            text.longRecycleNeedsParent
+          else if (parent.title.isNotEmpty)
+            parent.title,
+        ].join('\n'),
+      ),
+      trailing: TextButton(
+        onPressed: _restoring || parent?.show != true
+            ? null
+            : () =>
+                  _restore(() => widget.repository.restoreLegacyAppend(append)),
+        child: Text(text.restore),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final text = context.l10n.dailynotesNavigation;
@@ -216,7 +256,9 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
           return ListView(
             padding: const .all(12),
             children: [
-              if (topics.isEmpty && data.appends.isEmpty)
+              if (topics.isEmpty &&
+                  data.appends.isEmpty &&
+                  data.legacyAppends.isEmpty)
                 ListTile(title: Text(text.longRecycleEmpty)),
               if (topics.isNotEmpty) ...[
                 ListTile(title: Text(text.longRecycleTopics)),
@@ -238,6 +280,11 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
                       child: Text(text.restore),
                     ),
                   ),
+              ],
+              if (data.legacyAppends.isNotEmpty) ...[
+                ListTile(title: Text(text.longRecycleLegacyAppends)),
+                for (final append in data.legacyAppends)
+                  _legacyRow(append, data.topics),
               ],
               if (data.appends.isNotEmpty) ...[
                 ListTile(title: Text(text.longRecycleAppends)),

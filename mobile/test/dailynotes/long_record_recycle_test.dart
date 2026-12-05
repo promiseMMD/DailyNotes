@@ -55,6 +55,13 @@ void main() {
           tiptapJson: body,
         );
 
+    final legacy = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: 'Legacy entry',
+      content: originalBody,
+      show: false,
+      tags: ['${ModDiary.entryPrefix}${topic.id}'],
+    );
+    late Diary originalLegacy;
     late ModTrashedAppend selected;
     await tester.runAsync(() async {
       await dailyStore.open();
@@ -84,7 +91,19 @@ void main() {
           deleted: true,
         ),
       );
+      await diaryRepository.insertADiary(legacy, index: .skip);
+      originalLegacy = (await diaryRepository.getDiaryByBusinessId(legacy.id))!;
       await diaryRepository.setVisibility(topic, show: false);
+      await expectLater(
+        repository.restoreLegacyAppend(originalLegacy),
+        throwsA(
+          isA<ModMonthStoreException>().having(
+            (e) => e.code,
+            'code',
+            'topic_not_available',
+          ),
+        ),
+      );
       selected = (await repository.listTrashedAppends()).singleWhere(
         (row) => row.blockId == 'append-original',
       );
@@ -133,7 +152,7 @@ void main() {
       await waitForSnapshot();
     });
     await tester.pumpAndSettle();
-    expect(find.textContaining(text.longRecycleNeedsParent), findsNWidgets(2));
+    expect(find.textContaining(text.longRecycleNeedsParent), findsNWidgets(3));
     Finder restoreButton(String id) => find.descendant(
       of: find.byKey(ValueKey(id)),
       matching: find.widgetWithText(TextButton, text.restore),
@@ -154,6 +173,32 @@ void main() {
       tester.widget<TextButton>(restoreButton('append-original')).onPressed,
       isNotNull,
     );
+
+    expect(find.text(text.longRecycleLegacyAppends), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(restoreButton(legacy.id));
+      await diaryRepository.getRecycleBinDiaries();
+      await waitForSnapshot();
+      final restored = (await diaryRepository.getDiaryByBusinessId(legacy.id))!;
+      expect(
+        restored,
+        originalLegacy.copyWith(
+          show: true,
+          lastModified: restored.lastModified,
+        ),
+      );
+      await expectLater(
+        repository.restoreLegacyAppend(originalLegacy),
+        throwsA(
+          isA<ModMonthStoreException>().having(
+            (e) => e.code,
+            'code',
+            'stale_revision',
+          ),
+        ),
+      );
+    });
+    expect(find.text(text.longRecycleLegacyAppends), findsNothing);
 
     await tester.runAsync(() async {
       await tester.tap(find.text(text.longRecycleRestoreDay));

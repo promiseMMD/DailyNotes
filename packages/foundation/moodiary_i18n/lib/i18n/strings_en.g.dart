@@ -944,6 +944,7 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String longRecycleDayPreview({required Object day, required Object count}) => '${day} · Entries to restore: ${count}';
 	@override String get longRecycle => 'Long record recycle bin';
 	@override String get longRecycleTopics => 'Deleted long records';
+	@override String get longRecycleLegacyAppends => 'Legacy entries';
 	@override String get longRecycleAppends => 'Deleted entries';
 	@override String get longRecycleNeedsParent => 'Restore the parent long record first.';
 	@override String get longRecycleMissingParent => 'The parent long record could not be found.';
