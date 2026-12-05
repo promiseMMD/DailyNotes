@@ -4184,6 +4184,27 @@ class Translations$month$zh {
 	/// zh: '确认退出'
 	String get discard => '确认退出';
 
+	/// zh: '移入回收站'
+	String get trashDayAction => '移入回收站';
+
+	/// zh: '将当天追加移入回收站？'
+	String get trashDayTitle => '将当天追加移入回收站？';
+
+	/// zh: '{day} 的全部 {count} 条追加将移入回收站，包括当前搜索未显示的条目。'
+	String trashDayConfirm({required Object day, required Object count}) => '${day} 的全部 ${count} 条追加将移入回收站，包括当前搜索未显示的条目。';
+
+	/// zh: '已将 {count} 条追加移入回收站。'
+	String trashDayDone({required Object count}) => '已将 ${count} 条追加移入回收站。';
+
+	/// zh: '当天记录已有变化，请核对后重试。'
+	String get trashDayChanged => '当天记录已有变化，请核对后重试。';
+
+	/// zh: '所属长期记录已不可用。'
+	String get trashDayTopicUnavailable => '所属长期记录已不可用。';
+
+	/// zh: '未能移入回收站，请刷新核对记录。'
+	String get trashDayFailed => '未能移入回收站，请刷新核对记录。';
+
 	/// zh: '将此块移入回收站'
 	String get deleteTitle => '将此块移入回收站';
 

@@ -34,6 +34,7 @@ class _Editor extends MoodiaryEditorController{
 class _Repository extends ModNativeMonthRepository{
   final blocks=<String,ModStoredBlock>{};
   final attempts=<ModMonthMutation>[];
+  Map<String, String>? trashedDay;
   bool failReads=false;
   bool loseAcknowledgement=false;
   int reads=0;
@@ -52,6 +53,20 @@ class _Repository extends ModNativeMonthRepository{
       tags:[ModDiary.topicTag],type:DiaryType.tiptap).copyWith(id:topic),
       monthKey:month,months:{month,'2026-11'}.toList(),legacyCount:0,
       blocks:blocks.values.where((b)=>b.monthKey==month));
+  }
+  @override
+  Future<int> trashDay({
+    required String topicId,
+    required String dayKey,
+    required Map<String, String> expectedRevisions,
+  }) async {
+    expect(topicId, topic);
+    expect(dayKey, selectedDay);
+    trashedDay = expectedRevisions;
+    for (final id in expectedRevisions.keys) {
+      blocks.remove(id);
+    }
+    return expectedRevisions.length;
   }
   @override Future<ModStoredBlock> commit(ModMonthMutation op)async{
     attempts.add(op);
@@ -105,6 +120,35 @@ void main(){
     final second=tester.getTopLeft(find.byKey(const ValueKey('a-later-created'))).dy;
     expect(first,lessThan(second));
     expect(find.byType(DropdownButton<String>),findsNothing);
+  });
+
+  testWidgets('day recycle confirms the full scope even when search hides entries', (
+    tester,
+  ) async {
+    await mount(tester);
+    await tester.enterText(find.byType(TextField), 'selected first');
+    tester.testTextInput.hide();
+    await tester.pumpAndSettle();
+    expect(find.text('selected second'), findsNothing);
+    await tester.tap(find.text(l10n.month.trashDayAction));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(l10n.month.trashDayConfirm(day: selectedDay, count: 2)),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(l10n.common.cancel));
+    await tester.pumpAndSettle();
+    expect(repository.trashedDay, isNull);
+
+    await tester.tap(find.text(l10n.month.trashDayAction));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, l10n.month.trashDayAction));
+    await tester.pumpAndSettle();
+    expect(repository.trashedDay, {
+      'z-first-created': 'revision-z-first-created',
+      'a-later-created': 'revision-a-later-created',
+    });
+    expect(find.text(l10n.month.dayCount(count: 0)), findsOneWidget);
   });
 
   testWidgets('month day header opens a separate daily route and Back preserves month view',(tester)async{

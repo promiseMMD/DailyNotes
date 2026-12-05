@@ -8,6 +8,7 @@ import 'package:moodiary_utils/moodiary_utils.dart' show uuidV7;
 
 import 'mod_continuous.dart' show ModDiary;
 import 'mod_month_document.dart';
+import 'mod_month_order.dart' show modValidArchiveDay;
 import 'mod_month_store.dart';
 
 String modMonthKey(DateTime value) =>
@@ -268,20 +269,73 @@ class ModNativeMonthRepository {
     );
   }
 
+  /// Moves the entire confirmed day to the recycle bin as one transaction.
+  Future<int> trashDay({
+    required String topicId,
+    required String dayKey,
+    required Map<String, String> expectedRevisions,
+  }) async {
+    if (!modValidArchiveDay(dayKey) || expectedRevisions.isEmpty) {
+      throw const ModMonthStoreException('invalid_day_selection');
+    }
+    final revisions = Map<String, String>.of(expectedRevisions);
+    final monthKey = dayKey.substring(0, 7);
+    final count = await store.db.transaction(() async {
+      final blocks = await readRecoveryMonth(topicId, monthKey);
+      final entries = blocks
+          .where((block) =>
+              block.kind == 'entry' && block.dayKey == dayKey && !block.deleted)
+          .toList();
+      if (entries.length != revisions.length ||
+          entries.any((entry) => revisions[entry.blockId] != entry.revisionId)) {
+        throw const ModMonthStoreException('stale_day');
+      }
+
+      for (final entry in entries) {
+        await _writeOperation(
+          ModMonthMutation.fromBlock(
+            entry,
+            operationId: uuidV7(),
+            revisionId: uuidV7(),
+            deleted: true,
+          ),
+        );
+      }
+      return entries.length;
+    });
+    _notifyCommitted(topicId);
+    return count;
+  }
+
+  Future<ModStoredBlock> _writeOperation(ModMonthMutation operation) =>
+      store.appendRevision(
+        operationId: operation.operationId,
+        blockId: operation.blockId,
+        revisionId: operation.revisionId,
+        topicId: operation.topicId,
+        monthKey: operation.monthKey,
+        kind: operation.kind,
+        parentRevisionId: operation.parentRevisionId,
+        dayKey: operation.dayKey,
+        occurredAtMs: operation.occurredAtMs,
+        tiptapJson: operation.tiptapJson,
+        deleted: operation.deleted,
+      );
+
+  void _notifyCommitted(String topicId) {
+    try {
+      onCommitted?.call(topicId);
+    } catch (_) {
+      // A notification cannot invalidate a committed write.
+    }
+  }
+
   Future<ModStoredBlock> commit(ModMonthMutation operation) async {
     final saved = await store.db.transaction(() async {
       await _topic(operation.topicId);
-      return store.appendRevision(
-        operationId: operation.operationId, blockId: operation.blockId,
-        revisionId: operation.revisionId, topicId: operation.topicId,
-        monthKey: operation.monthKey, kind: operation.kind,
-        parentRevisionId: operation.parentRevisionId, dayKey: operation.dayKey,
-        occurredAtMs: operation.occurredAtMs, tiptapJson: operation.tiptapJson,
-        deleted: operation.deleted,
-      );
+      return _writeOperation(operation);
     });
-    try { onCommitted?.call(operation.topicId); }
-    catch (_) { /* A notification cannot invalidate a committed write. */ }
+    _notifyCommitted(operation.topicId);
     return saved;
   }
 }

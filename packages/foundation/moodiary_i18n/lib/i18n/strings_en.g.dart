@@ -1514,6 +1514,13 @@ class _Translations$month$en extends Translations$month$zh {
 	@override String get leaveUncertain => 'The request may already be saved. Leaving will not undo it. Cancel and retry the same request, or copy the draft JSON and inspect the original record.';
 	@override String get keepEditing => 'Stay here';
 	@override String get discard => 'Confirm leaving';
+	@override String get trashDayAction => 'Move to recycle bin';
+	@override String get trashDayTitle => 'Move this day to the recycle bin?';
+	@override String trashDayConfirm({required Object count, required Object day}) => 'All ${count} entries dated ${day} will move to the recycle bin, including entries hidden by the current search.';
+	@override String trashDayDone({required Object count}) => 'Moved ${count} entries to the recycle bin.';
+	@override String get trashDayChanged => 'The day changed. Review the current entries before retrying.';
+	@override String get trashDayTopicUnavailable => 'The parent long record is unavailable.';
+	@override String get trashDayFailed => 'Could not move the entries to the recycle bin. Refresh to review the records.';
 	@override String get deleteTitle => 'Move this block to recycle bin';
 	@override String get heading => 'Level 2 heading';
 	@override String get paragraph => 'Paragraph';

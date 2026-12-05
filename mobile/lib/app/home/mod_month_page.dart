@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:moodiary_editor/moodiary_editor.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
@@ -50,6 +51,7 @@ class _ModMonthPageState extends State<ModMonthPage>
   bool _recycle = false;
   bool _opened = false;
   bool _composing = false;
+  bool _trashingDay = false;
   bool _recovering = false;
   List<ModAppendDraft> _drafts = const [];
   bool _draftLoadFailed = false;
@@ -171,13 +173,79 @@ class _ModMonthPageState extends State<ModMonthPage>
     }
   }
 
+  Future<void> _trashDay(String day, List<ModStoredBlock> entries) async {
+    if (!_verified ||
+        _loading ||
+        _composing ||
+        _trashingDay ||
+        entries.isEmpty) {
+      return;
+    }
+    final translations = context.l10n;
+    final text = translations.month;
+    final revisions = {
+      for (final entry in entries) entry.blockId: entry.revisionId,
+    };
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(text.trashDayTitle),
+        content: Text(text.trashDayConfirm(day: day, count: revisions.length)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(translations.common.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(text.trashDayAction),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        confirmed != true ||
+        _day != day ||
+        _recycle ||
+        _composing ||
+        _trashingDay) {
+      return;
+    }
+    setState(() => _trashingDay = true);
+    late final String message;
+    try {
+      final count = await widget.repository.trashDay(
+        topicId: widget.topicId,
+        dayKey: day,
+        expectedRevisions: revisions,
+      );
+      message = text.trashDayDone(count: count);
+    } on ModMonthStoreException catch (error, stack) {
+      logger.e('Day recycle operation failed', error: error, stackTrace: stack);
+      message = switch (error.code) {
+        'stale_day' => text.trashDayChanged,
+        'topic_not_available' => text.trashDayTopicUnavailable,
+        _ => text.trashDayFailed,
+      };
+    } catch (error, stack) {
+      logger.e('Day recycle operation failed', error: error, stackTrace: stack);
+      message = text.trashDayFailed;
+    }
+    if (!mounted) return;
+    await _reload();
+    if (!mounted) return;
+    setState(() => _trashingDay = false);
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _compose({
     ModStoredBlock? block,
     ModAppendDraft? draft,
     bool summary = false,
     String action = 'edit',
   }) async {
-    if (!_verified || _loading || _composing) return;
+    if (!_verified || _loading || _composing || _trashingDay) return;
     _composing = true;
     try {
       final saved =
@@ -360,7 +428,18 @@ class _ModMonthPageState extends State<ModMonthPage>
     final previewByDay = <String, ModDayPreview>{
       for (final item in previews) item.dayKey: item,
     };
-    final writable = _verified && !_loading;
+    final writable = _verified && !_loading && !_trashingDay;
+    final day = _day;
+    final dayEntries = day == null
+        ? const <ModStoredBlock>[]
+        : blocks
+              .where(
+                (block) =>
+                    block.dayKey == day &&
+                    block.kind == 'entry' &&
+                    !block.deleted,
+              )
+              .toList();
     final months = {...?snapshot?.months, _month}.toList()
       ..sort((a, b) => b.compareTo(a));
     return Scaffold(
@@ -477,18 +556,23 @@ class _ModMonthPageState extends State<ModMonthPage>
               ),
             ),
           ),
-          if (_day != null)
+          if (day != null)
             Padding(
               padding: const EdgeInsets.all(8),
-              child: Text(
-                l10n.month.dayCount(
-                  count: blocks
-                      .where(
-                        (b) =>
-                            b.dayKey == _day && b.kind == 'entry' && !b.deleted,
-                      )
-                      .length,
-                ),
+              child: Wrap(
+                spacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(l10n.month.dayCount(count: dayEntries.length)),
+                  if (!_recycle && dayEntries.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: writable
+                          ? () => _trashDay(day, dayEntries)
+                          : null,
+                      icon: const Icon(LucideIcons.trash2),
+                      label: Text(l10n.month.trashDayAction),
+                    ),
+                ],
               ),
             ),
           if (_day == null)

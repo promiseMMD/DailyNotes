@@ -138,6 +138,70 @@ void main() {
     expect(await diaries.getDiaryByBusinessId(topicId),topic);
   });
 
+  test('day trash rejects stale scope and restores only the selected day', () async {
+    const day = '2026-11-07';
+    final first = await native.commit(operation(text: 'First'));
+    final otherDay = await native.commit(operation(date: '2026-11-08'));
+    final summary = await native.commit(operation(summary: true));
+    final selection = {first.blockId: first.revisionId};
+    final later = await native.commit(operation(text: 'Added during confirmation'));
+
+    await expectLater(
+      native.trashDay(topicId: topicId, dayKey: day, expectedRevisions: selection),
+      throwsA(isA<ModMonthStoreException>().having((error) => error.code, 'code', 'stale_day')),
+    );
+    expect(await native.listTrashedAppends(), isEmpty);
+    expect(notifications.length, 4);
+
+    selection[later.blockId] = later.revisionId;
+    expect(
+      await native.trashDay(topicId: topicId, dayKey: day, expectedRevisions: selection),
+      2,
+    );
+    expect(notifications.length, 5);
+    final surviving = await native.store.readMonth(topicId: topicId, monthKey: month);
+    expect(surviving.map((block) => block.blockId), unorderedEquals([otherDay.blockId, summary.blockId]));
+
+    final deleted = await native.listTrashedAppends();
+    final result = await native.restoreDay(topicId: topicId, dayKey: day, appends: deleted);
+    expect(result.restored, 2);
+    expect(result.failures, isEmpty);
+    final restored = await native.store.readMonth(topicId: topicId, monthKey: month);
+    for (final original in [first, later]) {
+      final entry = restored.singleWhere((row) => row.blockId == original.blockId);
+      expect(entry.dayKey, original.dayKey);
+      expect(entry.occurredAtMs, original.occurredAtMs);
+      expect(entry.tiptapJson, original.tiptapJson);
+    }
+  });
+
+  test('day trash rolls back earlier writes if a later append fails', () async {
+    final first = await native.commit(operation());
+    final second = await native.commit(operation());
+    final ordered = await native.store.readMonth(topicId: topicId, monthKey: month);
+    final failingId = ordered.last.blockId;
+    await db.customStatement("""
+      CREATE TRIGGER fail_day_delete BEFORE INSERT ON mod_month_revisions
+      WHEN NEW.deleted = 1 AND NEW.block_id = '$failingId'
+      BEGIN SELECT RAISE(ABORT, 'injected day delete failure'); END
+    """);
+
+    await expectLater(
+      native.trashDay(
+        topicId: topicId,
+        dayKey: first.dayKey!,
+        expectedRevisions: {first.blockId: first.revisionId, second.blockId: second.revisionId},
+      ),
+      throwsA(anything),
+    );
+    expect(notifications.length, 2);
+    expect(await native.listTrashedAppends(), isEmpty);
+    final active = await native.store.readMonth(topicId: topicId, monthKey: month);
+    expect(active.map((entry) => entry.revisionId), ordered.map((entry) => entry.revisionId));
+    final ops = await db.customSelect('SELECT COUNT(*) AS n FROM mod_month_ops').getSingle();
+    expect(ops.read<int>('n'), 2);
+  });
+
   test('topic deletion between load and save refuses writes without orphan blocks', () async {
     await native.load(topicId,month);
     await diaries.updateADiary(newDiary: topic.copyWith(show:false), index: IndexMode.skip);
