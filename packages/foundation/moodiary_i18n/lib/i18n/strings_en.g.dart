@@ -940,6 +940,14 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String recycleRestoreCounts({required Object restored, required Object failed}) => 'Restored: ${restored}. Incomplete: ${failed}.';
 	@override String get recycleRevisionConflict => 'The record changed. Review it before selecting it again.';
 	@override String get recycleFolderConflict => 'The original folder is unavailable. Recheck it before restoring the note individually.';
+	@override String get longRecycle => 'Long record recycle bin';
+	@override String get longRecycleTopics => 'Deleted long records';
+	@override String get longRecycleAppends => 'Deleted entries';
+	@override String get longRecycleNeedsParent => 'Restore the parent long record first.';
+	@override String get longRecycleMissingParent => 'The parent long record could not be found.';
+	@override String get longRecycleEmpty => 'No deleted long records or entries are available.';
+	@override String get longRecycleLoadFailed => 'Could not load the long record recycle bin. Refresh to try again.';
+	@override String get longRecycleRestored => 'Restored locally.';
 	@override String get recycle => 'Recycle bin';
 	@override String get originalReview => 'Existing diary insights & management';
 	@override String get restoreFailed => 'Restore failed; content retained';

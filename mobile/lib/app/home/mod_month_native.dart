@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Variable;
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_models/moodiary_models.dart';
+import 'package:moodiary_utils/moodiary_utils.dart' show uuidV7;
 
 import 'mod_continuous.dart' show ModDiary;
 import 'mod_month_document.dart';
@@ -65,6 +66,15 @@ class ModNativeMonthSnapshot {
     required this.legacyCount,
   }) : months = List.unmodifiable(months), blocks = List.unmodifiable(blocks);
 }
+
+typedef ModTrashedAppend = ({
+  String topicId,
+  String blockId,
+  String revisionId,
+  String monthKey,
+  String? dayKey,
+  int occurredAtMs,
+});
 
 /// Same DB connection and CAS store as the PC HTTP handler; never creates a
 /// temporary Diary, projection, technical tag or cloud-sync acknowledgement.
@@ -157,6 +167,63 @@ class ModNativeMonthRepository {
     }
     return List.unmodifiable(blocks);
   });
+
+  /// Lists current deleted append revisions without loading document bodies.
+  Future<List<ModTrashedAppend>> listTrashedAppends() async {
+    final rows = await store.db.customSelect("""
+      SELECT b.topic_id, b.block_id, b.month_key, r.revision_id,
+             r.day_key, r.occurred_at_ms
+      FROM mod_month_blocks b
+      JOIN mod_month_heads h ON h.block_id = b.block_id
+      JOIN mod_month_revisions r
+        ON r.block_id = b.block_id AND r.revision_id = h.revision_id
+      WHERE b.kind = 'entry' AND r.deleted = 1
+        AND r.month_key = b.month_key
+        AND (SELECT COUNT(*) FROM mod_month_heads WHERE block_id = b.block_id) = 1
+      ORDER BY r.occurred_at_ms DESC, b.created_ms DESC, b.block_id DESC
+    """).get();
+    return [
+      for (final row in rows)
+        (
+          topicId: row.read<String>('topic_id'),
+          blockId: row.read<String>('block_id'),
+          revisionId: row.read<String>('revision_id'),
+          monthKey: row.read<String>('month_key'),
+          dayKey: row.readNullable<String>('day_key'),
+          occurredAtMs: row.read<int>('occurred_at_ms'),
+        ),
+    ];
+  }
+
+  Future<bool> restoreTopic(Diary selected) {
+    if (selected.show || !ModDiary.isTopic(selected) || ModDiary.isChild(selected)) {
+      return Future.value(false);
+    }
+    return diaries.updateADiaryIfCurrent(
+      newDiary: touched(selected.copyWith(show: true)),
+      expectedSnapshot: selected,
+      index: .skip,
+    );
+  }
+
+  Future<ModStoredBlock> restoreAppend(ModTrashedAppend selected) async {
+    final month = await load(selected.topicId, selected.monthKey);
+    for (final block in month.blocks) {
+      if (block.blockId != selected.blockId) continue;
+      if (block.kind == 'entry' &&
+          block.deleted &&
+          block.revisionId == selected.revisionId) {
+        return commit(ModMonthMutation.fromBlock(
+          block,
+          operationId: uuidV7(),
+          revisionId: uuidV7(),
+          deleted: false,
+        ));
+      }
+      break;
+    }
+    throw const ModMonthStoreException('stale_revision');
+  }
 
   Future<ModStoredBlock> commit(ModMonthMutation operation) async {
     final saved = await store.db.transaction(() async {

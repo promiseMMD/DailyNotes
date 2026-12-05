@@ -1,8 +1,13 @@
+import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_router/moodiary_router.dart';
 import 'package:mui/mui.dart';
 
+import '../../home/mod_month_native.dart';
+import '../../home/mod_month_store.dart';
 import '../data/daily_notes_store.dart';
+import 'long_record_recycle_page.dart';
 
 enum _RecycleFilter { all, diaries, notes }
 
@@ -229,6 +234,25 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                     title: Text(text.diaryRecycle),
                     trailing: const Icon(LucideIcons.chevronRight),
                     onTap: () => const RecycleRoute().push(context),
+                  ),
+                ),
+              if (showOther)
+                Card.filled(
+                  child: ListTile(
+                    dense: true,
+                    leading: const Icon(LucideIcons.notebookPen),
+                    title: Text(text.longRecycle),
+                    trailing: const Icon(LucideIcons.chevronRight),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => LongRecordRecyclePage(
+                          repository: ModNativeMonthRepository(
+                            store: ModMonthStore(store.database),
+                            diaries: getIt<DiaryRepository>(),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               if (showNotes) ...[

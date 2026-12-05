@@ -1,0 +1,178 @@
+import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_logging/moodiary_logging.dart';
+import 'package:moodiary_models/moodiary_models.dart';
+import 'package:moodiary_utils/moodiary_utils.dart';
+import 'package:mui/mui.dart';
+
+import '../../home/mod_continuous.dart' show ModDiary;
+import '../../home/mod_month_native.dart';
+import '../../home/mod_month_store.dart';
+
+class LongRecordRecyclePage extends StatefulWidget {
+  final ModNativeMonthRepository repository;
+
+  const LongRecordRecyclePage({super.key, required this.repository});
+
+  @override
+  State<LongRecordRecyclePage> createState() => _LongRecordRecyclePageState();
+}
+
+typedef _LongRecycleSnapshot = ({
+  Map<String, Diary> topics,
+  List<ModTrashedAppend> appends,
+});
+
+class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
+  late Future<_LongRecycleSnapshot> _snapshot = _load();
+  var _restoring = false;
+
+  Future<_LongRecycleSnapshot> _load() {
+    final repository = widget.repository;
+    return repository.store.db.transaction(() async {
+      final diaries = await repository.diaries.getAllDiaries();
+      return (
+        topics: {
+          for (final diary in diaries)
+            if (ModDiary.isTopic(diary) && !ModDiary.isChild(diary))
+              diary.id: diary,
+        },
+        appends: await repository.listTrashedAppends(),
+      );
+    });
+  }
+
+  void _refresh() {
+    setState(() {
+      _snapshot = _load();
+    });
+  }
+
+  Future<void> _restore(Future<void> Function() action) async {
+    if (_restoring) return;
+    setState(() => _restoring = true);
+    final text = context.l10n.dailynotesNavigation;
+    String? failure;
+    try {
+      await action();
+    } on ModMonthStoreException catch (error, stack) {
+      failure = switch (error.code) {
+        'topic_not_available' => text.longRecycleNeedsParent,
+        'stale_revision' => text.recycleRevisionConflict,
+        _ => text.restoreFailed,
+      };
+      logger.e('Long record restore failed', error: error, stackTrace: stack);
+    } catch (error, stack) {
+      failure = text.restoreFailed;
+      logger.e('Long record restore failed', error: error, stackTrace: stack);
+    }
+    if (!mounted) return;
+    setState(() {
+      _restoring = false;
+      _snapshot = _load();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(failure ?? text.longRecycleRestored)),
+    );
+  }
+
+  String _when(ModTrashedAppend append) {
+    try {
+      final time = DateTime.fromMillisecondsSinceEpoch(
+        append.occurredAtMs,
+        isUtc: true,
+      ).toLocal();
+      return TimeFormat.listDateTime(time);
+    } on ArgumentError {
+      return append.dayKey ?? append.monthKey;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = context.l10n.dailynotesNavigation;
+    final repository = widget.repository;
+    String title(Diary? topic) =>
+        topic == null || topic.title.isEmpty ? text.untitled : topic.title;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(text.longRecycle),
+        actions: [
+          IconButton(
+            onPressed: _restoring ? null : _refresh,
+            tooltip: text.refresh,
+            icon: const Icon(LucideIcons.refreshCw),
+          ),
+        ],
+      ),
+      body: FutureBuilder<_LongRecycleSnapshot>(
+        future: _snapshot,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final data = snapshot.data;
+          if (data == null) {
+            return Center(child: Text(text.longRecycleLoadFailed));
+          }
+          final topics = data.topics.values.where((topic) => !topic.show);
+          return ListView(
+            padding: const .all(12),
+            children: [
+              if (topics.isEmpty && data.appends.isEmpty)
+                ListTile(title: Text(text.longRecycleEmpty)),
+              if (topics.isNotEmpty) ...[
+                ListTile(title: Text(text.longRecycleTopics)),
+                for (final topic in topics)
+                  ListTile(
+                    key: ValueKey(topic.id),
+                    dense: true,
+                    title: Text(title(topic)),
+                    trailing: TextButton(
+                      onPressed: _restoring
+                          ? null
+                          : () => _restore(() async {
+                              if (!await repository.restoreTopic(topic)) {
+                                throw const ModMonthStoreException(
+                                  'stale_revision',
+                                );
+                              }
+                            }),
+                      child: Text(text.restore),
+                    ),
+                  ),
+              ],
+              if (data.appends.isNotEmpty) ...[
+                ListTile(title: Text(text.longRecycleAppends)),
+                for (final append in data.appends)
+                  ListTile(
+                    key: ValueKey(append.blockId),
+                    dense: true,
+                    title: Text(title(data.topics[append.topicId])),
+                    subtitle: Text(
+                      [
+                        _when(append),
+                        if (data.topics[append.topicId]?.show == false)
+                          text.longRecycleNeedsParent,
+                        if (!data.topics.containsKey(append.topicId))
+                          text.longRecycleMissingParent,
+                      ].join('\n'),
+                    ),
+                    trailing: TextButton(
+                      onPressed:
+                          _restoring ||
+                              data.topics[append.topicId]?.show != true
+                          ? null
+                          : () => _restore(() async {
+                              await repository.restoreAppend(append);
+                            }),
+                      child: Text(text.restore),
+                    ),
+                  ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+}

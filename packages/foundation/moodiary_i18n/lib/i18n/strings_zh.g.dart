@@ -2631,6 +2631,30 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '原文件夹不可用，请单独恢复并检查归属。'
 	String get recycleFolderConflict => '原文件夹不可用，请单独恢复并检查归属。';
 
+	/// zh: '长期记录回收站'
+	String get longRecycle => '长期记录回收站';
+
+	/// zh: '已删除的整条记录'
+	String get longRecycleTopics => '已删除的整条记录';
+
+	/// zh: '已删除的单次追加'
+	String get longRecycleAppends => '已删除的单次追加';
+
+	/// zh: '请先恢复所属长期记录。'
+	String get longRecycleNeedsParent => '请先恢复所属长期记录。';
+
+	/// zh: '找不到所属长期记录。'
+	String get longRecycleMissingParent => '找不到所属长期记录。';
+
+	/// zh: '暂无可恢复的整条记录或单次追加。'
+	String get longRecycleEmpty => '暂无可恢复的整条记录或单次追加。';
+
+	/// zh: '无法读取长期记录回收站，请刷新重试。'
+	String get longRecycleLoadFailed => '无法读取长期记录回收站，请刷新重试。';
+
+	/// zh: '已恢复到本机。'
+	String get longRecycleRestored => '已恢复到本机。';
+
 	/// zh: '回收站'
 	String get recycle => '回收站';
 
