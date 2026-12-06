@@ -2643,9 +2643,6 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '已删除的整条记录'
 	String get longRecycleTopics => '已删除的整条记录';
 
-	/// zh: '旧格式追加'
-	String get longRecycleLegacyAppends => '旧格式追加';
-
 	/// zh: '已删除的单次追加'
 	String get longRecycleAppends => '已删除的单次追加';
 

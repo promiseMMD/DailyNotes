@@ -23,6 +23,11 @@ typedef _LongRecycleSnapshot = ({
   List<Diary> legacyAppends,
 });
 
+typedef _RecycleDay = ({
+  List<ModTrashedAppend> appends,
+  List<Diary> legacyAppends,
+});
+
 class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
   late Future<_LongRecycleSnapshot> _snapshot = _load();
   var _restoring = false;
@@ -62,7 +67,8 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     final text = translations.dailynotesNavigation;
     return switch (code) {
       'topic_not_available' => text.longRecycleNeedsParent,
-      'stale_revision' => text.recycleRevisionConflict,
+      'stale_revision' ||
+      'invalid_day_selection' => text.recycleRevisionConflict,
       _ => text.restoreFailed,
     };
   }
@@ -77,11 +83,12 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
   Future<void> _restoreDay(
     Diary topic,
     String day,
-    List<ModTrashedAppend> appends,
+    _RecycleDay selection,
   ) async {
     if (_restoring) return;
     final translations = context.l10n;
     final text = translations.dailynotesNavigation;
+    final count = selection.appends.length + selection.legacyAppends.length;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -92,8 +99,16 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(topic.title.isEmpty ? text.untitled : topic.title),
-              Text(text.longRecycleDayPreview(day: day, count: appends.length)),
-              for (final append in appends) Text(_when(append)),
+              Text(text.longRecycleDayPreview(day: day, count: count)),
+              for (final append in selection.appends)
+                Text(_when(append.occurredAtMs, day)),
+              for (final append in selection.legacyAppends)
+                Text(
+                  [
+                    append.title.isEmpty ? text.untitled : append.title,
+                    TimeFormat.listDateTime(append.time),
+                  ].join(' · '),
+                ),
             ],
           ),
         ),
@@ -111,11 +126,22 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     );
     if (confirmed != true || !mounted || _restoring) return;
     setState(() => _restoring = true);
-    final result = await widget.repository.restoreDay(
-      topicId: topic.id,
-      dayKey: day,
-      appends: appends,
-    );
+    final ModDayRestoreResult result;
+    try {
+      result = await widget.repository.restoreDay(
+        topicId: topic.id,
+        dayKey: day,
+        appends: selection.appends,
+        legacyAppends: selection.legacyAppends,
+      );
+    } on ModMonthStoreException catch (error) {
+      if (!mounted) return;
+      _reloadAfterRestore();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_failureText(error.code, translations))),
+      );
+      return;
+    }
     if (!mounted) return;
     _reloadAfterRestore();
     await showDialog<void>(
@@ -133,13 +159,15 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
                   failed: result.failures.length,
                 ),
               ),
-              for (final failure in result.failures.entries)
+              for (final failure in result.failures)
                 Padding(
                   padding: const .only(top: 8),
                   child: Text(
                     [
-                      _when(failure.key),
-                      _failureText(failure.value, translations),
+                      if (failure.title case final title? when title.isNotEmpty)
+                        title,
+                      _when(failure.occurredAtMs, day),
+                      _failureText(failure.code, translations),
                     ].join('\n'),
                   ),
                 ),
@@ -178,15 +206,15 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     );
   }
 
-  String _when(ModTrashedAppend append) {
+  String _when(int occurredAtMs, String fallback) {
     try {
       final time = DateTime.fromMillisecondsSinceEpoch(
-        append.occurredAtMs,
+        occurredAtMs,
         isUtc: true,
       ).toLocal();
       return TimeFormat.listDateTime(time);
     } on ArgumentError {
-      return append.dayKey ?? append.monthKey;
+      return fallback;
     }
   }
 
@@ -247,12 +275,27 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
             return Center(child: Text(text.longRecycleLoadFailed));
           }
           final topics = data.topics.values.where((topic) => !topic.show);
-          final days = <(String, String?), List<ModTrashedAppend>>{};
+          final days = <(String?, String?), _RecycleDay>{};
+          _RecycleDay group(String? topic, String? day) => days.putIfAbsent((
+            topic,
+            day,
+          ), () => (appends: [], legacyAppends: []));
           for (final append in data.appends) {
-            days
-                .putIfAbsent((append.topicId, append.dayKey), () => [])
-                .add(append);
+            group(append.topicId, append.dayKey).appends.add(append);
           }
+          for (final append in data.legacyAppends) {
+            group(
+              ModNativeMonthRepository.legacyAppendParentId(append),
+              ModNativeMonthRepository.legacyAppendDay(append),
+            ).legacyAppends.add(append);
+          }
+          final orderedDays = days.entries.toList()
+            ..sort((a, b) {
+              final byDay = (b.key.$2 ?? '').compareTo(a.key.$2 ?? '');
+              return byDay == 0
+                  ? (a.key.$1 ?? '').compareTo(b.key.$1 ?? '')
+                  : byDay;
+            });
           return ListView(
             padding: const .all(12),
             children: [
@@ -281,14 +324,9 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
                     ),
                   ),
               ],
-              if (data.legacyAppends.isNotEmpty) ...[
-                ListTile(title: Text(text.longRecycleLegacyAppends)),
-                for (final append in data.legacyAppends)
-                  _legacyRow(append, data.topics),
-              ],
-              if (data.appends.isNotEmpty) ...[
+              if (orderedDays.isNotEmpty) ...[
                 ListTile(title: Text(text.longRecycleAppends)),
-                for (final group in days.entries) ...[
+                for (final group in orderedDays) ...[
                   if (group.key.$2 case final day?)
                     ListTile(
                       dense: true,
@@ -307,14 +345,17 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
                         child: Text(text.longRecycleRestoreDay),
                       ),
                     ),
-                  for (final append in group.value)
+                  for (final append in group.value.appends)
                     ListTile(
                       key: ValueKey(append.blockId),
                       dense: true,
                       title: Text(title(data.topics[append.topicId])),
                       subtitle: Text(
                         [
-                          _when(append),
+                          _when(
+                            append.occurredAtMs,
+                            append.dayKey ?? append.monthKey,
+                          ),
                           if (data.topics[append.topicId]?.show == false)
                             text.longRecycleNeedsParent,
                           if (!data.topics.containsKey(append.topicId))
@@ -332,6 +373,8 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
                         child: Text(text.restore),
                       ),
                     ),
+                  for (final append in group.value.legacyAppends)
+                    _legacyRow(append, data.topics),
                 ],
               ],
             ],

@@ -78,9 +78,15 @@ typedef ModTrashedAppend = ({
   int occurredAtMs,
 });
 
+typedef ModDayRestoreFailure = ({
+  int occurredAtMs,
+  String? title,
+  String code,
+});
+
 typedef ModDayRestoreResult = ({
   int restored,
-  Map<ModTrashedAppend, String> failures,
+  List<ModDayRestoreFailure> failures,
 });
 
 /// Same DB connection and CAS store as the PC HTTP handler; never creates a
@@ -221,6 +227,8 @@ class ModNativeMonthRepository {
     return link.substring(ModDiary.entryPrefix.length);
   }
 
+  static String legacyAppendDay(Diary diary) => modDayKey(diary.time.toLocal());
+
   Future<void> restoreLegacyAppend(Diary selected) async {
     final parentId = legacyAppendParentId(selected);
     if (parentId == null) {
@@ -272,28 +280,54 @@ class ModNativeMonthRepository {
     required String topicId,
     required String dayKey,
     required List<ModTrashedAppend> appends,
+    List<Diary> legacyAppends = const [],
   }) async {
     final selection = <String, ModTrashedAppend>{};
     for (final append in appends) {
       if (append.topicId != topicId || append.dayKey != dayKey) {
-        throw ArgumentError('Append does not belong to the selected day');
+        throw const ModMonthStoreException('invalid_day_selection');
       }
       selection.putIfAbsent(append.blockId, () => append);
     }
-    final failures = <ModTrashedAppend, String>{};
-    for (final append in selection.values) {
+    final legacySelection = <String, Diary>{};
+    for (final append in legacyAppends) {
+      if (legacyAppendParentId(append) != topicId || legacyAppendDay(append) != dayKey) {
+        throw const ModMonthStoreException('invalid_day_selection');
+      }
+      legacySelection.putIfAbsent(append.id, () => append);
+    }
+
+    final failures = <ModDayRestoreFailure>[];
+    Future<void> restore(
+      Future<void> Function() action,
+      int occurredAtMs, {
+      String? title,
+    }) async {
       try {
-        await restoreAppend(append);
+        await action();
       } on ModMonthStoreException catch (error) {
-        failures[append] = error.code;
+        failures.add((occurredAtMs: occurredAtMs, title: title, code: error.code));
       } catch (error, stack) {
         logger.e('Long record entry restore failed', error: error, stackTrace: stack);
-        failures[append] = 'write_failed';
+        failures.add((occurredAtMs: occurredAtMs, title: title, code: 'write_failed'));
       }
     }
+
+    for (final append in selection.values) {
+      await restore(() async {
+        await restoreAppend(append);
+      }, append.occurredAtMs);
+    }
+    for (final append in legacySelection.values) {
+      await restore(
+        () => restoreLegacyAppend(append),
+        append.time.millisecondsSinceEpoch,
+        title: append.title,
+      );
+    }
     return (
-      restored: selection.length - failures.length,
-      failures: Map<ModTrashedAppend, String>.unmodifiable(failures),
+      restored: selection.length + legacySelection.length - failures.length,
+      failures: List<ModDayRestoreFailure>.unmodifiable(failures),
     );
   }
 

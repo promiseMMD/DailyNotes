@@ -61,7 +61,22 @@ void main() {
       show: false,
       tags: ['${ModDiary.entryPrefix}${topic.id}'],
     );
+    final legacyForDay = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: 'Legacy day entry',
+      content: laterBody,
+      time: DateTime(2026, 11, 7, 12).toUtc(),
+      show: false,
+      tags: legacy.tags,
+    );
+    final addedAfterPreview = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: 'Newly trashed entry',
+      content: originalBody,
+      time: legacyForDay.time,
+      show: false,
+      tags: legacy.tags,
+    );
     late Diary originalLegacy;
+    late Diary originalLegacyForDay;
     late ModTrashedAppend selected;
     await tester.runAsync(() async {
       await dailyStore.open();
@@ -91,7 +106,10 @@ void main() {
           deleted: true,
         ),
       );
-      await diaryRepository.insertADiary(legacy, index: .skip);
+      await diaryRepository.insertDiaries([legacy, legacyForDay], index: .skip);
+      originalLegacyForDay = (await diaryRepository.getDiaryByBusinessId(
+        legacyForDay.id,
+      ))!;
       originalLegacy = (await diaryRepository.getDiaryByBusinessId(legacy.id))!;
       await diaryRepository.setVisibility(topic, show: false);
       await expectLater(
@@ -152,7 +170,7 @@ void main() {
       await waitForSnapshot();
     });
     await tester.pumpAndSettle();
-    expect(find.textContaining(text.longRecycleNeedsParent), findsNWidgets(3));
+    expect(find.textContaining(text.longRecycleNeedsParent), findsNWidgets(4));
     Finder restoreButton(String id) => find.descendant(
       of: find.byKey(ValueKey(id)),
       matching: find.widgetWithText(TextButton, text.restore),
@@ -174,7 +192,7 @@ void main() {
       isNotNull,
     );
 
-    expect(find.text(text.longRecycleLegacyAppends), findsOneWidget);
+    expect(find.text(legacy.title), findsOneWidget);
     await tester.runAsync(() async {
       await tester.tap(restoreButton(legacy.id));
       await diaryRepository.getRecycleBinDiaries();
@@ -198,13 +216,13 @@ void main() {
         ),
       );
     });
-    expect(find.text(text.longRecycleLegacyAppends), findsNothing);
+    expect(find.text(legacy.title), findsNothing);
 
     await tester.runAsync(() async {
       await tester.tap(find.text(text.longRecycleRestoreDay));
       await tester.pumpAndSettle();
       expect(
-        find.text(text.longRecycleDayPreview(day: date, count: 2)),
+        find.text(text.longRecycleDayPreview(day: date, count: 3)),
         findsOneWidget,
       );
       final blocks = await repository.store.readMonth(
@@ -223,6 +241,7 @@ void main() {
           deleted: true,
         ),
       );
+      await diaryRepository.insertADiary(addedAfterPreview, index: .skip);
       await tester.tap(find.widgetWithText(FilledButton, text.restore));
       final result = find.text(text.recycleRestoreResult);
       for (var i = 0; i < 25 && result.evaluate().isEmpty; i++) {
@@ -233,7 +252,7 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(
-      find.text(text.recycleRestoreCounts(restored: 1, failed: 1)),
+      find.text(text.recycleRestoreCounts(restored: 2, failed: 1)),
       findsOneWidget,
     );
     expect(find.textContaining(text.recycleRevisionConflict), findsOneWidget);
@@ -265,6 +284,42 @@ void main() {
           ),
         ),
       );
+      final legacyRestored = (await diaryRepository.getDiaryByBusinessId(
+        legacyForDay.id,
+      ))!;
+      expect(
+        legacyRestored,
+        originalLegacyForDay.copyWith(
+          show: true,
+          lastModified: legacyRestored.lastModified,
+        ),
+      );
+      final pending = (await diaryRepository.getDiaryByBusinessId(
+        addedAfterPreview.id,
+      ))!;
+      expect(pending.show, isFalse);
+      await expectLater(
+        repository.restoreDay(
+          topicId: topic.id,
+          dayKey: date,
+          appends: const [],
+          legacyAppends: [
+            pending,
+            pending.copyWith(time: DateTime(2026, 11, 8, 12)),
+          ],
+        ),
+        throwsA(
+          isA<ModMonthStoreException>().having(
+            (error) => error.code,
+            'code',
+            'invalid_day_selection',
+          ),
+        ),
+      );
+      expect(
+        (await diaryRepository.getDiaryByBusinessId(pending.id))!.show,
+        isFalse,
+      );
       final remaining = (await repository.listTrashedAppends()).single;
       expect(remaining.blockId, 'append-conflict');
       expect(remaining.revisionId, 'rev-altered-sibling');
@@ -272,8 +327,9 @@ void main() {
         topicId: topic.id,
         dayKey: date,
         appends: [remaining, remaining],
+        legacyAppends: [pending, pending],
       );
-      expect(duplicate.restored, 1);
+      expect(duplicate.restored, 2);
       expect(duplicate.failures, isEmpty);
       expect(await repository.listTrashedAppends(), isEmpty);
     });
