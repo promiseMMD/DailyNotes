@@ -18,7 +18,7 @@ import 'media_item.dart';
 
 enum IndexMode { inline, skip }
 
-enum LinkedDiaryRestoreResult { restored, stale, parentUnavailable }
+enum LinkedDiaryVisibilityResult { updated, stale, parentUnavailable }
 
 typedef PlaceFootprint = ({int count, DateTime first, DateTime last});
 
@@ -302,7 +302,7 @@ class DiaryRepository {
 
   /// Restores a linked diary only while its original snapshot and a valid
   /// visible parent still exist. [matchesParent] is a pure domain check.
-  Future<LinkedDiaryRestoreResult> restoreLinkedDiary({
+  Future<LinkedDiaryVisibilityResult> restoreLinkedDiary({
     required Diary expectedSnapshot,
     required String parentId,
     required bool Function(Diary) matchesParent,
@@ -311,27 +311,68 @@ class DiaryRepository {
       return .stale;
     }
     Diary? restored;
-    final result = await _db.transaction<LinkedDiaryRestoreResult>(() async {
+    final result = await _db.transaction<LinkedDiaryVisibilityResult>(() async {
       final current = await getDiaryByBusinessId(expectedSnapshot.id);
       if (current != expectedSnapshot) return .stale;
       final parent = await getDiaryByBusinessId(parentId);
       if (parent == null || !parent.show || !matchesParent(parent)) {
         return .parentUnavailable;
       }
-      final next = touched(expectedSnapshot.copyWith(show: true));
-      await (_db.update(
-        _db.diaries,
-      )..where((row) => row.id.equals(next.id))).write(
-        DiariesCompanion(
-          show: const Value(1),
-          lastModified: Value(dbTime(next.lastModified)),
-        ),
-      );
-      restored = next;
-      return .restored;
+      restored = await _writeDiaryVisibility(expectedSnapshot, show: true);
+      return .updated;
     });
     if (restored case final diary?) _events.add(DiaryUpdated(diary));
     return result;
+  }
+
+  /// Hides the entire confirmed set of linked diaries in a single transaction.
+  /// [matchesParent] and [matchesEntry] must be pure domain checks.
+  Future<LinkedDiaryVisibilityResult> trashLinkedDiaries({
+    required String parentId,
+    required DateTime start,
+    required DateTime end,
+    required bool Function(Diary) matchesParent,
+    required bool Function(Diary) matchesEntry,
+    required List<Diary> expectedSnapshots,
+  }) async {
+    final expected = {for (final diary in expectedSnapshots) diary.id: diary};
+    if (expected.isEmpty ||
+        expected.length != expectedSnapshots.length ||
+        expected.containsKey(parentId)) {
+      return .stale;
+    }
+    final trashed = <Diary>[];
+    final result = await _db.transaction<LinkedDiaryVisibilityResult>(() async {
+      final parent = await getDiaryByBusinessId(parentId);
+      if (parent == null || !parent.show || !matchesParent(parent)) {
+        return .parentUnavailable;
+      }
+      final live = (await getDiariesByDateRange(start, end))
+          .where((diary) => diary.id != parentId && matchesEntry(diary))
+          .toList();
+      if (live.length != expected.length ||
+          live.any((diary) => expected[diary.id] != diary)) {
+        return .stale;
+      }
+      for (final diary in live) {
+        trashed.add(await _writeDiaryVisibility(diary, show: false));
+      }
+      return .updated;
+    });
+    for (final diary in trashed) {
+      _events.add(DiaryUpdated(diary));
+    }
+    return result;
+  }
+
+  Future<Diary> _writeDiaryVisibility(Diary diary, {required bool show}) async {
+    final next = touched(diary.copyWith(show: show));
+    await (_db.update(_db.diaries)..where((row) => row.id.equals(next.id)))
+        .write(DiariesCompanion(
+          show: Value(show ? 1 : 0),
+          lastModified: Value(dbTime(next.lastModified)),
+        ));
+    return next;
   }
 
   Future<void> updateADiary({

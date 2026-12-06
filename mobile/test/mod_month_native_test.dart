@@ -202,6 +202,78 @@ void main() {
     expect(ops.read<int>('n'), 2);
   });
 
+  test('legacy day trash guards the selected scope and rolls back partial writes', () async {
+    final start = DateTime(2026, 11, 7);
+    final next = DateTime(2026, 11, 8);
+    const day = '2026-11-07';
+    Diary legacy(String title, DateTime time, {String parent = topicId}) =>
+        Diary.empty(type: DiaryType.tiptap).copyWith(
+          title: title,
+          content: body(title),
+          tags: ['${ModDiary.entryPrefix}$parent'],
+          time: time.toUtc(),
+        );
+    final first = legacy('First', start);
+    final last = legacy('Last microsecond', next.subtract(const Duration(microseconds: 1)));
+    final tomorrow = legacy('Next day', next);
+    final unrelated = legacy('Other topic', start, parent: 'unrelated-topic');
+    await diaries.insertDiaries([first, last, tomorrow, unrelated], index: .skip);
+    final snapshots = [
+      (await diaries.getDiaryByBusinessId(first.id))!,
+      (await diaries.getDiaryByBusinessId(last.id))!,
+    ];
+
+    Future<int> trash(List<Diary> selected) => native.trashLegacyDay(
+      topicId: topicId,
+      dayKey: day,
+      expected: selected,
+    );
+    await expectLater(
+      trash([snapshots.first]),
+      throwsA(isA<ModMonthStoreException>().having((e) => e.code, 'code', 'stale_day')),
+    );
+    expect(await diaries.getDiaryByBusinessId(first.id), snapshots.first);
+
+    final dateOrder = await diaries.getDiariesByDateRange(start, next);
+    final failing = dateOrder.where((row) => [first.id, last.id].contains(row.id)).last;
+    await db.customStatement("""
+      CREATE TRIGGER fail_legacy_trash BEFORE UPDATE OF show ON diaries
+      WHEN OLD.id = '${failing.id}' AND NEW.show = 0
+      BEGIN SELECT RAISE(ABORT, 'injected legacy batch error'); END
+    """);
+    final published = <DiaryEvent>[];
+    final subscription = diaries.diaryEvents.listen(published.add);
+    addTearDown(subscription.cancel);
+    await expectLater(trash(snapshots), throwsA(anything));
+    expect(await diaries.getDiaryByBusinessId(first.id), snapshots.first);
+    expect(await diaries.getDiaryByBusinessId(last.id), snapshots.last);
+    expect(published, isEmpty);
+    await db.customStatement('DROP TRIGGER fail_legacy_trash');
+
+    expect(await trash(snapshots), 2);
+    expect(notifications, [topicId]);
+    for (final original in snapshots) {
+      final trashed = (await diaries.getDiaryByBusinessId(original.id))!;
+      expect(trashed, original.copyWith(show: false, lastModified: trashed.lastModified));
+    }
+    expect((await diaries.getDiaryByBusinessId(tomorrow.id))!.show, isTrue);
+    expect((await diaries.getDiaryByBusinessId(unrelated.id))!.show, isTrue);
+
+    final trashed = await diaries.getRecycleBinDiaries();
+    final restored = await native.restoreDay(
+      topicId: topicId,
+      dayKey: day,
+      appends: const [],
+      legacyAppends: trashed,
+    );
+    expect(restored.restored, 2);
+    expect(restored.failures, isEmpty);
+    for (final original in snapshots) {
+      final recovered = (await diaries.getDiaryByBusinessId(original.id))!;
+      expect(recovered, original.copyWith(lastModified: recovered.lastModified));
+    }
+  });
+
   test('topic deletion between load and save refuses writes without orphan blocks', () async {
     await native.load(topicId,month);
     await diaries.updateADiary(newDiary: topic.copyWith(show:false), index: IndexMode.skip);

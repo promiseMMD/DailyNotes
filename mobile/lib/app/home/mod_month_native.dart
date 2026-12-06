@@ -240,10 +240,40 @@ class ModNativeMonthRepository {
       matchesParent: (diary) => ModDiary.isTopic(diary) && !ModDiary.isChild(diary),
     );
     switch (result) {
-      case .restored:
+      case .updated:
         _notifyCommitted(parentId);
       case .stale:
         throw const ModMonthStoreException('stale_revision');
+      case .parentUnavailable:
+        throw const ModMonthStoreException('topic_not_available');
+    }
+  }
+
+  Future<int> trashLegacyDay({
+    required String topicId,
+    required String dayKey,
+    required List<Diary> expected,
+  }) async {
+    if (!modValidArchiveDay(dayKey)) {
+      throw const ModMonthStoreException('invalid_day_selection');
+    }
+    final start = DateTime.parse(dayKey);
+    final next = DateTime(start.year, start.month, start.day + 1);
+    final result = await diaries.trashLinkedDiaries(
+      parentId: topicId,
+      start: start,
+      end: next.subtract(const Duration(microseconds: 1)),
+      matchesParent: (diary) => ModDiary.isTopic(diary) && !ModDiary.isChild(diary),
+      matchesEntry: (diary) =>
+          legacyAppendParentId(diary) == topicId && legacyAppendDay(diary) == dayKey,
+      expectedSnapshots: expected,
+    );
+    switch (result) {
+      case .updated:
+        _notifyCommitted(topicId);
+        return expected.length;
+      case .stale:
+        throw const ModMonthStoreException('stale_day');
       case .parentUnavailable:
         throw const ModMonthStoreException('topic_not_available');
     }

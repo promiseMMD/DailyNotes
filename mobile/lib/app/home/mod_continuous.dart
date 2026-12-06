@@ -10,6 +10,7 @@ import 'package:mui/mui.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_files/moodiary_files.dart';
+import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_router/moodiary_router.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
@@ -481,6 +482,11 @@ class ModLegacyTopicPage extends StatefulWidget {
 }
 
 class _ModTopicPageState extends State<ModLegacyTopicPage> {
+  late final _repository = ModNativeMonthRepository(
+    store: ModMonthStore(getIt<MoodiaryDatabase>()),
+    diaries: ModDiary.repo,
+  );
+  bool _trashingDay = false;
   Diary? _topic;
   List<Diary> _entries = const [];
   StreamSubscription<DiaryEvent>? _sub;
@@ -499,6 +505,58 @@ class _ModTopicPageState extends State<ModLegacyTopicPage> {
       if (mounted) setState(() { _topic = matches.isEmpty ? null : matches.first; _entries = entries; });
     } catch (_) { /* Display previous data on transient errors. */ }
   }
+  Future<void> _trashLegacyDay(ModMonthDay day) async {
+    if (_trashingDay) return;
+    final translations = context.l10n;
+    final text = translations.month;
+    final dayKey = modDayKey(day.date);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(text.trashDayTitle),
+        content: Text(text.trashLegacyDayConfirm(day: dayKey, count: day.records.length)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(translations.common.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(text.trashDayAction),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || _trashingDay) return;
+    setState(() => _trashingDay = true);
+    late final String message;
+    try {
+      final count = await _repository.trashLegacyDay(
+        topicId: widget.topicId,
+        dayKey: dayKey,
+        expected: day.records,
+      );
+      message = text.trashDayDone(count: count);
+    } on ModMonthStoreException catch (error, stack) {
+      logger.e('Legacy day recycle failed', error: error, stackTrace: stack);
+      message = switch (error.code) {
+        'stale_day' => text.trashDayChanged,
+        'topic_not_available' => text.trashDayTopicUnavailable,
+        _ => text.trashDayFailed,
+      };
+    } catch (error, stack) {
+      logger.e('Legacy day recycle failed', error: error, stackTrace: stack);
+      message = text.trashDayFailed;
+    }
+    if (!mounted) return;
+    await _reload();
+    if (!mounted) return;
+    setState(() => _trashingDay = false);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
   @override
   void dispose() { _sub?.cancel(); super.dispose(); }
 
@@ -517,9 +575,6 @@ class _ModTopicPageState extends State<ModLegacyTopicPage> {
           : Builder(builder: (context) {
               final months = ModMonthlyIndex.fromChildDiaries(_entries);
               return ListView(padding: const EdgeInsets.fromLTRB(12, 8, 12, 100), children: [
-                Padding(padding: const EdgeInsets.all(12), child: Text(
-                  '3.0 月度浏览（只读索引）：目前旧记录仍独立保存，尚未执行真实月度日记合并。',
-                  style: context.theme.typography.bodySmall.onSurfaceVariant)),
                 for (var m = 0; m < months.length; m++)
                   Card(child: ExpansionTile(
                     key: PageStorageKey('mod-month-${months[m].key}'),
@@ -534,6 +589,20 @@ class _ModTopicPageState extends State<ModLegacyTopicPage> {
                           title: Text(_date(months[m].days[i].date)),
                           subtitle: Text('${months[m].days[i].records.length} 条'),
                           children: [
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton.icon(
+                                onPressed: _trashingDay ||
+                                        months[m].days[i].records.any(
+                                          (entry) =>
+                                              ModNativeMonthRepository.legacyAppendParentId(entry) != topic.id,
+                                        )
+                                    ? null
+                                    : () => _trashLegacyDay(months[m].days[i]),
+                                icon: const Icon(LucideIcons.trash2),
+                                label: Text(context.l10n.month.trashDayAction),
+                              ),
+                            ),
                             for (final entry in months[m].days[i].records)
                               ListTile(
                                 title: Text(entry.contentText, maxLines: 3,

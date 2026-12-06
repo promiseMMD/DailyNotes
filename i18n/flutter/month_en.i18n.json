@@ -35,6 +35,7 @@
   "trashDayAction": "Move to recycle bin",
   "trashDayTitle": "Move this day to the recycle bin?",
   "trashDayConfirm": "All {count} entries dated {day} will move to the recycle bin, including entries hidden by the current search.",
+  "trashLegacyDayConfirm": "Move {count} legacy entries dated {day} to the recycle bin.",
   "trashDayDone": "Moved {count} entries to the recycle bin.",
   "trashDayChanged": "The day changed. Review the current entries before retrying.",
   "trashDayTopicUnavailable": "The parent long record is unavailable.",

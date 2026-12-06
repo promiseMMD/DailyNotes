@@ -4193,6 +4193,9 @@ class Translations$month$zh {
 	/// zh: '{day} 的全部 {count} 条追加将移入回收站，包括当前搜索未显示的条目。'
 	String trashDayConfirm({required Object day, required Object count}) => '${day} 的全部 ${count} 条追加将移入回收站，包括当前搜索未显示的条目。';
 
+	/// zh: '将 {day} 的 {count} 条旧格式追加移入回收站。'
+	String trashLegacyDayConfirm({required Object day, required Object count}) => '将 ${day} 的 ${count} 条旧格式追加移入回收站。';
+
 	/// zh: '已将 {count} 条追加移入回收站。'
 	String trashDayDone({required Object count}) => '已将 ${count} 条追加移入回收站。';
 
