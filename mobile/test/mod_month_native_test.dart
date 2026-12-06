@@ -274,6 +274,64 @@ void main() {
     }
   });
 
+  test('mixed day trash rolls back both formats and restores the same snapshots', () async {
+    const day = '2026-11-07';
+    final nativeEntry = await native.commit(operation(text: 'Native'));
+    final legacy = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: 'Legacy',
+      content: body('Legacy'),
+      time: DateTime(2026, 11, 7, 12).toUtc(),
+      tags: ['${ModDiary.entryPrefix}$topicId'],
+    );
+    await diaries.insertADiary(legacy, index: .skip);
+    final preview = await native.load(topicId, month);
+    final legacySnapshot = preview.legacyAppends.single;
+    final revisions = {nativeEntry.blockId: nativeEntry.revisionId};
+    Future<int> trash(List<Diary> legacyEntries) => native.trashDay(
+      topicId: topicId,
+      dayKey: day,
+      expectedRevisions: revisions,
+      expectedLegacy: legacyEntries,
+    );
+
+    await expectLater(
+      trash([]),
+      throwsA(isA<ModMonthStoreException>().having((e) => e.code, 'code', 'stale_day')),
+    );
+    expect(await native.listTrashedAppends(), isEmpty);
+
+    await db.customStatement("""
+      CREATE TRIGGER fail_mixed_trash BEFORE INSERT ON mod_month_revisions
+      WHEN NEW.deleted = 1
+      BEGIN SELECT RAISE(ABORT, 'injected native write failure'); END
+    """);
+    final published = <DiaryEvent>[];
+    final subscription = diaries.diaryEvents.listen(published.add);
+    addTearDown(subscription.cancel);
+    await expectLater(trash([legacySnapshot]), throwsA(anything));
+    expect(await diaries.getDiaryByBusinessId(legacy.id), legacySnapshot);
+    expect(await native.listTrashedAppends(), isEmpty);
+    expect(published, isEmpty);
+    expect(notifications, [topicId]);
+    await db.customStatement('DROP TRIGGER fail_mixed_trash');
+
+    expect(await trash([legacySnapshot]), 2);
+    final hiddenLegacy = (await diaries.getDiaryByBusinessId(legacy.id))!;
+    expect(hiddenLegacy, legacySnapshot.copyWith(show: false, lastModified: hiddenLegacy.lastModified));
+    final hiddenNative = (await native.listTrashedAppends()).single;
+    expect(hiddenNative.blockId, nativeEntry.blockId);
+    final restored = await native.restoreDay(
+      topicId: topicId,
+      dayKey: day,
+      appends: [hiddenNative],
+      legacyAppends: [hiddenLegacy],
+    );
+    expect(restored.restored, 2);
+    expect(restored.failures, isEmpty);
+    expect((await diaries.getDiaryByBusinessId(legacy.id))!.content, legacySnapshot.content);
+    expect((await native.load(topicId, month)).blocks.single.tiptapJson, nativeEntry.tiptapJson);
+  });
+
   test('topic deletion between load and save refuses writes without orphan blocks', () async {
     await native.load(topicId,month);
     await diaries.updateADiary(newDiary: topic.copyWith(show:false), index: IndexMode.skip);

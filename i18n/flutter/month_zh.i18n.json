@@ -35,6 +35,7 @@
   "trashDayAction": "移入回收站",
   "trashDayTitle": "将当天追加移入回收站？",
   "trashDayConfirm": "{day} 的全部 {count} 条追加将移入回收站，包括当前搜索未显示的条目。",
+  "trashMixedDayConfirm": "将 {day} 的 {nativeCount} 条原生追加和 {legacyCount} 条旧格式追加移入回收站。范围包括当前搜索未显示的条目。",
   "trashLegacyDayConfirm": "将 {day} 的 {count} 条旧格式追加移入回收站。",
   "trashDayDone": "已将 {count} 条追加移入回收站。",
   "trashDayChanged": "当天记录已有变化，请核对后重试。",

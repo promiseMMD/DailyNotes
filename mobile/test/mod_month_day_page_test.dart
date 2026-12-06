@@ -35,6 +35,8 @@ class _Repository extends ModNativeMonthRepository{
   final blocks=<String,ModStoredBlock>{};
   final attempts=<ModMonthMutation>[];
   Map<String, String>? trashedDay;
+  List<Diary> legacyEntries = [];
+  List<Diary> trashedLegacy = [];
   bool failReads=false;
   bool loseAcknowledgement=false;
   int reads=0;
@@ -52,21 +54,24 @@ class _Repository extends ModNativeMonthRepository{
       content:doc('topic'),contentText:'topic',imageName:[],audioName:[],videoName:[],
       tags:[ModDiary.topicTag],type:DiaryType.tiptap).copyWith(id:topic),
       monthKey:month,months:{month,'2026-11'}.toList(),legacyCount:0,
-      blocks:blocks.values.where((b)=>b.monthKey==month));
+      blocks:blocks.values.where((b)=>b.monthKey==month), legacyAppends:legacyEntries);
   }
   @override
   Future<int> trashDay({
     required String topicId,
     required String dayKey,
     required Map<String, String> expectedRevisions,
+    List<Diary> expectedLegacy = const [],
   }) async {
     expect(topicId, topic);
     expect(dayKey, selectedDay);
     trashedDay = expectedRevisions;
+    trashedLegacy = expectedLegacy;
+    legacyEntries = [];
     for (final id in expectedRevisions.keys) {
       blocks.remove(id);
     }
-    return expectedRevisions.length;
+    return expectedRevisions.length + expectedLegacy.length;
   }
   @override Future<ModStoredBlock> commit(ModMonthMutation op)async{
     attempts.add(op);
@@ -149,6 +154,36 @@ void main(){
       'a-later-created': 'revision-a-later-created',
     });
     expect(find.text(l10n.month.dayCount(count: 0)), findsOneWidget);
+  });
+
+  testWidgets('daily recycle preview includes both formats for the same day', (
+    tester,
+  ) async {
+    final legacy = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: 'Legacy entry',
+      tags: ['${ModDiary.entryPrefix}$topic'],
+      time: DateTime(2026, 11, 1, 12).toUtc(),
+    );
+    final other = legacy.copyWith(
+      id: 'other-day-legacy',
+      time: DateTime(2026, 11, 8, 12).toUtc(),
+    );
+    repository.legacyEntries = [legacy, other];
+    await mount(tester);
+    await tester.tap(find.text(l10n.month.trashDayAction));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(l10n.month.trashMixedDayConfirm(
+        day: selectedDay,
+        nativeCount: 2,
+        legacyCount: 1,
+      )),
+      findsOneWidget,
+    );
+    await tester.tap(find.widgetWithText(FilledButton, l10n.month.trashDayAction));
+    await tester.pumpAndSettle();
+    expect(repository.trashedLegacy, [legacy]);
+    expect(repository.trashedDay, hasLength(2));
   });
 
   testWidgets('month day header opens a separate daily route and Back preserves month view',(tester)async{

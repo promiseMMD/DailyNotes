@@ -63,10 +63,14 @@ class ModNativeMonthSnapshot {
   final List<String> months;
   final List<ModStoredBlock> blocks;
   final int legacyCount;
+  final List<Diary> legacyAppends;
   ModNativeMonthSnapshot({required this.topic, required this.monthKey,
     required Iterable<String> months, required Iterable<ModStoredBlock> blocks,
     required this.legacyCount,
-  }) : months = List.unmodifiable(months), blocks = List.unmodifiable(blocks);
+    Iterable<Diary> legacyAppends = const [],
+  }) : months = List.unmodifiable(months),
+      blocks = List.unmodifiable(blocks),
+      legacyAppends = List.unmodifiable(legacyAppends);
 }
 
 typedef ModTrashedAppend = ({
@@ -144,7 +148,13 @@ class ModNativeMonthRepository {
     return ModNativeMonthSnapshot(topic: topic, monthKey: monthKey,
       months: months, blocks: blocks,
       legacyCount: all.where((d) => d.show &&
-        ModDiary.topicIdOf(d) == topicId).length);
+        ModDiary.topicIdOf(d) == topicId).length,
+      legacyAppends: all.where(
+        (diary) => diary.show &&
+            legacyAppendParentId(diary) == topicId &&
+            legacyAppendDay(diary).startsWith('$monthKey-'),
+      ),
+    );
   });
 
   /// Read raw current heads for an explicit recovery screen after the normal
@@ -254,6 +264,18 @@ class ModNativeMonthRepository {
     required String dayKey,
     required List<Diary> expected,
   }) async {
+    final selection = List<Diary>.of(expected);
+    await _trashLegacyEntries(topicId: topicId, dayKey: dayKey, expected: selection);
+    _notifyCommitted(topicId);
+    return selection.length;
+  }
+
+  Future<void> _trashLegacyEntries({
+    required String topicId,
+    required String dayKey,
+    required List<Diary> expected,
+    Future<void> Function(MoodiaryDatabase)? writeRelated,
+  }) async {
     if (!modValidArchiveDay(dayKey)) {
       throw const ModMonthStoreException('invalid_day_selection');
     }
@@ -267,11 +289,11 @@ class ModNativeMonthRepository {
       matchesEntry: (diary) =>
           legacyAppendParentId(diary) == topicId && legacyAppendDay(diary) == dayKey,
       expectedSnapshots: expected,
+      writeRelated: writeRelated,
     );
     switch (result) {
       case .updated:
-        _notifyCommitted(topicId);
-        return expected.length;
+        return;
       case .stale:
         throw const ModMonthStoreException('stale_day');
       case .parentUnavailable:
@@ -361,42 +383,52 @@ class ModNativeMonthRepository {
     );
   }
 
-  /// Moves the entire confirmed day to the recycle bin as one transaction.
+  /// Moves the confirmed native and legacy entries together as one transaction.
   Future<int> trashDay({
     required String topicId,
     required String dayKey,
     required Map<String, String> expectedRevisions,
+    List<Diary> expectedLegacy = const [],
   }) async {
-    if (!modValidArchiveDay(dayKey) || expectedRevisions.isEmpty) {
+    if (!modValidArchiveDay(dayKey) ||
+        (expectedRevisions.isEmpty && expectedLegacy.isEmpty)) {
       throw const ModMonthStoreException('invalid_day_selection');
     }
     final revisions = Map<String, String>.of(expectedRevisions);
+    final legacy = List<Diary>.of(expectedLegacy);
     final monthKey = dayKey.substring(0, 7);
-    final count = await store.db.transaction(() async {
-      final blocks = await readRecoveryMonth(topicId, monthKey);
-      final entries = blocks
-          .where((block) =>
-              block.kind == 'entry' && block.dayKey == dayKey && !block.deleted)
-          .toList();
-      if (entries.length != revisions.length ||
-          entries.any((entry) => revisions[entry.blockId] != entry.revisionId)) {
-        throw const ModMonthStoreException('stale_day');
-      }
+    await _trashLegacyEntries(
+      topicId: topicId,
+      dayKey: dayKey,
+      expected: legacy,
+      writeRelated: (database) async {
+        if (!identical(database, store.db)) {
+          throw const ModMonthStoreException('database_mismatch');
+        }
+        final blocks = await readRecoveryMonth(topicId, monthKey);
+        final entries = blocks
+            .where((block) =>
+                block.kind == 'entry' && block.dayKey == dayKey && !block.deleted)
+            .toList();
+        if (entries.length != revisions.length ||
+            entries.any((entry) => revisions[entry.blockId] != entry.revisionId)) {
+          throw const ModMonthStoreException('stale_day');
+        }
 
-      for (final entry in entries) {
-        await _writeOperation(
-          ModMonthMutation.fromBlock(
-            entry,
-            operationId: uuidV7(),
-            revisionId: uuidV7(),
-            deleted: true,
-          ),
-        );
-      }
-      return entries.length;
-    });
+        for (final entry in entries) {
+          await _writeOperation(
+            ModMonthMutation.fromBlock(
+              entry,
+              operationId: uuidV7(),
+              revisionId: uuidV7(),
+              deleted: true,
+            ),
+          );
+        }
+      },
+    );
     _notifyCommitted(topicId);
-    return count;
+    return revisions.length + legacy.length;
   }
 
   Future<ModStoredBlock> _writeOperation(ModMonthMutation operation) =>

@@ -173,12 +173,16 @@ class _ModMonthPageState extends State<ModMonthPage>
     }
   }
 
-  Future<void> _trashDay(String day, List<ModStoredBlock> entries) async {
+  Future<void> _trashDay(
+    String day,
+    List<ModStoredBlock> entries,
+    List<Diary> legacy,
+  ) async {
     if (!_verified ||
         _loading ||
         _composing ||
         _trashingDay ||
-        entries.isEmpty) {
+        (entries.isEmpty && legacy.isEmpty)) {
       return;
     }
     final translations = context.l10n;
@@ -190,7 +194,15 @@ class _ModMonthPageState extends State<ModMonthPage>
       context: context,
       builder: (context) => AlertDialog(
         title: Text(text.trashDayTitle),
-        content: Text(text.trashDayConfirm(day: day, count: revisions.length)),
+        content: Text(
+          legacy.isEmpty
+              ? text.trashDayConfirm(day: day, count: revisions.length)
+              : text.trashMixedDayConfirm(
+                  day: day,
+                  nativeCount: revisions.length,
+                  legacyCount: legacy.length,
+                ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -218,6 +230,7 @@ class _ModMonthPageState extends State<ModMonthPage>
         topicId: widget.topicId,
         dayKey: day,
         expectedRevisions: revisions,
+        expectedLegacy: legacy,
       );
       message = text.trashDayDone(count: count);
     } on ModMonthStoreException catch (error, stack) {
@@ -440,6 +453,14 @@ class _ModMonthPageState extends State<ModMonthPage>
                     !block.deleted,
               )
               .toList();
+    final dayLegacy = day == null || snapshot == null
+        ? const <Diary>[]
+        : snapshot.legacyAppends
+              .where(
+                (diary) =>
+                    ModNativeMonthRepository.legacyAppendDay(diary) == day,
+              )
+              .toList();
     final months = {...?snapshot?.months, _month}.toList()
       ..sort((a, b) => b.compareTo(a));
     return Scaffold(
@@ -564,10 +585,11 @@ class _ModMonthPageState extends State<ModMonthPage>
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(l10n.month.dayCount(count: dayEntries.length)),
-                  if (!_recycle && dayEntries.isNotEmpty)
+                  if (!_recycle &&
+                      (dayEntries.isNotEmpty || dayLegacy.isNotEmpty))
                     TextButton.icon(
                       onPressed: writable
-                          ? () => _trashDay(day, dayEntries)
+                          ? () => _trashDay(day, dayEntries, dayLegacy)
                           : null,
                       icon: const Icon(LucideIcons.trash2),
                       label: Text(l10n.month.trashDayAction),

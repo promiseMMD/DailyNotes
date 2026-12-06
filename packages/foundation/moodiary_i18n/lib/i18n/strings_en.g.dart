@@ -1517,6 +1517,7 @@ class _Translations$month$en extends Translations$month$zh {
 	@override String get trashDayAction => 'Move to recycle bin';
 	@override String get trashDayTitle => 'Move this day to the recycle bin?';
 	@override String trashDayConfirm({required Object count, required Object day}) => 'All ${count} entries dated ${day} will move to the recycle bin, including entries hidden by the current search.';
+	@override String trashMixedDayConfirm({required Object nativeCount, required Object legacyCount, required Object day}) => 'Move ${nativeCount} native entries and ${legacyCount} legacy entries dated ${day} to the recycle bin. This includes entries hidden by the current search.';
 	@override String trashLegacyDayConfirm({required Object count, required Object day}) => 'Move ${count} legacy entries dated ${day} to the recycle bin.';
 	@override String trashDayDone({required Object count}) => 'Moved ${count} entries to the recycle bin.';
 	@override String get trashDayChanged => 'The day changed. Review the current entries before retrying.';

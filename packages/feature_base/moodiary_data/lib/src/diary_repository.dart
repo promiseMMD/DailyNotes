@@ -327,6 +327,8 @@ class DiaryRepository {
 
   /// Hides the entire confirmed set of linked diaries in a single transaction.
   /// [matchesParent] and [matchesEntry] must be pure domain checks.
+  /// [writeRelated] runs before commit and must write through the supplied
+  /// database without publishing events of its own.
   Future<LinkedDiaryVisibilityResult> trashLinkedDiaries({
     required String parentId,
     required DateTime start,
@@ -334,9 +336,10 @@ class DiaryRepository {
     required bool Function(Diary) matchesParent,
     required bool Function(Diary) matchesEntry,
     required List<Diary> expectedSnapshots,
+    Future<void> Function(MoodiaryDatabase)? writeRelated,
   }) async {
     final expected = {for (final diary in expectedSnapshots) diary.id: diary};
-    if (expected.isEmpty ||
+    if ((expected.isEmpty && writeRelated == null) ||
         expected.length != expectedSnapshots.length ||
         expected.containsKey(parentId)) {
       return .stale;
@@ -357,6 +360,7 @@ class DiaryRepository {
       for (final diary in live) {
         trashed.add(await _writeDiaryVisibility(diary, show: false));
       }
+      await writeRelated?.call(_db);
       return .updated;
     });
     for (final diary in trashed) {
