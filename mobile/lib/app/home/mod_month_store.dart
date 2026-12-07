@@ -251,7 +251,7 @@ class ModMonthStore {
             old.read<String>('revision_id') != revision) {
           _bad('operation_id_collision');
         }
-        return _readRevision(block, revision, topic);
+        return readRevision(block, revision, topic);
       }
 
       final reusedRevision = await db.customSelect(
@@ -344,11 +344,11 @@ class ModMonthStore {
         ' VALUES (?,?,?,?,?)',
         [operation, fingerprint, block, revision, edited],
       );
-      return _readRevision(block, revision, topic);
+      return readRevision(block, revision, topic);
     });
   }
 
-  Future<ModStoredBlock> _readRevision(
+  Future<ModStoredBlock> readRevision(
     String blockId, String revisionId, String topic,
   ) async {
     final rows = await db.customSelect(
@@ -396,7 +396,7 @@ class ModMonthStore {
         heads.single.read<String>('revision_id') != revisionId) {
       _bad('stale_revision');
     }
-    final block = await _readRevision(blockId, revisionId, topicId);
+    final block = await readRevision(blockId, revisionId, topicId);
     if (block.monthKey != heads.single.read<String>('month_key')) {
       _bad('head_month_mismatch');
     }

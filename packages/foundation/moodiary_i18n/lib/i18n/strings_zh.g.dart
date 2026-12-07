@@ -4184,6 +4184,27 @@ class Translations$month$zh {
 	/// zh: '确认退出'
 	String get discard => '确认退出';
 
+	/// zh: '历史版本'
+	String get revisionHistory => '历史版本';
+
+	/// zh: '本页显示本机原生追加及月度总结的已保存修订。旧格式追加无可浏览的修订历史。'
+	String get revisionScope => '本页显示本机原生追加及月度总结的已保存修订。旧格式追加无可浏览的修订历史。';
+
+	/// zh: '暂无已保存的修订。'
+	String get revisionEmpty => '暂无已保存的修订。';
+
+	/// zh: '加载更早版本'
+	String get revisionLoadMore => '加载更早版本';
+
+	/// zh: '当前版本'
+	String get revisionCurrent => '当前版本';
+
+	/// zh: '保存时间未知'
+	String get revisionTimeUnknown => '保存时间未知';
+
+	/// zh: '纯文本预览，格式和附件可能未显示。'
+	String get revisionPreviewScope => '纯文本预览，格式和附件可能未显示。';
+
 	/// zh: '删除影响检查'
 	String get impactTitle => '删除影响检查';
 

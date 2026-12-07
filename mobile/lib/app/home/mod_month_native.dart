@@ -73,6 +73,17 @@ class ModNativeMonthSnapshot {
       legacyAppends = List.unmodifiable(legacyAppends);
 }
 
+typedef ModTopicRevision = ({
+  String blockId,
+  String revisionId,
+  String kind,
+  String monthKey,
+  String? dayKey,
+  int editedAtMs,
+  bool current,
+  bool deleted,
+});
+
 typedef ModTopicImpact = ({
   String title,
   int days,
@@ -165,6 +176,49 @@ class ModNativeMonthRepository {
       ),
     );
   });
+
+  /// Reads saved revision metadata. The body is loaded only on selection.
+  Future<List<ModTopicRevision>> listTopicHistory(String topicId, {
+    required int limit,
+  }) => store.db.transaction(() async {
+    await _topic(topicId);
+    final rows = await store.db.customSelect(
+      """
+      SELECT b.block_id, b.kind, r.revision_id, r.edited_at_ms,
+             r.month_key, r.day_key, r.deleted,
+             CASE WHEN h.revision_id = r.revision_id AND
+               (SELECT COUNT(*) FROM mod_month_heads WHERE block_id = b.block_id) = 1
+               THEN 1 ELSE 0 END AS is_current
+      FROM mod_month_revisions r
+      JOIN mod_month_blocks b ON b.block_id = r.block_id
+      LEFT JOIN mod_month_heads h
+        ON h.block_id = b.block_id AND h.revision_id = r.revision_id
+      WHERE b.topic_id = ?
+      ORDER BY r.edited_at_ms DESC, r.revision_id DESC
+      LIMIT ?
+      """,
+      variables: [Variable.withString(topicId), Variable.withInt(limit)],
+    ).get();
+    return [
+      for (final row in rows)
+        (
+          blockId: row.read<String>('block_id'),
+          revisionId: row.read<String>('revision_id'),
+          kind: row.read<String>('kind'),
+          monthKey: row.read<String>('month_key'),
+          dayKey: row.readNullable<String>('day_key'),
+          editedAtMs: row.read<int>('edited_at_ms'),
+          current: row.read<int>('is_current') == 1,
+          deleted: row.read<int>('deleted') != 0,
+        ),
+    ];
+  });
+
+  Future<ModStoredBlock> readTopicRevision(String topicId, ModTopicRevision selected) =>
+      store.db.transaction(() async {
+        await _topic(topicId);
+        return store.readRevision(selected.blockId, selected.revisionId, topicId);
+      });
 
   /// Counts the local records associated with a topic without changing them.
   Future<ModTopicImpact> readDeletionImpact(String topicId) =>

@@ -6,12 +6,15 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
+import 'long_record_history_page.dart';
 import 'long_record_impact_page.dart';
 import 'mod_continuous.dart';
 import 'mod_month_native.dart';
 import 'mod_month_store.dart';
 
 enum _LongRecordOrder { creation, title }
+
+enum _LongRecordAction { read, append, history }
 
 class DiaryLongRecords extends StatefulWidget {
   const DiaryLongRecords({
@@ -103,6 +106,20 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     }
   }
 
+  void _openHistory(Diary topic) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => LongRecordHistoryPage(
+          topic: topic,
+          repository: ModNativeMonthRepository(
+            store: ModMonthStore(getIt<MoodiaryDatabase>()),
+            diaries: ModDiary.repo,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _row(Diary topic, {bool showMore = false}) {
     final l10n = context.l10n;
     final colors = context.theme.colors;
@@ -150,16 +167,28 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
                     ),
             ),
           if (showMore)
-            PopupMenuButton<bool>(
+            PopupMenuButton<_LongRecordAction>(
               tooltip: l10n.common.more,
               enabled: !_loading,
-              onSelected: (append) => _open(topic, append: append),
+              onSelected: (action) {
+                switch (action) {
+                  case .history:
+                    _openHistory(topic);
+                  case .read:
+                  case .append:
+                    _open(topic, append: action == .append);
+                }
+              },
               itemBuilder: (_) => [
                 PopupMenuItem(
-                  value: false,
+                  value: .read,
                   child: Text(l10n.dailynotes.diaryLongRecordRead),
                 ),
-                PopupMenuItem(value: true, child: Text(l10n.month.append)),
+                PopupMenuItem(value: .append, child: Text(l10n.month.append)),
+                PopupMenuItem(
+                  value: .history,
+                  child: Text(l10n.month.revisionHistory),
+                ),
               ],
             ),
         ],

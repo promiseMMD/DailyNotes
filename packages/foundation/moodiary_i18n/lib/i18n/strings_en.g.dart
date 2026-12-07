@@ -1514,6 +1514,13 @@ class _Translations$month$en extends Translations$month$zh {
 	@override String get leaveUncertain => 'The request may already be saved. Leaving will not undo it. Cancel and retry the same request, or copy the draft JSON and inspect the original record.';
 	@override String get keepEditing => 'Stay here';
 	@override String get discard => 'Confirm leaving';
+	@override String get revisionHistory => 'Version history';
+	@override String get revisionScope => 'Saved local revisions for native entries and monthly summaries. Legacy entries have no browsable revision history.';
+	@override String get revisionEmpty => 'No saved revisions.';
+	@override String get revisionLoadMore => 'Load earlier versions';
+	@override String get revisionCurrent => 'Current version';
+	@override String get revisionTimeUnknown => 'Save time unknown';
+	@override String get revisionPreviewScope => 'Plain-text preview. Formatting and attachments may be omitted.';
 	@override String get impactTitle => 'Deletion impact check';
 	@override String get impactDays => 'Related dates, including trashed entries';
 	@override String get impactActiveAppends => 'Active entries';
