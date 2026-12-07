@@ -963,8 +963,9 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get archiveLongRecords => 'Long records';
 	@override String get archiveUnavailable => 'Archive for this record type is not available yet.';
 	@override String get archiveNotesEmpty => 'No archived notes here yet.';
+	@override String get archiveLongRecordsEmpty => 'No archived long records yet.';
 	@override String get archiveLoadFailed => 'Could not load archive status. Please try again.';
-	@override String get archiveLocalOnly => 'Note archive status is local only and is not yet included in backup or sync.';
+	@override String get archiveLocalOnly => 'Archive status is stored on this device.';
 }
 
 // Path: diary

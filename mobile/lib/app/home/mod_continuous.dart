@@ -6,26 +6,29 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:mui/mui.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_files/moodiary_files.dart';
+import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_router/moodiary_router.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
+import 'package:mui/mui.dart';
+
+import '../dailynotes/data/daily_notes_store.dart';
+import 'long_record_identity.dart';
 import 'mod_lan_page.dart';
-import 'mod_monthly_index.dart';
-import 'mod_month_page.dart';
-import 'mod_month_composer.dart';
-import 'package:moodiary_i18n/moodiary_i18n.dart';
-import 'mod_month_native.dart';
-import 'mod_month_store.dart';
 import 'mod_lan_service.dart';
+import 'mod_month_composer.dart';
+import 'mod_month_native.dart';
+import 'mod_month_page.dart';
+import 'mod_month_store.dart';
+import 'mod_monthly_index.dart';
 
 class ModDiary {
-  static const topicTag = '__moodiary_mod_topic_v1';
-  static const entryPrefix = '__moodiary_mod_entry_v1:';
+  static const topicTag = longRecordTopicTag;
+  static const entryPrefix = longRecordEntryPrefix;
   static const pinTag = '__moodiary_mod_pin_v1';
   static const rankPrefix = '__moodiary_mod_pin_order_v1:';
   static const creationPrefix = '__moodiary_mod_created_utc_v1:';
@@ -178,11 +181,19 @@ class ModDiary {
     await repo.updateADiary(newDiary: diary.copyWith(tags: tags, lastModified: DateTime.timestamp()), index: IndexMode.skip);
   }
 
-  static Future<void> movePinned(Diary diary, int direction) async {
+  static Future<void> movePinned(
+    Diary diary,
+    int direction, {
+    bool Function(Diary)? visible,
+  }) async {
     final pins = pinned(await repo.getAllDiaries());
     final i = pins.indexWhere((p) => p.id == diary.id);
-    final j = i + direction;
-    if (i < 0 || j < 0 || j >= pins.length) return;
+    if (i < 0 || direction == 0) return;
+    var j = i + direction;
+    while (j >= 0 && j < pins.length && visible?.call(pins[j]) == false) {
+      j += direction;
+    }
+    if (j < 0 || j >= pins.length) return;
     final moving = pins.removeAt(i);
     pins.insert(j, moving);
     // Different records have separate sync identifiers; deterministic ranks.
@@ -317,9 +328,10 @@ Future<void> openLongRecordAppend(BuildContext context, Diary topic) async {
 }
 
 class ModHubPage extends StatefulWidget {
-  const ModHubPage({super.key, this.dailyRecords});
+  const ModHubPage({super.key, this.dailyRecords, this.store});
 
   final Widget? dailyRecords;
+  final DailyNotesStore? store;
   @override
   State<ModHubPage> createState() => _ModHubPageState();
 }
@@ -383,7 +395,12 @@ class _ModHubPageState extends State<ModHubPage> {
       setState(() => _busy = true);
       final diary = await ModDiary.createTopic(name);
       if (!mounted) return;
-      Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ModTopicPage(topicId: diary.id)));
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => ModTopicPage(topicId: diary.id, store: widget.store),
+        ),
+      );
     } catch (e) { if (mounted) _error('创建失败：$e'); }
     finally { input.dispose(); if (mounted) setState(() => _busy = false); }
   }
@@ -396,17 +413,28 @@ class _ModHubPageState extends State<ModHubPage> {
   }
   Future<void> _move(Diary d, int delta) async {
     setState(() => _busy = true);
-    try { await ModDiary.movePinned(d, delta); }
+    try { await ModDiary.movePinned(d, delta, visible: _visible); }
     catch (e) { if (mounted) _error('排序失败：$e'); }
     finally { if (mounted) setState(() => _busy = false); }
   }
 
+  bool _visible(Diary diary) =>
+      widget.store?.isLongRecordArchived(diary.id) != true;
+
   @override
   Widget build(BuildContext context) {
-    final pins = ModDiary.pinned(_all);
+    final store = widget.store;
+    return store == null
+        ? _buildHub(context, null)
+        : ListenableBuilder(listenable: store, builder: _buildHub);
+  }
+
+  Widget _buildHub(BuildContext context, Widget? child) {
+    final pins = ModDiary.pinned(_all).where(_visible).toList();
     final ordinary = _all.where((d) => !ModDiary.isChild(d) && !ModDiary.isTopic(d) && !ModDiary.isPinned(d)).toList()
       ..sort((a, b) => b.time.compareTo(a.time));
-    final topics = _all.where(ModDiary.isTopic).toList()..sort((a,b) => b.time.compareTo(a.time));
+    final topics = _all.where(ModDiary.isTopic).where(_visible).toList()
+      ..sort((a, b) => b.time.compareTo(a.time));
     return Scaffold(
       appBar: AppBar(title: const Text('常用日记与长期记录'), actions: [
         IconButton(tooltip: '检查本机数据完整性', icon: const Icon(Icons.health_and_safety_outlined),
@@ -428,7 +456,12 @@ class _ModHubPageState extends State<ModHubPage> {
           leading: const Icon(Icons.auto_stories_outlined), title: Text(t.title),
           subtitle: const Text('点击查看按日期分组的记录'),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ModTopicPage(topicId: t.id))),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => ModTopicPage(topicId: t.id, store: widget.store),
+            ),
+          ),
         )),
         const Divider(),
         const ListTile(title: Text('置顶顺序'), subtitle: Text('上下移动调整常用卡片显示顺序')),
@@ -457,13 +490,20 @@ class _ModHubPageState extends State<ModHubPage> {
 }
 
 class ModTopicPage extends StatelessWidget {
-  const ModTopicPage({super.key, required this.topicId, this.append = false});
+  const ModTopicPage({
+    super.key,
+    required this.topicId,
+    this.append = false,
+    this.store,
+  });
   final String topicId;
   final bool append;
+  final DailyNotesStore? store;
   @override
   Widget build(BuildContext context) => ModMonthPage(
     topicId: topicId,
     appendOnOpen: append,
+    archiveStore: store,
     repository: ModNativeMonthRepository(
       store: ModMonthStore(getIt<MoodiaryDatabase>()),
       diaries: ModDiary.repo,

@@ -2,10 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:drift/drift.dart' show Variable;
 import 'package:flutter/foundation.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 
+import '../../home/long_record_identity.dart';
 import 'rich_document_guard.dart';
+
+const _noteArchivePrefix = 'archive:note:';
+const _longRecordArchivePrefix = 'archive:long:';
 
 DateTime _date(Map<String, dynamic> value, String key) =>
     DateTime.parse(value[key] as String);
@@ -264,10 +269,17 @@ class _State {
   final Map<String, _Stored> records;
   final Map<String, _Link> links;
   final Set<String> archivedNoteIds;
+  final Set<String> archivedLongRecordIds;
   final Set<String> writes = {}, linkWrites = {};
   int pending;
-  _State(this.records, this.links, this.pending, {Set<String>? archivedNoteIds})
-    : archivedNoteIds = archivedNoteIds ?? {};
+  _State(
+    this.records,
+    this.links,
+    this.pending, {
+    Set<String>? archivedNoteIds,
+    Set<String>? archivedLongRecordIds,
+  }) : archivedNoteIds = archivedNoteIds ?? {},
+       archivedLongRecordIds = archivedLongRecordIds ?? {};
   void put(String kind, Map<String, dynamic> value) {
     final id = value['id'] as String;
     records[id] = _Stored(kind, (records[id]?.revision ?? 0) + 1, value);
@@ -293,6 +305,7 @@ class _State {
 /// tables and schema migration history are never modified by this store.
 class DailyNotesStore extends ChangeNotifier {
   final MoodiaryDatabase database;
+  late final DiaryRepository _diaries = DiaryRepository(database);
   final DateTime Function() _clock;
   final Future<void> Function()? beforeOutboxWrite;
   final Random _random = Random.secure();
@@ -379,6 +392,9 @@ class DailyNotesStore extends ChangeNotifier {
   /// deleted record, user-content revision, or trigger for WebDAV.
   bool isNoteArchived(String noteId) => _state.archivedNoteIds.contains(noteId);
 
+  bool isLongRecordArchived(String topicId) =>
+      _state.archivedLongRecordIds.contains(topicId);
+
   /// Explicit filtered counterpart to the existing notesForTopic getter.
   List<DailyNote> unarchivedNotesForTopic(String topicId) {
     final archived = _state.archivedNoteIds;
@@ -442,27 +458,62 @@ class DailyNotesStore extends ChangeNotifier {
         final next = await database.transaction(() async {
           final state = await _readState();
           state.require(id, 'note');
-          final current = state.archivedNoteIds.contains(id);
-          if (current == archived) return state;
-          final key = 'archive:note:$id';
-          if (archived) {
-            await database.customStatement(
-              'INSERT INTO dn_metadata (key, value) VALUES (?, ?)',
-              [key, '1'],
-            );
-            state.archivedNoteIds.add(id);
-          } else {
-            await database.customStatement(
-              'DELETE FROM dn_metadata WHERE key = ?',
-              [key],
-            );
-            state.archivedNoteIds.remove(id);
-          }
+          await _writeArchive(
+            _noteArchivePrefix,
+            id,
+            archived,
+            state.archivedNoteIds,
+          );
           return state;
         });
         _state = next;
         notifyListeners();
       });
+
+  Future<void> setLongRecordArchived(
+    String topicId, {
+    required bool archived,
+  }) => _serialize(() async {
+    if (!_opened) throw StateError('dailynotes_not_open');
+    final next = await database.transaction(() async {
+      final topic = await _diaries.getDiaryByBusinessId(topicId);
+      if (topic == null || !isVisibleLongRecord(topic)) {
+        throw StateError('long_record_not_available');
+      }
+      final state = await _readState();
+      await _writeArchive(
+        _longRecordArchivePrefix,
+        topicId,
+        archived,
+        state.archivedLongRecordIds,
+      );
+      return state;
+    });
+    _state = next;
+    notifyListeners();
+  });
+
+  Future<void> _writeArchive(
+    String prefix,
+    String id,
+    bool archived,
+    Set<String> ids,
+  ) async {
+    if (ids.contains(id) == archived) return;
+    final key = '$prefix$id';
+    if (archived) {
+      await database.customStatement(
+        'INSERT INTO dn_metadata (key, value) VALUES (?, ?)',
+        [key, '1'],
+      );
+      ids.add(id);
+    } else {
+      await database.customStatement('DELETE FROM dn_metadata WHERE key = ?', [
+        key,
+      ]);
+      ids.remove(id);
+    }
+  }
 
   /// Reload the database-backed read model when returning to a browser that
   /// may have been modified by another store instance.
@@ -550,26 +601,31 @@ class DailyNotesStore extends ChangeNotifier {
     final count = await database
         .customSelect('SELECT COUNT(*) AS count FROM dn_outbox')
         .getSingle();
-    final archives = await database
-        .customSelect(
-          "SELECT key, value FROM dn_metadata WHERE key LIKE 'archive:note:%'",
-        )
-        .get();
-    final archived = <String>{};
-    for (final row in archives) {
-      final key = row.read<String>('key');
-      if (row.read<String>('value') != '1' ||
-          key.length <= 'archive:note:'.length) {
-        throw StateError('invalid_note_archive_metadata');
-      }
-      archived.add(key.substring('archive:note:'.length));
-    }
     return _State(
       records,
       links,
       count.read<int>('count'),
-      archivedNoteIds: archived,
+      archivedNoteIds: await _readArchiveIds(_noteArchivePrefix),
+      archivedLongRecordIds: await _readArchiveIds(_longRecordArchivePrefix),
     );
+  }
+
+  Future<Set<String>> _readArchiveIds(String prefix) async {
+    final rows = await database
+        .customSelect(
+          'SELECT key, value FROM dn_metadata WHERE key LIKE ?',
+          variables: [Variable.withString('$prefix%')],
+        )
+        .get();
+    final ids = <String>{};
+    for (final row in rows) {
+      final key = row.read<String>('key');
+      if (row.read<String>('value') != '1' || key.length <= prefix.length) {
+        throw StateError('invalid_archive_metadata:$prefix');
+      }
+      ids.add(key.substring(prefix.length));
+    }
+    return ids;
   }
 
   Map<String, Object?>? draft(String key) {

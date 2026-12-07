@@ -1,10 +1,11 @@
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
+import '../../home/diary_long_records.dart';
 import '../data/daily_notes_store.dart';
 import '../notes/rich_note_editor_page.dart';
 
-/// Browses the original notes through their existing folder and topic trees.
+/// Browses archived records in their original categories and hierarchies.
 class DailyNotesArchivePage extends StatefulWidget {
   const DailyNotesArchivePage({super.key, required this.store});
 
@@ -168,7 +169,10 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
                 ),
               ],
             ),
-            _unavailable(),
+            if (_category == 2)
+              DiaryLongRecords.archived(store: widget.store)
+            else
+              const SizedBox.shrink(),
           ],
         ),
       ),

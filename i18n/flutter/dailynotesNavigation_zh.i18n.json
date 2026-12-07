@@ -103,6 +103,7 @@
   "archiveLongRecords": "长期记录",
   "archiveUnavailable": "此类记录的归档尚未开放。",
   "archiveNotesEmpty": "这里还没有已归档的笔记。",
+  "archiveLongRecordsEmpty": "暂无已归档的长期记录。",
   "archiveLoadFailed": "归档状态读取失败，请重试。",
-  "archiveLocalOnly": "笔记归档状态目前仅保存在本机，尚未纳入备份或同步。"
+  "archiveLocalOnly": "归档状态目前仅保存在本机。"
 }

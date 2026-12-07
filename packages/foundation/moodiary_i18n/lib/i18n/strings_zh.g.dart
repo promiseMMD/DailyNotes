@@ -2700,11 +2700,14 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '这里还没有已归档的笔记。'
 	String get archiveNotesEmpty => '这里还没有已归档的笔记。';
 
+	/// zh: '暂无已归档的长期记录。'
+	String get archiveLongRecordsEmpty => '暂无已归档的长期记录。';
+
 	/// zh: '归档状态读取失败，请重试。'
 	String get archiveLoadFailed => '归档状态读取失败，请重试。';
 
-	/// zh: '笔记归档状态目前仅保存在本机，尚未纳入备份或同步。'
-	String get archiveLocalOnly => '笔记归档状态目前仅保存在本机，尚未纳入备份或同步。';
+	/// zh: '归档状态目前仅保存在本机。'
+	String get archiveLocalOnly => '归档状态目前仅保存在本机。';
 }
 
 // Path: diary

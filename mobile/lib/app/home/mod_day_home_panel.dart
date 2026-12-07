@@ -7,6 +7,7 @@ import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
+import '../dailynotes/data/daily_notes_store.dart';
 import 'mod_continuous.dart' show ModDiary, ModLegacyTopicPage;
 import 'mod_day_home_index.dart';
 import 'mod_lan_service.dart';
@@ -18,8 +19,14 @@ import 'mod_month_updates.dart';
 class ModDayHomePanel extends StatefulWidget {
   final ModDailyHomeIndex? repository;
   final Future<void> Function(BuildContext, ModHomeDay)? openDay;
+  final DailyNotesStore? archiveStore;
 
-  const ModDayHomePanel({super.key, this.repository, this.openDay});
+  const ModDayHomePanel({
+    super.key,
+    this.repository,
+    this.openDay,
+    this.archiveStore,
+  });
 
   @override
   State<ModDayHomePanel> createState() => _ModDayHomePanelState();
@@ -146,6 +153,13 @@ class _ModDayHomePanelState extends State<ModDayHomePanel>
 
   @override
   Widget build(BuildContext context) {
+    final store = widget.archiveStore;
+    return store == null
+        ? _buildPanel(context, null)
+        : ListenableBuilder(listenable: store, builder: _buildPanel);
+  }
+
+  Widget _buildPanel(BuildContext context, Widget? child) {
     if (_failed) {
       return Padding(
         padding: const EdgeInsets.all(12),
@@ -159,13 +173,15 @@ class _ModDayHomePanelState extends State<ModDayHomePanel>
         ]),
       );
     }
-    if (_days.isEmpty) {
-      if (_loading) return const SizedBox.shrink();
-      return const SizedBox.shrink();
-    }
+    final days = _days
+        .where(
+          (day) => widget.archiveStore?.isLongRecordArchived(day.topicId) != true,
+        )
+        .toList();
+    if (days.isEmpty) return const SizedBox.shrink();
 
-    final shown = _days.where((d) => _showHidden || d.visibleLocal).toList();
-    final hidden = _days.where((d) => !d.visibleLocal).length;
+    final shown = days.where((d) => _showHidden || d.visibleLocal).toList();
+    final hidden = days.where((d) => !d.visibleLocal).length;
     const limit = 20;
     final visible = shown.take(limit).toList(growable: false);
     final more = shown.length > limit;

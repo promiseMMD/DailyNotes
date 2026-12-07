@@ -79,7 +79,10 @@ class _MobileRootShellState extends ConsumerState<MobileRootShell> {
   }
 
   List<Widget> _pagesFor(DailyNotesStore store) => _pages ??= [
-    DiaryHomePage(onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer()),
+    DiaryHomePage(
+      onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
+      store: store,
+    ),
     DailyNotesTodosPage(key: _todosKey, store: store),
     DailyNotesNotesPage(key: _notesKey, store: store),
     AssistantPage(homeActions: AssistantKnowledgeActions(store: store)),

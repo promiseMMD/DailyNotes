@@ -6,6 +6,9 @@ import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
+import '../dailynotes/data/daily_notes_store.dart';
+import 'long_record_archive_action.dart';
+import 'long_record_identity.dart';
 import 'mod_month_composer.dart';
 import 'mod_month_day_preview.dart';
 import 'mod_month_native.dart';
@@ -20,6 +23,7 @@ class ModMonthPage extends StatefulWidget {
   final Future<void> Function() openLegacy;
   final bool appendOnOpen;
   final String? dayKey;
+  final DailyNotesStore? archiveStore;
   final MoodiaryEditorController? composerController;
   @visibleForTesting
   final Future<ModStoredBlock?> Function(String month, String? day)? testAppend;
@@ -30,6 +34,7 @@ class ModMonthPage extends StatefulWidget {
     required this.openLegacy,
     this.appendOnOpen = false,
     this.dayKey,
+    this.archiveStore,
     this.composerController,
     this.testAppend,
   });
@@ -51,6 +56,7 @@ class _ModMonthPageState extends State<ModMonthPage>
   bool _recycle = false;
   bool _opened = false;
   bool _composing = false;
+  bool _archiving = false;
   bool _trashingDay = false;
   bool _recovering = false;
   List<ModAppendDraft> _drafts = const [];
@@ -401,6 +407,44 @@ class _ModMonthPageState extends State<ModMonthPage>
     if (mounted) await _reload();
   }
 
+  Future<void> _showDocumentActions(DailyNotesStore store) async {
+    if (_archiving || !_verified || _loading) return;
+    setState(() => _archiving = true);
+    try {
+      final archived = await showDialog<bool>(
+        context: context,
+        requestFocus: false,
+        builder: (dialog) => ListenableBuilder(
+          listenable: store,
+          builder: (dialog, _) {
+            final archived = store.isLongRecordArchived(widget.topicId);
+            final text = dialog.l10n.dailynotes;
+            return SimpleDialog(
+              title: Text(text.documentActions),
+              children: [
+                SimpleDialogOption(
+                  key: const ValueKey('long-record-document-archive'),
+                  onPressed: () => Navigator.pop(dialog, !archived),
+                  child: Text(archived ? text.unarchiveNote : text.archiveNote),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      if (mounted && archived != null) {
+        await commitLongRecordArchive(
+          context,
+          store,
+          widget.topicId,
+          archived: archived,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _archiving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -463,6 +507,7 @@ class _ModMonthPageState extends State<ModMonthPage>
               .toList();
     final months = {...?snapshot?.months, _month}.toList()
       ..sort((a, b) => b.compareTo(a));
+    final archiveStore = widget.archiveStore;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -476,6 +521,18 @@ class _ModMonthPageState extends State<ModMonthPage>
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          if (archiveStore != null &&
+              widget.dayKey == null &&
+              snapshot != null &&
+              isVisibleLongRecord(snapshot.topic))
+            IconButton(
+              key: const ValueKey('long-record-document-actions'),
+              tooltip: l10n.dailynotes.documentActions,
+              onPressed: writable && !_archiving && !_recycle
+                  ? () => _showDocumentActions(archiveStore)
+                  : null,
+              icon: const Icon(LucideIcons.ellipsis),
+            ),
           IconButton(
             onPressed: _loading ? null : _reload,
             tooltip: l10n.month.refresh,

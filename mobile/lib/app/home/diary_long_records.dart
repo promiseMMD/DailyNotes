@@ -6,7 +6,10 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
+import '../dailynotes/data/daily_notes_store.dart';
+import 'long_record_archive_action.dart';
 import 'long_record_history_page.dart';
+import 'long_record_identity.dart';
 import 'long_record_impact_page.dart';
 import 'mod_continuous.dart';
 import 'mod_month_native.dart';
@@ -14,7 +17,7 @@ import 'mod_month_store.dart';
 
 enum _LongRecordOrder { creation, title }
 
-enum _LongRecordAction { read, append, history }
+enum _LongRecordAction { read, append, history, archive }
 
 class DiaryLongRecords extends StatefulWidget {
   const DiaryLongRecords({
@@ -22,11 +25,22 @@ class DiaryLongRecords extends StatefulWidget {
     required this.showAll,
     required this.selecting,
     required this.home,
-  });
+    this.store,
+  }) : archivedOnly = false;
+
+  const DiaryLongRecords.archived({
+    super.key,
+    required DailyNotesStore this.store,
+  }) : showAll = true,
+       selecting = false,
+       home = const SizedBox.shrink(),
+       archivedOnly = true;
 
   final bool showAll;
   final bool selecting;
   final Widget home;
+  final DailyNotesStore? store;
+  final bool archivedOnly;
 
   @override
   State<DiaryLongRecords> createState() => _DiaryLongRecordsState();
@@ -40,6 +54,7 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
   var _failed = false;
   var _opening = false;
   var _request = 0;
+  final _archiving = <String>{};
 
   @override
   void initState() {
@@ -61,9 +76,7 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
       final diaries = await ModDiary.repo.getAllDiaries();
       if (!mounted || request != _request) return;
       setState(() {
-        _records = diaries
-            .where((d) => d.show && ModDiary.isTopic(d) && !ModDiary.isChild(d))
-            .toList();
+        _records = diaries.where(isVisibleLongRecord).toList();
         _loading = false;
         _failed = false;
       });
@@ -98,7 +111,10 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
         await openLongRecordAppend(context, topic);
       } else {
         await Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => ModTopicPage(topicId: topic.id)),
+          MaterialPageRoute(
+            builder: (_) =>
+                ModTopicPage(topicId: topic.id, store: widget.store),
+          ),
         );
       }
     } finally {
@@ -120,9 +136,26 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     );
   }
 
+  Future<void> _archive(Diary topic, {required bool archived}) async {
+    final store = widget.store;
+    if (store == null || _loading || _archiving.contains(topic.id)) return;
+    setState(() => _archiving.add(topic.id));
+    try {
+      await commitLongRecordArchive(
+        context,
+        store,
+        topic.id,
+        archived: archived,
+      );
+    } finally {
+      if (mounted) setState(() => _archiving.remove(topic.id));
+    }
+  }
+
   Widget _row(Diary topic, {bool showMore = false}) {
     final l10n = context.l10n;
     final colors = context.theme.colors;
+    final archived = widget.archivedOnly;
     return ListTile(
       key: ValueKey('long-record-${topic.id}-${showMore ? 'all' : 'home'}'),
       leading: Container(
@@ -143,12 +176,13 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
-            tooltip: l10n.month.append,
-            icon: const Icon(LucideIcons.plus),
-            onPressed: _loading ? null : () => _open(topic, append: true),
-          ),
-          if (showMore)
+          if (!archived)
+            IconButton(
+              tooltip: l10n.month.append,
+              icon: const Icon(LucideIcons.plus),
+              onPressed: _loading ? null : () => _open(topic, append: true),
+            ),
+          if (showMore && !archived)
             IconButton(
               tooltip: l10n.month.impactTitle,
               icon: const Icon(LucideIcons.shieldAlert),
@@ -169,11 +203,13 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
           if (showMore)
             PopupMenuButton<_LongRecordAction>(
               tooltip: l10n.common.more,
-              enabled: !_loading,
+              enabled: !_loading && !_archiving.contains(topic.id),
               onSelected: (action) {
                 switch (action) {
                   case .history:
                     _openHistory(topic);
+                  case .archive:
+                    _archive(topic, archived: !archived);
                   case .read:
                   case .append:
                     _open(topic, append: action == .append);
@@ -184,11 +220,22 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
                   value: .read,
                   child: Text(l10n.dailynotes.diaryLongRecordRead),
                 ),
-                PopupMenuItem(value: .append, child: Text(l10n.month.append)),
-                PopupMenuItem(
-                  value: .history,
-                  child: Text(l10n.month.revisionHistory),
-                ),
+                if (!archived)
+                  PopupMenuItem(value: .append, child: Text(l10n.month.append)),
+                if (!archived)
+                  PopupMenuItem(
+                    value: .history,
+                    child: Text(l10n.month.revisionHistory),
+                  ),
+                if (widget.store != null)
+                  PopupMenuItem(
+                    value: .archive,
+                    child: Text(
+                      archived
+                          ? l10n.dailynotes.unarchiveNote
+                          : l10n.dailynotes.archiveNote,
+                    ),
+                  ),
               ],
             ),
         ],
@@ -198,8 +245,23 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
 
   @override
   Widget build(BuildContext context) {
+    final store = widget.store;
+    return store == null
+        ? _buildLists(context, null)
+        : ListenableBuilder(listenable: store, builder: _buildLists);
+  }
+
+  Widget _buildLists(BuildContext context, Widget? child) {
     final t = context.l10n.dailynotes;
-    final sorted = _records.toList()..sort(_compare);
+    final sorted =
+        _records
+            .where(
+              (d) =>
+                  (widget.store?.isLongRecordArchived(d.id) ?? false) ==
+                  widget.archivedOnly,
+            )
+            .toList()
+          ..sort(_compare);
     final failure = ListTile(
       title: Text(t.diaryLongRecordsLoadFailed),
       trailing: TextButton(
@@ -234,30 +296,50 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
         ),
         Column(
           children: [
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: PopupMenuButton<_LongRecordOrder>(
-                tooltip: context.l10n.diary.sortTitle,
-                icon: const Icon(LucideIcons.arrowDownUp),
-                onSelected: (order) => setState(() => _order = order),
-                itemBuilder: (_) => [
-                  CheckedPopupMenuItem(
-                    checked: _order == _LongRecordOrder.creation,
-                    value: _LongRecordOrder.creation,
-                    child: Text(t.diaryLongRecordSortCreation),
-                  ),
-                  CheckedPopupMenuItem(
-                    checked: _order == _LongRecordOrder.title,
-                    value: _LongRecordOrder.title,
-                    child: Text(t.diaryLongRecordSortTitle),
-                  ),
-                ],
+            if (widget.archivedOnly)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Text(
+                  context.l10n.dailynotesNavigation.archiveLocalOnly,
+                  style: context.theme.typography.labelSmall.onSurfaceVariant,
+                ),
+              )
+            else
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: PopupMenuButton<_LongRecordOrder>(
+                  tooltip: context.l10n.diary.sortTitle,
+                  icon: const Icon(LucideIcons.arrowDownUp),
+                  onSelected: (order) => setState(() => _order = order),
+                  itemBuilder: (_) => [
+                    CheckedPopupMenuItem(
+                      checked: _order == _LongRecordOrder.creation,
+                      value: _LongRecordOrder.creation,
+                      child: Text(t.diaryLongRecordSortCreation),
+                    ),
+                    CheckedPopupMenuItem(
+                      checked: _order == _LongRecordOrder.title,
+                      value: _LongRecordOrder.title,
+                      child: Text(t.diaryLongRecordSortTitle),
+                    ),
+                  ],
+                ),
               ),
-            ),
             if (_loading) const LinearProgressIndicator(),
             if (_failed) failure,
             if (!_loading && !_failed && sorted.isEmpty)
-              Expanded(child: Center(child: Text(t.diaryLongRecordsEmpty))),
+              Expanded(
+                child: Center(
+                  child: Text(
+                    widget.archivedOnly
+                        ? context
+                              .l10n
+                              .dailynotesNavigation
+                              .archiveLongRecordsEmpty
+                        : t.diaryLongRecordsEmpty,
+                  ),
+                ),
+              ),
             if (sorted.isNotEmpty)
               Expanded(
                 child: ListView.builder(

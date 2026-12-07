@@ -10,6 +10,7 @@ import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_sync/moodiary_sync.dart';
 import 'package:mui/mui.dart';
 
+import '../dailynotes/data/daily_notes_store.dart';
 import 'daily_notes_sort_sheet.dart';
 import 'diary_long_records.dart';
 import 'mod_continuous.dart';
@@ -17,8 +18,9 @@ import 'mod_day_home_panel.dart';
 
 class _DiaryListView extends ConsumerStatefulWidget {
   final VoidCallback? onOpenDrawer;
+  final DailyNotesStore? store;
 
-  const _DiaryListView({this.onOpenDrawer});
+  const _DiaryListView({this.onOpenDrawer, this.store});
 
   @override
   ConsumerState<_DiaryListView> createState() => _DiaryListViewState();
@@ -102,6 +104,7 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
           showAll: _showLongRecords && !selecting,
           selecting: selecting,
           home: _buildDiaryView(filter),
+          store: widget.store,
         ),
       ),
     );
@@ -157,7 +160,10 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
           icon: const Icon(LucideIcons.pin),
           onPressed: () => Navigator.of(context).push(
             MaterialPageRoute<void>(
-              builder: (_) => const ModHubPage(dailyRecords: ModDayHomePanel()),
+              builder: (_) => ModHubPage(
+                store: widget.store,
+                dailyRecords: ModDayHomePanel(archiveStore: widget.store),
+              ),
             ),
           ),
         ),
@@ -275,11 +281,12 @@ class _FilterTitle extends ConsumerWidget {
 
 class DiaryHomePage extends StatelessWidget {
   final VoidCallback? onOpenDrawer;
+  final DailyNotesStore? store;
 
-  const DiaryHomePage({super.key, this.onOpenDrawer});
+  const DiaryHomePage({super.key, this.onOpenDrawer, this.store});
 
   @override
   Widget build(BuildContext context) {
-    return _DiaryListView(onOpenDrawer: onOpenDrawer);
+    return _DiaryListView(onOpenDrawer: onOpenDrawer, store: store);
   }
 }
