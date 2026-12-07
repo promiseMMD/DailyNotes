@@ -14,8 +14,9 @@ import 'long_record_impact_page.dart';
 import 'mod_continuous.dart';
 import 'mod_month_native.dart';
 import 'mod_month_store.dart';
+import 'mod_month_updates.dart';
 
-enum _LongRecordOrder { creation, title }
+enum _LongRecordOrder { recentAppend, creation, title }
 
 enum _LongRecordAction { read, append, history, archive }
 
@@ -48,7 +49,9 @@ class DiaryLongRecords extends StatefulWidget {
 
 class _DiaryLongRecordsState extends State<DiaryLongRecords> {
   late final StreamSubscription<DiaryEvent> _changes;
+  StreamSubscription<String>? _monthChanges;
   List<Diary> _records = [];
+  Map<String, int> _appendTimes = const {};
   var _order = _LongRecordOrder.creation;
   var _loading = true;
   var _failed = false;
@@ -60,23 +63,37 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
   void initState() {
     super.initState();
     _changes = ModDiary.repo.diaryEvents.listen((_) => _load());
+    if (!widget.archivedOnly) {
+      _monthChanges = ModMonthUpdates.changes.listen((_) {
+        if (_order == .recentAppend) unawaited(_load());
+      });
+    }
     unawaited(_load());
   }
 
   @override
   void dispose() {
     unawaited(_changes.cancel());
+    unawaited(_monthChanges?.cancel());
     super.dispose();
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     final request = ++_request;
+    final byRecentAppend = _order == .recentAppend;
     setState(() => _loading = true);
     try {
       final diaries = await ModDiary.repo.getAllDiaries();
       if (!mounted || request != _request) return;
+      final appendTimes = byRecentAppend
+          ? await ModMonthStore(getIt<MoodiaryDatabase>())
+                .latestAppendCommitTimes()
+          : const <String, int>{};
+      if (!mounted || request != _request) return;
       setState(() {
         _records = diaries.where(isVisibleLongRecord).toList();
+        _appendTimes = appendTimes;
         _loading = false;
         _failed = false;
       });
@@ -90,17 +107,33 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     }
   }
 
+  void _selectOrder(_LongRecordOrder order) {
+    if (order == _order) return;
+    setState(() => _order = order);
+    if (order == .recentAppend || _loading || _failed) unawaited(_load());
+  }
+
+  int _compareCreation(Diary a, Diary b) => (ModDiary.createdAtOf(b) ?? b.time)
+      .compareTo(ModDiary.createdAtOf(a) ?? a.time);
+
   int _compare(Diary a, Diary b) {
     final order = switch (_order) {
-      _LongRecordOrder.creation =>
-        (ModDiary.createdAtOf(b) ?? b.time).compareTo(
-          ModDiary.createdAtOf(a) ?? a.time,
-        ),
+      _LongRecordOrder.recentAppend => _compareRecentAppend(a, b),
+      _LongRecordOrder.creation => _compareCreation(a, b),
       _LongRecordOrder.title => a.title.toLowerCase().compareTo(
         b.title.toLowerCase(),
       ),
     };
     return order == 0 ? a.id.compareTo(b.id) : order;
+  }
+
+  int _compareRecentAppend(Diary a, Diary b) {
+    final aTime = _appendTimes[a.id];
+    final bTime = _appendTimes[b.id];
+    if (aTime == bTime) return _compareCreation(a, b);
+    if (aTime == null) return 1;
+    if (bTime == null) return -1;
+    return bTime.compareTo(aTime);
   }
 
   Future<void> _open(Diary topic, {required bool append}) async {
@@ -310,8 +343,13 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
                 child: PopupMenuButton<_LongRecordOrder>(
                   tooltip: context.l10n.diary.sortTitle,
                   icon: const Icon(LucideIcons.arrowDownUp),
-                  onSelected: (order) => setState(() => _order = order),
+                  onSelected: _selectOrder,
                   itemBuilder: (_) => [
+                    CheckedPopupMenuItem(
+                      checked: _order == _LongRecordOrder.recentAppend,
+                      value: _LongRecordOrder.recentAppend,
+                      child: Text(t.diaryLongRecordSortRecentAppend),
+                    ),
                     CheckedPopupMenuItem(
                       checked: _order == _LongRecordOrder.creation,
                       value: _LongRecordOrder.creation,

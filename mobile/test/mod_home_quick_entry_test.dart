@@ -8,10 +8,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/home/diary_long_records.dart';
 import 'package:moodiary_mobile/app/home/mod_continuous.dart';
 import 'package:moodiary_mobile/app/home/mod_month_composer.dart';
+import 'package:moodiary_mobile/app/home/mod_month_native.dart';
 import 'package:moodiary_mobile/app/home/mod_month_page.dart';
+import 'package:moodiary_mobile/app/home/mod_month_store.dart';
+import 'package:moodiary_mobile/app/home/mod_month_updates.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
@@ -34,6 +38,9 @@ class _Repository implements DiaryRepository {
   late final records = [topic];
   @override
   Future<List<Diary>> getAllDiaries() async => records;
+  @override
+  Future<Diary?> getDiaryByBusinessId(String id) async =>
+      records.where((diary) => diary.id == id).firstOrNull;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -145,6 +152,18 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    Future<void> pickOrder(String title) async {
+      await tester.tap(find.byTooltip(l10n.diary.sortTitle));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.ancestor(
+          of: find.text(title),
+          matching: find.byWidgetPredicate((w) => w is CheckedPopupMenuItem),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
     await show(all: false);
     expect(find.text('Record 0'), findsNothing);
     expect(find.text('Record 3'), findsOneWidget);
@@ -155,17 +174,100 @@ void main() {
     expect(find.text('Record 0'), findsOneWidget);
     expect(find.text('Record 3'), findsOneWidget);
     expect(find.text('Ordinary diary feed'), findsNothing);
-    await tester.tap(find.byTooltip(l10n.diary.sortTitle));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.ancestor(
-        of: find.text(l10n.dailynotes.diaryLongRecordSortTitle),
-        matching: find.byWidgetPredicate((w) => w is CheckedPopupMenuItem),
-      ),
-    );
-    await tester.pumpAndSettle();
+    await pickOrder(l10n.dailynotes.diaryLongRecordSortTitle);
     await show(all: false);
     expect(find.text('Record 0'), findsOneWidget);
     expect(find.text('Record 3'), findsNothing);
+
+    // Dates are deliberately out of submission order.
+    const month = '2026-11';
+    const body =
+        '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph",'
+        '"content":[{"type":"text","text":"Submitted"}]}]}';
+    var clock = DateTime.utc(2026, 12, 1);
+    final monthStore = ModMonthStore(db, clock: () => clock);
+    final native = ModNativeMonthRepository(
+      store: monthStore,
+      diaries: repository,
+      onCommitted: ModMonthUpdates.publish,
+    );
+    Future<ModStoredBlock> append(
+      int record, {
+      required int day,
+      String kind = 'entry',
+    }) => native.commit(
+      ModMonthMutation(
+        operationId: 'submit-operation-$record',
+        revisionId: 'submit-revision-$record',
+        blockId: 'submitted-block-$record',
+        topicId: 'topic-$record',
+        monthKey: month,
+        kind: kind,
+        dayKey: kind == 'entry'
+            ? '$month-${day.toString().padLeft(2, '0')}'
+            : null,
+        parentRevisionId: null,
+        occurredAtMs: DateTime.utc(2026, 11, day).millisecondsSinceEpoch,
+        tiptapJson: body,
+      ),
+    );
+    void expectOrder(List<int> records) {
+      var previous = -1.0;
+      for (final id in records) {
+        final top = tester.getTopLeft(find.text('Record $id')).dy;
+        expect(top, greaterThan(previous));
+        previous = top;
+      }
+    }
+
+    await tester.runAsync(() async {
+      final first = await append(0, day: 20);
+      clock = DateTime.utc(2026, 12, 2);
+      final second = await append(1, day: 2);
+      clock = DateTime.utc(2026, 12, 3);
+      await append(2, day: 28, kind: 'summary');
+      final drafts = DailyNotesStore(db);
+      await drafts.open();
+      await drafts.saveDraft('long-record:topic-2:$month:append-test:edit', {
+        'body': body,
+        'dayKey': '$month-29',
+      });
+      drafts.dispose();
+      await show(all: true);
+      await pickOrder(l10n.dailynotes.diaryLongRecordSortRecentAppend);
+      expectOrder([1, 0, 3, 2]);
+      await show(all: false);
+      expectOrder([1, 0, 3]);
+      expect(find.text('Record 2'), findsNothing);
+
+      clock = DateTime.utc(2026, 12, 4);
+      final edited = await native.commit(
+        ModMonthMutation.fromBlock(
+          first,
+          operationId: 'edit-operation-0',
+          revisionId: 'edit-revision-0',
+          deleted: false,
+        ),
+      );
+      await native.commit(
+        ModMonthMutation.fromBlock(
+          edited,
+          operationId: 'trash-operation-0',
+          revisionId: 'trash-revision-0',
+          deleted: true,
+        ),
+      );
+      expect(await monthStore.latestAppendCommitTimes(), {
+        'topic-0': first.editedAtMs,
+        'topic-1': second.editedAtMs,
+      });
+      final third = await append(3, day: 1);
+      expect(
+        (await monthStore.latestAppendCommitTimes())['topic-3'],
+        third.editedAtMs,
+      );
+      await tester.pumpAndSettle();
+      expectOrder([3, 1, 0]);
+    });
   });
 }

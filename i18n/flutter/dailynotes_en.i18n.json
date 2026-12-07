@@ -16,6 +16,7 @@
   "diaryLongRecordsLoadFailed": "Could not load long-term records",
   "diaryLongRecordRead": "Read",
   "diaryLongRecordSortCreation": "Creation time",
+  "diaryLongRecordSortRecentAppend": "Latest submitted entry",
   "diaryLongRecordSortTitle": "Title",
   "notesTitle": "Notes",
   "ordinaryNotes": "Notes",

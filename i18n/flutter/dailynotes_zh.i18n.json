@@ -16,6 +16,7 @@
   "diaryLongRecordsLoadFailed": "无法读取长期记录",
   "diaryLongRecordRead": "阅读",
   "diaryLongRecordSortCreation": "创建时间",
+  "diaryLongRecordSortRecentAppend": "最近正式追加时间",
   "diaryLongRecordSortTitle": "标题名称",
   "notesTitle": "笔记",
   "ordinaryNotes": "普通笔记",

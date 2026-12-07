@@ -444,6 +444,22 @@ class ModMonthStore {
     return rows.map((r) => r.read<String>('month_key')).toList(growable: false);
   }
 
+  /// The root revision records the first successful append. Later edits,
+  /// moves, tombstones and restores keep that original submission time.
+  Future<Map<String, int>> latestAppendCommitTimes() async {
+    final rows = await db.customSelect('''
+      SELECT b.topic_id, MAX(r.edited_at_ms) AS committed_at_ms
+      FROM mod_month_blocks b
+      JOIN mod_month_revisions r ON r.block_id = b.block_id
+      WHERE b.kind = 'entry' AND r.parent_revision_id IS NULL AND r.deleted = 0
+      GROUP BY b.topic_id
+    ''').get();
+    return {
+      for (final row in rows)
+        row.read<String>('topic_id'): row.read<int>('committed_at_ms'),
+    };
+  }
+
   /// The summary is stored once, but the view must decide whether to show
   /// it collapsed; it is deliberately not included in entry previews.
   Future<ModStoredBlock?> readSummary({

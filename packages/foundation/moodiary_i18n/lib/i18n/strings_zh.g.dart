@@ -1581,6 +1581,9 @@ class Translations$dailynotes$zh {
 	/// zh: '创建时间'
 	String get diaryLongRecordSortCreation => '创建时间';
 
+	/// zh: '最近正式追加时间'
+	String get diaryLongRecordSortRecentAppend => '最近正式追加时间';
+
 	/// zh: '标题名称'
 	String get diaryLongRecordSortTitle => '标题名称';
 

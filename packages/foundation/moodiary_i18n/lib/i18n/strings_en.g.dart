@@ -584,6 +584,7 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get diaryLongRecordsLoadFailed => 'Could not load long-term records';
 	@override String get diaryLongRecordRead => 'Read';
 	@override String get diaryLongRecordSortCreation => 'Creation time';
+	@override String get diaryLongRecordSortRecentAppend => 'Latest submitted entry';
 	@override String get diaryLongRecordSortTitle => 'Title';
 	@override String get notesTitle => 'Notes';
 	@override String get ordinaryNotes => 'Notes';
