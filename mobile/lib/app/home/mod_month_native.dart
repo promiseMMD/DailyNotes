@@ -73,6 +73,15 @@ class ModNativeMonthSnapshot {
       legacyAppends = List.unmodifiable(legacyAppends);
 }
 
+typedef ModTopicImpact = ({
+  String title,
+  int days,
+  int activeAppends,
+  int summaries,
+  int historicalRevisions,
+  int trashedItems,
+});
+
 typedef ModTrashedAppend = ({
   String topicId,
   String blockId,
@@ -156,6 +165,77 @@ class ModNativeMonthRepository {
       ),
     );
   });
+
+  /// Counts the local records associated with a topic without changing them.
+  Future<ModTopicImpact> readDeletionImpact(String topicId) =>
+      store.db.transaction(() async {
+        final topic = await _topic(topicId);
+        final rows = await store.db.customSelect(
+          """
+          SELECT b.block_id, b.kind, b.month_key, r.month_key AS revision_month,
+                 r.day_key, r.deleted, r.block_id AS revision_block_id
+          FROM mod_month_blocks b
+          LEFT JOIN mod_month_heads h ON h.block_id = b.block_id
+          LEFT JOIN mod_month_revisions r ON r.revision_id = h.revision_id
+          WHERE b.topic_id = ?
+          """,
+          variables: [Variable.withString(topicId)],
+        ).get();
+        final blocks = <String>{};
+        final days = <String>{};
+        var activeAppends = 0;
+        var summaries = 0;
+        var trashedItems = 0;
+        for (final row in rows) {
+          final id = row.read<String>('block_id');
+          final month = row.read<String>('month_key');
+          if (!blocks.add(id) ||
+              row.readNullable<String>('revision_block_id') != id ||
+              row.readNullable<String>('revision_month') != month) {
+            throw const ModMonthStoreException('invalid_recovery_head');
+          }
+          final day = row.readNullable<String>('day_key');
+          final deleted = row.read<int>('deleted') != 0;
+          switch (row.read<String>('kind')) {
+            case 'entry' when day != null &&
+                modValidArchiveDay(day) && day.startsWith('$month-'):
+              days.add(day);
+              if (!deleted) activeAppends++;
+            case 'summary' when day == null:
+              summaries++;
+            default:
+              throw const ModMonthStoreException('invalid_record_day');
+          }
+          if (deleted) trashedItems++;
+        }
+
+        for (final diary in await diaries.getAllDiaries()) {
+          if (!diary.tags.contains('${ModDiary.entryPrefix}$topicId')) continue;
+          if (legacyAppendParentId(diary) != topicId) {
+            throw const ModMonthStoreException('invalid_legacy_parent');
+          }
+          days.add(legacyAppendDay(diary));
+          if (diary.show) {
+            activeAppends++;
+          } else {
+            trashedItems++;
+          }
+        }
+
+        final versions = await store.db.customSelect(
+          'SELECT COUNT(*) AS count FROM mod_month_revisions r '
+          'JOIN mod_month_blocks b ON b.block_id = r.block_id WHERE b.topic_id = ?',
+          variables: [Variable.withString(topicId)],
+        ).getSingle();
+        return (
+          title: topic.title,
+          days: days.length,
+          activeAppends: activeAppends,
+          summaries: summaries,
+          historicalRevisions: versions.read<int>('count') - blocks.length,
+          trashedItems: trashedItems,
+        );
+      });
 
   /// Read raw current heads for an explicit recovery screen after the normal
   /// snapshot fails validation. This never authorizes edits or treats any body

@@ -1,10 +1,15 @@
 import 'dart:async';
 
+import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
+import 'long_record_impact_page.dart';
 import 'mod_continuous.dart';
+import 'mod_month_native.dart';
+import 'mod_month_store.dart';
 
 enum _LongRecordOrder { creation, title }
 
@@ -126,6 +131,24 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
             icon: const Icon(LucideIcons.plus),
             onPressed: _loading ? null : () => _open(topic, append: true),
           ),
+          if (showMore)
+            IconButton(
+              tooltip: l10n.month.impactTitle,
+              icon: const Icon(LucideIcons.shieldAlert),
+              onPressed: _loading
+                  ? null
+                  : () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => LongRecordImpactPage(
+                          topic: topic,
+                          repository: ModNativeMonthRepository(
+                            store: ModMonthStore(getIt<MoodiaryDatabase>()),
+                            diaries: ModDiary.repo,
+                          ),
+                        ),
+                      ),
+                    ),
+            ),
           if (showMore)
             PopupMenuButton<bool>(
               tooltip: l10n.common.more,

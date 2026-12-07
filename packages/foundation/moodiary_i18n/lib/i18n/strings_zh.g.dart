@@ -4184,6 +4184,42 @@ class Translations$month$zh {
 	/// zh: '确认退出'
 	String get discard => '确认退出';
 
+	/// zh: '删除影响检查'
+	String get impactTitle => '删除影响检查';
+
+	/// zh: '关联日期（含回收站）'
+	String get impactDays => '关联日期（含回收站）';
+
+	/// zh: '仍有效的追加'
+	String get impactActiveAppends => '仍有效的追加';
+
+	/// zh: '关联月度总结（含回收站）'
+	String get impactSummaries => '关联月度总结（含回收站）';
+
+	/// zh: '本机原生历史修订'
+	String get impactHistory => '本机原生历史修订';
+
+	/// zh: '关联回收站项目'
+	String get impactTrashedItems => '关联回收站项目';
+
+	/// zh: '影响范围未知，请重试。'
+	String get impactUnknown => '影响范围未知，请重试。';
+
+	/// zh: '移入回收站'
+	String get impactRecycleTitle => '移入回收站';
+
+	/// zh: '父记录会从日常浏览中隐藏，原追加和历史仍可保留。'
+	String get impactRecycleHint => '父记录会从日常浏览中隐藏，原追加和历史仍可保留。';
+
+	/// zh: '永久删除'
+	String get impactPermanentTitle => '永久删除';
+
+	/// zh: '会影响父记录、关联日期和追加，包括回收站内的关联项目。'
+	String get impactPermanentHint => '会影响父记录、关联日期和追加，包括回收站内的关联项目。';
+
+	/// zh: '附件依赖、备份和同步状态尚未验证。'
+	String get impactUnverified => '附件依赖、备份和同步状态尚未验证。';
+
 	/// zh: '移入回收站'
 	String get trashDayAction => '移入回收站';
 
