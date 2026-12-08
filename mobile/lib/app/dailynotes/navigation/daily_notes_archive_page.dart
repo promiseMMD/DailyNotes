@@ -22,10 +22,11 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
   late final TabController _noteViews;
   final List<String> _folderPath = [];
   final List<String> _topicPath = [];
+  final Set<int> _openedCategories = {1};
   int _category = 1;
   int _noteView = 0;
   int _diaryRefresh = 0;
-  bool _diariesOpened = false;
+  int _longRecordRefresh = 0;
 
   @override
   void initState() {
@@ -131,6 +132,7 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
               tooltip: context.l10n.dailynotesNavigation.refresh,
               onPressed: () async {
                 if (_category == 0) setState(() => _diaryRefresh++);
+                if (_category == 2) setState(() => _longRecordRefresh++);
                 await _refresh();
               },
               icon: const Icon(LucideIcons.refreshCw),
@@ -140,7 +142,7 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
             controller: _categories,
             onTap: (value) => setState(() {
               _category = value;
-              if (value == 0) _diariesOpened = true;
+              _openedCategories.add(value);
             }),
             tabs: [
               Tab(text: context.l10n.dailynotesNavigation.archiveDiary),
@@ -152,7 +154,7 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
         body: IndexedStack(
           index: _category,
           children: [
-            if (_diariesOpened)
+            if (_openedCategories.contains(0))
               DailyNotesArchivedDiaries(refreshCount: _diaryRefresh)
             else
               const SizedBox.shrink(),
@@ -181,8 +183,11 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
                 ),
               ],
             ),
-            if (_category == 2)
-              DiaryLongRecords.archived(store: widget.store)
+            if (_openedCategories.contains(2))
+              DiaryLongRecords.archived(
+                store: widget.store,
+                refreshCount: _longRecordRefresh,
+              )
             else
               const SizedBox.shrink(),
           ],
@@ -227,6 +232,7 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
         .toList();
     return ListView(
       key: PageStorageKey('archive-folders-${_folderPath.join('/')}'),
+      primary: false,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
         if (_folderPath.isNotEmpty)
@@ -264,6 +270,7 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
         : widget.store.archivedNotesForTopic(current);
     return ListView(
       key: PageStorageKey('archive-topics-${_topicPath.join('/')}'),
+      primary: false,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
         if (_topicPath.isNotEmpty)

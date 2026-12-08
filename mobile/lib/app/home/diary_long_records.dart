@@ -27,11 +27,13 @@ class DiaryLongRecords extends StatefulWidget {
     required this.selecting,
     required this.home,
     this.store,
-  }) : archivedOnly = false;
+  }) : archivedOnly = false,
+       refreshCount = 0;
 
   const DiaryLongRecords.archived({
     super.key,
     required DailyNotesStore this.store,
+    this.refreshCount = 0,
   }) : showAll = true,
        selecting = false,
        home = const SizedBox.shrink(),
@@ -42,6 +44,7 @@ class DiaryLongRecords extends StatefulWidget {
   final Widget home;
   final DailyNotesStore? store;
   final bool archivedOnly;
+  final int refreshCount;
 
   @override
   State<DiaryLongRecords> createState() => _DiaryLongRecordsState();
@@ -69,6 +72,12 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
       });
     }
     unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(covariant DiaryLongRecords oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.refreshCount != oldWidget.refreshCount) unawaited(_load());
   }
 
   @override
@@ -381,6 +390,9 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
             if (sorted.isNotEmpty)
               Expanded(
                 child: ListView.builder(
+                  key: widget.archivedOnly
+                      ? const PageStorageKey('archive-long-records')
+                      : null,
                   primary: false,
                   itemCount: sorted.length,
                   itemBuilder: (_, i) => _row(sorted[i], showMore: true),

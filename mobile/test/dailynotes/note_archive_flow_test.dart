@@ -468,6 +468,74 @@ void main() {
     expect(store.unarchivedNotes.map((n) => n.id), contains(candidate.id));
   });
 
+  testWidgets('a surviving archive topic keeps its scroll position', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var now = DateTime.utc(2026, 12, 1);
+    final store = DailyNotesStore(db, clock: () => now);
+    await store.open();
+    final root = await store.createTopic('Scroll root');
+    final leaf = await store.createTopic('Scroll topic', parentId: root.id);
+    final notes = <DailyNote>[];
+    for (var index = 0; index < 23; index++) {
+      now = now.add(const Duration(minutes: 1));
+      final note = await store.saveNote(
+        title: 'Saved note $index',
+        body: 'Body',
+      );
+      await store.linkNote(note.id, leaf.id);
+      await store.setNoteArchived(note.id, archived: true);
+      notes.add(note);
+    }
+    await tester.binding.setSurfaceSize(const Size(430, 720));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+      await tester.binding.setSurfaceSize(null);
+    });
+    await tester.pumpWidget(_app(DailyNotesArchivePage(store: store)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('知识库'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey('archive-topic-${root.id}')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey('archive-topic-${leaf.id}')));
+    await tester.pumpAndSettle();
+
+    final list = find.byKey(
+      PageStorageKey('archive-topics-${root.id}/${leaf.id}'),
+    );
+    ScrollPosition position() => tester
+        .state<ScrollableState>(
+          find.descendant(of: list, matching: find.byType(Scrollable)),
+        )
+        .position;
+    position().jumpTo(270);
+    await tester.pumpAndSettle();
+    final previous = position().pixels;
+    final target = notes[15];
+    final row = find.byKey(ValueKey('archive-topic-note-${target.id}'));
+    await tester.tap(row.hitTestable());
+    await tester.pumpAndSettle();
+    await _unlock(tester);
+    await _archiveAction(tester);
+    expect(find.byType(RichNoteEditorPage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(list, findsOneWidget);
+    expect(row, findsNothing);
+    expect(position().pixels, closeTo(previous, 1));
+    expect(store.archivedNotesForTopic(leaf.id), hasLength(22));
+
+    await tester.tap(find.widgetWithText(Tab, '普通笔记'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(Tab, '知识库'));
+    await tester.pumpAndSettle();
+    expect(position().pixels, closeTo(previous, 1));
+  });
+
   testWidgets('refresh reads changes from a second store and restores path', (
     tester,
   ) async {

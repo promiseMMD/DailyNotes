@@ -107,6 +107,7 @@ class _DailyNotesArchivedDiariesState extends State<DailyNotesArchivedDiaries> {
               }
               return ListView.builder(
                 key: const PageStorageKey('archive-diaries'),
+                primary: false,
                 itemCount: diaries.length,
                 itemBuilder: (context, index) {
                   final diary = diaries[index];

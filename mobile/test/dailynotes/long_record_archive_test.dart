@@ -13,6 +13,15 @@ import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
 
+Future<void> _waitFor(WidgetTester tester, Finder finder) async {
+  for (var attempt = 0; attempt < 50; attempt++) {
+    await tester.pump(const Duration(milliseconds: 100));
+    if (finder.evaluate().isNotEmpty) return;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  expect(finder, findsOneWidget);
+}
+
 void main() {
   testWidgets('archive and unarchive the same long record from its two lists', (
     tester,
@@ -34,15 +43,6 @@ void main() {
     addTearDown(db.close);
     addTearDown(store.dispose);
     final nav = GlobalKey<NavigatorState>();
-
-    Future<void> waitFor(Finder finder) async {
-      for (var attempt = 0; attempt < 50; attempt++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (finder.evaluate().isNotEmpty) return;
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      expect(finder, findsOneWidget);
-    }
 
     final targetRow = find.widgetWithText(ListTile, target.title);
     final topicPage = find.byType(ModMonthPage);
@@ -73,7 +73,7 @@ void main() {
           ),
         ),
       );
-      await waitFor(targetRow);
+      await _waitFor(tester, targetRow);
       await tester.tap(
         find.descendant(
           of: targetRow,
@@ -96,10 +96,10 @@ void main() {
       await tester.tap(
         find.widgetWithText(Tab, l10n.dailynotesNavigation.archiveLongRecords),
       );
-      await waitFor(targetRow);
+      await _waitFor(tester, targetRow);
       await tester.tap(targetRow);
       final menu = find.byKey(const ValueKey('long-record-document-actions'));
-      await waitFor(menu);
+      await _waitFor(tester, menu);
       await tester.tap(menu);
       await tester.pumpAndSettle();
       expect(
@@ -130,6 +130,106 @@ void main() {
         (await diaries.getDiaryByBusinessId(target.id))?.tags,
         target.tags,
       );
+    });
+  });
+
+  testWidgets('archived long records retain scroll through tabs and refresh', (
+    tester,
+  ) async {
+    await LocaleSettings.setLocale(AppLocale.zh);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final diaries = DiaryRepository(db);
+    final store = DailyNotesStore(db);
+    getIt.registerSingleton<MoodiaryDatabase>(db);
+    getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
+    getIt.registerSingleton<DiaryRepository>(diaries);
+    addTearDown(getIt.reset);
+    addTearDown(db.close);
+    addTearDown(store.dispose);
+    final nav = GlobalKey<NavigatorState>();
+    final records = [
+      for (var index = 0; index < 24; index++)
+        Diary.empty(type: DiaryType.tiptap).copyWith(
+          title: 'Archived topic $index',
+          time: DateTime.utc(2026, 10, 1 + index),
+          tags: [ModDiary.topicTag],
+        ),
+    ];
+    final target = records[17];
+    final list = find.byKey(const PageStorageKey('archive-long-records'));
+    final targetRow = find.byKey(ValueKey('long-record-${target.id}-all'));
+    ScrollPosition position() => tester
+        .state<ScrollableState>(
+          find.descendant(of: list, matching: find.byType(Scrollable)),
+        )
+        .position;
+    final longRecords = find.widgetWithText(
+      Tab,
+      l10n.dailynotesNavigation.archiveLongRecords,
+    );
+
+    await tester.runAsync(() async {
+      await store.open();
+      await diaries.insertDiaries(records, index: .skip);
+      for (final record in records) {
+        await store.setLongRecordArchived(record.id, archived: true);
+      }
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: nav,
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            home: DailyNotesArchivePage(store: store),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(longRecords);
+      await _waitFor(tester, list);
+      position().jumpTo(300);
+      await tester.pumpAndSettle();
+      final original = position().pixels;
+      expect(original, greaterThan(0));
+      await tester.tap(
+        find.widgetWithText(Tab, l10n.dailynotesNavigation.archiveNotes),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(longRecords);
+      await tester.pumpAndSettle();
+      expect(position().pixels, closeTo(original, 1));
+
+      // A database write without a repository event still appears after refresh.
+      await db.customStatement('UPDATE diaries SET title = ? WHERE id = ?', [
+        'Updated archived topic',
+        target.id,
+      ]);
+      expect(find.text('Updated archived topic'), findsNothing);
+      await tester.tap(find.byTooltip(l10n.dailynotesNavigation.refresh));
+      await _waitFor(tester, find.text('Updated archived topic'));
+      await tester.pumpAndSettle();
+      expect(position().pixels, closeTo(original, 1));
+
+      await tester.tap(targetRow.hitTestable());
+      final menu = find.byKey(const ValueKey('long-record-document-actions'));
+      await _waitFor(tester, menu);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('long-record-document-archive')),
+      );
+      await tester.pumpAndSettle();
+      await store.refresh();
+      expect(store.isLongRecordArchived(target.id), isFalse);
+      expect(find.byType(ModMonthPage), findsOneWidget);
+      nav.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(targetRow, findsNothing);
+      expect(position().pixels, closeTo(original, 1));
+      await tester.pumpWidget(const SizedBox());
     });
   });
 
