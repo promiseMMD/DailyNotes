@@ -747,6 +747,45 @@ void main() {
       expect(counts[DateTime(jan.year, jan.month)], 2);
     });
 
+    test('homepage category counts track visible ordinary diaries', () async {
+      await repo.insertDiaries([
+        makeDiary('visible', '普通日记', categoryId: 'c1'),
+        makeDiary('archive', '待归档', categoryId: 'c1'),
+        makeDiary('uncategorized', '无分类'),
+        makeDiary('archive-uncategorized', '待归档的无分类日记'),
+        makeDiary('empty-category', '旧数据空分类', categoryId: ''),
+        makeDiary(
+          'topic',
+          '长期主题',
+          categoryId: 'c1',
+          tags: ['__moodiary_mod_topic_v1'],
+        ),
+        makeDiary('child', '追加', tags: ['__moodiary_mod_entry_v1:topic']),
+        makeDiary('trashed', '回收站', categoryId: 'c1', show: false),
+      ]);
+      await repo.setDiaryArchived('archive', archived: true);
+      await repo.setDiaryArchived('archive-uncategorized', archived: true);
+
+      final counts = await repo.ordinaryDiaryCategoryCounts();
+      expect(
+        counts.total,
+        (await repo.getDiaryByCategory(archived: false)).length,
+      );
+      expect(counts.byCategory, {'c1': 1});
+      expect(
+        counts.uncategorized,
+        (await repo.getDiaryByCategory(
+          archived: false,
+          uncategorized: true,
+        )).length,
+      );
+      expect(counts.uncategorized, 1);
+      expect((await repo.diaryCountByCategory()).byCategory, {'c1': 3});
+
+      await repo.setDiaryArchived('archive', archived: false);
+      expect((await repo.ordinaryDiaryCategoryCounts()).byCategory, {'c1': 2});
+    });
+
     test('旧格式闸门查询', () async {
       await repo.insertADiary(makeDiary('t', '一'));
       expect(await repo.hasLegacyFormatDiaries(), isFalse);

@@ -114,6 +114,9 @@ void main() {
                 final visible = ref
                     .watch(diaryControllerProvider(ordinaryOnly: true))
                     .value;
+                final categoryCounts = ref
+                    .watch(ordinaryDiaryCategoryCountsProvider)
+                    .value;
                 return Column(
                   children: [
                     TextButton(
@@ -126,6 +129,10 @@ void main() {
                     ),
                     if (visible?.isEmpty == true)
                       const Text('No active diaries'),
+                    if (categoryCounts != null)
+                      Text(
+                        'Visible category count ${categoryCounts.byCategory[category.id] ?? 0}',
+                      ),
                     for (final entry in visible ?? const <Diary>[])
                       TextButton(
                         onPressed: () =>
@@ -208,6 +215,7 @@ void main() {
         ),
       );
       await waitFor(find.text(diary.title));
+      await waitFor(find.text('Visible category count 1'));
       await tester.tap(find.text(diary.title));
       await waitFor(menu);
       await tester.pumpAndSettle();
@@ -223,6 +231,7 @@ void main() {
       expect(find.byType(RichDiaryPage), findsOneWidget);
       await tester.tap(find.byTooltip(l10n.common.close));
       await waitFor(find.text('No active diaries'));
+      await waitFor(find.text('Visible category count 0'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(TextButton, diary.title), findsNothing);
       await tester.tap(find.text('Open archive'));
@@ -247,6 +256,7 @@ void main() {
       expect(archived, findsNothing);
       router.pop();
       await waitFor(find.text(diary.title));
+      await waitFor(find.text('Visible category count 1'));
       await tester.pumpWidget(const SizedBox());
     });
   });

@@ -32,13 +32,9 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
     final colors = context.theme.colors;
     final filter = ref.watch(homeDiaryFilterProvider);
     final categories = ref.watch(orderedCategoriesProvider).value ?? const [];
-    final counts = ref.watch(categoryDiaryCountsProvider).value;
+    final counts = ref.watch(ordinaryDiaryCategoryCountsProvider).value;
     final total = counts?.total;
-    final uncategorized = counts == null
-        ? null
-        : (counts.total -
-                  counts.byCategory.values.fold<int>(0, (a, b) => a + b))
-              .clamp(0, counts.total);
+    final uncategorized = counts?.uncategorized;
 
     final query = _query.trim().toLowerCase();
     final visible = query.isEmpty
@@ -107,7 +103,9 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
                       for (final c in visible)
                         _Tile(
                           label: c.categoryName,
-                          count: counts?.byCategory[c.id],
+                          count: counts == null
+                              ? null
+                              : counts.byCategory[c.id] ?? 0,
                           selected: filter.categoryId == c.id,
                           leading: _Swatch(
                             color: categoryColorOf(

@@ -222,7 +222,9 @@ class _FilterTitle extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = context.theme.colors;
-    final counts = ref.watch(categoryDiaryCountsProvider).value;
+    final counts = filter.isAll
+        ? null
+        : ref.watch(ordinaryDiaryCategoryCountsProvider).value;
     final category = filter.categoryId == null
         ? null
         : ref.watch(categoryByIdProvider(filter.categoryId));
@@ -232,17 +234,14 @@ class _FilterTitle extends ConsumerWidget {
       _ when filter.uncategorized => (
         context.l10n.diary.categoryNoCategory,
         null,
-        counts == null
-            ? null
-            : counts.total -
-                  counts.byCategory.values.fold<int>(0, (a, b) => a + b),
+        counts?.uncategorized,
       ),
       _ => (
         category?.categoryName ?? context.l10n.common.appName,
         category == null
             ? null
             : categoryColorOf(colorValue: category.color, id: category.id),
-        counts?.byCategory[filter.categoryId],
+        counts == null ? null : counts.byCategory[filter.categoryId] ?? 0,
       ),
     };
 

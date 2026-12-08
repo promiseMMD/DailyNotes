@@ -677,21 +677,36 @@ class DiaryRepository {
 
   Future<({Map<String, int> byCategory, int total})>
   diaryCountByCategory() async {
+    final counts = await _diaryCategoryCounts();
+    return (byCategory: counts.byCategory, total: counts.total);
+  }
+
+  Future<({Map<String, int> byCategory, int total, int uncategorized})>
+  ordinaryDiaryCategoryCounts() => _diaryCategoryCounts(ordinaryOnly: true);
+
+  Future<({Map<String, int> byCategory, int total, int uncategorized})>
+  _diaryCategoryCounts({bool ordinaryOnly = false}) async {
     final cat = _db.diaries.categoryId;
     final count = countAll();
     final q = _db.selectOnly(_db.diaries)
       ..addColumns([cat, count])
       ..where(_db.diaries.show.equals(1))
       ..groupBy([cat]);
+    if (ordinaryOnly) q.where(_ordinaryArchiveStatus(false));
     final byCategory = <String, int>{};
     var total = 0;
+    var uncategorized = 0;
     for (final row in await q.get()) {
       final n = row.read(count)!;
       total += n;
       final id = row.read(cat);
-      if (id != null && id.isNotEmpty) byCategory[id] = n;
+      if (id == null) {
+        uncategorized = n;
+      } else if (id.isNotEmpty) {
+        byCategory[id] = n;
+      }
     }
-    return (byCategory: byCategory, total: total);
+    return (byCategory: byCategory, total: total, uncategorized: uncategorized);
   }
 
   Future<int> countAllDiaries() async {

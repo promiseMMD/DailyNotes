@@ -110,6 +110,23 @@ Future<({Map<String, int> byCategory, int total})> categoryDiaryCounts(
   Ref ref,
 ) async {
   final diaryRepo = getIt<DiaryRepository>();
+  _watchDiaryCountChanges(ref, diaryRepo);
+  return diaryRepo.diaryCountByCategory();
+}
+
+@riverpod
+Future<({Map<String, int> byCategory, int total, int uncategorized})>
+ordinaryDiaryCategoryCounts(Ref ref) async {
+  final diaryRepo = getIt<DiaryRepository>();
+  _watchDiaryCountChanges(ref, diaryRepo);
+  final archives = diaryRepo.diaryArchiveChanges.listen(
+    (_) => ref.invalidateSelf(),
+  );
+  ref.onDispose(archives.cancel);
+  return diaryRepo.ordinaryDiaryCategoryCounts();
+}
+
+void _watchDiaryCountChanges(Ref ref, DiaryRepository diaryRepo) {
   Timer? debounce;
   final sub = diaryRepo.diaryEvents.listen((_) {
     debounce?.cancel();
@@ -119,7 +136,6 @@ Future<({Map<String, int> byCategory, int total})> categoryDiaryCounts(
     debounce?.cancel();
     sub.cancel();
   });
-  return diaryRepo.diaryCountByCategory();
 }
 
 @riverpod

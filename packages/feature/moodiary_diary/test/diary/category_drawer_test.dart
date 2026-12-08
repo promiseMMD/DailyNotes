@@ -19,12 +19,14 @@ Widget wrap({
   required List<Category> categories,
   required Map<String, int> byCategory,
   required int total,
+  int uncategorized = 0,
 }) => muiTestApp(
   const CategoryDrawer(),
   overrides: [
     orderedCategoriesProvider.overrideWithValue(.data(categories)),
-    categoryDiaryCountsProvider.overrideWith(
-      (ref) async => (byCategory: byCategory, total: total),
+    ordinaryDiaryCategoryCountsProvider.overrideWith(
+      (ref) async =>
+          (byCategory: byCategory, total: total, uncategorized: uncategorized),
     ),
   ],
 );
@@ -35,14 +37,15 @@ void main() {
 
   final three = [cat('tr', '旅行'), cat('dy', '日常'), cat('rd', '阅读')];
 
-  testWidgets('uncategorized count is total minus the categorised ones', (
+  testWidgets('the uncategorized tile shows the count from the read model', (
     t,
   ) async {
     await t.pumpWidget(
       wrap(
         categories: three,
         byCategory: const {'tr': 2, 'dy': 4, 'rd': 1},
-        total: 8,
+        total: 9,
+        uncategorized: 1,
       ),
     );
     await t.pumpAndSettle();
@@ -55,12 +58,14 @@ void main() {
     expect(find.text('1'), findsNWidgets(2));
   });
 
-  testWidgets('never shows a negative uncategorized count', (t) async {
+  testWidgets('categories with zero visible entries show zero', (t) async {
     await t.pumpWidget(
-      wrap(categories: three, byCategory: const {'tr': 9}, total: 2),
+      wrap(categories: three, byCategory: const {'tr': 2}, total: 2),
     );
     await t.pumpAndSettle();
-    expect(find.text('-7'), findsNothing);
+    expect(find.text('日常'), findsOneWidget);
+    expect(find.text('阅读'), findsOneWidget);
+    expect(find.text('0'), findsNWidgets(3));
   });
 
   testWidgets('picking a category writes the filter and closes the drawer', (
@@ -72,8 +77,9 @@ void main() {
         const SizedBox.expand(),
         overrides: [
           orderedCategoriesProvider.overrideWithValue(.data(three)),
-          categoryDiaryCountsProvider.overrideWith(
-            (ref) async => (byCategory: const {'tr': 2}, total: 8),
+          ordinaryDiaryCategoryCountsProvider.overrideWith(
+            (ref) async =>
+                (byCategory: const {'tr': 2}, total: 8, uncategorized: 6),
           ),
         ],
         drawer: const CategoryDrawer(),
@@ -116,9 +122,16 @@ void main() {
         const CategoryDrawer(),
         overrides: [
           orderedCategoriesProvider.overrideWithValue(.data(three)),
-          categoryDiaryCountsProvider.overrideWith(
+          ordinaryDiaryCategoryCountsProvider.overrideWith(
             (ref) =>
-                Completer<({Map<String, int> byCategory, int total})>().future,
+                Completer<
+                      ({
+                        Map<String, int> byCategory,
+                        int total,
+                        int uncategorized,
+                      })
+                    >()
+                    .future,
           ),
         ],
       ),

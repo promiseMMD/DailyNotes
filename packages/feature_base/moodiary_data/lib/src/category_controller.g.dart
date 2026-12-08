@@ -140,7 +140,60 @@ final class CategoryDiaryCountsProvider
 }
 
 String _$categoryDiaryCountsHash() =>
-    r'a1b9a0a64560ce96f857d3386d1f5d77316c11a5';
+    r'ed8eabdb071142ba4b439196bb2d92fd9a2fb0e3';
+
+@ProviderFor(ordinaryDiaryCategoryCounts)
+final ordinaryDiaryCategoryCountsProvider =
+    OrdinaryDiaryCategoryCountsProvider._();
+
+final class OrdinaryDiaryCategoryCountsProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<
+            ({Map<String, int> byCategory, int total, int uncategorized})
+          >,
+          ({Map<String, int> byCategory, int total, int uncategorized}),
+          FutureOr<
+            ({Map<String, int> byCategory, int total, int uncategorized})
+          >
+        >
+    with
+        $FutureModifier<
+          ({Map<String, int> byCategory, int total, int uncategorized})
+        >,
+        $FutureProvider<
+          ({Map<String, int> byCategory, int total, int uncategorized})
+        > {
+  OrdinaryDiaryCategoryCountsProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'ordinaryDiaryCategoryCountsProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$ordinaryDiaryCategoryCountsHash();
+
+  @$internal
+  @override
+  $FutureProviderElement<
+    ({Map<String, int> byCategory, int total, int uncategorized})
+  >
+  $createElement($ProviderPointer pointer) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<({Map<String, int> byCategory, int total, int uncategorized})>
+  create(Ref ref) {
+    return ordinaryDiaryCategoryCounts(ref);
+  }
+}
+
+String _$ordinaryDiaryCategoryCountsHash() =>
+    r'96ab657b39a0117a0a34f68924fb04a755db0522';
 
 @ProviderFor(getCategory)
 final getCategoryProvider = GetCategoryFamily._();
