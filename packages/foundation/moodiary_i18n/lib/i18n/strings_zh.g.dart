@@ -2697,8 +2697,8 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '长期记录'
 	String get archiveLongRecords => '长期记录';
 
-	/// zh: '此类记录的归档尚未开放。'
-	String get archiveUnavailable => '此类记录的归档尚未开放。';
+	/// zh: '暂无已归档的日记。'
+	String get archiveDiaryEmpty => '暂无已归档的日记。';
 
 	/// zh: '这里还没有已归档的笔记。'
 	String get archiveNotesEmpty => '这里还没有已归档的笔记。';

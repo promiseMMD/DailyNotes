@@ -75,7 +75,7 @@ final class TimelineMonthCountsProvider
 }
 
 String _$timelineMonthCountsHash() =>
-    r'274bc4691bf8e2f2da8b8e155f0b86761179a5ba';
+    r'2e29b231aa3804c01dbe8bdc252321daf44d18f3';
 
 final class TimelineMonthCountsFamily extends $Family
     with

@@ -18,6 +18,7 @@ import '../notes/document_bookmarks.dart';
 import '../notes/rich_note_outline.dart';
 import '../recovery/emergency_document_exporter.dart';
 import '../recovery/emergency_note_export.dart';
+import 'diary_archive_action.dart';
 
 /// A diary's AppFlowy document autosaves as the actual diary, not as a draft.
 class RichDiaryPage extends StatefulWidget {
@@ -40,7 +41,7 @@ class RichDiaryPage extends StatefulWidget {
   State<RichDiaryPage> createState() => _RichDiaryPageState();
 }
 
-enum _DiaryDocumentAction { outline, bookmarks }
+enum _DiaryDocumentAction { outline, bookmarks, archive, unarchive }
 
 class _RichDiaryPageState extends State<RichDiaryPage>
     with WidgetsBindingObserver {
@@ -63,6 +64,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
   bool _allowPop = false;
   bool _leaving = false;
   bool _registered = false;
+  bool _archiving = false;
   late bool _editing;
   late final _exporter =
       widget.testEmergencyExporter ?? EmergencyDocumentExporter();
@@ -344,6 +346,10 @@ class _RichDiaryPageState extends State<RichDiaryPage>
   }
 
   Future<void> _showDocumentActions(af.EditorState editor) async {
+    final diary = _saved;
+    final archiveState = diary?.show == true
+        ? widget.repository.isDiaryArchived(diary!.id)
+        : null;
     final action = await showDialog<_DiaryDocumentAction>(
       context: context,
       requestFocus: false,
@@ -362,6 +368,17 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                 Navigator.pop(dialog, _DiaryDocumentAction.bookmarks),
             child: Text(context.l10n.dailynotes.documentBookmarks),
           ),
+          if (archiveState != null)
+            DiaryArchiveMenuOption(
+              state: archiveState,
+              enabled: _editing && editor.editable && !_archiving,
+              onSelect: (archived) => Navigator.pop(
+                dialog,
+                archived
+                    ? _DiaryDocumentAction.archive
+                    : _DiaryDocumentAction.unarchive,
+              ),
+            ),
         ],
       ),
     );
@@ -370,6 +387,30 @@ class _RichDiaryPageState extends State<RichDiaryPage>
         await _openOutline(editor);
       case _DiaryDocumentAction.bookmarks:
         await _openBookmarks(editor);
+      case _DiaryDocumentAction.archive:
+      case _DiaryDocumentAction.unarchive:
+        if (!mounted ||
+            !_editing ||
+            editor.isDisposed ||
+            !editor.editable ||
+            _archiving ||
+            _leaving ||
+            _allowPop ||
+            ModalRoute.of(context)?.isCurrent != true ||
+            diary == null) {
+          return;
+        }
+        setState(() => _archiving = true);
+        try {
+          await changeDiaryArchive(
+            context,
+            widget.repository,
+            diary.id,
+            archived: action == _DiaryDocumentAction.archive,
+          );
+        } finally {
+          if (mounted) setState(() => _archiving = false);
+        }
       case null:
         return;
     }

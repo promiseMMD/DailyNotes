@@ -1,5 +1,6 @@
 library;
 
+import 'package:flutter/widgets.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_router/moodiary_router.dart';
 
@@ -24,7 +25,10 @@ export 'src/presentation/widget/feed_view.dart';
 export 'src/presentation/widget/timeline_view.dart';
 export 'src/presentation/widget/view_mode_sheet.dart';
 
-List<RouteBase> diaryRoutes({bool Function(Diary)? recycleRestoreFilter}) => [
+List<RouteBase> diaryRoutes({
+  bool Function(Diary)? recycleRestoreFilter,
+  Widget? Function(Diary)? legacyDiaryDocumentAction,
+}) => [
   GoRoute(
     path: MoodInsightsRoute.path,
     builder: (_, state) => MoodInsightsPage.fromRoute(state),
@@ -35,7 +39,8 @@ List<RouteBase> diaryRoutes({bool Function(Diary)? recycleRestoreFilter}) => [
   ),
   GoRoute(
     path: DiaryRoute.path,
-    builder: (_, state) => DiaryPage.fromRoute(state),
+    builder: (_, state) =>
+        DiaryPage.fromRoute(state, documentAction: legacyDiaryDocumentAction),
   ),
   GoRoute(
     path: DiarySearchRoute.path,

@@ -20,13 +20,18 @@ Future<Map<DateTime, int>> timelineMonthCounts(
     debounce?.cancel();
     debounce = Timer(const Duration(milliseconds: 300), ref.invalidateSelf);
   });
+  final archives = repository.diaryArchiveChanges.listen(
+    (_) => ref.invalidateSelf(),
+  );
   ref.onDispose(() {
     debounce?.cancel();
     sub.cancel();
+    archives.cancel();
   });
   return repository.diaryCountByMonth(
     categoryId: categoryId,
     uncategorized: uncategorized,
     sort: sort,
+    archived: false,
   );
 }

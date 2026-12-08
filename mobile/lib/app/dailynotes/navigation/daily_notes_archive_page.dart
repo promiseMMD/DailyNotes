@@ -4,6 +4,7 @@ import 'package:mui/mui.dart';
 import '../../home/diary_long_records.dart';
 import '../data/daily_notes_store.dart';
 import '../notes/rich_note_editor_page.dart';
+import 'daily_notes_archived_diaries.dart';
 
 /// Browses archived records in their original categories and hierarchies.
 class DailyNotesArchivePage extends StatefulWidget {
@@ -23,6 +24,8 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
   final List<String> _topicPath = [];
   int _category = 1;
   int _noteView = 0;
+  int _diaryRefresh = 0;
+  bool _diariesOpened = false;
 
   @override
   void initState() {
@@ -126,13 +129,19 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
           actions: [
             IconButton(
               tooltip: context.l10n.dailynotesNavigation.refresh,
-              onPressed: _refresh,
+              onPressed: () async {
+                if (_category == 0) setState(() => _diaryRefresh++);
+                await _refresh();
+              },
               icon: const Icon(LucideIcons.refreshCw),
             ),
           ],
           bottom: TabBar(
             controller: _categories,
-            onTap: (value) => setState(() => _category = value),
+            onTap: (value) => setState(() {
+              _category = value;
+              if (value == 0) _diariesOpened = true;
+            }),
             tabs: [
               Tab(text: context.l10n.dailynotesNavigation.archiveDiary),
               Tab(text: context.l10n.dailynotesNavigation.archiveNotes),
@@ -143,7 +152,10 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
         body: IndexedStack(
           index: _category,
           children: [
-            _unavailable(),
+            if (_diariesOpened)
+              DailyNotesArchivedDiaries(refreshCount: _diaryRefresh)
+            else
+              const SizedBox.shrink(),
             Column(
               children: [
                 Padding(
@@ -178,13 +190,6 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
       ),
     );
   }
-
-  Widget _unavailable() => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Text(context.l10n.dailynotesNavigation.archiveUnavailable),
-    ),
-  );
 
   Widget _breadcrumbs({
     required String root,

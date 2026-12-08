@@ -101,7 +101,7 @@
   "archiveDiary": "日记",
   "archiveNotes": "笔记",
   "archiveLongRecords": "长期记录",
-  "archiveUnavailable": "此类记录的归档尚未开放。",
+  "archiveDiaryEmpty": "暂无已归档的日记。",
   "archiveNotesEmpty": "这里还没有已归档的笔记。",
   "archiveLongRecordsEmpty": "暂无已归档的长期记录。",
   "archiveLoadFailed": "归档状态读取失败，请重试。",

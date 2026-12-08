@@ -338,22 +338,38 @@ class ModHubPage extends StatefulWidget {
 
 class _ModHubPageState extends State<ModHubPage> {
   List<Diary> _all = const [];
+  Set<String> _archived = const {};
   StreamSubscription<DiaryEvent>? _sub;
+  StreamSubscription<void>? _archiveSub;
+  int _loadGeneration = 0;
   bool _busy = false;
   @override
   void initState() {
     super.initState();
     _sub = ModDiary.repo.diaryEvents.listen((_) => _reload());
+    _archiveSub = ModDiary.repo.diaryArchiveChanges.listen((_) => _reload());
     _reload();
   }
   Future<void> _reload() async {
+    final generation = ++_loadGeneration;
     try {
       final items = await ModDiary.repo.getAllDiaries();
-      if (mounted) setState(() => _all = items.where((e) => e.show).toList());
-    } catch (e) { if (mounted) _error('$e'); }
+      final archived = await ModDiary.repo.archivedDiaryIds();
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _all = items.where((e) => e.show).toList();
+        _archived = archived;
+      });
+    } catch (e) {
+      if (mounted && generation == _loadGeneration) _error('$e');
+    }
   }
   @override
-  void dispose() { _sub?.cancel(); super.dispose(); }
+  void dispose() {
+    unawaited(_sub?.cancel());
+    unawaited(_archiveSub?.cancel());
+    super.dispose();
+  }
   void _error(String message) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 
   Future<void> _auditLocal() async {
@@ -419,6 +435,7 @@ class _ModHubPageState extends State<ModHubPage> {
   }
 
   bool _visible(Diary diary) =>
+      !_archived.contains(diary.id) &&
       widget.store?.isLongRecordArchived(diary.id) != true;
 
   @override
@@ -431,7 +448,7 @@ class _ModHubPageState extends State<ModHubPage> {
 
   Widget _buildHub(BuildContext context, Widget? child) {
     final pins = ModDiary.pinned(_all).where(_visible).toList();
-    final ordinary = _all.where((d) => !ModDiary.isChild(d) && !ModDiary.isTopic(d) && !ModDiary.isPinned(d)).toList()
+    final ordinary = _all.where(_visible).where((d) => !ModDiary.isChild(d) && !ModDiary.isTopic(d) && !ModDiary.isPinned(d)).toList()
       ..sort((a, b) => b.time.compareTo(a.time));
     final topics = _all.where(ModDiary.isTopic).where(_visible).toList()
       ..sort((a, b) => b.time.compareTo(a.time));

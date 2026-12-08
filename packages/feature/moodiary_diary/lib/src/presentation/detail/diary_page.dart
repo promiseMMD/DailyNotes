@@ -25,18 +25,24 @@ class DiaryPage extends ConsumerStatefulWidget {
   final String? initialCategoryId;
 
   final bool startInEdit;
+  final Widget? Function(Diary)? documentAction;
 
   const DiaryPage({
     super.key,
     this.diaryId,
     this.initialCategoryId,
     this.startInEdit = false,
+    this.documentAction,
   });
 
-  factory DiaryPage.fromRoute(GoRouterState state) => DiaryPage(
+  factory DiaryPage.fromRoute(
+    GoRouterState state, {
+    Widget? Function(Diary)? documentAction,
+  }) => DiaryPage(
     diaryId: state.params['diary_id'] as String?,
     initialCategoryId: state.params['category_id'] as String?,
     startInEdit: state.params['edit'] as bool? ?? false,
+    documentAction: documentAction,
   );
 
   @override
@@ -628,6 +634,7 @@ class _DiaryPageState extends ConsumerState<DiaryPage>
               : null,
           actions: [
             if (diary != null && _mode == .edit) ...[
+              ?widget.documentAction?.call(diary),
               ValueListenableBuilder(
                 valueListenable: _editorController.state,
                 builder: (context, state, _) => Row(

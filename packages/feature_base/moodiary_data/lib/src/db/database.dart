@@ -74,6 +74,11 @@ class MoodiaryDatabase extends _$MoodiaryDatabase {
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+    beforeOpen: (_) => customStatement('''
+      CREATE TABLE IF NOT EXISTS local_diary_archive (
+        diary_id TEXT PRIMARY KEY NOT NULL REFERENCES diaries(id) ON DELETE CASCADE
+      )
+    '''),
     onCreate: (m) async {
       await m.createAll();
       await createModMonthSchema((sql) => customStatement(sql));
@@ -275,6 +280,7 @@ class MoodiaryDatabase extends _$MoodiaryDatabase {
         'dn_records',
         'dn_outbox',
         'dn_metadata',
+        'local_diary_archive',
       ]) {
         final exists = await customSelect(
           "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",

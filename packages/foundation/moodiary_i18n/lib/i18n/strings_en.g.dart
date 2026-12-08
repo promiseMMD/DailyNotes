@@ -962,7 +962,7 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get archiveDiary => 'Diary';
 	@override String get archiveNotes => 'Notes';
 	@override String get archiveLongRecords => 'Long records';
-	@override String get archiveUnavailable => 'Archive for this record type is not available yet.';
+	@override String get archiveDiaryEmpty => 'No archived diary entries yet.';
 	@override String get archiveNotesEmpty => 'No archived notes here yet.';
 	@override String get archiveLongRecordsEmpty => 'No archived long records yet.';
 	@override String get archiveLoadFailed => 'Could not load archive status. Please try again.';

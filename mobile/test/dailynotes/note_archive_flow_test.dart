@@ -70,6 +70,8 @@ void main() {
     tester,
   ) async {
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    getIt.registerSingleton<DiaryRepository>(DiaryRepository(db));
+    getIt.registerSingleton<CategoryRepository>(CategoryRepository(db));
     final store = DailyNotesStore(db);
     await store.open();
     final root = await store.createFolder('Projects');
@@ -105,6 +107,8 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       store.dispose();
       await db.close();
+      await getIt.unregister<DiaryRepository>();
+      await getIt.unregister<CategoryRepository>();
       await tester.binding.setSurfaceSize(null);
     });
     await tester.pumpWidget(
@@ -170,7 +174,10 @@ void main() {
     expect(find.text('长期记录'), findsOneWidget);
     await tester.tap(find.text('日记'));
     await tester.pumpAndSettle();
-    expect(find.text('此类记录的归档尚未开放。'), findsOneWidget);
+    expect(
+      find.text(l10n.dailynotesNavigation.archiveDiaryEmpty),
+      findsOneWidget,
+    );
     await tester.tap(find.text('笔记'));
     await tester.pumpAndSettle();
     expect(find.text('No archived notes'), findsNothing);

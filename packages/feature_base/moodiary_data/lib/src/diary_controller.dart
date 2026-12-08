@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:moodiary_models/moodiary_models.dart';
@@ -51,6 +53,7 @@ List<Diary> applyDiaryEvent(
 @riverpod
 class DiaryController extends _$DiaryController with LoadMoreMixin<Diary> {
   late final _repository = getIt<DiaryRepository>();
+  bool _initializing = true;
 
   DiarySort get _sort => .getType(MoodiaryKVs.homeSortMode.get()!);
 
@@ -58,14 +61,39 @@ class DiaryController extends _$DiaryController with LoadMoreMixin<Diary> {
   FutureOr<List<Diary>> build({
     String? categoryId,
     bool uncategorized = false,
+    bool ordinaryOnly = false,
   }) async {
-    final sub = _repository.diaryEvents.listen(_applyChange);
+    final sub = _repository.diaryEvents.listen(
+      ordinaryOnly ? (_) => _reloadOrdinary() : _applyChange,
+    );
     ref.onDispose(sub.cancel);
+    if (ordinaryOnly) {
+      final archives = _repository.diaryArchiveChanges.listen(
+        (_) => _reloadOrdinary(),
+      );
+      ref.onDispose(archives.cancel);
+    }
     final sortNotifier = MoodiaryKVs.homeSortMode.getNotifier();
     void onSortChanged() => refresh();
     sortNotifier.addListener(onSortChanged);
     ref.onDispose(() => sortNotifier.removeListener(onSortChanged));
-    return init();
+    try {
+      return await init();
+    } finally {
+      _initializing = false;
+    }
+  }
+
+  void _reloadOrdinary() {
+    if (_initializing) {
+      markMissedEvent();
+      return;
+    }
+    unawaited(
+      refresh().onError((Object error, StackTrace stack) {
+        if (ref.mounted) state = .error(error, stack);
+      }),
+    );
   }
 
   @override
@@ -76,6 +104,7 @@ class DiaryController extends _$DiaryController with LoadMoreMixin<Diary> {
       limit: limit,
       offset: offset,
       sort: _sort,
+      archived: ordinaryOnly ? false : null,
     );
   }
 

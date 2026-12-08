@@ -200,6 +200,7 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
           diaryControllerProvider(
             categoryId: filter.categoryId,
             uncategorized: filter.uncategorized,
+            ordinaryOnly: true,
           ).notifier,
         )
         .softDeleteByIds(ids);

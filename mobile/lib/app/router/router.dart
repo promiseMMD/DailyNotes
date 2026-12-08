@@ -9,6 +9,7 @@ import 'package:moodiary_lock/moodiary_lock.dart';
 import 'package:moodiary_media/moodiary_media.dart' show mediaRoutes;
 import 'package:moodiary_migration/moodiary_migration.dart'
     show EngineMigrationService;
+import 'package:moodiary_mobile/app/dailynotes/diary/diary_archive_action.dart';
 import 'package:moodiary_mobile/app/dailynotes/diary/diary_entry_gateway.dart';
 import 'package:moodiary_mobile/app/dailynotes/diary/rich_diary_page.dart';
 import 'package:moodiary_mobile/app/home/mod_continuous.dart' show ModDiary;
@@ -66,6 +67,14 @@ List<RouteBase> _mobileRoutes() => [
   ),
   ...diaryRoutes(
     recycleRestoreFilter: (diary) => !ModDiary.hideFromOrdinaryList(diary),
+    legacyDiaryDocumentAction: (diary) =>
+        !diary.show || ModDiary.hideFromOrdinaryList(diary)
+        ? null
+        : LegacyDiaryArchiveButton(
+            key: ValueKey(diary.id),
+            repository: getIt<DiaryRepository>(),
+            id: diary.id,
+          ),
   ).map((route) {
     if (route is! GoRoute) return route;
     if (route.path == NewDiaryRoute.path) {

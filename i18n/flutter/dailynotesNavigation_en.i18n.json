@@ -101,7 +101,7 @@
   "archiveDiary": "Diary",
   "archiveNotes": "Notes",
   "archiveLongRecords": "Long records",
-  "archiveUnavailable": "Archive for this record type is not available yet.",
+  "archiveDiaryEmpty": "No archived diary entries yet.",
   "archiveNotesEmpty": "No archived notes here yet.",
   "archiveLongRecordsEmpty": "No archived long records yet.",
   "archiveLoadFailed": "Could not load archive status. Please try again.",

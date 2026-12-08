@@ -36,6 +36,10 @@ class DiaryRepository {
 
   Stream<DiaryEvent> get diaryEvents => _events.stream;
 
+  Stream<void> get diaryArchiveChanges => _db
+      .tableUpdates(const TableUpdateQuery.onTableName('local_diary_archive'))
+      .map<void>((_) {});
+
   static Diary _toDiary(
     DiaryRow r, {
     required List<String> images,
@@ -553,6 +557,55 @@ class DiaryRepository {
   SimpleSelectStatement<Diaries, DiaryRow> _visible() =>
       _db.select(_db.diaries)..where((d) => d.show.equals(1));
 
+  static const _ordinary = CustomExpression<bool>('''
+    NOT EXISTS (
+      SELECT 1 FROM diary_tags AS t WHERE t.diary_id = diaries.id
+      AND (t.tag = '__moodiary_mod_topic_v1' OR instr(t.tag, '__moodiary_mod_entry_v1:') = 1)
+    )
+  ''');
+  static const _archived = CustomExpression<bool>('''
+    EXISTS (SELECT 1 FROM local_diary_archive AS a WHERE a.diary_id = diaries.id)
+  ''');
+
+  Expression<bool> _ordinaryArchiveStatus(bool archived) =>
+      _ordinary & (archived ? _archived : _archived.not());
+
+  Future<bool> isDiaryArchived(String id) async {
+    final rows = await _db.customSelect(
+      'SELECT 1 FROM local_diary_archive WHERE diary_id = ?',
+      variables: [Variable.withString(id)],
+    ).get();
+    return rows.isNotEmpty;
+  }
+
+  Future<Set<String>> archivedDiaryIds() async => {
+    for (final row in await _db.customSelect(
+      'SELECT diary_id FROM local_diary_archive',
+    ).get())
+      row.read<String>('diary_id'),
+  };
+
+  /// This is an organization change. The diary and its sync metadata are left
+  /// untouched, and the archive timestamp is deliberately absent.
+  Future<void> setDiaryArchived(String id, {required bool archived}) async {
+    final changed = await _db.transaction(() async {
+      final available = await (_visible()
+        ..where((d) => d.id.equals(id) & _ordinary)).getSingleOrNull();
+      if (available == null) throw StateError('ordinary_diary_not_available');
+      if (await isDiaryArchived(id) == archived) return false;
+      await _db.customStatement(
+        archived
+            ? 'INSERT INTO local_diary_archive (diary_id) VALUES (?)'
+            : 'DELETE FROM local_diary_archive WHERE diary_id = ?',
+        [id],
+      );
+      return true;
+    });
+    if (changed) {
+      _db.notifyUpdates({const TableUpdate('local_diary_archive')});
+    }
+  }
+
   void _orderBy(SimpleSelectStatement<Diaries, DiaryRow> q, DiarySort sort) {
     switch (sort) {
       case .timeDesc:
@@ -579,9 +632,11 @@ class DiaryRepository {
     int? offset,
     int? limit,
     DiarySort sort = .timeDesc,
+    bool? archived,
   }) async {
     assert(!(uncategorized && categoryId != null));
     final q = _visible();
+    if (archived != null) q.where((_) => _ordinaryArchiveStatus(archived));
     if (uncategorized) {
       q.where((d) => d.categoryId.isNull());
     } else if (categoryId != null) {
@@ -596,6 +651,7 @@ class DiaryRepository {
     String? categoryId,
     bool uncategorized = false,
     DiarySort sort = .timeDesc,
+    bool? archived,
   }) async {
     assert(!(uncategorized && categoryId != null));
     final col = sort == .lastModifiedDesc
@@ -604,6 +660,7 @@ class DiaryRepository {
     final q = _db.selectOnly(_db.diaries)
       ..addColumns([col])
       ..where(_db.diaries.show.equals(1));
+    if (archived != null) q.where(_ordinaryArchiveStatus(archived));
     if (uncategorized) {
       q.where(_db.diaries.categoryId.isNull());
     } else if (categoryId != null) {

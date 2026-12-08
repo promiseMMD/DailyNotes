@@ -16,7 +16,8 @@ final class DiaryControllerProvider
     extends $AsyncNotifierProvider<DiaryController, List<Diary>> {
   DiaryControllerProvider._({
     required DiaryControllerFamily super.from,
-    required ({String? categoryId, bool uncategorized}) super.argument,
+    required ({String? categoryId, bool uncategorized, bool ordinaryOnly})
+    super.argument,
   }) : super(
          retry: null,
          name: r'diaryControllerProvider',
@@ -50,7 +51,7 @@ final class DiaryControllerProvider
   }
 }
 
-String _$diaryControllerHash() => r'1ec0634998c20f62d500c52cc888e8bf45feb524';
+String _$diaryControllerHash() => r'5e18a1d171172d54f8f5fa5903e330db7a96ff4b';
 
 final class DiaryControllerFamily extends $Family
     with
@@ -59,7 +60,7 @@ final class DiaryControllerFamily extends $Family
           AsyncValue<List<Diary>>,
           List<Diary>,
           FutureOr<List<Diary>>,
-          ({String? categoryId, bool uncategorized})
+          ({String? categoryId, bool uncategorized, bool ordinaryOnly})
         > {
   DiaryControllerFamily._()
     : super(
@@ -73,8 +74,13 @@ final class DiaryControllerFamily extends $Family
   DiaryControllerProvider call({
     String? categoryId,
     bool uncategorized = false,
+    bool ordinaryOnly = false,
   }) => DiaryControllerProvider._(
-    argument: (categoryId: categoryId, uncategorized: uncategorized),
+    argument: (
+      categoryId: categoryId,
+      uncategorized: uncategorized,
+      ordinaryOnly: ordinaryOnly,
+    ),
     from: this,
   );
 
@@ -83,11 +89,17 @@ final class DiaryControllerFamily extends $Family
 }
 
 abstract class _$DiaryController extends $AsyncNotifier<List<Diary>> {
-  late final _$args = ref.$arg as ({String? categoryId, bool uncategorized});
+  late final _$args =
+      ref.$arg as ({String? categoryId, bool uncategorized, bool ordinaryOnly});
   String? get categoryId => _$args.categoryId;
   bool get uncategorized => _$args.uncategorized;
+  bool get ordinaryOnly => _$args.ordinaryOnly;
 
-  FutureOr<List<Diary>> build({String? categoryId, bool uncategorized = false});
+  FutureOr<List<Diary>> build({
+    String? categoryId,
+    bool uncategorized = false,
+    bool ordinaryOnly = false,
+  });
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
@@ -105,6 +117,7 @@ abstract class _$DiaryController extends $AsyncNotifier<List<Diary>> {
       () => build(
         categoryId: _$args.categoryId,
         uncategorized: _$args.uncategorized,
+        ordinaryOnly: _$args.ordinaryOnly,
       ),
     );
   }

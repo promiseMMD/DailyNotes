@@ -28,17 +28,14 @@ class DiaryFeedView extends ConsumerWidget {
     final provider = diaryControllerProvider(
       categoryId: filter.categoryId,
       uncategorized: filter.uncategorized,
+      ordinaryOnly: true,
     );
     final diaryAsync = ref.watch(provider);
     final selection = ref.watch(diarySelectionProvider);
     final selecting = selection.isNotEmpty;
 
     return diaryAsync.buildLoading(
-      data: (allDiaries) {
-        final diaries = allDiaries.where((d) =>
-          !d.tags.contains('__moodiary_mod_topic_v1') &&
-          !d.tags.any((tag) => tag.startsWith('__moodiary_mod_entry_v1:'))
-        ).toList();
+      data: (diaries) {
         return ListenableBuilder(
           listenable: .merge([
             getIt<SyncPendingTracker>().listenable,
