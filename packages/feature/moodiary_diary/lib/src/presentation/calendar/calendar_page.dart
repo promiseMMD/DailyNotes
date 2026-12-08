@@ -67,10 +67,15 @@ int pageForYear(int anchorYear, int year) =>
     _kYearAnchorPage + year - anchorYear;
 
 class CalendarPage extends ConsumerStatefulWidget {
-  const CalendarPage({super.key, this.daySupplement});
+  const CalendarPage({
+    super.key,
+    this.daySupplement,
+    this.scheduledTaskCounts = const {},
+  });
 
   /// Optional app content for the selected day, inside the journal list.
   final Widget Function(BuildContext context, DateTime day)? daySupplement;
+  final Map<DateTime, int> scheduledTaskCounts;
 
   @override
   ConsumerState<CalendarPage> createState() => _CalendarPageState();
@@ -218,10 +223,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
       month.month,
       _current.day.clamp(1, days),
     );
-    if (byDay == null || byDay.containsKey(sameDom)) return sameDom;
+    bool hasRecords(DateTime day) =>
+        byDay?.containsKey(day) == true ||
+        (widget.scheduledTaskCounts[day] ?? 0) > 0;
+    if (hasRecords(sameDom)) return sameDom;
     for (var d = 1; d <= days; d++) {
       final day = DateTime(month.year, month.month, d);
-      if (byDay.containsKey(day)) return day;
+      if (hasRecords(day)) return day;
     }
     return sameDom;
   }
@@ -341,6 +349,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   Widget _buildPeriodPage(BuildContext context, DateTime period) => _MonthGrid(
     month: period,
     byDay: ref.watch(dashboardControllerProvider).value?.byDay,
+    scheduledTaskCounts: widget.scheduledTaskCounts,
     selected: _current,
     today: _today(),
     onSelect: (d) => setState(() => _current = d),
@@ -450,6 +459,7 @@ class _PeriodPager extends StatelessWidget {
 class _MonthGrid extends StatelessWidget {
   final DateTime month;
   final Map<DateTime, DayWriting>? byDay;
+  final Map<DateTime, int> scheduledTaskCounts;
   final DateTime selected;
   final DateTime today;
   final ValueChanged<DateTime> onSelect;
@@ -457,6 +467,7 @@ class _MonthGrid extends StatelessWidget {
   const _MonthGrid({
     required this.month,
     required this.byDay,
+    required this.scheduledTaskCounts,
     required this.selected,
     required this.today,
     required this.onSelect,
@@ -484,6 +495,7 @@ class _MonthGrid extends StatelessWidget {
                 return _DayCell(
                   day: day,
                   writing: byDay?[day],
+                  scheduledTasks: scheduledTaskCounts[day] ?? 0,
                   isToday: day == today,
                   isSelected: day == selected,
                   onTap: () => onSelect(day),
@@ -746,6 +758,7 @@ class _YearMonthCard extends StatelessWidget {
 class _DayCell extends StatelessWidget {
   final DateTime day;
   final DayWriting? writing;
+  final int scheduledTasks;
   final bool isToday;
   final bool isSelected;
   final VoidCallback onTap;
@@ -753,6 +766,7 @@ class _DayCell extends StatelessWidget {
   const _DayCell({
     required this.day,
     required this.writing,
+    required this.scheduledTasks,
     required this.isToday,
     required this.isSelected,
     required this.onTap,
@@ -807,12 +821,17 @@ class _DayCell extends StatelessWidget {
     return Semantics(
       button: true,
       selected: isSelected,
+      onTap: onTap,
       label: [
         TimeFormat.monthDay(day),
         if (w == null)
           context.l10n.diary.calendarEmptyDay
         else
           context.l10n.diary.timelineMonthCount(count: w.count),
+        if (scheduledTasks > 0)
+          context.l10n.dailynotesNavigation.calendarScheduledTaskCount(
+            count: scheduledTasks,
+          ),
       ].join(' · '),
       child: ExcludeSemantics(child: _cell(context, content, colors, radius)),
     );
@@ -831,7 +850,36 @@ class _DayCell extends StatelessWidget {
             ? Border.all(color: colors.onSurface, width: 2)
             : null,
       ),
-      child: MInkWell(borderRadius: radius, onTap: onTap, child: content),
+      child: MInkWell(
+        borderRadius: radius,
+        onTap: onTap,
+        child: scheduledTasks == 0
+            ? content
+            : Stack(
+                fit: StackFit.expand,
+                children: [
+                  content,
+                  PositionedDirectional(
+                    end: 3,
+                    bottom: 3,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(
+                          LucideIcons.listTodo,
+                          size: 10,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 }

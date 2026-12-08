@@ -7,6 +7,7 @@
   "recentEmpty": "暂时没有可打开的访问记录。",
   "recentDiaryReadFailed": "无法读取日记访问记录",
   "calendarNoTasks": "这一天没有安排待办。",
+  "calendarScheduledTaskCount": "已安排待办 {count} 项",
   "calendarDiaryReadFailed": "无法读取这一天的日记",
   "preview": "开发预览",
   "profile": "我的",

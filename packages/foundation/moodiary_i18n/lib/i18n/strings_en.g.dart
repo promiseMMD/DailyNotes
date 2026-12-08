@@ -868,6 +868,7 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get recentEmpty => 'No recent records to open yet.';
 	@override String get recentDiaryReadFailed => 'Could not load recent diaries';
 	@override String get calendarNoTasks => 'No tasks scheduled for this date.';
+	@override String calendarScheduledTaskCount({required Object count}) => 'Scheduled tasks: ${count}';
 	@override String get calendarDiaryReadFailed => 'Could not load diaries for this date';
 	@override String get preview => 'Development preview';
 	@override String get profile => 'My records';

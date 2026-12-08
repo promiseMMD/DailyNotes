@@ -2415,6 +2415,9 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '这一天没有安排待办。'
 	String get calendarNoTasks => '这一天没有安排待办。';
 
+	/// zh: '已安排待办 {count} 项'
+	String calendarScheduledTaskCount({required Object count}) => '已安排待办 ${count} 项';
+
 	/// zh: '无法读取这一天的日记'
 	String get calendarDiaryReadFailed => '无法读取这一天的日记';
 
