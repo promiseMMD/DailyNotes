@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
@@ -13,8 +15,21 @@ import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
 
 class _Diaries implements DiaryRepository {
+  final entries = <String, Diary>{};
+  final failures = <String>{};
+  final reads = <String>[];
+  Future<void>? gate;
+
   @override
   Stream<DiaryEvent> get diaryEvents => const Stream.empty();
+
+  @override
+  Future<Diary?> getDiaryByBusinessId(String id) async {
+    reads.add(id);
+    await gate;
+    if (failures.contains(id)) throw StateError('cannot load $id');
+    return entries[id];
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -53,6 +68,16 @@ void main() {
       final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
       final store = DailyNotesStore(db);
       final history = RecentVisits(getIt<IKVStorage>());
+      final diaries = _Diaries();
+      for (final (id, title) in [
+        ('readable-diary', 'Readable diary'),
+        ('failing-diary', 'Recovered diary'),
+      ]) {
+        diaries.entries[id] = Diary.empty(type: DiaryType.tiptap)
+            .copyWith(id: id, title: title);
+        history.record(RecentRecordKind.diary, id);
+      }
+      diaries.failures.add('failing-diary');
       addTearDown(() async {
         store.dispose();
         await db.close();
@@ -82,7 +107,7 @@ void main() {
             ],
             home: DailyNotesRecentPage(
               store: store,
-              diaries: _Diaries(),
+              diaries: diaries,
               history: history,
             ),
           ),
@@ -91,6 +116,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Original note'), findsOneWidget);
       expect(find.text('Deleted task'), findsNothing);
+      expect(find.text('Readable diary'), findsOneWidget);
+      expect(find.text('Recovered diary'), findsNothing);
+      expect(
+        find.text(l10n.dailynotesNavigation.recentDiaryReadFailed),
+        findsOneWidget,
+      );
       final dates = MaterialLocalizations.of(
         tester.element(find.byType(ListView)),
       );
@@ -112,12 +143,104 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('Original task'), findsOneWidget);
+      expect(diaries.reads, hasLength(2));
       expect(
         history.read().where((visit) => visit.id == task.id),
         hasLength(1),
       );
       expect(store.pendingOperationCount, pending);
+      final refresh = Completer<void>();
+      diaries.gate = refresh.future;
+      diaries.failures.clear();
+      await tester.tap(find.text(l10n.dailynotes.retry));
+      await tester.pump();
+      expect(find.text('Readable diary'), findsOneWidget);
+      final row = find.widgetWithText(ListTile, 'Readable diary');
+      expect(tester.widget<ListTile>(row).onTap, isNull);
+      refresh.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Recovered diary'), findsOneWidget);
+      expect(
+        find.text(l10n.dailynotesNavigation.recentDiaryReadFailed),
+        findsNothing,
+      );
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('returning to a long recent list keeps its scroll offset', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    final storage = MemoryKVStorage();
+    final history = RecentVisits(storage);
+    getIt.pushNewScope();
+    getIt.registerSingleton<IKVStorage>(storage);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+      await getIt.popScope();
+    });
+    final opened = await tester.runAsync(() async {
+      await store.open();
+      DailyTask? target;
+      for (var i = 0; i < 28; i++) {
+        final task = await store.saveTask(title: 'Recent task $i');
+        history.record(
+          RecentRecordKind.task,
+          task.id,
+          at: DateTime(2026, 11, 30, 12, i),
+        );
+        if (i == 15) target = task;
+      }
+      return target!;
+    });
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesRecentPage(
+            store: store,
+            diaries: _Diaries(),
+            history: history,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final list = find.byKey(const PageStorageKey('recent-visits'));
+    final viewport = find.descendant(
+      of: list,
+      matching: find.byType(Scrollable),
+    );
+    ScrollPosition position() =>
+        tester.state<ScrollableState>(viewport).position;
+    final row = find.text(opened!.title);
+    await tester.scrollUntilVisible(row, 320, scrollable: viewport);
+    await tester.pumpAndSettle();
+    final before = position().pixels;
+    expect(before, greaterThan(0));
+
+    await tester.tap(row.hitTestable());
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<DailyNotesTodoEditorPage>(
+            find.byType(DailyNotesTodoEditorPage),
+          )
+          .task
+          ?.id,
+      opened.id,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(history.read().first.id, opened.id);
+    expect(position().pixels, closeTo(before, 1));
+    await tester.pumpWidget(const SizedBox());
+  });
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
@@ -11,6 +12,8 @@ import '../data/daily_notes_store.dart';
 import '../notes/rich_note_editor_page.dart';
 import '../todos/todo_editor_page.dart';
 import 'recent_visits.dart';
+
+typedef _DiaryVisits = ({Map<String, Diary> entries, bool hadError});
 
 class DailyNotesRecentPage extends StatefulWidget {
   const DailyNotesRecentPage({
@@ -29,20 +32,63 @@ class DailyNotesRecentPage extends StatefulWidget {
 }
 
 class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
-  late final StreamSubscription<DiaryEvent> _diaryChanges;
-  late Future<Map<String, Diary>> _diaries;
+  late StreamSubscription<DiaryEvent> _diaryChanges;
+  late List<RecentVisit> _visits;
+  late Set<String> _diaryIds;
+  late Future<_DiaryVisits> _diaries;
 
   @override
   void initState() {
     super.initState();
-    _diaries = _loadDiaries();
-    widget.history.changes.addListener(_refresh);
+    _resetReads();
+    widget.history.changes.addListener(_historyChanged);
     _diaryChanges = widget.diaries.diaryEvents.listen((_) => _refresh());
+  }
+
+  @override
+  void didUpdateWidget(covariant DailyNotesRecentPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.history != widget.history) {
+      oldWidget.history.changes.removeListener(_historyChanged);
+      widget.history.changes.addListener(_historyChanged);
+    }
+    if (oldWidget.diaries != widget.diaries) {
+      unawaited(_diaryChanges.cancel());
+      _diaryChanges = widget.diaries.diaryEvents.listen((_) => _refresh());
+    }
+    if (oldWidget.diaries != widget.diaries ||
+        oldWidget.history != widget.history) {
+      _resetReads();
+    }
+  }
+
+  Set<String> _visitedDiaries(List<RecentVisit> visits) => {
+    for (final visit in visits)
+      if (visit.kind == RecentRecordKind.diary) visit.id,
+  };
+
+  void _resetReads() {
+    _visits = widget.history.read();
+    _diaryIds = _visitedDiaries(_visits);
+    _diaries = _loadDiaries(_diaryIds);
+  }
+
+  void _historyChanged() {
+    if (!mounted) return;
+    final visits = widget.history.read();
+    final ids = _visitedDiaries(visits);
+    setState(() {
+      _visits = visits;
+      if (!setEquals(ids, _diaryIds)) {
+        _diaryIds = ids;
+        _diaries = _loadDiaries(ids);
+      }
+    });
   }
 
   void _refresh() {
     if (!mounted) return;
-    final next = _loadDiaries();
+    final next = _loadDiaries(_diaryIds);
     setState(() {
       _diaries = next;
     });
@@ -50,23 +96,32 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
 
   @override
   void dispose() {
-    widget.history.changes.removeListener(_refresh);
+    widget.history.changes.removeListener(_historyChanged);
     unawaited(_diaryChanges.cancel());
     super.dispose();
   }
 
-  Future<Map<String, Diary>> _loadDiaries() async {
+  Future<_DiaryVisits> _loadDiaries(Set<String> ids) async {
+    final repository = widget.diaries;
+    var hadError = false;
     final entries = await Future.wait(
-      widget.history
-          .read()
-          .where((visit) => visit.kind == RecentRecordKind.diary)
-          .map((visit) => widget.diaries.getDiaryByBusinessId(visit.id)),
+      ids.map((id) async {
+        try {
+          return await repository.getDiaryByBusinessId(id);
+        } catch (_) {
+          hadError = true;
+          return null;
+        }
+      }),
     );
-    return {
-      for (final diary in entries.whereType<Diary>())
-        if (diary.show && !ModDiary.hideFromOrdinaryList(diary))
-          diary.id: diary,
-    };
+    return (
+      entries: {
+        for (final diary in entries.whereType<Diary>())
+          if (diary.show && !ModDiary.hideFromOrdinaryList(diary))
+            diary.id: diary,
+      },
+      hadError: hadError,
+    );
   }
 
   @override
@@ -84,17 +139,12 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
     );
   }
 
-  Widget _list(
-    BuildContext context,
-    AsyncSnapshot<Map<String, Diary>> snapshot,
-  ) {
+  Widget _list(BuildContext context, AsyncSnapshot<_DiaryVisits> snapshot) {
     final t = context.l10n;
     final dates = MaterialLocalizations.of(context);
-    final visits = widget.history.read().toList()
-      ..sort((a, b) => b.at.compareTo(a.at));
-    final diaries = snapshot.connectionState == ConnectionState.done
-        ? snapshot.data ?? const <String, Diary>{}
-        : const <String, Diary>{};
+    final visits = _visits.toList()..sort((a, b) => b.at.compareTo(a.at));
+    final diaries = snapshot.data?.entries ?? const <String, Diary>{};
+    final refreshing = snapshot.connectionState != ConnectionState.done;
     final notes = {for (final note in widget.store.notes) note.id: note};
     final tasks = {for (final task in widget.store.tasks) task.id: task};
     final rows = <Widget>[];
@@ -147,6 +197,7 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
       if (day != previousDay) {
         rows.add(
           Padding(
+            key: ValueKey(day),
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
             child: Text(
               dates.formatFullDate(day),
@@ -158,21 +209,25 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
       }
       rows.add(
         ListTile(
+          key: ValueKey((visit.kind, visit.id)),
           leading: Icon(icon),
           title: Text(title.trim().isEmpty ? t.common.untitled : title),
           subtitle: Text(label),
           trailing: const Icon(LucideIcons.chevronRight),
-          onTap: open,
+          onTap: refreshing && visit.kind == RecentRecordKind.diary
+              ? null
+              : open,
         ),
       );
     }
-    if (snapshot.hasError) {
+    if (snapshot.hasError || snapshot.data?.hadError == true) {
       rows.insert(
         0,
         ListTile(
+          key: const ValueKey('recent-diary-read-error'),
           title: Text(t.dailynotesNavigation.recentDiaryReadFailed),
           trailing: TextButton(
-            onPressed: _refresh,
+            onPressed: refreshing ? null : _refresh,
             child: Text(t.dailynotes.retry),
           ),
         ),
@@ -185,11 +240,16 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
             : Text(t.dailynotesNavigation.recentEmpty),
       );
     }
+    final indexByKey = {
+      for (var index = 0; index < rows.length; index++) rows[index].key: index,
+    };
     return ListView.builder(
+      key: const PageStorageKey('recent-visits'),
       padding: EdgeInsets.only(
         bottom: 16 + MediaQuery.paddingOf(context).bottom,
       ),
       itemCount: rows.length,
+      findChildIndexCallback: (key) => indexByKey[key],
       itemBuilder: (_, index) => rows[index],
     );
   }
