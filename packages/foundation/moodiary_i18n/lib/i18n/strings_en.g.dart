@@ -900,6 +900,11 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get localDatabase => 'Local database';
 	@override String get databaseScope => 'Scope: SQLite quick_check on the open database. This does not validate attachments, backups or remote sync.';
 	@override String get attachments => 'Attachment integrity';
+	@override String get runAttachmentFileCheck => 'Check local diary attachment files';
+	@override String attachmentFileCounts({required Object present, required Object missing, required Object unverified}) => '${present} found, ${missing} missing, ${unverified} unverified';
+	@override String get attachmentIntegrityPending => 'Attachment contents pending verification';
+	@override String get attachmentFileScope => 'Checks whether original local files referenced by the diary attachment index exist. Each file is counted once. File contents, thumbnails, note attachments, and remote copies remain unverified.';
+	@override String attachmentMissingNames({required Object count}) => 'Showing ${count} missing file names';
 	@override String get backups => 'Backup validity';
 	@override String get syncConsistency => 'Sync consistency';
 	@override String get unverified => 'Not verified';

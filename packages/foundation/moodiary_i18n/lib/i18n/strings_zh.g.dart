@@ -2511,6 +2511,21 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '附件完整性'
 	String get attachments => '附件完整性';
 
+	/// zh: '检查本机日记附件文件'
+	String get runAttachmentFileCheck => '检查本机日记附件文件';
+
+	/// zh: '已找到 {present} 个，缺失 {missing} 个，无法确认 {unverified} 个'
+	String attachmentFileCounts({required Object present, required Object missing, required Object unverified}) => '已找到 ${present} 个，缺失 ${missing} 个，无法确认 ${unverified} 个';
+
+	/// zh: '附件内容完整性待确认'
+	String get attachmentIntegrityPending => '附件内容完整性待确认';
+
+	/// zh: '仅核对日记附件索引引用的本机原文件是否存在。同一文件只统计一次。文件内容、缩略图、笔记附件与远端副本尚未验证。'
+	String get attachmentFileScope => '仅核对日记附件索引引用的本机原文件是否存在。同一文件只统计一次。文件内容、缩略图、笔记附件与远端副本尚未验证。';
+
+	/// zh: '以下列出 {count} 个缺失文件'
+	String attachmentMissingNames({required Object count}) => '以下列出 ${count} 个缺失文件';
+
 	/// zh: '备份有效性'
 	String get backups => '备份有效性';
 

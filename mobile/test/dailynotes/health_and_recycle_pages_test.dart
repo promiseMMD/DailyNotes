@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
@@ -184,4 +186,114 @@ void main() {
     expect(details.data, contains(text.databaseScope));
     expect(store.pendingOperationCount, 0);
   });
+
+  testWidgets(
+    'attachment inspection reports missing originals without writes',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(store.dispose);
+      addTearDown(db.close);
+      final directory = Directory.systemTemp.createTempSync('diary-health-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final existing = File('${directory.path}/image/present.png')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('original contents');
+      Directory('${directory.path}/image/not-a-file.png').createSync();
+      await tester.runAsync(() async {
+        await store.open();
+        await db.batch((batch) {
+          batch.insertAll(db.diaries, [
+            for (final (id, show) in [('visible', 1), ('trashed', 0)])
+              DiariesCompanion.insert(
+                id: id,
+                title: '',
+                content: '',
+                contentText: '',
+                time: 0,
+                lastModified: 0,
+                show: show,
+                type: 'tiptap',
+              ),
+          ]);
+          batch.insertAll(db.diaryMedia, [
+            for (final (id, kind, seq, name) in [
+              ('visible', 'image', 0, 'present.png'),
+              ('visible', 'image', 1, 'missing.png'),
+              ('visible', 'image', 2, 'not-a-file.png'),
+              ('visible', 'image', 3, '../outside.png'),
+              ('visible', 'video', 0, 'video-clip.mp4'),
+              ('trashed', 'image', 0, 'present.png'),
+            ])
+              DiaryMediaCompanion.insert(
+                diaryId: id,
+                kind: kind,
+                seq: seq,
+                fileName: name,
+              ),
+          ]);
+        });
+      });
+
+      final resolved = <String>[];
+      await showPage(
+        tester,
+        DailyNotesHealthPage(
+          store: store,
+          attachmentPath: (kind, name) {
+            resolved.add('$kind/$name');
+            return '${directory.path}/$kind/$name';
+          },
+        ),
+      );
+      final text = l10n.dailynotesNavigation;
+      final counts = text.attachmentFileCounts(
+        present: 1,
+        missing: 2,
+        unverified: 2,
+      );
+      final run = find.text(text.runAttachmentFileCheck);
+      await tester.ensureVisible(run);
+      expect(resolved, isEmpty);
+      await tester.runAsync(() async {
+        await tester.tap(run);
+        for (var i = 0; i < 100; i++) {
+          await tester.pump();
+          if (find.textContaining(counts).evaluate().isNotEmpty) break;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining(counts), findsOneWidget);
+      expect(
+        find.textContaining(text.attachmentIntegrityPending),
+        findsOneWidget,
+      );
+      expect(find.text(text.healthIssues(count: 1)), findsOneWidget);
+      expect(find.text(text.healthPending(count: 4)), findsOneWidget);
+      expect(find.text(text.notChecked), findsOneWidget);
+      expect(
+        resolved,
+        unorderedEquals([
+          'image/missing.png',
+          'image/not-a-file.png',
+          'image/present.png',
+          'video/video-clip.mp4',
+        ]),
+      );
+      await tester.tap(find.text(text.attachments));
+      await tester.pumpAndSettle();
+      final details = tester.widget<SelectableText>(
+        find.byType(SelectableText),
+      );
+      expect(details.data, contains(text.attachmentFileScope));
+      expect(details.data, contains('missing.png\nvideo-clip.mp4'));
+      expect(existing.readAsStringSync(), 'original contents');
+      expect(store.pendingOperationCount, 0);
+      await tester.runAsync(() async {
+        expect(await db.select(db.diaryMedia).get(), hasLength(6));
+      });
+    },
+  );
 }
