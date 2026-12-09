@@ -3,6 +3,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_diary/src/presentation/calendar/calendar_page.dart';
 import 'package:moodiary_diary/src/presentation/widget/today_glyph.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_utils/moodiary_utils.dart';
 import 'package:mui/mui.dart';
 
 import 'support/pump.dart';
@@ -55,6 +56,12 @@ void main() {
     await tester.tap(find.byTooltip(l10n.diary.calendarBackToToday));
     await tester.pumpAndSettle();
     expect(tester.widget<TodayGlyph>(find.byType(TodayGlyph)).day, today.day);
+    final month = DateTime(today.year, today.month == 1 ? 2 : 1);
+    await tester.tap(find.text(TimeFormat.monthAbbr(month)).hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text(TimeFormat.monthTitle(month)), findsOneWidget);
+    final firstDay = RegExp.escape(TimeFormat.monthDay(month));
+    expect(find.bySemanticsLabel(RegExp('^$firstDay · ')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

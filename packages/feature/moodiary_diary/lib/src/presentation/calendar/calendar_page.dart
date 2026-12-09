@@ -15,9 +15,16 @@ import '../widget/today_glyph.dart';
 const double _kCellAspect = 46 / 54;
 const double _kCellGap = 3;
 const double _kGridPadding = 8;
+const double _kCompactCalendarWidth = 360;
+const double _kDayPanelSpace = 160;
 
 // 恒定六行，翻月时下半屏不跳动
 const int _kGridRows = 6;
+
+double _monthGridHeight(double width) {
+  final cell = (width - _kGridPadding * 2 - _kCellGap * 6) / 7;
+  return cell / _kCellAspect * _kGridRows + _kCellGap * (_kGridRows - 1) + 8;
+}
 
 // 锚页：往前 6000 个周期，往后不设界
 const int _kAnchorPage = 6000;
@@ -105,6 +112,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   late final int _anchorYear = _today().year;
 
   late PageController _pageCtl = PageController(initialPage: _kAnchorPage);
+  final _monthPagerKey = GlobalKey();
 
   bool _pendingToday = false;
 
@@ -300,12 +308,11 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          if (_scope != _Scope.year) const _WeekdayHeader(),
-          if (_scope == _Scope.year)
-            Expanded(
-              child: GestureDetector(
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: _scope == _Scope.year
+            ? GestureDetector(
                 onVerticalDragEnd: _onVerticalDragEnd,
                 behavior: .opaque,
                 child: _YearPager(
@@ -316,32 +323,59 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                   onPageChanged: _onPageChanged,
                   onSelectMonth: _openMonth,
                 ),
+              )
+            : LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  final scrollTogether =
+                      _monthGridHeight(width) + _kDayPanelSpace >
+                      constraints.maxHeight;
+                  final calendar = Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: scrollTogether
+                            ? _kCompactCalendarWidth
+                            : double.infinity,
+                      ),
+                      child: Column(
+                        children: [
+                          const _WeekdayHeader(),
+                          GestureDetector(
+                            onVerticalDragEnd: scrollTogether
+                                ? null
+                                : _onVerticalDragEnd,
+                            behavior: .opaque,
+                            child: _PeriodPager(
+                              key: _monthPagerKey,
+                              controller: _pageCtl,
+                              periodForPage: _periodForPage,
+                              onPageChanged: _onPageChanged,
+                              onSettled: _onSettled,
+                              pageBuilder: _buildPeriodPage,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                        ],
+                      ),
+                    ),
+                  );
+                  final entries = _DayEntries(
+                    day: _current,
+                    entries: byDay == null ? null : _dayEntries,
+                    indexFailed: byDay == null && dashboard.hasError,
+                    supplement: widget.daySupplement?.call(context, _current),
+                    scrollingCalendar: scrollTogether ? calendar : null,
+                  );
+                  return scrollTogether
+                      ? entries
+                      : Column(
+                          children: [
+                            calendar,
+                            Expanded(child: entries),
+                          ],
+                        );
+                },
               ),
-            )
-          else
-            GestureDetector(
-              onVerticalDragEnd: _onVerticalDragEnd,
-              behavior: .opaque,
-              child: _PeriodPager(
-                controller: _pageCtl,
-                periodForPage: _periodForPage,
-                onPageChanged: _onPageChanged,
-                onSettled: _onSettled,
-                pageBuilder: _buildPeriodPage,
-              ),
-            ),
-          if (_scope != _Scope.year) ...[
-            const SizedBox(height: 4),
-            Expanded(
-              child: _DayEntries(
-                day: _current,
-                entries: byDay == null ? null : _dayEntries,
-                indexFailed: byDay == null && dashboard.hasError,
-                supplement: widget.daySupplement?.call(context, _current),
-              ),
-            ),
-          ],
-        ],
       ),
     );
   }
@@ -414,6 +448,7 @@ class _PeriodPager extends StatelessWidget {
   final Widget Function(BuildContext context, DateTime period) pageBuilder;
 
   const _PeriodPager({
+    super.key,
     required this.controller,
     required this.periodForPage,
     required this.onPageChanged,
@@ -425,17 +460,12 @@ class _PeriodPager extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final cell =
-            (constraints.maxWidth - _kGridPadding * 2 - _kCellGap * 6) / 7;
-        final height =
-            cell / _kCellAspect * _kGridRows + _kCellGap * (_kGridRows - 1) + 8;
-
         return AnimatedSize(
           duration: Durations.medium4,
           curve: Easing.emphasizedDecelerate,
           alignment: .topCenter,
           child: SizedBox(
-            height: height,
+            height: _monthGridHeight(constraints.maxWidth),
             child: NotificationListener<ScrollEndNotification>(
               // 只认分页器自身的滚动结束通知
               onNotification: (n) {
@@ -583,7 +613,9 @@ class _YearGrid extends StatelessWidget {
           padding: const .all(_kGridPadding),
           child: GridView.count(
             crossAxisCount: columns,
-            physics: const NeverScrollableScrollPhysics(),
+            physics: filledHeight <= cardHeight
+                ? const NeverScrollableScrollPhysics()
+                : null,
             mainAxisSpacing: gap,
             crossAxisSpacing: gap,
             childAspectRatio: cardWidth / filledHeight,
@@ -1057,87 +1089,95 @@ class _DayEntries extends StatelessWidget {
   final Future<List<Diary>>? entries;
 
   final Widget? supplement;
+  final Widget? scrollingCalendar;
   final bool indexFailed;
 
   const _DayEntries({
     required this.day,
     required this.entries,
     this.supplement,
+    this.scrollingCalendar,
     required this.indexFailed,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final theme = context.theme;
-    final future = entries;
-    return Column(
-      crossAxisAlignment: .stretch,
-      children: [
-        Padding(
-          padding: const .fromLTRB(16, 4, 16, 6),
-          child: Row(
-            children: [
-              Text(
-                TimeFormat.monthDay(day),
-                style: theme.typography.titleSmall.emphasized.onSurface,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FutureBuilder<List<Diary>>(
-                  future: future,
-                  builder: (context, snapshot) {
-                    if (indexFailed || snapshot.hasError) {
-                      return Text(
-                        context
-                            .l10n
-                            .dailynotesNavigation
-                            .calendarDiaryReadFailed,
-                      );
-                    }
-                    if (snapshot.connectionState != ConnectionState.done) {
-                      return const SizedBox.shrink();
-                    }
-                    final n = snapshot.data?.length;
-                    if (n == null) return const SizedBox.shrink();
-                    return Text(
-                      n == 0
-                          ? context.l10n.diary.calendarEmptyDay
-                          : context.l10n.diary.timelineMonthCount(count: n),
-                      style: theme.typography.labelMedium.onSurfaceVariant,
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
+  Widget build(BuildContext context) => FutureBuilder<List<Diary>>(
+    future: entries,
+    builder: (context, snapshot) {
+      // FutureBuilder retains data while the next date loads.
+      final loaded = snapshot.connectionState == ConnectionState.done
+          ? snapshot.data
+          : null;
+      final list = loaded ?? const <Diary>[];
+      final extra = supplement;
+      final count = list.length + (extra == null ? 0 : 1);
+      final padding = EdgeInsets.fromLTRB(
+        12,
+        0,
+        12,
+        12 + MediaQuery.paddingOf(context).bottom,
+      );
+      final header = Padding(
+        padding: const .fromLTRB(16, 4, 16, 6),
+        child: Row(
+          children: [
+            Text(
+              TimeFormat.monthDay(day),
+              style: context.theme.typography.titleSmall.emphasized.onSurface,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _summary(context, loaded?.length, snapshot.hasError),
+            ),
+          ],
         ),
-        Expanded(
-          child: FutureBuilder<List<Diary>>(
-            future: future,
-            builder: (context, snapshot) {
-              // FutureBuilder retains its previous data while the next date
-              // is loading. Never list those journal entries under a new date.
-              final list = snapshot.connectionState == ConnectionState.done
-                  ? snapshot.data ?? const <Diary>[]
-                  : const <Diary>[];
-              final extra = supplement;
-              if (list.isEmpty && extra == null) return const SizedBox.shrink();
-              return ListView.builder(
+      );
+      Widget item(BuildContext context, int index) =>
+          index == list.length ? extra! : DiaryEntryTile(diary: list[index]);
+
+      final calendar = scrollingCalendar;
+      if (calendar != null) {
+        return CustomScrollView(
+          key: const PageStorageKey('calendar-and-day-entries'),
+          slivers: [
+            SliverToBoxAdapter(child: calendar),
+            SliverToBoxAdapter(child: header),
+            SliverPadding(
+              padding: padding,
+              sliver: SliverList.builder(itemCount: count, itemBuilder: item),
+            ),
+          ],
+        );
+      }
+
+      return Column(
+        crossAxisAlignment: .stretch,
+        children: [
+          header,
+          if (count > 0)
+            Expanded(
+              child: ListView.builder(
                 key: ValueKey(day),
-                padding: .fromLTRB(
-                  12,
-                  0,
-                  12,
-                  12 + MediaQuery.paddingOf(context).bottom,
-                ),
-                itemCount: list.length + (extra == null ? 0 : 1),
-                itemBuilder: (context, i) =>
-                    i == list.length ? extra! : DiaryEntryTile(diary: list[i]),
-              );
-            },
-          ),
-        ),
-      ],
+                padding: padding,
+                itemCount: count,
+                itemBuilder: item,
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
+  Widget _summary(BuildContext context, int? count, bool readFailed) {
+    if (indexFailed || readFailed) {
+      return Text(context.l10n.dailynotesNavigation.calendarDiaryReadFailed);
+    }
+    if (count == null) return const SizedBox.shrink();
+    return Text(
+      count == 0
+          ? context.l10n.diary.calendarEmptyDay
+          : context.l10n.diary.timelineMonthCount(count: count),
+      style: context.theme.typography.labelMedium.onSurfaceVariant,
     );
   }
 }

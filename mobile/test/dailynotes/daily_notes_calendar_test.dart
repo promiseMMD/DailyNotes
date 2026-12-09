@@ -137,6 +137,47 @@ void main() {
       expect(find.text('Next month item'), findsOneWidget);
       expect(find.text('Selected item'), findsOneWidget);
       expect(find.text('Unscheduled item'), findsNothing);
+
+      tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final monthPage = tester
+          .widget<PageView>(find.byType(PageView))
+          .controller!
+          .page;
+      for (final size in [const Size(844, 390), const Size(340, 470)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final viewport = find.byKey(
+          const PageStorageKey('calendar-and-day-entries'),
+        );
+        final vertical = find
+            .descendant(of: viewport, matching: find.byType(Scrollable))
+            .first;
+        tester.state<ScrollableState>(vertical).position.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<PageView>(find.byType(PageView)).controller!.page,
+          monthPage,
+        );
+        expect(marked(nextMonthDate, 2), findsOneWidget);
+
+        // Start on the month grid to check that it lets the page scroll down.
+        await tester.dragFrom(
+          tester.getCenter(find.byType(PageView)),
+          const Offset(0, -290),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Next month item').hitTestable(), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Selected item'),
+          120,
+          scrollable: vertical,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Selected item').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
       await tester.pumpWidget(const SizedBox());
     },
   );
