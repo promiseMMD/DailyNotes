@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_di/moodiary_di.dart';
+import 'package:moodiary_files/moodiary_files.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_health_page.dart';
@@ -296,4 +298,93 @@ void main() {
       });
     },
   );
+
+  testWidgets(
+    'backup card inspects a selected ZIP without treating it as restorable',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(store.dispose);
+      addTearDown(db.close);
+      final picker = _BackupPicker([
+        XFile('/files/backup.zip'),
+        XFile('/files/incomplete.zip'),
+        null,
+      ]);
+      final archive = _BackupInspector();
+      getIt.registerSingleton<IFilePicker>(picker);
+      getIt.registerSingleton<IBackupArchive>(archive);
+      addTearDown(getIt.reset);
+
+      await showPage(tester, DailyNotesHealthPage(store: store));
+      final text = l10n.dailynotesNavigation;
+      expect(archive.inspected, isEmpty);
+
+      Future<void> showBackupDetails() async {
+        await tester.tap(find.text(text.backups));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> chooseBackup() async {
+        await showBackupDetails();
+        await tester.tap(find.text(text.chooseBackupZip));
+        await tester.pumpAndSettle();
+      }
+
+      await chooseBackup();
+      expect(find.textContaining(text.backupDirectoryChecked), findsOneWidget);
+      expect(find.textContaining(text.backupRestorePending), findsOneWidget);
+      expect(find.text(text.healthPending(count: 4)), findsOneWidget);
+      expect(archive.inspected, ['/files/backup.zip']);
+
+      await showBackupDetails();
+      final detail = tester.widget<SelectableText>(find.byType(SelectableText));
+      expect(detail.data, contains(text.backupCheckedFile(name: 'backup.zip')));
+      expect(detail.data, contains(text.backupStructureScope));
+      expect(detail.data, contains(text.backupZipEntryCount(count: 4)));
+      await tester.tap(find.text(l10n.common.close));
+      await tester.pumpAndSettle();
+
+      await chooseBackup();
+      expect(find.textContaining(text.backupEntriesMissing), findsOneWidget);
+      expect(find.text(text.healthIssues(count: 1)), findsOneWidget);
+      expect(find.text(text.healthPending(count: 4)), findsOneWidget);
+      await chooseBackup();
+      expect(find.textContaining(text.backupEntriesMissing), findsOneWidget);
+      expect(picker.extensions, ['zip']);
+      expect(archive.inspected, ['/files/backup.zip', '/files/incomplete.zip']);
+      expect(store.pendingOperationCount, 0);
+    },
+  );
+}
+
+class _BackupPicker implements IFilePicker {
+  _BackupPicker(this.files);
+
+  final List<XFile?> files;
+  List<String>? extensions;
+
+  @override
+  Future<XFile?> pickFile({List<String>? allowedExtensions}) async {
+    extensions = allowedExtensions;
+    return files.removeAt(0);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _BackupInspector implements IBackupArchive {
+  final inspected = <String>[];
+
+  @override
+  Future<BackupStructureInspection> inspectStructure(String zipPath) async {
+    inspected.add(zipPath);
+    return zipPath.endsWith('/incomplete.zip')
+        ? (status: BackupStructureStatus.requiredEntriesMissing, entryCount: 2)
+        : (status: BackupStructureStatus.directoryChecked, entryCount: 4);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

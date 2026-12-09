@@ -1,10 +1,11 @@
+import 'dart:io';
+
 import 'package:injectable/injectable.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 
-import '../archive_apply.dart';
 import '../mod_month_full_backup_archive_v1.dart';
-import '../mod_month_verified_manifest_v2.dart';
+import '../mod_month_verified_manifest_v1.dart';
 import '../mod_month_zip_preflight_v2.dart';
 import 'local_archive.dart';
 
@@ -13,9 +14,41 @@ class SyncBackupArchive implements IBackupArchive {
   const SyncBackupArchive();
 
   @override
-  Future<String> export() => ModMonthFullBackupArchiveV1.export(
-    db: getIt<MoodiaryDatabase>(),
-  );
+  Future<String> export() =>
+      ModMonthFullBackupArchiveV1.export(db: getIt<MoodiaryDatabase>());
+
+  @override
+  Future<BackupStructureInspection> inspectStructure(String zipPath) async {
+    const unverified = (
+      status: BackupStructureStatus.unverified,
+      entryCount: null,
+    );
+    late final List<String> names;
+    try {
+      names = await ModMonthZipPreflightV2.inspectForBackupRouting(zipPath);
+    } on ModBundleInvalid {
+      return unverified;
+    } on FileSystemException {
+      return unverified;
+    }
+
+    final incomplete = (
+      status: BackupStructureStatus.requiredEntriesMissing,
+      entryCount: names.length,
+    );
+    if (!names.contains('manifest.json')) {
+      return incomplete;
+    }
+    try {
+      ModMonthZipPreflightV2.hasCompleteFullHistoryMarkers(names);
+    } on ModBundleInvalid {
+      return incomplete;
+    }
+    return (
+      status: BackupStructureStatus.directoryChecked,
+      entryCount: names.length,
+    );
+  }
 
   @override
   Future<BackupImportResult> import(String zipPath) async {
@@ -23,8 +56,9 @@ class SyncBackupArchive implements IBackupArchive {
     // incomplete V2 history marker is rejected instead of being downgraded.
     // The legacy branch preserves the upstream RestorePolicy exactly.
     final names = await ModMonthZipPreflightV2.inspectForBackupRouting(zipPath);
-    final fullHistory =
-        ModMonthZipPreflightV2.hasCompleteFullHistoryMarkers(names);
+    final fullHistory = ModMonthZipPreflightV2.hasCompleteFullHistoryMarkers(
+      names,
+    );
     final report = fullHistory
         ? await ModMonthFullBackupArchiveV1.importZip(
             zipPath: zipPath,

@@ -2529,6 +2529,33 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '备份有效性'
 	String get backups => '备份有效性';
 
+	/// zh: '选择备份 ZIP'
+	String get chooseBackupZip => '选择备份 ZIP';
+
+	/// zh: '仅核对本机未加密日记备份 ZIP 的目录和必需条目。条目内容、校验和以及实际恢复均待验证。'
+	String get backupStructureScope => '仅核对本机未加密日记备份 ZIP 的目录和必需条目。条目内容、校验和以及实际恢复均待验证。';
+
+	/// zh: '已核对 ZIP 目录'
+	String get backupDirectoryChecked => '已核对 ZIP 目录';
+
+	/// zh: '缺少备份所需条目'
+	String get backupEntriesMissing => '缺少备份所需条目';
+
+	/// zh: '无法核验 ZIP 目录'
+	String get backupStructureUnverified => '无法核验 ZIP 目录';
+
+	/// zh: '可恢复性待验证'
+	String get backupRestorePending => '可恢复性待验证';
+
+	/// zh: '检查文件：{name}'
+	String backupCheckedFile({required Object name}) => '检查文件：${name}';
+
+	/// zh: '目录条目：{count}'
+	String backupZipEntryCount({required Object count}) => '目录条目：${count}';
+
+	/// zh: '无法检查备份文件，请重试。'
+	String get backupOpenFailed => '无法检查备份文件，请重试。';
+
 	/// zh: '同步一致性'
 	String get syncConsistency => '同步一致性';
 

@@ -906,6 +906,15 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get attachmentFileScope => 'Checks whether original local files referenced by the diary attachment index exist. Each file is counted once. File contents, thumbnails, note attachments, and remote copies remain unverified.';
 	@override String attachmentMissingNames({required Object count}) => 'Showing ${count} missing file names';
 	@override String get backups => 'Backup validity';
+	@override String get chooseBackupZip => 'Choose backup ZIP';
+	@override String get backupStructureScope => 'Checks the directory and required entries of a local, unencrypted diary backup ZIP. Entry contents, checksums, and actual recovery remain unverified.';
+	@override String get backupDirectoryChecked => 'ZIP directory checked';
+	@override String get backupEntriesMissing => 'Required backup entries are missing';
+	@override String get backupStructureUnverified => 'Unable to verify the ZIP directory';
+	@override String get backupRestorePending => 'Recoverability pending verification';
+	@override String backupCheckedFile({required Object name}) => 'File checked: ${name}';
+	@override String backupZipEntryCount({required Object count}) => 'Directory entries: ${count}';
+	@override String get backupOpenFailed => 'Unable to check the backup file. Try again.';
 	@override String get syncConsistency => 'Sync consistency';
 	@override String get unverified => 'Not verified';
 	@override String get unverifiedDetail => 'This preview has not implemented a complete check for this category. There is insufficient evidence to report a healthy state.';

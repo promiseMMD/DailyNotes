@@ -2,7 +2,21 @@ abstract class IBackupArchive {
   Future<String> export();
 
   Future<BackupImportResult> import(String zipPath);
+
+  /// Inspect the ZIP directory without extracting or restoring its contents.
+  Future<BackupStructureInspection> inspectStructure(String zipPath);
 }
+
+enum BackupStructureStatus {
+  directoryChecked,
+  requiredEntriesMissing,
+  unverified,
+}
+
+typedef BackupStructureInspection = ({
+  BackupStructureStatus status,
+  int? entryCount,
+});
 
 class BackupImportResult {
   final int diaryCount;

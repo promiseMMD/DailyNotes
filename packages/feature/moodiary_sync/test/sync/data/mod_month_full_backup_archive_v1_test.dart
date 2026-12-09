@@ -14,7 +14,9 @@ import 'package:moodiary_sync/src/data/model/manifest.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_sync/src/data/archive_apply.dart';
 import 'package:moodiary_sync/src/data/codec.dart';
+import 'package:moodiary_sync/src/data/impl/backup_archive_impl.dart';
 import 'package:moodiary_sync/src/data/impl/local_archive.dart';
+import 'package:moodiary_sync/src/data/mod_month_verified_manifest_v2.dart';
 import 'package:moodiary_sync/src/data/sync_stores.dart';
 import 'package:path/path.dart' as p;
 
@@ -135,6 +137,41 @@ with zipfile.ZipFile(sys.argv[1], 'w', compression=zipfile.ZIP_STORED) as archiv
     expect(result.exitCode, 0, reason: result.stderr.toString());
     return output;
   }
+
+  test('read-only backup inspection reports directory evidence only', () async {
+    const archive = SyncBackupArchive();
+    for (final (entries, status) in <(List<String>, BackupStructureStatus)>[
+      (['manifest.json'], .directoryChecked),
+      (['diary/id.json'], .requiredEntriesMissing),
+      (
+        ['manifest.json', 'verified-day-bundle-v2.json'],
+        .requiredEntriesMissing,
+      ),
+      (
+        [
+          'manifest.json',
+          ModMonthVerifiedManifestV2.graphPath,
+          'verified-day-bundle-v2.json',
+        ],
+        .directoryChecked,
+      ),
+      (['../manifest.json'], .unverified),
+    ]) {
+      final path = await makeZip(entries);
+      final before = await File(path).readAsBytes();
+      final result = await archive.inspectStructure(path);
+      expect(result.status, status, reason: entries.join(', '));
+      expect(result.entryCount, status == .unverified ? null : entries.length);
+      expect(await File(path).readAsBytes(), before);
+    }
+    final unavailable = await archive.inspectStructure(
+      p.join(sandbox.path, 'unavailable.zip'),
+    );
+    expect(
+      unavailable,
+      (status: BackupStructureStatus.unverified, entryCount: null),
+    );
+  });
 
   test('production full-backup service compiles with release API', () {
     const error = ModMonthFullBackupException('expected_failure');

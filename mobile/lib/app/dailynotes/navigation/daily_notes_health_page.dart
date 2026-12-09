@@ -1,3 +1,5 @@
+import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_files/moodiary_files.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
@@ -6,6 +8,11 @@ import '../data/daily_notes_store.dart';
 import 'local_attachment_inspection.dart';
 
 typedef _DatabaseCheck = ({DateTime at, List<String> rows, Object? error});
+typedef _BackupCheck = ({
+  DateTime at,
+  String name,
+  BackupStructureInspection inspection,
+});
 
 /// Explicit, read-only local inspection.
 class DailyNotesHealthPage extends StatefulWidget {
@@ -26,8 +33,10 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
   _DatabaseCheck? _database;
   LocalAttachmentInspection? _attachments;
   DateTime? _attachmentCheckAt;
+  _BackupCheck? _backup;
   bool _checkingDatabase = false;
   bool _checkingAttachments = false;
+  bool _checkingBackup = false;
 
   Future<_DatabaseCheck> _readDatabase() async {
     try {
@@ -75,6 +84,34 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
     });
   }
 
+  Future<void> _checkBackup() async {
+    if (_checkingBackup) return;
+    setState(() => _checkingBackup = true);
+    try {
+      final file = await getIt<IFilePicker>().pickFile(
+        allowedExtensions: ['zip'],
+      );
+      if (file == null || !mounted) return;
+      final inspection = await getIt<IBackupArchive>().inspectStructure(
+        file.path,
+      );
+      if (!mounted) return;
+      setState(() {
+        _backup = (at: DateTime.now(), name: file.name, inspection: inspection);
+      });
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(context.l10n.dailynotesNavigation.backupOpenFailed),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _checkingBackup = false);
+    }
+  }
+
   String _formatTime(BuildContext context, DateTime time) {
     final localizations = MaterialLocalizations.of(context);
     final date = localizations.formatShortDate(time);
@@ -85,8 +122,13 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
     return '$date $clock';
   }
 
-  void _showDetails(BuildContext context, String title, String message) {
-    showDialog<void>(
+  Future<bool?> _showDetails(
+    BuildContext context,
+    String title,
+    String message, {
+    String? action,
+  }) {
+    return showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),
@@ -94,8 +136,13 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: Text(context.l10n.common.cancel),
+            child: Text(context.l10n.common.close),
           ),
+          if (action != null)
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(action),
+            ),
         ],
       ),
     );
@@ -131,17 +178,22 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
         : text.checkFailed;
     final databaseAt = database?.at;
     final attachmentAt = _attachmentCheckAt;
-    final lastCheckAt =
-        attachmentAt != null &&
-            (databaseAt == null || attachmentAt.isAfter(databaseAt))
-        ? attachmentAt
-        : databaseAt;
+    final backup = _backup;
+    final backupIssue = backup?.inspection.status == .requiredEntriesMissing;
+    final backupStatus = _checkingBackup
+        ? text.checking
+        : switch (backup?.inspection.status) {
+            null => text.unverified,
+            .directoryChecked => text.backupDirectoryChecked,
+            .requiredEntriesMissing => text.backupEntriesMissing,
+            .unverified => text.backupStructureUnverified,
+          };
+    DateTime? lastCheckAt;
+    for (final at in [databaseAt, attachmentAt, backup?.at].nonNulls) {
+      if (lastCheckAt == null || at.isAfter(lastCheckAt)) lastCheckAt = at;
+    }
     String checkTime(DateTime? at) =>
         at == null ? text.notChecked : _formatTime(context, at.toLocal());
-    final unchecked = [
-      (text.backups, LucideIcons.archive),
-      (text.syncConsistency, LucideIcons.refreshCw),
-    ];
     return Scaffold(
       appBar: AppBar(title: Text(text.health)),
       body: ListView(
@@ -154,17 +206,22 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (databaseVerified || attachments != null)
+                  if (databaseVerified ||
+                      attachments != null ||
+                      backup?.inspection.entryCount != null)
                     Text(
                       text.healthIssues(
                         count:
-                            (databaseIssue ? 1 : 0) + (attachmentIssue ? 1 : 0),
+                            (databaseIssue ? 1 : 0) +
+                            (attachmentIssue ? 1 : 0) +
+                            (backupIssue ? 1 : 0),
                       ),
                     ),
                   Text(
                     text.healthPending(
-                      // Finding a file does not verify the attachment contents.
-                      count: unchecked.length + 1 + (databaseVerified ? 0 : 1),
+                      // Attachment contents, backup restore, and remote sync
+                      // remain unverified by these local checks.
+                      count: 3 + (databaseVerified ? 0 : 1),
                     ),
                   ),
                   Text(text.healthLastCheck(time: checkTime(lastCheckAt))),
@@ -222,16 +279,48 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
               ),
             ),
           ),
-          for (final (label, icon) in unchecked)
-            Card.filled(
-              child: ListTile(
-                leading: Icon(icon),
-                title: Text(label),
-                subtitle: Text(text.unverified),
-                onTap: () =>
-                    _showDetails(context, label, text.unverifiedDetail),
+          Card.filled(
+            child: ListTile(
+              leading: const Icon(LucideIcons.archive),
+              title: Text(text.backups),
+              subtitle: Text(
+                backup == null || _checkingBackup
+                    ? backupStatus
+                    : '$backupStatus\n${text.backupRestorePending}',
+              ),
+              trailing: const Icon(LucideIcons.chevronRight),
+              onTap: () async {
+                final picked = await _showDetails(
+                  context,
+                  text.backups,
+                  [
+                    backupStatus,
+                    text.backupStructureScope,
+                    if (backup != null && !_checkingBackup) ...[
+                      text.backupCheckedFile(name: backup.name),
+                      if (backup.inspection.entryCount case final count?)
+                        text.backupZipEntryCount(count: count),
+                      text.healthLastCheck(time: checkTime(backup.at)),
+                    ],
+                  ].join('\n\n'),
+                  action: _checkingBackup ? null : text.chooseBackupZip,
+                );
+                if (picked == true && mounted) await _checkBackup();
+              },
+            ),
+          ),
+          Card.filled(
+            child: ListTile(
+              leading: const Icon(LucideIcons.refreshCw),
+              title: Text(text.syncConsistency),
+              subtitle: Text(text.unverified),
+              onTap: () => _showDetails(
+                context,
+                text.syncConsistency,
+                text.unverifiedDetail,
               ),
             ),
+          ),
           const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: _checkingDatabase ? null : _checkDatabase,
