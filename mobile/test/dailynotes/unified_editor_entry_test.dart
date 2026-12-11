@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:drift/native.dart';
@@ -626,6 +627,95 @@ void main() {
       await db.close();
     },
   );
+
+  testWidgets('confirmed diary persists across a fresh SQLite connection', (
+    tester,
+  ) async {
+    await phone(tester);
+    final directory = Directory.systemTemp.createTempSync('daily-notes-diary-');
+    final file = File('${directory.path}/diary.sqlite');
+    final writerDb = MoodiaryDatabase.forTesting(NativeDatabase(file));
+    var writerClosed = false;
+    MoodiaryDatabase? readerDb;
+    addTearDown(() async {
+      try {
+        if (!writerClosed) await writerDb.close();
+        await readerDb?.close();
+      } finally {
+        directory.deleteSync(recursive: true);
+      }
+    });
+
+    final writer = DiaryRepository(writerDb);
+    final initial = await tester.runAsync(writer.getAllDiaries);
+    expect(initial, isEmpty);
+    await tester.pumpWidget(app(RichDiaryPage(repository: writer)));
+    await tester.pumpAndSettle();
+
+    const text = '假数据：本机保存回归 A1';
+    final editor = tester
+        .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+        .editorState;
+    await editor.insertText(0, text, path: [0]);
+    editor.selection = af.Selection.single(
+      path: [0],
+      startOffset: 0,
+      endOffset: text.length,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-bold')));
+
+    await tester.pump(const Duration(milliseconds: 700));
+    final confirmed = find.byTooltip(l10n.dailynotes.savedLocally);
+    // The debounce uses the widget clock, but file I/O can need a real turn.
+    for (var tick = 0; tick < 100 && confirmed.evaluate().isEmpty; tick++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(confirmed, findsOneWidget);
+    final saved = (await tester.runAsync(writer.getAllDiaries))!.single;
+    expect(saved.contentText, text);
+    expect(saved.content, contains('"bold":true'));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(writerDb.close);
+    writerClosed = true;
+
+    final freshDb = MoodiaryDatabase.forTesting(NativeDatabase(file));
+    readerDb = freshDb;
+    final reader = DiaryRepository(freshDb);
+    final reopened = (await tester.runAsync(reader.getAllDiaries))!.single;
+    expect(reopened.id, saved.id);
+    expect(reopened.contentText, text);
+    expect(reopened.content, saved.content);
+
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pumpWidget(
+      app(
+        DailyNotesDiaryEntryGateway(
+          repository: reader,
+          diaryId: saved.id,
+          legacy: (_) => const Text('legacy'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final canvas = tester.widget<af.AppFlowyEditor>(
+      find.byType(af.AppFlowyEditor),
+    );
+    expect(canvas.editable, isFalse);
+    expect(
+      DailyNotesDocumentEnvelope.plainText(canvas.editorState.document),
+      text,
+    );
+    expect(
+      jsonEncode(canvas.editorState.document.toJson()),
+      contains('"bold":true'),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('diary reconciles a committed write after readback fails', (
     tester,

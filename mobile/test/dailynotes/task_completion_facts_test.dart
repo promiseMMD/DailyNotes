@@ -1,0 +1,393 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_di/moodiary_di.dart';
+import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_lint/testing.dart' show repoRoot;
+import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/todos/todos_page.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
+import 'package:moodiary_storage/testing.dart';
+import 'package:mui/mui.dart';
+
+void main() {
+  setUpAll(() async {
+    getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
+    await setupPluralResolvers();
+    await LocaleSettings.setLocale(AppLocale.zh);
+  });
+  tearDownAll(() => getIt.reset());
+
+  test(
+    'cross-task read preserves separate revisions and frozen snapshots',
+    () async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final instant = DateTime.utc(2026, 1, 1);
+      final store = DailyNotesStore(db, clock: () => instant);
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+      });
+      await store.open();
+      final a = await store.saveTask(title: 'Same', body: 'A');
+      final b = await store.saveTask(title: 'Same', body: 'B');
+      await store.toggleTask(a.id);
+      await store.toggleTask(a.id);
+      await store.saveTask(
+        id: a.id,
+        title: 'Second',
+        body: 'A2',
+        completed: true,
+      );
+      await store.toggleTask(b.id);
+      await store.saveTask(
+        id: b.id,
+        title: 'Current template',
+        completed: true,
+      );
+      await db.customStatement('PRAGMA query_only = ON');
+      final facts = await store.taskCompletions();
+      expect(facts, hasLength(3));
+      expect(
+        {
+          for (final f in facts)
+            (f.snapshot.id, f.sourceRevision): (
+              f.snapshot.title,
+              f.snapshot.body,
+            ),
+        },
+        {
+          (a.id, 2): ('Same', 'A'),
+          (a.id, 4): ('Second', 'A2'),
+          (b.id, 2): ('Same', 'B'),
+        },
+      );
+      expect(
+        facts.every(
+          (f) =>
+              f.snapshot.completedAt == instant &&
+              f.snapshot.completedAt!.isUtc,
+        ),
+        isTrue,
+      );
+      expect((await store.taskCompletions(b.id)).single.snapshot.title, 'Same');
+    },
+  );
+
+  test(
+    'a legacy completed task stays solely in the current-state source on read',
+    () async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+      });
+      await store.open();
+      final legacy = DailyTask(
+        id: 'legacy',
+        title: 'Legacy',
+        completed: true,
+        createdAt: DateTime.utc(2024),
+        updatedAt: DateTime.utc(2025),
+      );
+      await db.customStatement('INSERT INTO dn_records VALUES (?, ?, ?, ?)', [
+        legacy.id,
+        'task',
+        7,
+        jsonEncode(legacy.toJson()),
+      ]);
+      await store.refresh();
+      final pending = store.pendingOperationCount;
+      await db.customStatement('PRAGMA query_only = ON');
+      expect(await store.taskCompletions(), isEmpty);
+      expect(await store.taskCompletions(legacy.id), isEmpty);
+      expect(
+        store.tasks.where((t) => t.completed).single.toJson(),
+        legacy.toJson(),
+      );
+      expect(store.pendingOperationCount, pending);
+    },
+  );
+
+  final fixtures = jsonDecode(
+    File('$repoRoot/mobile/test/dailynotes/fixtures/r049_task_completion.json')
+        .readAsStringSync(),
+  ) as Map<String, dynamic>;
+  for (final fixture
+      in (fixtures['cases'] as List).cast<Map<String, dynamic>>()) {
+    test('R049: ${fixture['id']}', () async {
+      final input = fixture['input'] as Map<String, dynamic>;
+      final expected = fixture['expected'] as Map<String, dynamic>;
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      var now = DateTime.utc(2026);
+      final store = DailyNotesStore(db, clock: () => now);
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+      });
+      await store.open();
+      final legacy = input['legacyDailyTaskJson'] as Map<String, dynamic>?;
+      final template =
+          (input['template'] ?? input['initialTemplate'])
+              as Map<String, dynamic>?;
+      final seed =
+          legacy ??
+          DailyTask(
+            id: template!['sourceId'] as String,
+            title: template['title'] as String,
+            createdAt: now,
+            updatedAt: now,
+          ).toJson();
+      final id = seed['id'] as String;
+      await db.customStatement('INSERT INTO dn_records VALUES (?, ?, ?, ?)', [
+        id,
+        'task',
+        1,
+        jsonEncode(seed),
+      ]);
+      await store.refresh();
+      if (legacy != null) {
+        expect(id, expected['preservedLegacyId']);
+        expect(store.tasks.single.toJson().containsKey('scheduleRule'), false);
+        expect(await store.taskCompletions(id), isEmpty);
+        return;
+      }
+      final operations =
+          (input['operations'] as List? ?? [input['completionOperation']])
+              .cast<Map<String, dynamic>>();
+      String? lastOperation;
+      for (final op in operations) {
+        final token = op['operationId'] as String;
+        if (lastOperation != null && token != lastOperation) {
+          await store.toggleTask(id);
+        }
+        now = DateTime.parse(op['completedAtUtc'] as String);
+        await store.completeTaskOnce(id, operationId: token);
+        lastOperation = token;
+      }
+      final mutation = input['templateMutation'] as Map<String, dynamic>?;
+      if (mutation != null) {
+        now = DateTime.parse(mutation['updatedAtUtc'] as String);
+        await store.saveTask(
+          id: id,
+          title: mutation['title'] as String,
+          completed: true,
+        );
+        expect(store.tasks.single.title, expected['currentTemplate']['title']);
+      }
+      final facts = await store.taskCompletions(id);
+      expect(facts, hasLength(expected['historyFactCount'] as int));
+      for (var i = 0; i < facts.length; i++) {
+        final fact = facts[i], want = expected['historyFacts'][i];
+        expect(fact.operationId, want['operationId']);
+        expect(fact.snapshot.id, want['sourceId']);
+        expect(fact.snapshot.title, want['titleSnapshot']);
+        expect(
+          fact.snapshot.completedAt,
+          DateTime.parse(want['completedAtUtc'] as String),
+        );
+        expect(fact.snapshot.completedAt!.isUtc, isTrue);
+        // The fixture's scheduling labels have no corresponding DailyTask field.
+        expect(fact.snapshot.toJson().containsKey('scheduleRule'), false);
+      }
+      if (fixture['id'] == 'replay_same_operation') {
+        await store.toggleTask(id);
+        final pending = store.pendingOperationCount;
+        await store.completeTaskOnce(id, operationId: lastOperation!);
+        expect(store.tasks.single.completed, isFalse);
+        expect(store.pendingOperationCount, pending);
+        expect(await store.taskCompletions(id), hasLength(1));
+      }
+    });
+  }
+  test(
+    'opening a legacy completed row leaves its bytes and revision intact',
+    () async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+      });
+      await db.customStatement(
+        'CREATE TABLE dn_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL)',
+      );
+      final old = DailyTask(
+        id: 'legacy',
+        title: 'Existing',
+        completed: true,
+        createdAt: DateTime.utc(2020),
+        updatedAt: DateTime.utc(2021),
+      );
+      final payload = jsonEncode(old.toJson());
+      await db.customStatement('INSERT INTO dn_records VALUES (?, ?, ?, ?)', [
+        old.id,
+        'task',
+        7,
+        payload,
+      ]);
+      await store.open();
+      expect(store.tasks.single.toJson(), old.toJson());
+      expect(await store.taskCompletions(old.id), isEmpty);
+      final row = await db
+          .customSelect('SELECT revision,payload FROM dn_records')
+          .getSingle();
+      expect(row.data, {'revision': 7, 'payload': payload});
+      expect(store.pendingOperationCount, 0);
+      final createdDone = await store.saveTask(
+        title: 'Starts completed',
+        completed: true,
+      );
+      expect(await store.taskCompletions(createdDone.id), isEmpty);
+    },
+  );
+
+  test(
+    'two transitions persist independently across a new SQLite connection',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('dn-completion-');
+      final file = File('${dir.path}/facts.sqlite');
+      var db = MoodiaryDatabase.forTesting(NativeDatabase(file));
+      var now = DateTime.utc(2025, 12, 31, 23, 50);
+      var store = DailyNotesStore(db, clock: () => now);
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+        dir.deleteSync(recursive: true);
+      });
+      await store.open();
+      final one = await store.saveTask(
+        title: 'First',
+        body: 'Original',
+        listName: 'A',
+        dueAt: now,
+      );
+      await store.toggleTask(one.id);
+      final first = store.tasks.single.toJson();
+      await store.saveTask(id: one.id, title: 'Renamed', completed: true);
+      expect(await store.taskCompletions(one.id), hasLength(1));
+      await store.toggleTask(one.id);
+      expect(store.tasks.single.completedAt, isNull);
+      now = DateTime.utc(2026, 1, 2);
+      final second = await store.saveTask(
+        id: one.id,
+        title: 'Second',
+        body: 'Revised',
+        listName: 'B',
+        completed: true,
+      );
+      await store.saveTask(id: one.id, title: 'Later', completed: true);
+      final initial = await store.taskCompletions(one.id);
+      expect(initial.map((f) => f.sourceRevision), [2, 5]);
+      store.dispose();
+      await db.close();
+      db = MoodiaryDatabase.forTesting(NativeDatabase(file));
+      store = DailyNotesStore(db);
+      await store.open();
+      final facts = await store.taskCompletions(one.id);
+      expect(facts.map((f) => f.sourceRevision), [2, 5]);
+      expect(facts.map((f) => f.snapshot.toJson()), [first, second.toJson()]);
+      expect(store.tasks.single.title, 'Later');
+    },
+  );
+
+  test(
+    'concurrent completed saves at an identical time record one transition',
+    () async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final now = DateTime.utc(2026);
+      final a = DailyNotesStore(db, clock: () => now),
+          b = DailyNotesStore(db, clock: () => now);
+      addTearDown(() async {
+        a.dispose();
+        b.dispose();
+        await db.close();
+      });
+      await a.open();
+      await b.open();
+      final task = await a.saveTask(title: 'A');
+      await Future.wait(
+        [a, b].map((s) => s.saveTask(id: task.id, title: 'A', completed: true)),
+      );
+      expect(await a.taskCompletions(task.id), hasLength(1));
+      await a.toggleTask(task.id);
+      await b.toggleTask(task.id);
+      final facts = await b.taskCompletions(task.id);
+      expect(facts.map((f) => f.snapshot.completedAt), [now, now]);
+      expect(facts.map((f) => f.sourceRevision).toSet(), hasLength(2));
+    },
+  );
+
+  test(
+    'completion and task roll back together when history or outbox fails',
+    () async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      var fail = false;
+      final store = DailyNotesStore(
+        db,
+        beforeOutboxWrite: () async {
+          if (fail) throw StateError('synthetic outbox');
+        },
+      );
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+      });
+      await store.open();
+      final task = await store.saveTask(title: 'Rollback');
+      Future<void> unchanged() async {
+        await store.refresh();
+        expect(store.tasks.single.toJson(), task.toJson());
+        expect(await store.taskCompletions(task.id), isEmpty);
+        expect(store.pendingOperationCount, 1);
+      }
+
+      fail = true;
+      await expectLater(store.toggleTask(task.id), throwsStateError);
+      await unchanged();
+      fail = false;
+      await db.customStatement(
+        "CREATE TRIGGER synthetic_failure BEFORE INSERT ON dn_task_completions BEGIN SELECT RAISE(ABORT,'synthetic history'); END",
+      );
+      await expectLater(store.toggleTask(task.id), throwsA(isA<Exception>()));
+      await unchanged();
+    },
+  );
+
+  testWidgets('checking a task on the today page records its completion', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final task = await store.saveTask(title: 'UI task', dueAt: DateTime.now());
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesTodosPage(store: store),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(task.title), findsOneWidget);
+    await tester.tap(find.byType(Checkbox).hitTestable().first);
+    await tester.pumpAndSettle();
+    final fact = (await store.taskCompletions(task.id)).single;
+    expect(fact.snapshot.toJson(), store.tasks.single.toJson());
+    expect(fact.snapshot.completedAt, isNotNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

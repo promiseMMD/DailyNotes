@@ -618,7 +618,13 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get linkNotesHint => 'Link original notes to read the same content in different topics.';
 	@override String get unlink => 'Unlink';
 	@override String get unlinkConfirm => 'Remove the link to this topic? The original note will be kept.';
+	@override String get topicUnlinkFailureDetails => 'View failure details';
+	@override String get topicUnlinkReadFailed => 'Could not verify the current link status.';
+	@override String get topicUnlinkLinkUnavailable => 'The link was unavailable; no unlink was attempted.';
+	@override String get topicUnlinkWriteFailed => 'Could not save the link change locally; unlinking was not confirmed.';
+	@override String get topicUnlinkStillLinked => 'Verified that the note is still linked to this topic.';
 	@override String get chooseFolder => 'Choose a folder';
+	@override String batchMoveResult({required Object moved, required Object failed}) => 'Moved ${moved}, failed ${failed}';
 	@override String get moveNote => 'Move note';
 	@override String get moveConfirm => 'Move this note to the selected folder? Its content and topic links will be preserved.';
 	@override String get manage => 'Manage';
@@ -916,8 +922,16 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String backupZipEntryCount({required Object count}) => 'Directory entries: ${count}';
 	@override String get backupOpenFailed => 'Unable to check the backup file. Try again.';
 	@override String get syncConsistency => 'Sync consistency';
+	@override String get syncConsistencyPending => 'Consistency between local and remote data remains unverified';
+	@override String get runSyncManifestCheck => 'Check WebDAV manifest';
+	@override String get syncManifestScope => 'Reads metadata for the current WebDAV sync manifest. Manifest contents, versions, and attachment consistency remain unverified.';
+	@override String get syncManifestMetadataReceived => 'WebDAV manifest metadata received';
+	@override String get syncManifestMetadataUnknown => 'WebDAV manifest metadata could not be verified';
+	@override String get syncManifestNeedsWebDav => 'Enable and configure WebDAV in sync settings first';
+	@override String get syncManifestAuthFailed => 'WebDAV authentication failed';
+	@override String get syncManifestCheckFailed => 'Failed to read WebDAV manifest metadata';
+	@override String get syncNoRecordedSuccess => 'No successful sync recorded on this device';
 	@override String get unverified => 'Not verified';
-	@override String get unverifiedDetail => 'This preview has not implemented a complete check for this category. There is insufficient evidence to report a healthy state.';
 	@override String get runLocalCheck => 'Check local database';
 	@override String get healthLimits => 'Inspection time and results are shown for this page session. Persistent inspection history and complete diagnostics remain in development.';
 	@override String get footprint => 'Writing footprint';
@@ -1550,6 +1564,9 @@ class _Translations$month$en extends Translations$month$zh {
 	@override String get impactPermanentTitle => 'Permanent deletion';
 	@override String get impactPermanentHint => 'This would affect the parent, related dates and entries, including related items already in the recycle bin.';
 	@override String get impactUnverified => 'Attachment dependencies, backups and sync state are unverified.';
+	@override String get hideEntryTimes => 'Hide entry times';
+	@override String get showEntryTimes => 'Show entry times';
+
 	@override String get trashDayAction => 'Move to recycle bin';
 	@override String get trashDayTitle => 'Move this day to the recycle bin?';
 	@override String trashDayConfirm({required Object count, required Object day}) => 'All ${count} entries dated ${day} will move to the recycle bin, including entries hidden by the current search.';

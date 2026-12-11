@@ -51,6 +51,8 @@
   "impactPermanentTitle": "Permanent deletion",
   "impactPermanentHint": "This would affect the parent, related dates and entries, including related items already in the recycle bin.",
   "impactUnverified": "Attachment dependencies, backups and sync state are unverified.",
+  "hideEntryTimes": "Hide entry times",
+  "showEntryTimes": "Show entry times",
   "trashDayAction": "Move to recycle bin",
   "trashDayTitle": "Move this day to the recycle bin?",
   "trashDayConfirm": "All {count} entries dated {day} will move to the recycle bin, including entries hidden by the current search.",

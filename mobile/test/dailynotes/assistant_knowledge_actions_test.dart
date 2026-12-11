@@ -17,6 +17,74 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
+  testWidgets('local search excerpts follow live note IDs without writing', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    await tester.runAsync(() async {
+      await store.open();
+      await store.saveNote(title: '同名', body: '甲' * 125);
+      await store.saveNote(title: '同名', body: '乙' * 125);
+      await store.createTopic('仅主题');
+    });
+    final matches = store.unarchivedNotes.toList();
+    final before = store.pendingOperationCount;
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: Scaffold(body: AssistantKnowledgeActions(store: store)),
+        ),
+      ),
+    );
+    await tester.tap(find.text(l10n.dailynotes.assistantKnowledgeSearch));
+    await tester.pumpAndSettle();
+    Future<void> search(String query) async {
+      await tester.enterText(find.byType(TextField), query);
+      await tester.pumpAndSettle();
+    }
+
+    for (final query in ['仅主题', '无匹配', '']) {
+      await search(query);
+      expect(find.text('本地摘录'), findsNothing);
+    }
+    await search('同名');
+    expect(find.text('本地摘录'), findsOneWidget);
+    String preview(int index) => '${matches[index].body.substring(0, 120)}…';
+    for (final i in [0, 1]) {
+      await tester.tap(find.text('[${i + 1}]'));
+      await tester.pumpAndSettle();
+      expect(find.text(preview(i)), findsOneWidget);
+      expect(find.text(preview(1 - i)), findsNothing);
+    }
+    await tester.tap(find.widgetWithText(ListTile, matches[1].body));
+    await tester.pumpAndSettle();
+    expect(find.text('本地摘录'), findsNothing);
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+    await tester.pumpAndSettle();
+    expect(find.text(preview(1)), findsOneWidget);
+    expect(store.pendingOperationCount, before);
+    await tester.runAsync(
+      () => store.setNoteArchived(matches[1].id, archived: true),
+    );
+    final afterArchive = store.pendingOperationCount;
+    await tester.pumpAndSettle();
+    expect(find.text(preview(1)), findsNothing);
+    expect(find.text(matches[1].body), findsNothing);
+    expect(find.text('[2]'), findsNothing);
+    expect(store.pendingOperationCount, afterArchive);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('search and topic browsing read only active local knowledge', (
     tester,
   ) async {

@@ -54,6 +54,7 @@ class _ModMonthPageState extends State<ModMonthPage>
   bool _verified = false;
   bool _loading = false;
   bool _recycle = false;
+  bool _showEntryTimes = true;
   bool _opened = false;
   bool _composing = false;
   bool _archiving = false;
@@ -577,6 +578,16 @@ class _ModMonthPageState extends State<ModMonthPage>
                     ),
                   ),
                 IconButton(
+                  tooltip: _showEntryTimes
+                      ? l10n.month.hideEntryTimes
+                      : l10n.month.showEntryTimes,
+                  isSelected: _showEntryTimes,
+                  icon: const Icon(LucideIcons.timerOff),
+                  selectedIcon: const Icon(LucideIcons.clock),
+                  onPressed: () =>
+                      setState(() => _showEntryTimes = !_showEntryTimes),
+                ),
+                IconButton(
                   onPressed: _pickMonth,
                   tooltip: _day == null
                       ? l10n.month.pickMonth
@@ -809,15 +820,17 @@ class _ModMonthPageState extends State<ModMonthPage>
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          subtitle: Text(
-                            shown[i].kind == 'summary'
-                                ? l10n.month.summary
-                                : TimeOfDay.fromDateTime(
+                          subtitle: shown[i].kind == 'summary'
+                              ? Text(l10n.month.summary)
+                              : _showEntryTimes
+                              ? Text(
+                                  TimeOfDay.fromDateTime(
                                     DateTime.fromMillisecondsSinceEpoch(
                                       shown[i].occurredAtMs,
                                     ),
                                   ).format(context),
-                          ),
+                                )
+                              : null,
                           onTap: writable
                               ? () => _compose(
                                   block: shown[i],

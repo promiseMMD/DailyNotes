@@ -9,6 +9,9 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_health_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_recycle_page.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
+import 'package:moodiary_storage/testing.dart';
+import 'package:moodiary_sync/moodiary_sync.dart';
 import 'package:mui/mui.dart';
 
 void main() {
@@ -159,6 +162,8 @@ void main() {
     );
     expect(find.text(text.healthIssues(count: 0)), findsNothing);
 
+    await tester.tap(find.text(text.localDatabase));
+    await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await tester.tap(find.text(text.runLocalCheck));
       await tester.pump();
@@ -255,7 +260,8 @@ void main() {
         unverified: 2,
       );
       final run = find.text(text.runAttachmentFileCheck);
-      await tester.ensureVisible(run);
+      await tester.tap(find.text(text.attachments));
+      await tester.pumpAndSettle();
       expect(resolved, isEmpty);
       await tester.runAsync(() async {
         await tester.tap(run);
@@ -356,6 +362,119 @@ void main() {
       expect(store.pendingOperationCount, 0);
     },
   );
+
+  testWidgets(
+    'backup inspection showing unverified leaves saved diary unchanged and never imports',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(store.dispose);
+      addTearDown(db.close);
+      await tester.runAsync(() async {
+        await store.open();
+        await db
+            .into(db.diaries)
+            .insert(
+              DiariesCompanion.insert(
+                id: 'diary-1',
+                title: 'Existing diary',
+                content: 'Saved diary body',
+                contentText: 'Saved diary body',
+                time: 0,
+                lastModified: 0,
+                show: 1,
+                type: 'tiptap',
+              ),
+            );
+      });
+      final pendingBefore = store.pendingOperationCount;
+      final picker = _BackupPicker([XFile('/files/unverified.zip')]);
+      final archive = _BackupInspector();
+      getIt.registerSingleton<IFilePicker>(picker);
+      getIt.registerSingleton<IBackupArchive>(archive);
+      addTearDown(getIt.reset);
+
+      await showPage(tester, DailyNotesHealthPage(store: store));
+      final text = l10n.dailynotesNavigation;
+      await tester.tap(find.text(text.backups));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(text.chooseBackupZip));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining(text.backupStructureUnverified),
+        findsOneWidget,
+      );
+      expect(archive.inspected, ['/files/unverified.zip']);
+      expect(archive.unexpectedCalls, isEmpty);
+      expect(store.pendingOperationCount, pendingBefore);
+      await tester.runAsync(() async {
+        final diaries = await db.select(db.diaries).get();
+        expect(diaries, hasLength(1));
+        expect(diaries.single.id, 'diary-1');
+        expect(diaries.single.content, 'Saved diary body');
+        expect(diaries.single.contentText, 'Saved diary body');
+      });
+    },
+  );
+
+  testWidgets('sync health separates metadata checks from sync history', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    addTearDown(store.dispose);
+    addTearDown(db.close);
+    final probe = _ManifestProbe([
+      () async => true,
+      () async => false,
+      () async => throw const SyncException('401', kind: .auth),
+    ]);
+    getIt.registerSingleton<SyncRunner>(probe);
+    getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
+    addTearDown(getIt.reset);
+    final lastSuccess = DateTime(2025, 1, 1).millisecondsSinceEpoch;
+    MoodiaryKVs.lastSyncTime.set(lastSuccess);
+
+    await showPage(tester, DailyNotesHealthPage(store: store));
+    final text = l10n.dailynotesNavigation;
+    expect(probe.calls, 0);
+    Future<void> showSyncDetails() async {
+      await tester.tap(find.text(text.syncConsistency));
+      await tester.pumpAndSettle();
+    }
+
+    await showSyncDetails();
+    final details = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(details.data, contains(text.syncManifestScope));
+    expect(
+      details.data,
+      contains(l10n.sync.overviewDeviceLastSuccess(time: '')),
+    );
+    expect(probe.calls, 0);
+    await tester.tap(find.text(l10n.common.close));
+    await tester.pumpAndSettle();
+
+    for (final status in [
+      text.syncManifestMetadataReceived,
+      text.syncManifestMetadataUnknown,
+      text.syncManifestAuthFailed,
+    ]) {
+      await showSyncDetails();
+      await tester.tap(find.text(text.runSyncManifestCheck));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(status), findsOneWidget);
+      expect(find.textContaining(text.syncConsistencyPending), findsOneWidget);
+      expect(find.text(text.healthPending(count: 4)), findsOneWidget);
+    }
+    expect(probe.calls, 3);
+    expect(
+      find.text(text.healthLastCheck(time: text.notChecked)),
+      findsNothing,
+    );
+    expect(MoodiaryKVs.lastSyncTime.get(), lastSuccess);
+    expect(store.pendingOperationCount, 0);
+  });
 }
 
 class _BackupPicker implements IFilePicker {
@@ -376,14 +495,34 @@ class _BackupPicker implements IFilePicker {
 
 class _BackupInspector implements IBackupArchive {
   final inspected = <String>[];
+  final unexpectedCalls = <Symbol>[];
 
   @override
   Future<BackupStructureInspection> inspectStructure(String zipPath) async {
     inspected.add(zipPath);
+    if (zipPath.endsWith('/unverified.zip')) {
+      return (status: BackupStructureStatus.unverified, entryCount: null);
+    }
     return zipPath.endsWith('/incomplete.zip')
         ? (status: BackupStructureStatus.requiredEntriesMissing, entryCount: 2)
         : (status: BackupStructureStatus.directoryChecked, entryCount: 4);
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    unexpectedCalls.add(invocation.memberName);
+    return super.noSuchMethod(invocation);
+  }
+}
+
+class _ManifestProbe implements SyncRunner {
+  _ManifestProbe(this.responses);
+
+  final List<Future<bool> Function()> responses;
+  int calls = 0;
+
+  @override
+  Future<bool> inspectWebDavManifest() => responses[calls++]();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

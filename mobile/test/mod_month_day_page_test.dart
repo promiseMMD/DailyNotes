@@ -53,7 +53,7 @@ class _Repository extends ModNativeMonthRepository{
     return ModNativeMonthSnapshot(topic:Diary.create(title:'Native topic',
       content:doc('topic'),contentText:'topic',imageName:[],audioName:[],videoName:[],
       tags:[ModDiary.topicTag],type:DiaryType.tiptap).copyWith(id:topic),
-      monthKey:month,months:{month,'2026-11'}.toList(),legacyCount:0,
+      monthKey:month,months:{month,'2026-11',...blocks.values.map((b) => b.monthKey)}.toList(),legacyCount:0,
       blocks:blocks.values.where((b)=>b.monthKey==month), legacyAppends:legacyEntries);
   }
   @override
@@ -97,8 +97,8 @@ void main(){
     editor=_Editor();
   });
   tearDown(()async{await db.close();await getIt.reset();});
-  Future<void> mount(WidgetTester tester,{String? day=selectedDay,bool keyboard=false})async{
-    tester.view.physicalSize=const Size(390,844);
+  Future<void> mount(WidgetTester tester,{String? day=selectedDay,bool keyboard=false,bool narrow=false})async{
+    tester.view.physicalSize=narrow?const Size(320,1200):const Size(390,844);
     tester.view.devicePixelRatio=1;
     if(keyboard)tester.view.viewInsets=const FakeViewPadding(bottom:320);
     addTearDown(tester.view.resetPhysicalSize);
@@ -108,11 +108,92 @@ void main(){
       theme:buildMuiTheme(brightness:.light),
       localizationsDelegates:const [...GlobalMaterialLocalizations.delegates,
         GlobalMuiLocalizations.delegate],
-      builder:(context,child)=>MaterialUiCompatibilityBridge(child:child!),
+      builder:(context,child)=>MediaQuery(data: MediaQuery.of(context).copyWith(
+        textScaler: narrow ? const TextScaler.linear(2) : MediaQuery.textScalerOf(context)),
+        child: MaterialUiCompatibilityBridge(child:child!)),
       home:ModMonthPage(topicId:topic,repository:repository,openLegacy:()async{},
         dayKey:day,composerController:editor))));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('entry times are view-only and independent across month and day', (tester) async {
+    final times = [
+      DateTime(2026, 5, 14, 23, 55),
+      DateTime(2026, 5, 14, 23, 58),
+      DateTime(2026, 5, 15, 0, 2),
+    ];
+    const ids = ['one', 'two', 'three'];
+    const bodies = ['检查蒸汽表', '补录温度', '写交接记录'];
+    repository.blocks.clear();
+    for (var i = 0; i < times.length; i++) {
+      final time = times[i].millisecondsSinceEpoch;
+      final entry = ModStoredBlock(
+        blockId: ids[i], revisionId: 'rev-$i', parentRevisionId: null,
+        topicId: topic, monthKey: '2026-05', kind: 'entry',
+        dayKey: i < 2 ? '2026-05-14' : '2026-05-15',
+        occurredAtMs: time, createdAtMs: time, editedAtMs: time,
+        tiptapJson: doc(bodies[i]), deleted: false,
+      );
+      repository.blocks[ids[i]] = entry;
+    }
+    final original = Map.of(repository.blocks);
+    await mount(tester, day: null, narrow: true);
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2026-05').last);
+    await tester.pumpAndSettle();
+
+    Future<void> toggle(bool currentlyShown) async {
+      await tester.tap(find.byTooltip(currentlyShown
+          ? l10n.month.hideEntryTimes : l10n.month.showEntryTimes));
+      await tester.pumpAndSettle();
+    }
+    final list = find.byType(ListView);
+    Future<void> reveal(Finder target) async {
+      final scroll = tester.widget<ListView>(list).controller!;
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(target, 180,
+          scrollable: find.descendant(of: list, matching: find.byType(Scrollable)).first);
+      await tester.pumpAndSettle();
+    }
+    Future<void> checkEntries(int count, bool visible) async {
+      final positions = <double>[];
+      for (var i = 0; i < count; i++) {
+        final row = find.byKey(ValueKey(ids[i]));
+        await reveal(row);
+        positions.add(tester.widget<ListView>(list).controller!.offset +
+            tester.getTopLeft(row).dy);
+        final time = TimeOfDay.fromDateTime(times[i]).format(tester.element(row));
+        expect(find.descendant(of: row, matching: find.text(bodies[i])), findsOneWidget);
+        expect(find.descendant(of: row, matching: find.text(time)),
+            visible ? findsOneWidget : findsNothing);
+      }
+      expect(positions[0], lessThan(positions[1]));
+    }
+    await checkEntries(3, true);
+    await toggle(true);
+    await checkEntries(3, false);
+    expect(find.text('2026-05-15'), findsOneWidget);
+    final day = find.text('2026-05-14');
+    await reveal(day);
+    await tester.tap(day);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('three')), findsNothing);
+    await checkEntries(2, true);
+    await toggle(true);
+    await checkEntries(2, false);
+    await toggle(false);
+    await checkEntries(2, true);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await checkEntries(3, false);
+    await toggle(false);
+    await checkEntries(3, true);
+    expect(repository.attempts, isEmpty);
+    expect(repository.trashedDay, isNull);
+    expect(repository.blocks, original);
+  });
 
   testWidgets('daily route isolates the selected day and uses original creation order',(tester)async{
     await mount(tester);

@@ -173,6 +173,32 @@ with zipfile.ZipFile(sys.argv[1], 'w', compression=zipfile.ZIP_STORED) as archiv
     );
   });
 
+  test(
+    'read-only backup inspection marks partially downloaded ZIP unverified',
+    () async {
+      const archive = SyncBackupArchive();
+      final sourcePath = await makeZip(const [
+        'manifest.json',
+        'diary/sample.json',
+      ]);
+      final originalBytes = await File(sourcePath).readAsBytes();
+      final truncatedBytes = originalBytes.sublist(
+        0,
+        originalBytes.length - 22,
+      );
+      final partialPath = p.join(sandbox.path, 'partial-download.zip');
+      await File(partialPath).writeAsBytes(truncatedBytes, flush: true);
+
+      final result = await archive.inspectStructure(partialPath);
+      expect(result, (
+        status: BackupStructureStatus.unverified,
+        entryCount: null,
+      ));
+      expect(await File(sourcePath).readAsBytes(), originalBytes);
+      expect(await File(partialPath).readAsBytes(), truncatedBytes);
+    },
+  );
+
   test('production full-backup service compiles with release API', () {
     const error = ModMonthFullBackupException('expected_failure');
     expect(error.code, 'expected_failure');

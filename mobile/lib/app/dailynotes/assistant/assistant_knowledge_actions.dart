@@ -1,3 +1,5 @@
+import 'package:moodiary_assistant/moodiary_assistant.dart'
+    show AssistantNoteSource, LocalNoteCitationBody;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
@@ -101,7 +103,29 @@ class _KnowledgePageState extends State<_KnowledgePage> {
                             ),
                       )
                     : const <DailyNote>[];
+                final sources = <int, AssistantNoteSource>{
+                  for (final (index, note) in notes.take(5).indexed)
+                    index + 1: (
+                      id: note.id,
+                      title: note.title,
+                      excerpt:
+                          note.body.characters.take(120).toString() +
+                          (note.body.characters.skip(120).isEmpty ? '' : '…'),
+                    ),
+                };
                 final entries = [
+                  if (sources.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: LocalNoteCitationBody(
+                        key: ValueKey(_query),
+                        heading: '本地摘录',
+                        text: sources.keys
+                            .map((number) => '[$number]')
+                            .join(' '),
+                        sources: sources,
+                      ),
+                    ),
                   for (final topic in topics)
                     ListTile(
                       leading: const Icon(LucideIcons.folderTree),

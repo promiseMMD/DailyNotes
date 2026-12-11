@@ -60,6 +60,113 @@ Widget _codeBlock(
   bool closed,
 ) => MarkdownCodeBlock(name: name, code: code);
 
+/// A local result supplied by the host for this answer. The renderer never
+/// resolves identifiers, links or titles against local storage.
+typedef AssistantNoteSource = ({String id, String title, String excerpt});
+
+class AssistantAnswerBody extends StatelessWidget {
+  const AssistantAnswerBody({super.key, required this.text})
+    : sources = null,
+      answerId = null;
+
+  /// Development demo. The host supplies only results still in
+  /// scope and rebuilds this widget when the local result set changes.
+  const AssistantAnswerBody.demo({
+    super.key,
+    required this.text,
+    required String this.answerId,
+    required Map<int, AssistantNoteSource> this.sources,
+  });
+
+  final String text;
+  final String? answerId;
+  final Map<int, AssistantNoteSource>? sources;
+
+  @override
+  Widget build(BuildContext context) {
+    final sources = this.sources;
+    if (sources != null) {
+      return LocalNoteCitationBody(
+        heading: '演示',
+        key: ValueKey(answerId),
+        text: text,
+        sources: sources,
+      );
+    }
+    return SelectionArea(
+      child: GptMarkdown(
+        text,
+        style: context.theme.typography.bodyMedium.onSurface,
+        codeBuilder: _codeBlock,
+      ),
+    );
+  }
+}
+
+class LocalNoteCitationBody extends StatefulWidget {
+  const LocalNoteCitationBody({
+    super.key,
+    required this.heading,
+    required this.text,
+    required this.sources,
+  });
+
+  final String heading;
+  final String text;
+  final Map<int, AssistantNoteSource> sources;
+
+  @override
+  State<LocalNoteCitationBody> createState() => _LocalNoteCitationBodyState();
+}
+
+class _LocalNoteCitationBodyState extends State<LocalNoteCitationBody> {
+  (int, String)? _expanded;
+
+  @override
+  void didUpdateWidget(LocalNoteCitationBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final selected = _expanded;
+    if (selected != null &&
+        (widget.sources[selected.$1]?.id != selected.$2 ||
+            oldWidget.text != widget.text)) {
+      _expanded = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final source = widget.sources[_expanded?.$1];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(widget.heading),
+        SelectionArea(
+          child: GptMarkdown(
+            widget.text,
+            key: ObjectKey(widget.sources),
+            style: context.theme.typography.bodyMedium.onSurface,
+            codeBuilder: _codeBlock,
+            sourceTagBuilder: (_, label, style) {
+              final number = int.tryParse(label);
+              final note = widget.sources[number];
+              final tag = Text('[$label]', style: style);
+              if (number == null || note == null) return tag;
+              final selection = (number, note.id);
+              return TextButton(
+                onPressed: () => setState(() {
+                  _expanded = _expanded == selection ? null : selection;
+                }),
+                child: tag,
+              );
+            },
+          ),
+        ),
+        if (source != null) ...[Text(source.title), Text(source.excerpt)],
+      ],
+    );
+  }
+}
+
 class AssistantPage extends StatefulWidget {
   final String? initialSessionId;
 
@@ -2374,13 +2481,7 @@ class _AssistantBubble extends StatelessWidget {
 
     Widget? bubble;
     if (hasText) {
-      bubble = SelectionArea(
-        child: GptMarkdown(
-          text,
-          style: context.theme.typography.bodyMedium.onSurface,
-          codeBuilder: _codeBlock,
-        ),
-      );
+      bubble = AssistantAnswerBody(text: text);
     } else if (!showThinking) {
       bubble = const Padding(
         padding: .symmetric(vertical: 4),

@@ -2,6 +2,8 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_files/moodiary_files.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
+import 'package:moodiary_sync/moodiary_sync.dart';
 import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
@@ -14,7 +16,17 @@ typedef _BackupCheck = ({
   BackupStructureInspection inspection,
 });
 
-/// Explicit, read-only local inspection.
+enum _SyncProbeStatus {
+  metadataReceived,
+  metadataUnknown,
+  needsWebDav,
+  authFailed,
+  failed,
+}
+
+typedef _SyncCheck = ({DateTime? at, _SyncProbeStatus status});
+
+/// Read-only inspections initiated from the health overview.
 class DailyNotesHealthPage extends StatefulWidget {
   final DailyNotesStore store;
   final String Function(String kind, String name) attachmentPath;
@@ -34,9 +46,11 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
   LocalAttachmentInspection? _attachments;
   DateTime? _attachmentCheckAt;
   _BackupCheck? _backup;
+  _SyncCheck? _sync;
   bool _checkingDatabase = false;
   bool _checkingAttachments = false;
   bool _checkingBackup = false;
+  bool _checkingSync = false;
 
   Future<_DatabaseCheck> _readDatabase() async {
     try {
@@ -112,6 +126,32 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
     }
   }
 
+  Future<void> _checkSync() async {
+    if (_checkingSync) return;
+    setState(() => _checkingSync = true);
+    _SyncProbeStatus status;
+    try {
+      final hasMetadata = await getIt<SyncRunner>().inspectWebDavManifest();
+      status = hasMetadata ? .metadataReceived : .metadataUnknown;
+    } on SyncException catch (error) {
+      status = switch (error.kind) {
+        .notConfigured => .needsWebDav,
+        .auth => .authFailed,
+        _ => .failed,
+      };
+    } catch (_) {
+      status = .failed;
+    }
+    if (!mounted) return;
+    setState(() {
+      _sync = (
+        at: status == .needsWebDav ? null : DateTime.now(),
+        status: status,
+      );
+      _checkingSync = false;
+    });
+  }
+
   String _formatTime(BuildContext context, DateTime time) {
     final localizations = MaterialLocalizations.of(context);
     final date = localizations.formatShortDate(time);
@@ -122,13 +162,13 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
     return '$date $clock';
   }
 
-  Future<bool?> _showDetails(
+  Future<void> _showDetails(
     BuildContext context,
     String title,
     String message, {
-    String? action,
-  }) {
-    return showDialog<bool>(
+    (String label, Future<void> Function() run)? action,
+  }) async {
+    final requested = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),
@@ -141,11 +181,12 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
           if (action != null)
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(action),
+              child: Text(action.$1),
             ),
         ],
       ),
     );
+    if (requested == true && mounted && action != null) await action.$2();
   }
 
   @override
@@ -188,8 +229,24 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
             .requiredEntriesMissing => text.backupEntriesMissing,
             .unverified => text.backupStructureUnverified,
           };
+    final sync = _sync;
+    final syncStatus = _checkingSync
+        ? text.checking
+        : switch (sync?.status) {
+            null => text.unverified,
+            .metadataReceived => text.syncManifestMetadataReceived,
+            .metadataUnknown => text.syncManifestMetadataUnknown,
+            .needsWebDav => text.syncManifestNeedsWebDav,
+            .authFailed => text.syncManifestAuthFailed,
+            .failed => text.syncManifestCheckFailed,
+          };
     DateTime? lastCheckAt;
-    for (final at in [databaseAt, attachmentAt, backup?.at].nonNulls) {
+    for (final at in [
+      databaseAt,
+      attachmentAt,
+      backup?.at,
+      sync?.at,
+    ].nonNulls) {
       if (lastCheckAt == null || at.isAfter(lastCheckAt)) lastCheckAt = at;
     }
     String checkTime(DateTime? at) =>
@@ -219,8 +276,8 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
                     ),
                   Text(
                     text.healthPending(
-                      // Attachment contents, backup restore, and remote sync
-                      // remain unverified by these local checks.
+                      // Contents and consistency need evidence beyond the
+                      // attachment, backup, and sync metadata checks.
                       count: 3 + (databaseVerified ? 0 : 1),
                     ),
                   ),
@@ -235,6 +292,7 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
               leading: const Icon(LucideIcons.database),
               title: Text(text.localDatabase),
               subtitle: Text(databaseStatus),
+              trailing: const Icon(LucideIcons.chevronRight),
               onTap: () => _showDetails(
                 context,
                 text.localDatabase,
@@ -247,6 +305,9 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
                     ...database.rows,
                   ],
                 ].join('\n\n'),
+                action: _checkingDatabase
+                    ? null
+                    : (text.runLocalCheck, _checkDatabase),
               ),
             ),
           ),
@@ -259,6 +320,7 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
                     ? attachmentStatus
                     : '$attachmentStatus\n${text.attachmentIntegrityPending}',
               ),
+              trailing: const Icon(LucideIcons.chevronRight),
               onTap: () => _showDetails(
                 context,
                 text.attachments,
@@ -276,6 +338,9 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
                       ...attachments.missingNames,
                     ].join('\n'),
                 ].join('\n\n'),
+                action: _checkingAttachments
+                    ? null
+                    : (text.runAttachmentFileCheck, _checkAttachments),
               ),
             ),
           ),
@@ -289,49 +354,62 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
                     : '$backupStatus\n${text.backupRestorePending}',
               ),
               trailing: const Icon(LucideIcons.chevronRight),
-              onTap: () async {
-                final picked = await _showDetails(
-                  context,
-                  text.backups,
-                  [
-                    backupStatus,
-                    text.backupStructureScope,
-                    if (backup != null && !_checkingBackup) ...[
-                      text.backupCheckedFile(name: backup.name),
-                      if (backup.inspection.entryCount case final count?)
-                        text.backupZipEntryCount(count: count),
-                      text.healthLastCheck(time: checkTime(backup.at)),
-                    ],
-                  ].join('\n\n'),
-                  action: _checkingBackup ? null : text.chooseBackupZip,
-                );
-                if (picked == true && mounted) await _checkBackup();
-              },
+              onTap: () => _showDetails(
+                context,
+                text.backups,
+                [
+                  backupStatus,
+                  text.backupStructureScope,
+                  if (backup != null && !_checkingBackup) ...[
+                    text.backupCheckedFile(name: backup.name),
+                    if (backup.inspection.entryCount case final count?)
+                      text.backupZipEntryCount(count: count),
+                    text.healthLastCheck(time: checkTime(backup.at)),
+                  ],
+                ].join('\n\n'),
+                action: _checkingBackup
+                    ? null
+                    : (text.chooseBackupZip, _checkBackup),
+              ),
             ),
           ),
           Card.filled(
             child: ListTile(
               leading: const Icon(LucideIcons.refreshCw),
               title: Text(text.syncConsistency),
-              subtitle: Text(text.unverified),
-              onTap: () => _showDetails(
-                context,
-                text.syncConsistency,
-                text.unverifiedDetail,
+              subtitle: Text(
+                sync == null || _checkingSync
+                    ? syncStatus
+                    : '$syncStatus\n${text.syncConsistencyPending}',
               ),
+              trailing: const Icon(LucideIcons.chevronRight),
+              onTap: () {
+                final lastSuccess = getIt.isRegistered<IKVStorage>()
+                    ? MoodiaryKVs.lastSyncTime.get() ?? 0
+                    : 0;
+                _showDetails(
+                  context,
+                  text.syncConsistency,
+                  [
+                    syncStatus,
+                    text.syncManifestScope,
+                    if (sync?.at case final at? when !_checkingSync)
+                      text.healthLastCheck(time: checkTime(at)),
+                    if (lastSuccess > 0)
+                      context.l10n.sync.overviewDeviceLastSuccess(
+                        time: checkTime(
+                          DateTime.fromMillisecondsSinceEpoch(lastSuccess),
+                        ),
+                      )
+                    else
+                      text.syncNoRecordedSuccess,
+                  ].join('\n\n'),
+                  action: _checkingSync
+                      ? null
+                      : (text.runSyncManifestCheck, _checkSync),
+                );
+              },
             ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _checkingDatabase ? null : _checkDatabase,
-            icon: const Icon(LucideIcons.scanLine),
-            label: Text(text.runLocalCheck),
-          ),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: _checkingAttachments ? null : _checkAttachments,
-            icon: const Icon(LucideIcons.paperclip),
-            label: Text(text.runAttachmentFileCheck),
           ),
           const SizedBox(height: 8),
           Text(

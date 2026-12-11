@@ -238,6 +238,10 @@ class DailyTask {
   };
 }
 
+/// A local completion fact, identified by (task id, source revision).
+/// The snapshot carries the completion time; legacy tasks have no recurrence discriminator.
+typedef DailyTaskCompletion = ({int sourceRevision, String? operationId, DailyTask snapshot});
+
 class _Stored {
   final String kind;
   final int revision;
@@ -280,6 +284,21 @@ class _State {
     Set<String>? archivedLongRecordIds,
   }) : archivedNoteIds = archivedNoteIds ?? {},
        archivedLongRecordIds = archivedLongRecordIds ?? {};
+  final Map<String, String?> completedTaskWrites = {};
+
+  void putTask(Map<String, dynamic> value, {String? operationId}) {
+    final id = value['id'] as String;
+    final previous = records[id];
+    if (previous != null &&
+        previous.kind == 'task' &&
+        previous.value['deletedAt'] == null &&
+        previous.value['completed'] == false &&
+        value['completed'] == true) {
+      completedTaskWrites[id] = operationId;
+    }
+    put('task', value);
+  }
+
   void put(String kind, Map<String, dynamic> value) {
     final id = value['id'] as String;
     records[id] = _Stored(kind, (records[id]?.revision ?? 0) + 1, value);
@@ -547,6 +566,12 @@ class DailyNotesStore extends ChangeNotifier {
         'CREATE TABLE IF NOT EXISTS dn_outbox (sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, entity_id TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL, operation TEXT NOT NULL, changed_at TEXT NOT NULL, payload TEXT NOT NULL)',
       );
       await database.customStatement(
+        'CREATE TABLE IF NOT EXISTS dn_task_completions ('
+        'task_id TEXT NOT NULL, source_revision INTEGER NOT NULL, '
+        'snapshot TEXT NOT NULL, operation_id TEXT, PRIMARY KEY (task_id, source_revision), '
+        'UNIQUE(task_id, operation_id))',
+      );
+      await database.customStatement(
         "INSERT OR IGNORE INTO dn_metadata (key, value) VALUES ('schema_version', '1')",
       );
     });
@@ -680,20 +705,27 @@ class DailyNotesStore extends ChangeNotifier {
   String _id() =>
       'dn_${_clock().microsecondsSinceEpoch}_${List.generate(16, (_) => _random.nextInt(16).toRadixString(16)).join()}';
 
-  Future<T> _commit<T>(T Function(_State state, DateTime now) mutate) =>
+  Future<T> _commit<T>(FutureOr<T> Function(_State state, DateTime now) mutate) =>
       _serialize(() async {
         if (!_opened) throw StateError('dailynotes_not_open');
         late T result;
         final next = await database.transaction(() async {
           final state = await _readState();
           final now = _clock().toUtc();
-          result = mutate(state, now);
+          result = await mutate(state, now);
           for (final id in state.writes) {
             final row = state.records[id]!;
             await database.customStatement(
               'INSERT INTO dn_records (id, kind, revision, payload) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, revision=excluded.revision, payload=excluded.payload',
               [id, row.kind, row.revision, jsonEncode(row.value)],
             );
+            if (state.completedTaskWrites.containsKey(id)) {
+              await database.customStatement(
+                'INSERT INTO dn_task_completions (task_id, source_revision, snapshot, operation_id) '
+                'VALUES (?, ?, ?, ?)',
+                [id, row.revision, jsonEncode(row.value), state.completedTaskWrites[id]],
+              );
+            }
             await beforeOutboxWrite?.call();
             await _event(
               state,
@@ -791,6 +823,40 @@ class DailyNotesStore extends ChangeNotifier {
     return DailyNote.fromJson(
       note.toJson(),
       storageRevision: state.records[note.id]!.revision,
+    );
+  });
+
+  /// Moves only the stored metadata if the confirmed note and path still match.
+  Future<DailyNote> moveNoteIfUnchanged(
+    String id, {
+    required int expectedRevision,
+    required String? expectedSourceFolderId,
+    required DailyFolderPathSnapshot destination,
+  }) => _commit((state, now) {
+    final row = state.records[id];
+    if (row == null ||
+        row.kind != 'note' ||
+        row.value['deletedAt'] != null ||
+        state.archivedNoteIds.contains(id) ||
+        row.revision != expectedRevision ||
+        row.value['folderId'] != expectedSourceFolderId) {
+      throw const DailyNoteRevisionConflict();
+    }
+    if (!destination.matches(_folderPathSnapshot(state, destination.folderId))) {
+      throw const DailyFolderPathConflict();
+    }
+    if (expectedSourceFolderId == destination.folderId) {
+      return DailyNote.fromJson(row.value, storageRevision: row.revision);
+    }
+    final moved = {
+      ...row.value,
+      'folderId': destination.folderId,
+      'updatedAt': now.toIso8601String(),
+    };
+    state.put('note', moved);
+    return DailyNote.fromJson(
+      moved,
+      storageRevision: state.records[id]!.revision,
     );
   });
 
@@ -1098,6 +1164,26 @@ class DailyNotesStore extends ChangeNotifier {
     }
   });
 
+  /// Reads recorded transitions without reconstructing events from older tasks.
+  /// Without a task id, reads across sources, independently of current task state.
+  Future<List<DailyTaskCompletion>> taskCompletions([String? taskId]) async {
+    final rows = await database.customSelect(
+      'SELECT source_revision, operation_id, snapshot FROM dn_task_completions '
+      '${taskId == null ? '' : 'WHERE task_id = ? '}ORDER BY task_id, source_revision',
+      variables: [if (taskId != null) Variable.withString(taskId)],
+    ).get();
+    return [
+      for (final row in rows)
+        (
+          sourceRevision: row.read<int>('source_revision'),
+          operationId: row.readNullable<String>('operation_id'),
+          snapshot: DailyTask.fromJson(
+            jsonDecode(row.read<String>('snapshot')) as Map<String, dynamic>,
+          ),
+        ),
+    ];
+  }
+
   Future<DailyTask> saveTask({
     String? id,
     required String title,
@@ -1123,22 +1209,45 @@ class DailyNotesStore extends ChangeNotifier {
       createdAt: old == null ? now : _date(old, 'createdAt'),
       updatedAt: now,
     );
-    state.put('task', task.toJson());
+    state.putTask(task.toJson());
     return task;
   });
 
+  /// A caller retrying a completion must reuse its original operation id.
+  Future<void> completeTaskOnce(String id, {required String operationId}) =>
+      _commit((state, now) async {
+        if (operationId.isEmpty) throw ArgumentError.value(operationId);
+        final previous = await database.customSelect(
+          'SELECT 1 FROM dn_task_completions WHERE task_id = ? AND operation_id = ?',
+          variables: [Variable.withString(id), Variable.withString(operationId)],
+        ).getSingleOrNull();
+        if (previous != null) return;
+        final task = state.require(id, 'task');
+        if (task['completed'] == true) return;
+        _setTaskCompleted(state, task, true, now, operationId: operationId);
+      });
+
   Future<void> toggleTask(String id) => _commit((state, now) {
-    final value = {...state.require(id, 'task')};
-    final complete = !(value['completed'] as bool);
-    value['completed'] = complete;
+    final task = state.require(id, 'task');
+    _setTaskCompleted(state, task, !(task['completed'] as bool), now);
+  });
+
+  void _setTaskCompleted(
+    _State state,
+    Map<String, dynamic> task,
+    bool complete,
+    DateTime now, {
+    String? operationId,
+  }) {
+    final value = {...task, 'completed': complete};
     if (complete) {
       value['completedAt'] = now.toIso8601String();
     } else {
       value.remove('completedAt');
     }
     value['updatedAt'] = now.toIso8601String();
-    state.put('task', value);
-  });
+    state.putTask(value, operationId: operationId);
+  }
 
   Future<void> deleteNote(String id, {int? expectedRevision}) =>
       _trash(id, 'note', expectedRevision: expectedRevision);

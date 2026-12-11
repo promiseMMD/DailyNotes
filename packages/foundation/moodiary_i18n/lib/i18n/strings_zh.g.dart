@@ -1683,8 +1683,26 @@ class Translations$dailynotes$zh {
 	/// zh: '确认取消这篇笔记与当前主题的关联？原始笔记会保留。'
 	String get unlinkConfirm => '确认取消这篇笔记与当前主题的关联？原始笔记会保留。';
 
+	/// zh: '查看失败详情'
+	String get topicUnlinkFailureDetails => '查看失败详情';
+
+	/// zh: '未能核验当前关联状态。'
+	String get topicUnlinkReadFailed => '未能核验当前关联状态。';
+
+	/// zh: '该关联已不可用，未尝试解除。'
+	String get topicUnlinkLinkUnavailable => '该关联已不可用，未尝试解除。';
+
+	/// zh: '本机关联写入失败，未确认解除。'
+	String get topicUnlinkWriteFailed => '本机关联写入失败，未确认解除。';
+
+	/// zh: '已检查：该笔记仍与当前主题关联。'
+	String get topicUnlinkStillLinked => '已检查：该笔记仍与当前主题关联。';
+
 	/// zh: '选择文件夹'
 	String get chooseFolder => '选择文件夹';
+
+	/// zh: '已移动 {moved} 篇，失败 {failed} 篇'
+	String batchMoveResult({required Object moved, required Object failed}) => '已移动 ${moved} 篇，失败 ${failed} 篇';
 
 	/// zh: '移动笔记'
 	String get moveNote => '移动笔记';
@@ -2559,11 +2577,35 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '同步一致性'
 	String get syncConsistency => '同步一致性';
 
+	/// zh: '本机与远端的一致性待验证'
+	String get syncConsistencyPending => '本机与远端的一致性待验证';
+
+	/// zh: '检查 WebDAV 清单'
+	String get runSyncManifestCheck => '检查 WebDAV 清单';
+
+	/// zh: '只读取当前 WebDAV 同步清单的元数据。清单内容、版本和附件一致性待验证。'
+	String get syncManifestScope => '只读取当前 WebDAV 同步清单的元数据。清单内容、版本和附件一致性待验证。';
+
+	/// zh: '已读取 WebDAV 清单元数据'
+	String get syncManifestMetadataReceived => '已读取 WebDAV 清单元数据';
+
+	/// zh: '无法确认 WebDAV 清单元数据'
+	String get syncManifestMetadataUnknown => '无法确认 WebDAV 清单元数据';
+
+	/// zh: '请先在同步设置中启用并配置 WebDAV'
+	String get syncManifestNeedsWebDav => '请先在同步设置中启用并配置 WebDAV';
+
+	/// zh: 'WebDAV 鉴权失败'
+	String get syncManifestAuthFailed => 'WebDAV 鉴权失败';
+
+	/// zh: '读取 WebDAV 清单元数据失败'
+	String get syncManifestCheckFailed => '读取 WebDAV 清单元数据失败';
+
+	/// zh: '本机暂无同步成功记录'
+	String get syncNoRecordedSuccess => '本机暂无同步成功记录';
+
 	/// zh: '尚未验证'
 	String get unverified => '尚未验证';
-
-	/// zh: '当前预览版尚未实现此类完整检查，没有足够证据判断是否正常。'
-	String get unverifiedDetail => '当前预览版尚未实现此类完整检查，没有足够证据判断是否正常。';
 
 	/// zh: '执行本地数据库检查'
 	String get runLocalCheck => '执行本地数据库检查';
@@ -4291,6 +4333,9 @@ class Translations$month$zh {
 
 	/// zh: '附件依赖、备份和同步状态尚未验证。'
 	String get impactUnverified => '附件依赖、备份和同步状态尚未验证。';
+
+	String get hideEntryTimes => '隐藏条目时间';
+	String get showEntryTimes => '显示条目时间';
 
 	/// zh: '移入回收站'
 	String get trashDayAction => '移入回收站';

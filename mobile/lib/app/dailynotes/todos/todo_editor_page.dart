@@ -24,11 +24,16 @@ class DailyNotesTodoEditorPage extends StatefulWidget {
 class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
   late final TextEditingController _title;
   late final TextEditingController _body;
+  late final ({String title, String body, DateTime? dueAt}) _initial;
   DateTime? _dueAt;
   bool _busy = false;
-  bool _changed = false;
   bool _allowPop = false;
   String? _error;
+
+  bool get _changed =>
+      _title.text != _initial.title ||
+      _body.text != _initial.body ||
+      !DateUtils.isSameDay(_dueAt, _initial.dueAt);
 
   @override
   void initState() {
@@ -36,16 +41,17 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
     if (widget.task case final existing?) {
       recordRecentVisit(RecentRecordKind.task, existing.id);
     }
-    _title = TextEditingController(text: widget.task?.title ?? '');
-    _body = TextEditingController(text: widget.task?.body ?? '');
-    _dueAt = widget.task?.dueAt ?? widget.initialDueDate;
-    _title.addListener(_onChanged);
-    _body.addListener(_onChanged);
+    _initial = (
+      title: widget.task?.title ?? '',
+      body: widget.task?.body ?? '',
+      dueAt: widget.task?.dueAt ?? widget.initialDueDate,
+    );
+    _title = TextEditingController(text: _initial.title);
+    _body = TextEditingController(text: _initial.body);
+    _dueAt = _initial.dueAt;
   }
 
-  void _onChanged() {
-    if (mounted) setState(() => _changed = true);
-  }
+  void _onTextChanged(String _) => setState(() {});
 
   @override
   void dispose() {
@@ -62,10 +68,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       lastDate: DateTime(2100, 12, 31),
     );
     if (date != null && mounted) {
-      setState(() {
-        _dueAt = date;
-        _changed = true;
-      });
+      setState(() => _dueAt = date);
     }
   }
 
@@ -90,10 +93,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
         completed: widget.task?.completed ?? false,
       );
       if (!mounted) return;
-      setState(() {
-        _allowPop = true;
-        _changed = false;
-      });
+      setState(() => _allowPop = true);
       // The acknowledgement appears only after the store transaction commits.
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.l10n.dailynotes.savedLocally)),
@@ -218,6 +218,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
         children: [
           TextField(
             controller: _title,
+            onChanged: _onTextChanged,
             autofocus: widget.task == null,
             enabled: !_busy,
             textCapitalization: TextCapitalization.sentences,
@@ -232,6 +233,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
           const SizedBox(height: 10),
           TextField(
             controller: _body,
+            onChanged: _onTextChanged,
             enabled: !_busy,
             textCapitalization: TextCapitalization.sentences,
             minLines: 3,
@@ -259,10 +261,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
                     tooltip: context.l10n.dailynotes.clearDate,
                     onPressed: _busy
                         ? null
-                        : () => setState(() {
-                            _dueAt = null;
-                            _changed = true;
-                          }),
+                        : () => setState(() => _dueAt = null),
                     icon: const Icon(LucideIcons.x),
                   ),
           ),
