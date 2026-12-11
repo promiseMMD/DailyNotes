@@ -57,7 +57,7 @@ jobs:
         run: dart run slang
       - name: Build unsigned release variant
         working-directory: mobile
-        run: flutter build apk --no-pub --flavor dailynotes --release --target-platform android-arm64 --dart-define=DAILYNOTES_PREVIEW=true --build-number "$((100000 + GITHUB_RUN_NUMBER))"
+        run: flutter build apk --no-pub --flavor dailynotes --release --target-platform android-arm64 --dart-define=DAILYNOTES_PREVIEW=true --build-number "$((100100 + GITHUB_RUN_NUMBER))"
       - name: Verify the package and record provenance
         shell: bash
         run: |
@@ -68,7 +68,7 @@ jobs:
           apk=DailyNotes-arm64-unsigned.apk
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/aapt" dump badging "$apk" > badging.txt
-          grep -Eq "^package: name='io.github.promisemmd.dailynotes' versionCode='$((100000 + GITHUB_RUN_NUMBER))' versionName='0[.]1[.]0'" badging.txt
+          grep -Eq "^package: name='io.github.promisemmd.dailynotes' versionCode='$((100100 + GITHUB_RUN_NUMBER))' versionName='0[.]1[.]0'" badging.txt
           grep -Eq "^native-code: 'arm64-v8a'[[:space:]]*$" badging.txt
           python3 - "$apk" <<'PY'
           import sys, zipfile
