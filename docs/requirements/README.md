@@ -1,6 +1,6 @@
 # DailyNotes 需求规范索引
 
-> **现行正式开发规范（唯一开发依据）**：[DailyNotes开发规范_V3.134.md](https://github.com/promiseMMD/DailyNotes/blob/9282711b9f78341bdd95d931e9298db8308f4779/docs/requirements/DailyNotes%E5%BC%80%E5%8F%91%E8%A7%84%E8%8C%83_V3.134.md)（2026-12-13 北京时间正式生效；DN-001～DN-329；DN-056 固定日历重复及按周补做规则更新）。正式原文位于 `feat/appflowy-editor-preview` 分支，链接固定至正式发布提交 `9282711b9f78341bdd95d931e9298db8308f4779`。本历史分支不另建正式规范副本。  
+> **现行正式开发规范（唯一有效版本）**：[DailyNotes开发规范_V3.134.md](./DailyNotes开发规范_V3.134.md)（2026-12-13 北京时间正式生效；DN-001～DN-329；DN-056 固定日历重复及按周补做规则更新）。本分支同步正式原件，与 `feat/appflowy-editor-preview` 分支的[正式发布原文](https://github.com/promiseMMD/DailyNotes/blob/9282711b9f78341bdd95d931e9298db8308f4779/docs/requirements/DailyNotes%E5%BC%80%E5%8F%91%E8%A7%84%E8%8C%83_V3.134.md) 完全一致；Git Blob SHA：`10fd09f387cec732ea6d929c955245919e3415fb`。后续经用户批准的正式规范更新须同步两个分支并分别读回核验 Blob SHA，不得独立修改同版本正文。  
 > **历史基线**：[DailyNotes开发规范_V3.132.md](./DailyNotes开发规范_V3.132.md)（2026-11-29，新增 DN-329 PC 工作台动态布局确认；DN-001～DN-329；不再作为现行规范）。  
 > **更早版本**：[DailyNotes开发规范_V3.131.md](./DailyNotes开发规范_V3.131.md)（2026-11-29，新增 DN-328 最终批次混合布局；DN-001～DN-328）  
 > **更早版本**：[DailyNotes开发规范_V3.130.md](./DailyNotes开发规范_V3.130.md)（2026-11-29，新增 DN-327 四个二级页面整体布局；DN-001～DN-327）  
