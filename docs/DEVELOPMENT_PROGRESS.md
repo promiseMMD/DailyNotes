@@ -1,6 +1,6 @@
 # DailyNotes 开发进度
 
-规范基线：[V3.132 原文](requirements/DailyNotes开发规范_V3.132.md)（规范日期 2026-11-29），从仓库 `feat/bootstrap-ui-v0` 的提交 `e79eb0f1d200044e261d4b9b8f371b08e8ed6f4f` 取得，文件 Git blob 为 `6e9937d7e81de24c04f8a181a09eaea5a344a5d4`；开发分支 `feat/appflowy-editor-preview`。本清单是开发跟踪，不代表用户验收通过；提交和 APK 构建状态以 Git 与 GitHub Actions 为准。规范还有大量跨模块要求，当前没有完成逐条核验，因此不计算整个项目的完成百分比。
+现行开发规范：[V3.134 正式规范](requirements/DailyNotes开发规范_V3.134.md)，自 2026-12-13（北京时间）生效。原 [V3.132 原文](requirements/DailyNotes开发规范_V3.132.md)保留为历史基线，其原始提交为 `e79eb0f1d200044e261d4b9b8f371b08e8ed6f4f`、文件 Git blob 为 `6e9937d7e81de24c04f8a181a09eaea5a344a5d4`；开发分支为 `feat/appflowy-editor-preview`。本清单仅跟踪开发，不代表用户验收通过；提交与 APK 构建状态以 Git 和 GitHub Actions 为准。跨模块需求尚未全部逐条核验，不计算整个项目的完成百分比。
 
 此前归档的 R001～R018 研究文档已校验原始 Git blob 并保存在 `docs/research/`；它们保留当时的设计和证据状态，不代表当前功能已实现或已验收。
 
