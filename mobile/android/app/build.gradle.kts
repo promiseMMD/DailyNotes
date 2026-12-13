@@ -87,7 +87,7 @@ android {
     productFlavors {
         create("dailynotes") {
             dimension = "channel"
-            applicationId = "io.github.promisemmd.dailynotes"
+            applicationId = "io.github.promisemmd.dailynotes.experience"
         }
         create("production") {
             dimension = "channel"

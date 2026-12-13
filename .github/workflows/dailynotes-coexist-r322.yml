@@ -1,0 +1,125 @@
+name: DailyNotes coexistence encrypted build
+on:
+  push:
+    branches: ['build/coexist-r322']
+permissions:
+  contents: read
+concurrency:
+  group: dailynotes-coexist-r322
+  cancel-in-progress: false
+jobs:
+  apk:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/build/coexist-r322'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      RUSTUP_TOOLCHAIN: 1.99.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require the audited release baseline
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'e26233a9159b4e710c4cc79ebd72482cae44d65a'
+          recipient="$(openssl x509 -in tool/coexist-r322-recipient.pem -outform DER | sha256sum | cut -d' ' -f1)"
+          test "$recipient" = '75da76a50a8167546a5bd705d93bfd9de68eb9bd173a2bcbee79b46720a74f5a'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check fixed signing before compiling
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.DAILYNOTES_SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.DAILYNOTES_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$SIGNING_KEYSTORE_BASE64" || -z "$SIGNING_PASSWORD" ]]; then
+            echo "::error::Fixed signing secrets unavailable; no APK was published."
+            exit 1
+          fi
+          k="$(mktemp "$RUNNER_TEMP/dn-keystore.XXXXXX")"
+          trap 'rm -f -- "$k"' EXIT
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$k"
+          f="$(keytool -exportcert -keystore "$k" -storepass:env SIGNING_PASSWORD -alias dailynotes-preview | sha256sum | cut -d' ' -f1)"
+          if [[ "$f" != '044c6d342c185e9fd99a50af45bf6e4d5686d4ec658164ed2c5f5f722be162db' ]]; then
+            echo '::error::Fixed signer differs from verified Drive backup; no APK was published.'
+            exit 1
+          fi
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.8'
+          channel: stable
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned native tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup target add aarch64-linux-android --toolchain 1.99.1
+          cargo install cargo-about --version 0.9.2 --locked --features cli
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          corepack enable
+      - name: Prepare preview build settings
+        run: |
+          mkdir -p work "$HOME/.gradle"
+          printf 'org.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G\norg.gradle.workers.max=2\norg.gradle.parallel=false\n' > "$HOME/.gradle/gradle.properties"
+          flutter pub get
+      - name: Generate translations
+        working-directory: packages/foundation/moodiary_i18n
+        run: dart run slang
+      - name: Build Android ARM64 candidate
+        working-directory: mobile
+        env:
+          DAILYNOTES_UNSIGNED_CANDIDATE: 'true'
+        run: |
+          bash "$GITHUB_WORKSPACE/tool/retry_android_build.sh" flutter build apk --flavor dailynotes --release --target-platform android-arm64 --dart-define=DAILYNOTES_PREVIEW=true --build-number 322
+      - name: Sign locally and encrypt the verified APK
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.DAILYNOTES_SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.DAILYNOTES_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$SIGNING_KEYSTORE_BASE64" || -z "$SIGNING_PASSWORD" ]]; then
+            echo "::error::Fixed signing secrets unavailable; no APK was published."
+            exit 1
+          fi
+          k="$(mktemp "$RUNNER_TEMP/dn-keystore.XXXXXX")"
+          trap 'rm -f -- "$k"' EXIT
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$k"
+          f="$(keytool -exportcert -keystore "$k" -storepass:env SIGNING_PASSWORD -alias dailynotes-preview | sha256sum | cut -d' ' -f1)"
+          if [[ "$f" != '044c6d342c185e9fd99a50af45bf6e4d5686d4ec658164ed2c5f5f722be162db' ]]; then
+            echo '::error::Fixed signer differs from verified Drive backup; no APK was published.'
+            exit 1
+          fi
+          p="$(mktemp -d "$RUNNER_TEMP/dn-private.XXXXXX")"
+          trap 'rm -f -- "$k"; rm -rf -- "$p"' EXIT
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          input=mobile/build/app/outputs/flutter-apk/app-dailynotes-release.apk
+          test -s "$input"
+          "$bt/zipalign" -P 16 -f 4 "$input" "$p/aligned.apk"
+          "$bt/apksigner" sign --ks "$k" --ks-key-alias dailynotes-preview --ks-pass env:SIGNING_PASSWORD --key-pass env:SIGNING_PASSWORD --out "$p/signed.apk" "$p/aligned.apk"
+          "$bt/apksigner" verify --verbose --print-certs "$p/signed.apk" > "$p/signature.txt"
+          grep -Fq 'Signer #1 certificate SHA-256 digest: 044c6d342c185e9fd99a50af45bf6e4d5686d4ec658164ed2c5f5f722be162db' "$p/signature.txt"
+          grep -Fxq 'Number of signers: 1' "$p/signature.txt"
+          "$bt/zipalign" -c -P 16 4 "$p/signed.apk"
+          "$bt/aapt" dump badging "$p/signed.apk" > "$p/metadata.txt"
+          grep -Fq "package: name='io.github.promisemmd.dailynotes.experience' versionCode='322'" "$p/metadata.txt"
+          grep -Eq "native-code:.*'arm64-v8a'" "$p/metadata.txt"
+          mkdir -p work/encrypted
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$p/signed.apk" -out work/encrypted/DailyNotes-R322-experience.apk.cms tool/coexist-r322-recipient.pem
+          test -s work/encrypted/DailyNotes-R322-experience.apk.cms
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DailyNotes-R322-encrypted
+          path: work/encrypted/DailyNotes-R322-experience.apk.cms
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

@@ -74,9 +74,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:host="io.github.promisemmd.dailynotes"
+                    android:host="io.github.promisemmd.dailynotes.experience"
                     android:pathPrefix="/open"
-                    android:scheme="dailynotes" />
+                    android:scheme="dailynotes-experience" />
             </intent-filter>
         </activity>
         <meta-data
