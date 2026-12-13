@@ -24,6 +24,26 @@ void main() {
     await db.close();
   });
 
+  test('R142 additive topic selection rejects a stale choice atomically', () async {
+    final note = await store.saveNote(title: 'Original', body: 'original');
+    final parent = await store.createTopic('Parent');
+    final child = await store.createTopic('Child', parentId: parent.id);
+    final prior = await store.createTopic('Prior');
+    await store.linkNote(note.id, prior.id);
+    final before = store.pendingOperationCount;
+    await expectLater(
+      store.linkNoteToTopics(note.id, [parent.id, 'missing-topic']),
+      throwsStateError,
+    );
+    expect(store.pendingOperationCount, before);
+    expect(store.topicsForNote(note.id).map((topic) => topic.id), [prior.id]);
+    await store.linkNoteToTopics(note.id, [child.id, child.id, prior.id]);
+    expect(store.topicsForNote(note.id).map((topic) => topic.id),
+        unorderedEquals([prior.id, child.id]));
+    expect(store.pendingOperationCount, before + 1);
+    expect(store.notes.single.toJson(), note.toJson());
+  });
+
   test(
     'reopening retains entities, references, task completion and outbox',
     () async {

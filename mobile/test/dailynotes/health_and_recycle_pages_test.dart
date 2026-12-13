@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -9,6 +10,9 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_health_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_recycle_page.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
+import 'package:moodiary_storage/testing.dart';
+import 'package:moodiary_sync/moodiary_sync.dart';
 import 'package:mui/mui.dart';
 
 void main() {
@@ -74,6 +78,167 @@ void main() {
     expect(find.text(text.recycleNotesEmpty), findsOneWidget);
     expect(store.notes.single.body, 'Original');
     expect(store.deletedTasks.single.title, 'Deleted task');
+  });
+
+  testWidgets(
+    'single recycle restore failure hides raw details and keeps the item',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      var armed = false;
+      var attempts = 0;
+      const marker = 'synthetic restore diagnostic /test-only/private/path';
+      final store = DailyNotesStore(
+        db,
+        beforeOutboxWrite: () async {
+          if (armed && ++attempts == 1) throw StateError(marker);
+        },
+      );
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+      });
+      await tester.runAsync(() async {
+        await store.open();
+        final task = await store.saveTask(title: 'Still in recycle');
+        await store.deleteTask(task.id);
+      });
+      final pending = store.pendingOperationCount;
+      armed = true;
+      await showPage(tester, DailyNotesRecyclePage(store: store));
+      await tester.pumpAndSettle();
+      final t = l10n.dailynotesNavigation;
+      await tester.runAsync(() async {
+        await tester.tap(find.text(t.restore));
+        await store.refresh();
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(t.restoreFailed), findsOneWidget);
+      expect(find.textContaining(marker), findsNothing);
+      expect(store.deletedTasks.single.title, 'Still in recycle');
+      expect(store.pendingOperationCount, pending);
+      expect(attempts, 1);
+      await tester.tap(find.widgetWithText(TextButton, l10n.common.cancel));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(find.text(t.restore));
+        await store.refresh();
+      });
+      await tester.pumpAndSettle();
+      expect(store.deletedTasks, isEmpty);
+      expect(store.tasks.single.title, 'Still in recycle');
+      expect(store.pendingOperationCount, pending + 1);
+      expect(attempts, 2);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('rapid single restore taps do not retry a failed attempt', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final release = Completer<void>();
+    var armed = false;
+    var attempts = 0;
+    final store = DailyNotesStore(
+      db,
+      beforeOutboxWrite: () async {
+        if (armed && ++attempts == 1) {
+          await release.future;
+          throw StateError('non-user-facing synthetic restore error');
+        }
+      },
+    );
+    addTearDown(() async {
+      if (!release.isCompleted) release.complete();
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final original = await store.saveNote(title: 'Only this note', body: 'Original body');
+    await store.deleteNote(original.id);
+    final pending = store.pendingOperationCount;
+    armed = true;
+    await showPage(tester, DailyNotesRecyclePage(store: store));
+    await tester.pumpAndSettle();
+    final text = l10n.dailynotesNavigation;
+    final button = find.widgetWithText(TextButton, text.restore);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    final disabledWhilePending = tester.widget<TextButton>(button).onPressed == null;
+    if (!disabledWhilePending) await tester.tap(button);
+    release.complete();
+    await tester.pumpAndSettle();
+    expect(attempts, 1, reason: 'A second tap cannot retry a failed restore automatically');
+    expect(disabledWhilePending, isTrue);
+    expect(find.text(text.restoreFailed), findsOneWidget);
+    expect(find.textContaining('non-user-facing synthetic restore error'), findsNothing);
+    expect(store.deletedNotes.single.id, original.id);
+    expect(store.deletedNotes.single.body, original.body);
+    expect(store.pendingOperationCount, pending);
+    await tester.tap(find.widgetWithText(TextButton, l10n.common.cancel));
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(store.deletedNotes, isEmpty);
+    expect(store.notes.single.id, original.id);
+    expect(store.notes.single.body, original.body);
+    expect(store.pendingOperationCount, pending + 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('long-record and topic recycle filters isolate visible rows', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final note = await store.saveNote(title: 'Deleted filter note', body: 'Original filter body');
+    final todo = await store.saveTask(title: 'Deleted filter task');
+    final topic = await store.createTopic('Deleted filter topic');
+    await store.deleteNote(note.id);
+    await store.deleteTask(todo.id);
+    await store.deleteTopic(topic.id);
+    final pending = store.pendingOperationCount;
+    await showPage(tester, DailyNotesRecyclePage(store: store));
+    await tester.binding.setSurfaceSize(const Size(320, 750));
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotesNavigation;
+    Future<void> tap(Finder item) async {
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+    await tap(find.text(t.recycleManage));
+    await tap(find.text(t.recycleSelectAll));
+    expect(find.text(t.recycleRestoreSelected(count: 1)), findsOneWidget);
+    final long = find.widgetWithText(ChoiceChip, t.archiveLongRecords);
+    expect(long, findsOneWidget);
+    await tap(long);
+    expect(find.text(t.longRecycle), findsOneWidget);
+    expect(find.text(t.diaryRecycle), findsNothing);
+    expect(find.text(note.title), findsNothing);
+    expect(find.text(todo.title), findsNothing);
+    expect(find.text(topic.title), findsNothing);
+    expect(find.text(t.recycleManage), findsNothing);
+
+    final topics = find.widgetWithText(ChoiceChip, t.topics);
+    await tap(topics);
+    expect(find.text(topic.title), findsOneWidget);
+    expect(find.text(t.longRecycle), findsNothing);
+    expect(find.text(t.diaryRecycle), findsNothing);
+    expect(find.text(note.title), findsNothing);
+    expect(find.text(todo.title), findsNothing);
+    expect(find.text(t.recycleManage), findsNothing);
+    await tap(find.widgetWithText(ChoiceChip, t.archiveNotes));
+    await tap(find.text(t.recycleManage));
+    expect(find.text(t.recycleRestoreSelected(count: 0)), findsOneWidget);
+    expect(store.pendingOperationCount, pending);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('batch restore is scoped and keeps individual failed notes', (
@@ -159,6 +324,8 @@ void main() {
     );
     expect(find.text(text.healthIssues(count: 0)), findsNothing);
 
+    await tester.tap(find.text(text.localDatabase));
+    await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await tester.tap(find.text(text.runLocalCheck));
       await tester.pump();
@@ -255,7 +422,8 @@ void main() {
         unverified: 2,
       );
       final run = find.text(text.runAttachmentFileCheck);
-      await tester.ensureVisible(run);
+      await tester.tap(find.text(text.attachments));
+      await tester.pumpAndSettle();
       expect(resolved, isEmpty);
       await tester.runAsync(() async {
         await tester.tap(run);
@@ -356,6 +524,119 @@ void main() {
       expect(store.pendingOperationCount, 0);
     },
   );
+
+  testWidgets(
+    'backup inspection showing unverified leaves saved diary unchanged and never imports',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(store.dispose);
+      addTearDown(db.close);
+      await tester.runAsync(() async {
+        await store.open();
+        await db
+            .into(db.diaries)
+            .insert(
+              DiariesCompanion.insert(
+                id: 'diary-1',
+                title: 'Existing diary',
+                content: 'Saved diary body',
+                contentText: 'Saved diary body',
+                time: 0,
+                lastModified: 0,
+                show: 1,
+                type: 'tiptap',
+              ),
+            );
+      });
+      final pendingBefore = store.pendingOperationCount;
+      final picker = _BackupPicker([XFile('/files/unverified.zip')]);
+      final archive = _BackupInspector();
+      getIt.registerSingleton<IFilePicker>(picker);
+      getIt.registerSingleton<IBackupArchive>(archive);
+      addTearDown(getIt.reset);
+
+      await showPage(tester, DailyNotesHealthPage(store: store));
+      final text = l10n.dailynotesNavigation;
+      await tester.tap(find.text(text.backups));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(text.chooseBackupZip));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining(text.backupStructureUnverified),
+        findsOneWidget,
+      );
+      expect(archive.inspected, ['/files/unverified.zip']);
+      expect(archive.unexpectedCalls, isEmpty);
+      expect(store.pendingOperationCount, pendingBefore);
+      await tester.runAsync(() async {
+        final diaries = await db.select(db.diaries).get();
+        expect(diaries, hasLength(1));
+        expect(diaries.single.id, 'diary-1');
+        expect(diaries.single.content, 'Saved diary body');
+        expect(diaries.single.contentText, 'Saved diary body');
+      });
+    },
+  );
+
+  testWidgets('sync health separates metadata checks from sync history', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    addTearDown(store.dispose);
+    addTearDown(db.close);
+    final probe = _ManifestProbe([
+      () async => true,
+      () async => false,
+      () async => throw const SyncException('401', kind: .auth),
+    ]);
+    getIt.registerSingleton<SyncRunner>(probe);
+    getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
+    addTearDown(getIt.reset);
+    final lastSuccess = DateTime(2025, 1, 1).millisecondsSinceEpoch;
+    MoodiaryKVs.lastSyncTime.set(lastSuccess);
+
+    await showPage(tester, DailyNotesHealthPage(store: store));
+    final text = l10n.dailynotesNavigation;
+    expect(probe.calls, 0);
+    Future<void> showSyncDetails() async {
+      await tester.tap(find.text(text.syncConsistency));
+      await tester.pumpAndSettle();
+    }
+
+    await showSyncDetails();
+    final details = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(details.data, contains(text.syncManifestScope));
+    expect(
+      details.data,
+      contains(l10n.sync.overviewDeviceLastSuccess(time: '')),
+    );
+    expect(probe.calls, 0);
+    await tester.tap(find.text(l10n.common.close));
+    await tester.pumpAndSettle();
+
+    for (final status in [
+      text.syncManifestMetadataReceived,
+      text.syncManifestMetadataUnknown,
+      text.syncManifestAuthFailed,
+    ]) {
+      await showSyncDetails();
+      await tester.tap(find.text(text.runSyncManifestCheck));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(status), findsOneWidget);
+      expect(find.textContaining(text.syncConsistencyPending), findsOneWidget);
+      expect(find.text(text.healthPending(count: 4)), findsOneWidget);
+    }
+    expect(probe.calls, 3);
+    expect(
+      find.text(text.healthLastCheck(time: text.notChecked)),
+      findsNothing,
+    );
+    expect(MoodiaryKVs.lastSyncTime.get(), lastSuccess);
+    expect(store.pendingOperationCount, 0);
+  });
 }
 
 class _BackupPicker implements IFilePicker {
@@ -376,14 +657,34 @@ class _BackupPicker implements IFilePicker {
 
 class _BackupInspector implements IBackupArchive {
   final inspected = <String>[];
+  final unexpectedCalls = <Symbol>[];
 
   @override
   Future<BackupStructureInspection> inspectStructure(String zipPath) async {
     inspected.add(zipPath);
+    if (zipPath.endsWith('/unverified.zip')) {
+      return (status: BackupStructureStatus.unverified, entryCount: null);
+    }
     return zipPath.endsWith('/incomplete.zip')
         ? (status: BackupStructureStatus.requiredEntriesMissing, entryCount: 2)
         : (status: BackupStructureStatus.directoryChecked, entryCount: 4);
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    unexpectedCalls.add(invocation.memberName);
+    return super.noSuchMethod(invocation);
+  }
+}
+
+class _ManifestProbe implements SyncRunner {
+  _ManifestProbe(this.responses);
+
+  final List<Future<bool> Function()> responses;
+  int calls = 0;
+
+  @override
+  Future<bool> inspectWebDavManifest() => responses[calls++]();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

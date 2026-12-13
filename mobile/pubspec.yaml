@@ -10,6 +10,7 @@ resolution: workspace
 
 dependencies:
   appflowy_editor: 6.2.0
+  pinyin_pro_flutter: 1.0.3
   code_assets: 1.2.1
   hooks: 2.2.0
   flutter:

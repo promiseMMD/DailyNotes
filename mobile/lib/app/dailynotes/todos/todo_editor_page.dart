@@ -24,11 +24,21 @@ class DailyNotesTodoEditorPage extends StatefulWidget {
 class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
   late final TextEditingController _title;
   late final TextEditingController _body;
+  final _titleFocus = FocusNode();
+  final _scroll = ScrollController();
+  bool _titleMissing = false;
+  late final ({String title, String body, DateTime? dueAt}) _initial;
   DateTime? _dueAt;
+  String? _listName;
   bool _busy = false;
-  bool _changed = false;
   bool _allowPop = false;
   String? _error;
+
+  bool get _changed =>
+      _title.text != _initial.title ||
+      _body.text != _initial.body ||
+      !DateUtils.isSameDay(_dueAt, _initial.dueAt) ||
+      _listName != widget.task?.listName;
 
   @override
   void initState() {
@@ -36,21 +46,29 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
     if (widget.task case final existing?) {
       recordRecentVisit(RecentRecordKind.task, existing.id);
     }
-    _title = TextEditingController(text: widget.task?.title ?? '');
-    _body = TextEditingController(text: widget.task?.body ?? '');
-    _dueAt = widget.task?.dueAt ?? widget.initialDueDate;
-    _title.addListener(_onChanged);
-    _body.addListener(_onChanged);
+    _initial = (
+      title: widget.task?.title ?? '',
+      body: widget.task?.body ?? '',
+      dueAt: widget.task?.dueAt ?? widget.initialDueDate,
+    );
+    _title = TextEditingController(text: _initial.title);
+    _body = TextEditingController(text: _initial.body);
+    _dueAt = _initial.dueAt;
+    _listName = widget.task?.listName;
   }
 
-  void _onChanged() {
-    if (mounted) setState(() => _changed = true);
-  }
+  void _onTextChanged(String _) => setState(() {});
+
+  void _onTitleChanged(String value) => setState(() {
+    if (value.trim().isNotEmpty) _titleMissing = false;
+  });
 
   @override
   void dispose() {
     _title.dispose();
     _body.dispose();
+    _titleFocus.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -61,18 +79,85 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       firstDate: DateTime(2000),
       lastDate: DateTime(2100, 12, 31),
     );
-    if (date != null && mounted) {
-      setState(() {
-        _dueAt = date;
-        _changed = true;
-      });
+    if (date == null || !mounted || DateUtils.isSameDay(date, _dueAt)) return;
+    setState(() => _dueAt = date);
+  }
+
+  Set<String> _existingLists() => {
+    for (final task in widget.store.tasks)
+      if (task.listName.trim().isNotEmpty) task.listName,
+  };
+
+  Future<void> _chooseList() async {
+    final t = context.l10n;
+    final current = _listName ?? t.dailynotes.defaultTaskList;
+    final choices = {
+      if (widget.task == null) t.dailynotes.defaultTaskList,
+      if (widget.task case final task?) task.listName,
+      ..._existingLists(),
+    };
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => SafeArea(
+        child: FractionallySizedBox(
+          heightFactor: .65,
+          child: ListView(
+            children: [
+              ListTile(title: Text(t.dailynotesNavigation.manageTaskLists)),
+              for (final name in choices)
+                ListTile(
+                  key: ValueKey(('todo-list-choice', name)),
+                  title: Text(
+                    name.trim().isEmpty ? t.dailynotes.uncategorized : name,
+                  ),
+                  selected: name == current,
+                  trailing: name == current
+                      ? const Icon(LucideIcons.check)
+                      : null,
+                  onTap: () => Navigator.of(sheetContext).pop(name),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || selected == null || selected == current) return;
+    if (selected != widget.task?.listName &&
+        !(widget.task == null && selected == t.dailynotes.defaultTaskList) &&
+        !_existingLists().contains(selected)) {
+      setState(() => _error = t.dailynotes.saveFailed);
+      return;
     }
+    setState(() {
+      _listName =
+          widget.task == null && selected == t.dailynotes.defaultTaskList
+          ? null
+          : selected;
+      _error = null;
+    });
   }
 
   Future<void> _save() async {
     if (_busy) return;
     if (_title.text.trim().isEmpty) {
-      setState(() => _error = context.l10n.dailynotes.titleRequired);
+      setState(() => _titleMissing = true);
+      if (_scroll.hasClients) {
+        await _scroll.animateTo(
+          0,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+      }
+      if (mounted && _titleMissing) _titleFocus.requestFocus();
+      return;
+    }
+    final selected = _listName;
+    if (selected != null &&
+        selected != widget.task?.listName &&
+        !_existingLists().contains(selected)) {
+      setState(() => _error = context.l10n.dailynotes.saveFailed);
       return;
     }
     setState(() {
@@ -85,15 +170,11 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
         title: _title.text.trim(),
         body: _body.text,
         dueAt: _dueAt,
-        listName:
-            widget.task?.listName ?? context.l10n.dailynotes.defaultTaskList,
-        completed: widget.task?.completed ?? false,
+        listName: selected ?? context.l10n.dailynotes.defaultTaskList,
+        preserveExistingCompletion: widget.task != null,
       );
       if (!mounted) return;
-      setState(() {
-        _allowPop = true;
-        _changed = false;
-      });
+      setState(() => _allowPop = true);
       // The acknowledgement appears only after the store transaction commits.
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.l10n.dailynotes.savedLocally)),
@@ -106,7 +187,8 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
         setState(() => _error = context.l10n.dailynotes.saveFailed);
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      // Keep the save locked through the scheduled pop after a commit.
+      if (mounted && !_allowPop) setState(() => _busy = false);
     }
   }
 
@@ -144,7 +226,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       });
     } catch (_) {
       if (mounted) {
-        setState(() => _error = context.l10n.dailynotes.saveFailed);
+        setState(() => _error = context.l10n.dailynotes.deleteTodoFailed);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -181,6 +263,25 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
     });
   }
 
+  Widget? _listMembership(BuildContext context) {
+    final t = context.l10n;
+    final name = _listName ?? t.dailynotes.defaultTaskList;
+    final canChoose =
+        _existingLists().any((candidate) => candidate != name) ||
+        (widget.task == null && name != t.dailynotes.defaultTaskList) ||
+        (widget.task != null && widget.task!.listName != name);
+    if (!canChoose && (widget.task == null || name.trim().isEmpty)) return null;
+    return ListTile(
+      key: const ValueKey('todo-list-membership'),
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(LucideIcons.listChecks),
+      title: Text(t.dailynotesNavigation.manageTaskLists),
+      subtitle: Text(name.trim().isEmpty ? t.dailynotes.uncategorized : name),
+      trailing: canChoose ? const Icon(LucideIcons.chevronRight) : null,
+      onTap: canChoose && !_busy ? _chooseList : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: _allowPop || (!_busy && !_changed),
@@ -213,76 +314,89 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextField(
-            controller: _title,
-            autofocus: widget.task == null,
-            enabled: !_busy,
-            textCapitalization: TextCapitalization.sentences,
-            minLines: 1,
-            maxLines: 4,
-            style: context.theme.typography.titleLarge.onSurface,
-            decoration: InputDecoration(
-              hintText: context.l10n.dailynotes.todoTitle,
-              border: InputBorder.none,
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _body,
-            enabled: !_busy,
-            textCapitalization: TextCapitalization.sentences,
-            minLines: 3,
-            maxLines: null,
-            decoration: InputDecoration(
-              hintText: context.l10n.dailynotes.todoDetails,
-              border: InputBorder.none,
-            ),
-          ),
-          const SizedBox(height: 12),
-          const Divider(),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(LucideIcons.calendarDays),
-            title: Text(context.l10n.dailynotes.dueDate),
-            subtitle: Text(
-              _dueAt == null
-                  ? context.l10n.dailynotes.noDate
-                  : MaterialLocalizations.of(context).formatFullDate(_dueAt!),
-            ),
-            onTap: _busy ? null : _chooseDate,
-            trailing: _dueAt == null
-                ? const Icon(LucideIcons.chevronRight)
-                : IconButton(
-                    tooltip: context.l10n.dailynotes.clearDate,
-                    onPressed: _busy
-                        ? null
-                        : () => setState(() {
-                            _dueAt = null;
-                            _changed = true;
-                          }),
-                    icon: const Icon(LucideIcons.x),
-                  ),
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(LucideIcons.bellOff),
-            title: Text(context.l10n.dailynotes.notificationsOff),
-            subtitle: Text(context.l10n.dailynotes.localOnly),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 16),
-            Text(_error!, style: context.theme.typography.bodyMedium.error),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: _busy ? null : _save,
-                child: Text(context.l10n.dailynotes.save),
+          if (_error != null)
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                child: Text(
+                  _error!,
+                  style: context.theme.typography.bodyMedium.error,
+                ),
               ),
             ),
-          ],
+          Expanded(
+            child: ListView(
+              controller: _scroll,
+              padding: const EdgeInsets.all(20),
+              children: [
+                TextField(
+                  controller: _title,
+                  focusNode: _titleFocus,
+                  onChanged: _onTitleChanged,
+                  autofocus: widget.task == null,
+                  enabled: !_busy,
+                  textCapitalization: TextCapitalization.sentences,
+                  minLines: 1,
+                  maxLines: 4,
+                  style: context.theme.typography.titleLarge.onSurface,
+                  decoration: InputDecoration(
+                    hintText: context.l10n.dailynotes.todoTitle,
+                    errorText: _titleMissing
+                        ? context.l10n.dailynotes.titleRequired
+                        : null,
+                    border: InputBorder.none,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _body,
+                  onChanged: _onTextChanged,
+                  enabled: !_busy,
+                  textCapitalization: TextCapitalization.sentences,
+                  minLines: 3,
+                  maxLines: null,
+                  decoration: InputDecoration(
+                    hintText: context.l10n.dailynotes.todoDetails,
+                    border: InputBorder.none,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Divider(),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(LucideIcons.calendarDays),
+                  title: Text(context.l10n.dailynotes.dueDate),
+                  subtitle: Text(
+                    _dueAt == null
+                        ? context.l10n.dailynotes.noDate
+                        : MaterialLocalizations.of(context)
+                              .formatFullDate(_dueAt!),
+                  ),
+                  onTap: _busy ? null : _chooseDate,
+                  trailing: _dueAt == null
+                      ? const Icon(LucideIcons.chevronRight)
+                      : IconButton(
+                          tooltip: context.l10n.dailynotes.clearDate,
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() => _dueAt = null),
+                          icon: const Icon(LucideIcons.x),
+                        ),
+                ),
+                ?_listMembership(context),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(LucideIcons.bellOff),
+                  title: Text(context.l10n.dailynotes.notificationsOff),
+                  subtitle: Text(context.l10n.dailynotes.localOnly),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     ),

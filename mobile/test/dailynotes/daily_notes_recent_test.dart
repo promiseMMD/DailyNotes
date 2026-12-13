@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
@@ -8,6 +9,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_recent_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/recent_visits.dart';
+import 'package:moodiary_mobile/app/dailynotes/notes/rich_note_editor_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todo_editor_page.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
@@ -61,6 +63,131 @@ void main() {
       expect(reopened.first.at, today.toUtc());
     },
   );
+
+  for (final kind in [RecentRecordKind.note, RecentRecordKind.task]) {
+    testWidgets('recent ${kind.name} rejects a deleted row before repaint', (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      final history = RecentVisits(getIt<IKVStorage>());
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+      });
+      await store.open();
+      final isNote = kind == RecentRecordKind.note;
+      Future<String> create(String body) async => isNote
+          ? (await store.saveNote(title: 'Same', body: body)).id
+          : (await store.saveTask(title: 'Same', body: body)).id;
+      final a = await create('A');
+      final b = await create('B');
+      history.record(kind, a);
+      history.record(kind, b);
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              af.AppFlowyEditorLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            home: DailyNotesRecentPage(store: store, diaries: _Diaries(), history: history),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Finder row(String id) => find.byKey(ValueKey((kind, id)));
+      expect(find.text('Same'), findsNWidgets(2));
+      final before = history.read().map((v) => (v.kind, v.id, v.at)).toList();
+      await tester.runAsync(() => isNote ? store.deleteNote(a) : store.deleteTask(a));
+      final pending = store.pendingOperationCount;
+      // Do not pump between the committed deletion and the stale tap.
+      await tester.tap(row(a));
+      await tester.pumpAndSettle();
+      expect(find.byType(RichNoteEditorPage, skipOffstage: false), findsNothing);
+      expect(find.byType(DailyNotesTodoEditorPage, skipOffstage: false), findsNothing);
+      expect(history.read().map((v) => (v.kind, v.id, v.at)), before);
+      expect(store.pendingOperationCount, pending);
+      await tester.tap(row(b));
+      await tester.pumpAndSettle();
+      if (isNote) {
+        expect(tester.widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage)).note?.id, b);
+      } else {
+        expect(tester.widget<DailyNotesTodoEditorPage>(find.byType(DailyNotesTodoEditorPage)).task?.id, b);
+      }
+      expect(store.pendingOperationCount, pending);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('recent note paths identify the original records', (tester) async {
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    final history = RecentVisits(MemoryKVStorage());
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final ids = <String, String>{};
+    for (final parent in ['East', 'West']) {
+      final root = await store.createFolder(parent);
+      final leaf = await store.createFolder('Team', parentId: root.id);
+      final note = await store.saveNote(
+        title: 'Plan',
+        body: 'Body',
+        folderId: leaf.id,
+      );
+      ids['$parent / Team'] = note.id;
+      history.record(RecentRecordKind.note, note.id);
+    }
+    final unique = await store.saveNote(title: 'Solo', body: 'Body');
+    history.record(RecentRecordKind.note, unique.id);
+    final pending = store.pendingOperationCount;
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            af.AppFlowyEditorLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesRecentPage(
+            store: store,
+            diaries: _Diaries(),
+            history: history,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final solo = tester.widget<ListTile>(find.widgetWithText(ListTile, 'Solo'));
+    expect((solo.subtitle as Text).data, l10n.dailynotesNavigation.notes);
+    expect(find.text('Plan'), findsNWidgets(2));
+    for (final entry in ids.entries) {
+      final path = find.text(entry.key);
+      await tester.ensureVisible(path);
+      await tester.pumpAndSettle();
+      await tester.tap(path.hitTestable());
+      await tester.pumpAndSettle();
+      final editor = tester.widget<RichNoteEditorPage>(
+        find.byType(RichNoteEditorPage),
+      );
+      expect(editor.note?.id, entry.value);
+      await tester.tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+    expect(store.pendingOperationCount, pending);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'recent history opens the original task and omits deleted records',

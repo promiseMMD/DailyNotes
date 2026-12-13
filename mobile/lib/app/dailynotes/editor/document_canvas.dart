@@ -51,6 +51,7 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
     this.outlineNavigation,
     this.enableSimpleTablePreview = false,
     this.enableClipboardPreview = false,
+    this.enableSelectionPaste = false,
   });
 
   final af.EditorState editor;
@@ -80,6 +81,7 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
 
   /// Enables experimental clipboard controls only on a disposable canvas.
   final bool enableClipboardPreview;
+  final bool enableSelectionPaste;
 
   @override
   State<DailyNotesDocumentCanvas> createState() =>
@@ -419,6 +421,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       editable: widget.editable,
       enableSimpleTablePreview: widget.enableSimpleTablePreview,
       enableClipboardPreview: widget.enableClipboardPreview,
+      enableSelectionPaste: widget.enableSelectionPaste,
       showHistoryActionsInToolbar: widget.showHistoryActionsInToolbar,
       backController: widget.backController,
       toggleNesting: toggleNesting,

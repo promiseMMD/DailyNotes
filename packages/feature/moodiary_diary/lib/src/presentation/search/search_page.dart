@@ -39,6 +39,7 @@ class _DiarySearchPageState extends ConsumerState<DiarySearchPage> {
 
   void _onChanged(String text) {
     _debounce?.cancel();
+    _controller.invalidatePendingSearch();
     _debounce = Timer(const Duration(milliseconds: 400), () {
       _controller.search(text);
     });
@@ -52,6 +53,7 @@ class _DiarySearchPageState extends ConsumerState<DiarySearchPage> {
   }
 
   void _useHistory(String q) {
+    _debounce?.cancel();
     _textController.text = q;
     _textController.selection = .collapsed(offset: q.length);
     _controller
@@ -60,6 +62,7 @@ class _DiarySearchPageState extends ConsumerState<DiarySearchPage> {
   }
 
   void _clearInput() {
+    _debounce?.cancel();
     _textController.clear();
     _controller.search('');
     _focusNode.requestFocus();
@@ -119,14 +122,16 @@ class _DiarySearchPageState extends ConsumerState<DiarySearchPage> {
                 child: _buildBody(context, state),
               ),
             ),
-            if (state.query.isNotEmpty)
+            if (state.query.isNotEmpty && !_controller.searchFailed)
               Padding(
                 padding: const .all(8.0),
-                child: Row(
-                  mainAxisSize: .min,
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       context.l10n.diary.searchResult(count: state.totalCount),
+                      textAlign: TextAlign.center,
                     ),
                     if (state.elapsed != null)
                       Text(
@@ -268,6 +273,24 @@ class _DiarySearchPageState extends ConsumerState<DiarySearchPage> {
   };
 
   Widget _buildBody(BuildContext context, DiarySearchState state) {
+    if (_controller.searchFailed) {
+      return Center(
+        key: const ValueKey('search-error'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(context.l10n.common.loadFailed),
+            TextButton(
+              onPressed: () {
+                _debounce?.cancel();
+                _controller.search(_textController.text);
+              },
+              child: Text(context.l10n.common.retry),
+            ),
+          ],
+        ),
+      );
+    }
     if (state.isSearching && state.results.isEmpty) {
       return const Center(
         key: ValueKey('loading'),
@@ -288,10 +311,23 @@ class _DiarySearchPageState extends ConsumerState<DiarySearchPage> {
                 itemCount: state.results.length + (state.hasMore ? 1 : 0),
                 padding: const .all(12),
                 itemBuilder: (context, index) => index == state.results.length
-                    ? const Padding(
-                        padding: .symmetric(vertical: 16),
-                        child: Center(child: CircularProgressIndicator()),
-                      )
+                    ? _controller.loadMoreFailed
+                          ? Padding(
+                              padding: const .symmetric(vertical: 16),
+                              child: Column(
+                                children: [
+                                  Text(context.l10n.common.loadFailed),
+                                  TextButton(
+                                    onPressed: () => _controller.loadMore(retry: true),
+                                    child: Text(context.l10n.common.retry),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : const Padding(
+                              padding: .symmetric(vertical: 16),
+                              child: Center(child: CircularProgressIndicator()),
+                            )
                     : SearchResultCard(
                         hit: state.results[index],
                         onTap: _controller.recordHistory,
@@ -341,19 +377,28 @@ class _DiarySearchPageState extends ConsumerState<DiarySearchPage> {
           child: Column(
             crossAxisAlignment: .start,
             children: [
-              Row(
-                children: [
-                  Text(
-                    context.l10n.diary.searchHistory,
-                    style: context.theme.typography.labelLarge.onSurfaceVariant,
-                  ),
-                  const Spacer(),
-                  TextButton.icon(
-                    onPressed: _controller.clearHistory,
-                    icon: const Icon(LucideIcons.eraser, size: 18),
-                    label: Text(context.l10n.diary.searchHistoryClear),
-                  ),
-                ],
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Text(
+                      context.l10n.diary.searchHistory,
+                      style: context
+                          .theme
+                          .typography
+                          .labelLarge
+                          .onSurfaceVariant,
+                    ),
+                    TextButton.icon(
+                      onPressed: _controller.clearHistory,
+                      icon: const Icon(LucideIcons.eraser, size: 18),
+                      label: Text(context.l10n.diary.searchHistoryClear),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 4),
               Wrap(

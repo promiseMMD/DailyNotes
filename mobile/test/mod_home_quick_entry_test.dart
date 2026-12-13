@@ -11,6 +11,8 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/home/diary_long_records.dart';
 import 'package:moodiary_mobile/app/home/mod_continuous.dart';
+import 'package:moodiary_mobile/app/home/mod_lan_page.dart';
+import 'package:moodiary_mobile/app/home/mod_lan_service.dart';
 import 'package:moodiary_mobile/app/home/mod_month_composer.dart';
 import 'package:moodiary_mobile/app/home/mod_month_native.dart';
 import 'package:moodiary_mobile/app/home/mod_month_page.dart';
@@ -35,6 +37,10 @@ class _Repository implements DiaryRepository {
   );
   @override
   Stream<DiaryEvent> get diaryEvents => events.stream;
+  @override
+  Stream<void> get diaryArchiveChanges => const Stream<void>.empty();
+  @override
+  Future<Set<String>> archivedDiaryIds() async => {};
   late final records = [topic];
   @override
   Future<List<Diary>> getAllDiaries() async => records;
@@ -104,6 +110,42 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('LAN shortcut describes paired editing and leaves service off', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(340, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: .light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          builder: (_, child) => MaterialUiCompatibilityBridge(child: child!),
+          home: const ModHubPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final shortcut = find.text('局域网 Web 工作台');
+    expect(shortcut, findsOneWidget);
+    expect(find.text('局域网 Web 工作台 · W1'), findsNothing);
+    expect(find.text('仅在可信 Wi-Fi 使用 · 配对后可编辑简单文本日记'), findsOneWidget);
+    await tester.tap(shortcut);
+    await tester.pumpAndSettle();
+    expect(find.byType(ModLanWebPage), findsOneWidget);
+    expect(
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      isFalse,
+    );
+    expect(ModLanServer.instance.isRunning, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
   testWidgets('long record sorting also changes the home preview', (
     tester,
   ) async {

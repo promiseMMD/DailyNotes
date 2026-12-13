@@ -138,18 +138,18 @@ class DiaryController extends _$DiaryController with LoadMoreMixin<Diary> {
     }
   }
 
-  Future<int> softDeleteByIds(Set<String> ids) async {
+  Future<Set<String>> softDeleteByIds(Set<String> ids) async {
     final list = state.value ?? const <Diary>[];
-    var count = 0;
+    final moved = <String>{};
     for (final diary in list.where((d) => ids.contains(d.id)).toList()) {
       try {
         await _repository.setVisibility(diary, show: false);
-        count += 1;
+        moved.add(diary.id);
       } catch (e, s) {
         logger.e('soft delete failed: ${diary.id}', error: e, stackTrace: s);
       }
     }
-    return count;
+    return moved;
   }
 }
 

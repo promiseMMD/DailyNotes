@@ -2,6 +2,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
+import '../navigation/daily_notes_category_page.dart' show DailyNotesTaskListsPage;
 import 'task_groups.dart';
 import 'todo_completion_history_page.dart';
 import 'todo_editor_page.dart';
@@ -17,27 +18,40 @@ class DailyNotesTodosPage extends StatefulWidget {
   State<DailyNotesTodosPage> createState() => DailyNotesTodosPageState();
 }
 
-class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
+class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs;
   DateTime _selectedDay = taskCalendarDay(DateTime.now());
   bool _calendarVisible = false;
   final Set<String> _mutating = {};
   final _groupScroll = ScrollController(keepScrollOffset: false);
 
   @override
+  void initState() {
+    super.initState();
+    _tabs = TabController(length: 2, vsync: this);
+  }
+
+  @override
   void dispose() {
+    _tabs.dispose();
     _groupScroll.dispose();
     super.dispose();
   }
 
-  Future<void> createTodo() => _openEditor();
+  Future<void> createTodo() => _openEditor(
+    initialDueDate: _tabs.index == 0
+        ? _selectedDay
+        : taskCalendarDay(DateTime.now()),
+  );
 
-  Future<void> _openEditor([DailyTask? task]) async {
+  Future<void> _openEditor({DailyTask? task, DateTime? initialDueDate}) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => DailyNotesTodoEditorPage(
           store: widget.store,
           task: task,
-          initialDueDate: task == null ? _selectedDay : null,
+          initialDueDate: initialDueDate,
         ),
       ),
     );
@@ -75,56 +89,64 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(context.l10n.dailynotes.todosTitle),
-          actions: [
-            IconButton(
-              tooltip: context.l10n.dailynotes.todoHistory,
-              icon: const Icon(LucideIcons.history),
-              onPressed: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) =>
-                      TodoCompletionHistoryPage(store: widget.store),
-                ),
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(context.l10n.dailynotes.todosTitle),
+        actions: [
+          IconButton(
+            tooltip: context.l10n.dailynotesNavigation.manageTaskLists,
+            icon: const Icon(LucideIcons.listTodo),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => DailyNotesTaskListsPage(store: widget.store),
               ),
             ),
-          ],
-          bottom: TabBar(
-            tabs: [
-              Tab(text: context.l10n.dailynotes.todayTodos),
-              Tab(text: context.l10n.dailynotes.groupedTodos),
-            ],
           ),
+          IconButton(
+            tooltip: context.l10n.dailynotes.todoHistory,
+            icon: const Icon(LucideIcons.history),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) =>
+                    TodoCompletionHistoryPage(store: widget.store),
+              ),
+            ),
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabs,
+          tabs: [
+            Tab(text: context.l10n.dailynotes.todayTodos),
+            Tab(text: context.l10n.dailynotes.groupedTodos),
+          ],
         ),
-        body: ListenableBuilder(
-          listenable: widget.store,
-          builder: (context, _) {
-            final tasks = widget.store.tasks;
-            final today = taskCalendarDay(DateTime.now());
-            final overdue = tasks.where(
-              (task) =>
-                  !task.completed &&
-                  taskDateGroup(task.dueAt, today) == TaskDateGroup.overdue,
-            );
-            return TabBarView(
-              children: [
-                _todayView(
-                  tasks,
-                  today,
-                  overdue.length,
-                  onOverdue: () {
-                    if (_groupScroll.hasClients) _groupScroll.jumpTo(0);
-                    DefaultTabController.of(context).animateTo(1);
-                  },
-                ),
-                _groupedView(tasks, today),
-              ],
-            );
-          },
-        ),
+      ),
+      body: ListenableBuilder(
+        listenable: widget.store,
+        builder: (context, _) {
+          final tasks = widget.store.tasks;
+          final today = taskCalendarDay(DateTime.now());
+          final overdue = tasks.where(
+            (task) =>
+                !task.completed &&
+                taskDateGroup(task.dueAt, today) == TaskDateGroup.overdue,
+          );
+          return TabBarView(
+            controller: _tabs,
+            children: [
+              _todayView(
+                tasks,
+                today,
+                overdue.length,
+                onOverdue: () {
+                  if (_groupScroll.hasClients) _groupScroll.jumpTo(0);
+                  _tabs.animateTo(1);
+                },
+              ),
+              _groupedView(tasks, today),
+            ],
+          );
+        },
       ),
     );
   }
@@ -142,6 +164,9 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
             task.dueAt != null && taskCalendarDay(task.dueAt!) == _selectedDay,
       ),
     );
+    final upcomingCount = _selectedDay == today
+        ? _upcoming(tasks, today).length
+        : 0;
     final undated = _selectedDay == today
         ? _sorted(active.where((task) => task.dueAt == null))
         : <DailyTask>[];
@@ -195,6 +220,15 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
             trailing: const Icon(LucideIcons.chevronRight),
             onTap: onOverdue,
           ),
+        if (upcomingCount > 0)
+          ListTile(
+            key: const ValueKey('todo-upcoming-shortcut'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            leading: const Icon(LucideIcons.calendarDays),
+            title: Text('${context.l10n.dailynotes.nextSevenDays} · $upcomingCount'),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: _openUpcoming,
+          ),
         if (_calendarVisible)
           CalendarDatePicker(
             key: ValueKey(_selectedDay),
@@ -213,11 +247,38 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
           ),
         if (undated.isNotEmpty)
           _section(context.l10n.dailynotes.noDate, undated),
-        if (onDay.isEmpty && undated.isEmpty) _empty(),
+        if (onDay.isEmpty && undated.isEmpty && completed.isEmpty) _empty(),
         if (completed.isNotEmpty) _completedSection(completed),
       ],
     );
   }
+
+  Iterable<DailyTask> _upcoming(List<DailyTask> tasks, DateTime today) =>
+      tasks.where(
+        (task) =>
+            !task.completed &&
+            taskDateGroup(task.dueAt, today) == TaskDateGroup.nextSevenDays,
+      );
+
+  Future<void> _openUpcoming() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (context) => Scaffold(
+        appBar: AppBar(title: Text(context.l10n.dailynotes.nextSevenDays)),
+        body: ListenableBuilder(
+          listenable: widget.store,
+          builder: (context, _) {
+            final tasks = _sorted(_upcoming(widget.store.tasks, DateTime.now()));
+            if (tasks.isEmpty) return Center(child: Text(context.l10n.dailynotes.noTodos));
+            return ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: tasks.length,
+              itemBuilder: (_, index) => _taskRow(tasks[index], canToggle: false),
+            );
+          },
+        ),
+      ),
+    ),
+  );
 
   Widget _groupedView(List<DailyTask> tasks, DateTime today) {
     final active = tasks.where((task) => !task.completed);
@@ -231,7 +292,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
         110 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
-        if (active.isEmpty) _empty(),
+        if (active.isEmpty && completed.isEmpty) _empty(),
         for (final group in TaskDateGroup.values)
           if (active.any((task) => taskDateGroup(task.dueAt, today) == group))
             _section(
@@ -281,22 +342,23 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage> {
     children: [for (final task in tasks) _taskRow(task)],
   );
 
-  Widget _taskRow(DailyTask task) => Padding(
+  Widget _taskRow(DailyTask task, {bool canToggle = true}) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 2),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Checkbox(
-          value: task.completed,
-          onChanged: _mutating.contains(task.id) ? null : (_) => _toggle(task),
-          semanticLabel: task.completed
-              ? context.l10n.dailynotes.markIncomplete
-              : context.l10n.dailynotes.markComplete,
-        ),
+        if (canToggle)
+          Checkbox(
+            value: task.completed,
+            onChanged: _mutating.contains(task.id) ? null : (_) => _toggle(task),
+            semanticLabel: task.completed
+                ? '${task.title}, ${context.l10n.dailynotes.markIncomplete}'
+                : '${task.title}, ${context.l10n.dailynotes.markComplete}',
+          ),
         Expanded(
           child: InkWell(
             borderRadius: BorderRadius.circular(12),
-            onTap: () => _openEditor(task),
+            onTap: () => _openEditor(task: task),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Column(

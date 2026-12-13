@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
@@ -27,6 +28,21 @@ class _FailingDiaryRepository extends DiaryRepository {
   }
 }
 
+class _GatedDiaryRepository extends DiaryRepository {
+  _GatedDiaryRepository(super.database);
+  final entered = Completer<void>();
+  final release = Completer<void>();
+  var writes = 0;
+
+  @override
+  Future<bool> insertADiaryIfAbsent(Diary diary) async {
+    writes++;
+    if (!entered.isCompleted) entered.complete();
+    await release.future;
+    return super.insertADiaryIfAbsent(diary);
+  }
+}
+
 void main() {
   setUpAll(() async {
     getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
@@ -47,6 +63,63 @@ void main() {
       home: home,
     ),
   );
+
+  testWidgets('diary exit save cannot be interrupted by a document menu', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final repository = _GatedDiaryRepository(db);
+    addTearDown(() async {
+      if (!repository.release.isCompleted) repository.release.complete();
+      await db.close();
+    });
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(app(Builder(builder: (context) => Scaffold(
+      body: TextButton(
+        onPressed: () => Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => RichDiaryPage(repository: repository)),
+        ),
+        child: const Text('Diary home fixture'),
+      ),
+    ))));
+    await tester.tap(find.text('Diary home fixture'));
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final editor = tester.widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor)).editorState;
+    await editor.insertText(0, 'Diary draft is kept', path: [0]);
+    await tester.pump(const Duration(milliseconds: 510));
+    for (var i = 0; i < 70 && !repository.entered.isCompleted; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(repository.entered.isCompleted, isTrue);
+    final back = find.byIcon(LucideIcons.arrowLeft);
+    await tester.tap(back);
+    await tester.pump();
+    await tester.tap(back);
+    await tester.pump();
+    final menu = find.byKey(const ValueKey('diary-document-more'));
+    expect(tester.widget<IconButton>(menu).onPressed, isNull);
+    await tester.tap(menu, warnIfMissed: false);
+    await tester.pump();
+    expect(find.byType(SimpleDialog), findsNothing);
+    repository.release.complete();
+    for (var i = 0; i < 70 && find.byType(RichDiaryPage).evaluate().isNotEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(RichDiaryPage), findsNothing);
+    expect(find.text('Diary home fixture'), findsOneWidget);
+    expect(repository.writes, 1);
+    final saved = await tester.runAsync(repository.getAllDiaries);
+    expect(saved!.single.contentText, contains('Diary draft is kept'));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('locked diary opens its document menu and navigates headings', (
     tester,

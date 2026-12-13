@@ -6,14 +6,43 @@ import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_diary/src/application/search_controller.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 
+class _FailNextPageRepository extends DiaryRepository {
+  _FailNextPageRepository(super.db);
+
+  bool failNextPage = false;
+  final attemptedOffsets = <int>[];
+
+  @override
+  Future<List<DiarySearchHit>> searchDiaries({
+    required String query,
+    String? categoryId,
+    DateTime? start,
+    DateTime? end,
+    SearchSort sort = SearchSort.relevance,
+    int limit = -1,
+    int offset = 0,
+  }) async {
+    attemptedOffsets.add(offset);
+    if (offset > 0 && failNextPage) {
+      failNextPage = false;
+      throw StateError('synthetic page read failure');
+    }
+    return super.searchDiaries(
+      query: query, categoryId: categoryId, start: start, end: end,
+      sort: sort, limit: limit, offset: offset,
+    );
+  }
+}
+
 void main() {
   late MoodiaryDatabase db;
   late ProviderContainer container;
+  late _FailNextPageRepository repository;
 
   setUp(() async {
     db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     await db.customStatement('PRAGMA foreign_keys = ON');
-    final repository = DiaryRepository(db);
+    repository = _FailNextPageRepository(db);
     await repository.insertDiaries([
       for (var i = 0; i < 40; i++)
         Diary.create(
@@ -58,4 +87,28 @@ void main() {
       hasLength(40),
     );
   });
+  test('failed next page retains the first page until one manual retry', () async {
+    final controller = container.read(diarySearchControllerProvider.notifier);
+    await controller.search('苹果');
+    final first = container.read(diarySearchControllerProvider).results
+        .map((hit) => hit.diary.id).toList();
+    expect(first, hasLength(30));
+    repository.failNextPage = true;
+    await controller.loadMore();
+    expect(controller.loadMoreFailed, isTrue);
+    expect(container.read(diarySearchControllerProvider).isLoadingMore, isFalse);
+    expect(container.read(diarySearchControllerProvider).results
+        .map((hit) => hit.diary.id), first);
+
+    await controller.loadMore();
+    expect(repository.attemptedOffsets, [0, 30]);
+    await controller.loadMore(retry: true);
+    expect(repository.attemptedOffsets, [0, 30, 30]);
+    final all = container.read(diarySearchControllerProvider).results
+        .map((hit) => hit.diary.id).toList();
+    expect(all.take(30), first);
+    expect(all.toSet(), hasLength(40));
+    expect(controller.loadMoreFailed, isFalse);
+  });
+
 }

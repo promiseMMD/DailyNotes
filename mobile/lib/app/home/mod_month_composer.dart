@@ -69,8 +69,9 @@ String? _appendDraftMonth(String key, String topicId) {
 
 Future<List<ModAppendDraft>> loadModAppendDrafts(
   ModNativeMonthRepository repository,
-  String topicId,
-) async {
+  String topicId, {
+  void Function()? onUnreadableDraft,
+}) async {
   final store = DailyNotesStore(repository.store.db);
   try {
     await store.open();
@@ -79,21 +80,26 @@ Future<List<ModAppendDraft>> loadModAppendDrafts(
         in store.draftsWithPrefix('long-record:$topicId:').entries) {
       final month = _appendDraftMonth(entry.key, topicId);
       if (month == null) continue;
-      final payload = entry.value;
-      _validateComposerDraft(payload, topicId);
-      final day = payload['dayKey'];
-      if (day is! String || !modValidArchiveDay(day)) {
-        throw const FormatException('invalid_long_record_draft_day');
+      try {
+        final payload = entry.value;
+        _validateComposerDraft(payload, topicId);
+        final day = payload['dayKey'];
+        if (day is! String || !modValidArchiveDay(day)) {
+          throw const FormatException('invalid_long_record_draft_day');
+        }
+        result.add(
+          ModAppendDraft(
+            key: entry.key,
+            monthKey: month,
+            dayKey: day,
+            preview: modBlockText(payload['body'] as String),
+            pendingRequest: payload['attempt'] != null,
+          ),
+        );
+      } catch (_) {
+        if (onUnreadableDraft == null) rethrow;
+        onUnreadableDraft();
       }
-      result.add(
-        ModAppendDraft(
-          key: entry.key,
-          monthKey: month,
-          dayKey: day,
-          preview: modBlockText(payload['body'] as String),
-          pendingRequest: payload['attempt'] != null,
-        ),
-      );
     }
     result.sort((a, b) {
       final byDay = b.dayKey.compareTo(a.dayKey);
@@ -1271,6 +1277,10 @@ class _ModMonthComposerState extends State<ModMonthComposer>
                                     _readingPositionSaved,
                                 metadataSaveController: _metadataSaveController,
                                 editable: _documentEditable,
+                                enableSelectionPaste:
+                                    widget.block == null &&
+                                    !_summary &&
+                                    _documentEditable,
                                 showHistoryActionsInToolbar: false,
                                 autoFocus:
                                     widget.block == null && _attempt == null,

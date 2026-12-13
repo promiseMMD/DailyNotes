@@ -6,14 +6,18 @@ import 'package:moodiary_diary/moodiary_diary.dart'
     show diarySelectionProvider, homeDiaryFilterProvider;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_router/moodiary_router.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:mui/mui.dart';
 
 import '../dailynotes/assistant/assistant_knowledge_actions.dart';
 import '../dailynotes/data/daily_notes_store.dart';
 import '../dailynotes/navigation/daily_notes_drawer.dart';
+import '../dailynotes/navigation/daily_notes_style_theme.dart';
+import '../dailynotes/navigation/theme_style_preference.dart';
 import '../dailynotes/notes/notes_page.dart';
 import '../dailynotes/todos/todos_page.dart';
 import '../home/diary_home_page.dart';
+import '../home/mod_lan_service.dart';
 import 'mood_upgrade_notice.dart';
 
 enum _ShellTab { diary, todos, notes, assistant }
@@ -54,9 +58,19 @@ class _MobileRootShellState extends ConsumerState<MobileRootShell> {
   void initState() {
     super.initState();
     _storeFuture = _openStore();
+    _style = _stylePreference.read();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) showPendingMoodNotice(context);
     });
+  }
+
+  late final _stylePreference = ThemeStylePreference(getIt<IKVStorage>());
+  late DailyNotesStyle _style;
+
+  void _setStyle(DailyNotesStyle style) {
+    if (style == _style) return;
+    _stylePreference.save(style);
+    setState(() => _style = style);
   }
 
   final _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -72,6 +86,7 @@ class _MobileRootShellState extends ConsumerState<MobileRootShell> {
     await store.open();
     if (mounted) {
       _store = store;
+      ModLanServer.instance.attachNoteStore(store);
     } else {
       store.dispose();
     }
@@ -90,6 +105,7 @@ class _MobileRootShellState extends ConsumerState<MobileRootShell> {
 
   @override
   void dispose() {
+    ModLanServer.instance.detachNoteStore(_store);
     _store?.dispose();
     super.dispose();
   }
@@ -151,21 +167,32 @@ class _MobileRootShellState extends ConsumerState<MobileRootShell> {
             body: Center(child: CircularProgressIndicator()),
           );
         }
-        return Scaffold(
-          key: _scaffoldKey,
-          extendBody: true,
-          drawer: drawerUsable ? DailyNotesDrawer(store: store) : null,
-          drawerEnableOpenDragGesture: drawerUsable,
-          body: MLazyIndexedStack(
-            index: _tab.index,
-            children: _pagesFor(store),
-          ),
-          bottomNavigationBar: MNavBar(
-            selectedIndex: _tab.index,
-            onDestinationSelected: (i) =>
-                setState(() => _tab = _ShellTab.values[i]),
-            destinations: _navDestinations(context),
-            action: _navAction(context),
+        return Theme(
+          data: dailyNotesStyleTheme(Theme.of(context), _style),
+          child: Builder(
+            builder: (context) => Scaffold(
+              key: _scaffoldKey,
+              extendBody: true,
+              drawer: drawerUsable
+                  ? DailyNotesDrawer(
+                      store: store,
+                      style: _style,
+                      onStyleChanged: _setStyle,
+                    )
+                  : null,
+              drawerEnableOpenDragGesture: drawerUsable,
+              body: MLazyIndexedStack(
+                index: _tab.index,
+                children: _pagesFor(store),
+              ),
+              bottomNavigationBar: MNavBar(
+                selectedIndex: _tab.index,
+                onDestinationSelected: (i) =>
+                    setState(() => _tab = _ShellTab.values[i]),
+                destinations: _navDestinations(context),
+                action: _navAction(context),
+              ),
+            ),
           ),
         );
       },

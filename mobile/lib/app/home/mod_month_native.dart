@@ -61,6 +61,7 @@ class ModNativeMonthSnapshot {
   final Diary topic;
   final String monthKey;
   final List<String> months;
+  final List<String> readingMonths;
   final List<ModStoredBlock> blocks;
   final int legacyCount;
   final List<Diary> legacyAppends;
@@ -68,7 +69,9 @@ class ModNativeMonthSnapshot {
     required Iterable<String> months, required Iterable<ModStoredBlock> blocks,
     required this.legacyCount,
     Iterable<Diary> legacyAppends = const [],
+    Iterable<String>? readingMonths,
   }) : months = List.unmodifiable(months),
+      readingMonths = List.unmodifiable(readingMonths ?? months),
       blocks = List.unmodifiable(blocks),
       legacyAppends = List.unmodifiable(legacyAppends);
 }
@@ -167,6 +170,12 @@ class ModNativeMonthRepository {
     final all = await diaries.getAllDiaries();
     return ModNativeMonthSnapshot(topic: topic, monthKey: monthKey,
       months: months, blocks: blocks,
+      readingMonths: {
+        ...months,
+        for (final diary in all)
+          if (diary.show && legacyAppendParentId(diary) == topicId)
+            modMonthKey(diary.time.toLocal()),
+      },
       legacyCount: all.where((d) => d.show &&
         ModDiary.topicIdOf(d) == topicId).length,
       legacyAppends: all.where(

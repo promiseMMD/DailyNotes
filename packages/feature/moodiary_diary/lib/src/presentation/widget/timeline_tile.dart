@@ -23,6 +23,10 @@ class DiaryTimelineTile extends StatelessWidget {
 
   final DateTime stamp;
   final bool dayStart;
+
+  final bool showDateRail;
+
+  final bool showMonthInRail;
   final bool breakBefore;
 
   final bool breakAfter;
@@ -47,6 +51,8 @@ class DiaryTimelineTile extends StatelessWidget {
     required this.stamp,
     required this.dayStart,
     required this.breakBefore,
+    this.showDateRail = true,
+    this.showMonthInRail = false,
     this.breakAfter = false,
     this.hasAbove = false,
     this.moodBelow,
@@ -67,7 +73,26 @@ class DiaryTimelineTile extends StatelessWidget {
     final topPad = _kTopPad + (breakBefore ? _kBreakPad : 0.0);
     final mood = diary.mood?.colorOf(context) ?? colors.outlineVariant;
 
+    final content = _Content(
+      diary: diary,
+      stamp: stamp,
+      category: category,
+      place: place,
+      showCategoryLabel: showCategoryLabel,
+      syncState: syncState,
+      selecting: selecting,
+      selected: selected,
+      onTap: onTap,
+      onLongPress: onLongPress,
+    );
+    if (!showDateRail) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: _kBottomPad),
+        child: content,
+      );
+    }
     return CustomPaint(
+      key: const ValueKey('diary-date-rail'),
       painter: _AxisPainter(
         color: mood,
         hollow: diary.mood == null,
@@ -89,23 +114,12 @@ class DiaryTimelineTile extends StatelessWidget {
           children: [
             SizedBox(
               width: _kDateWidth,
-              child: dayStart ? _DateColumn(stamp: stamp) : null,
+              child: dayStart
+                  ? _DateColumn(stamp: stamp, showMonth: showMonthInRail)
+                  : null,
             ),
             const SizedBox(width: _kGap + _kAxisWidth + _kGap),
-            Expanded(
-              child: _Content(
-                diary: diary,
-                stamp: stamp,
-                category: category,
-                place: place,
-                showCategoryLabel: showCategoryLabel,
-                syncState: syncState,
-                selecting: selecting,
-                selected: selected,
-                onTap: onTap,
-                onLongPress: onLongPress,
-              ),
-            ),
+            Expanded(child: content),
           ],
         ),
       ),
@@ -116,7 +130,9 @@ class DiaryTimelineTile extends StatelessWidget {
 class _DateColumn extends StatelessWidget {
   final DateTime stamp;
 
-  const _DateColumn({required this.stamp});
+  const _DateColumn({required this.stamp, required this.showMonth});
+
+  final bool showMonth;
 
   @override
   Widget build(BuildContext context) {
@@ -124,13 +140,22 @@ class _DateColumn extends StatelessWidget {
     return Column(
       crossAxisAlignment: .end,
       children: [
-        Text(
-          '${stamp.day}',
-          style: typo.titleMedium.emphasized.onSurface.copyWith(
-            height: 1.05,
-            fontFeatures: const [.tabularFigures()],
+        if (!showMonth)
+          Text(
+            '${stamp.day}',
+            style: typo.titleMedium.emphasized.onSurface.copyWith(
+              height: 1.05,
+              fontFeatures: const [.tabularFigures()],
+            ),
           ),
-        ),
+        if (showMonth)
+          Text(
+            MaterialLocalizations.of(context).formatShortMonthDay(stamp),
+            semanticsLabel: MaterialLocalizations.of(context)
+                .formatFullDate(stamp),
+            textAlign: TextAlign.end,
+            style: typo.labelSmall.onSurfaceVariant,
+          ),
         Text(
           TimeFormat.weekdayShort(stamp),
           maxLines: 1,

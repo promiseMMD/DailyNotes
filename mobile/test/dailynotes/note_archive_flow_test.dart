@@ -536,6 +536,40 @@ void main() {
     expect(position().pixels, closeTo(previous, 1));
   });
 
+  testWidgets('archive rejects a deleted note before repaint', (tester) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final a = await store.saveNote(title: 'Same', body: 'Body A');
+    final b = await store.saveNote(title: 'Same', body: 'Body B');
+    await store.setNoteArchived(a.id, archived: true);
+    await store.setNoteArchived(b.id, archived: true);
+    await tester.pumpWidget(_app(DailyNotesArchivePage(store: store)));
+    await tester.pumpAndSettle();
+    Finder row(String id) => find.byKey(ValueKey('archive-folder-note-$id'));
+    expect(find.text('Same'), findsNWidgets(2));
+    await tester.runAsync(() => store.deleteNote(a.id));
+    final pending = store.pendingOperationCount;
+    // Tap the old tile before the scheduled rebuild.
+    await tester.tap(row(a.id).hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(RichNoteEditorPage, skipOffstage: false), findsNothing);
+    expect(store.pendingOperationCount, pending);
+    await tester.tap(row(b.id).hitTestable());
+    await tester.pumpAndSettle();
+    final editor = tester.widget<RichNoteEditorPage>(
+      find.byType(RichNoteEditorPage),
+    );
+    expect(editor.note?.id, b.id);
+    expect(editor.note?.body, 'Body B');
+    expect(store.pendingOperationCount, pending);
+  });
+
   testWidgets('refresh reads changes from a second store and restores path', (
     tester,
   ) async {

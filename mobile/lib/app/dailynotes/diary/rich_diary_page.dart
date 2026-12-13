@@ -228,7 +228,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
   Future<void> _leave() async {
     if (_leaving) return;
     if (_editorBack.handleBack()) return;
-    _leaving = true;
+    setState(() => _leaving = true);
     _timer?.cancel();
     await _save();
     if (!mounted) return;
@@ -305,7 +305,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
         ),
       );
       if (discard != true || !mounted) {
-        _leaving = false;
+        if (mounted) setState(() => _leaving = false);
         return;
       }
     }
@@ -508,6 +508,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
   Widget build(BuildContext context) {
     final t = context.l10n.dailynotes;
     final editor = _editor;
+    final actionsEnabled = !_leaving && !_allowPop;
     final status = _failed
         ? t.saveFailed
         : _pending != null || _revision != _savedRevision
@@ -559,7 +560,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
               IconButton(
                 tooltip: _editing ? t.lockEditing : t.unlockEditing,
                 icon: Icon(_editing ? LucideIcons.lock : LucideIcons.lockOpen),
-                onPressed: () {
+                onPressed: !actionsEnabled ? null : () {
                   if (_editing) {
                     FocusScope.of(context).unfocus();
                     _timer?.cancel();
@@ -579,7 +580,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                   key: const ValueKey('diary-document-outline-button'),
                   tooltip: t.documentOutline,
                   icon: const Icon(LucideIcons.listTree),
-                  onPressed: () => unawaited(_openOutline(editor)),
+                  onPressed: !actionsEnabled ? null : () => unawaited(_openOutline(editor)),
                 ),
               ),
             if (editor != null)
@@ -589,7 +590,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                   key: const ValueKey('diary-document-more'),
                   tooltip: t.documentActions,
                   icon: const Icon(LucideIcons.ellipsis),
-                  onPressed: () => _showDocumentActions(editor),
+                  onPressed: !actionsEnabled ? null : () => _showDocumentActions(editor),
                 ),
               ),
           ],
@@ -631,6 +632,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                         readingPositionIsSaved: _readingPositionSaved,
                         readingPositionCanStore: () => _readingPositionSaved,
                         editable: _editing,
+                        enableSelectionPaste: actionsEnabled && _editing,
                         showHistoryActionsInToolbar: false,
                         autoFocus: widget.diary == null,
                         header: Column(

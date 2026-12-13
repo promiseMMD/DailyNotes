@@ -1,8 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_di/moodiary_di.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_sync/src/application/sync_runner.dart';
 import 'package:moodiary_sync/src/data/codec.dart';
 import 'package:moodiary_sync/src/data/incremental_engine.dart';
+import 'package:moodiary_sync/src/data/model/manifest.dart';
 import 'package:moodiary_sync/src/data/model/sync_event.dart';
 import 'package:moodiary_sync/src/data/sync.dart';
 import 'package:moodiary_sync/src/data/sync_cancellation.dart';
@@ -131,6 +135,35 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(await runner.run(.push, trigger: .change), isNull);
     expect((await first)!.kind, SyncOutcomeKind.upToDate);
+  });
+
+  test('manual manifest inspection only reads WebDAV metadata', () async {
+    const key = SyncKeys.manifestPath;
+    MoodiaryKVs.lastSyncTime.set(42);
+    expect(await runner.inspectWebDavManifest(), isFalse);
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    backend.objects[key] = bytes;
+    expect(await runner.inspectWebDavManifest(), isTrue);
+
+    expect(backend.ops, ['stat $key', 'stat $key']);
+    expect(backend.objects[key], same(bytes));
+    expect(runner.status.value.last, isNull);
+    expect(MoodiaryKVs.lastSyncTime.get(), 42);
+
+    await getIt.unregister<IRemoteSyncBackend>();
+    final nonWebDav = FakeRemoteBackend(backendId: 's3');
+    getIt.registerSingleton<IRemoteSyncBackend>(nonWebDav);
+    await expectLater(
+      runner.inspectWebDavManifest(),
+      throwsA(
+        isA<SyncException>().having(
+          (error) => error.kind,
+          'kind',
+          SyncErrorKind.notConfigured,
+        ),
+      ),
+    );
+    expect(nonWebDav.ops, isEmpty);
   });
 
   test('resetHealth 回到 unknown 并清明细', () async {

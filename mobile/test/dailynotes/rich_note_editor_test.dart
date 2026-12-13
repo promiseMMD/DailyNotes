@@ -494,6 +494,77 @@ void main() {
     await tester.binding.setSurfaceSize(null);
   });
 
+
+  testWidgets('finishing note save on exit cannot open another app-bar dialog', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final release = Completer<void>();
+    final entered = Completer<void>();
+    final store = DailyNotesStore(db, beforeOutboxWrite: () async {
+      if (!entered.isCompleted) entered.complete();
+      await release.future;
+    });
+    await store.open();
+    addTearDown(() async {
+      if (!release.isCompleted) release.complete();
+      store.dispose();
+      await db.close();
+    });
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final editor = EditorState.blank(withInitialText: true);
+    await tester.pumpWidget(TranslationProvider(
+      child: MaterialApp(
+        theme: buildMuiTheme(brightness: Brightness.light),
+        localizationsDelegates: const [
+          AppFlowyEditorLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: Builder(builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+              builder: (_) => RichNoteEditorPage(store: store, testEditor: editor),
+            )),
+            child: const Text('Open editor'),
+          ),
+        )),
+      ),
+    ));
+    await tester.tap(find.text('Open editor'));
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await editor.insertText(0, 'Saved once on exit', path: [0]);
+    await tester.pump();
+    await tester.runAsync(() => tester.tap(find.byIcon(LucideIcons.arrowLeft)));
+    for (var i = 0; i < 70 && !entered.isCompleted; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(entered.isCompleted, isTrue);
+    final status = find.byWidgetPredicate(
+      (widget) => widget is IconButton && widget.tooltip == l10n.dailynotes.saving,
+    );
+    final menu = find.byKey(const ValueKey('note-document-more'));
+    expect(tester.widget<IconButton>(status).onPressed, isNull);
+    expect(tester.widget<IconButton>(menu).onPressed, isNull);
+    await tester.tap(status, warnIfMissed: false);
+    await tester.pump();
+    expect(find.byType(AlertDialog), findsNothing);
+    release.complete();
+    for (var i = 0; i < 70 && find.byType(RichNoteEditorPage).evaluate().isNotEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(RichNoteEditorPage), findsNothing);
+    expect(find.text('Open editor'), findsOneWidget);
+    expect(store.notes.single.body, contains('Saved once on exit'));
+  });
+
   testWidgets('saved document reopens read-only with original content', (
     tester,
   ) async {
@@ -803,6 +874,91 @@ void main() {
     await db.close();
     await tester.binding.setSurfaceSize(null);
   });
+  testWidgets('confirming equivalent ordered tags preserves the note revision', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var now = DateTime(2026, 1, 1);
+    final store = DailyNotesStore(db, clock: () => now);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final doc = Document(root: pageNode(children: [paragraphNode(text: 'Body')]));
+    final note = await store.saveRichNote(
+      title: 'Title',
+      plainText: 'Body',
+      documentJson: jsonEncode(doc.toJson()),
+      documentVersion: 1,
+      tags: ['East', 'West'],
+    );
+    final pending = store.pendingOperationCount;
+    now = DateTime(2026, 1, 2);
+    await tester.binding.setSurfaceSize(const Size(320, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            AppFlowyEditorLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: RichNoteEditorPage(store: store, note: note),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> confirm([String? input]) async {
+      await tap(find.byKey(const ValueKey('note-document-more')));
+      await tap(find.byKey(const ValueKey('note-document-tags')));
+      final dialog = find.byType(AlertDialog);
+      if (input != null) {
+        await tester.enterText(
+          find.descendant(of: dialog, matching: find.byType(TextField)),
+          input,
+        );
+      }
+      await tap(find.descendant(of: dialog, matching: find.text('确认')));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip('解锁编辑'));
+    for (final input in [null, ' East ， West, East, ']) {
+      await confirm(input);
+      final current = store.notes.single;
+      expect(current.storageRevision, note.storageRevision);
+      expect(current.updatedAt, note.updatedAt);
+      expect(current.tags, note.tags);
+      expect(store.pendingOperationCount, pending);
+    }
+    await confirm('West, East');
+    final changed = store.notes.single;
+    expect(changed.id, note.id);
+    expect(changed.body, note.body);
+    expect(changed.documentJson, note.documentJson);
+    expect(changed.tags, ['West', 'East']);
+    expect(changed.storageRevision, note.storageRevision! + 1);
+    expect(changed.updatedAt.isAfter(note.updatedAt), isTrue);
+    expect(store.pendingOperationCount, pending + 1);
+
+    final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+    await editor.editorState.insertText(4, '!', path: [0]);
+    await confirm();
+    expect(store.notes.single.body, 'Body!');
+    expect(store.notes.single.tags, changed.tags);
+    expect(store.pendingOperationCount, pending + 2);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'moving a rich note and editing tags preserve its original document',
     (tester) async {

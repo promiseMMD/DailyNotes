@@ -218,6 +218,17 @@ class SyncRunner {
     }
   }
 
+  /// Checks for manifest metadata on the active WebDAV configuration.
+  /// An empty response cannot distinguish a missing manifest from a server
+  /// that omits its modification header.
+  Future<bool> inspectWebDavManifest() async {
+    if (_backend?.type != .webdav) {
+      throw SyncException(l10n.sync.errWebdavConfig, kind: .notConfigured);
+    }
+    final stat = await probe(trigger: .manual);
+    return stat?.trim().isNotEmpty ?? false;
+  }
+
   Future<void> testConnection() async {
     final backend = _backend;
     if (backend == null) {

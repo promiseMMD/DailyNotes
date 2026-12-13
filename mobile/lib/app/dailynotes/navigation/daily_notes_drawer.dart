@@ -15,15 +15,35 @@ import 'daily_notes_health_page.dart';
 import 'daily_notes_profile_page.dart';
 import 'daily_notes_recent_page.dart';
 import 'recent_visits.dart';
+import 'theme_style_preference.dart';
 
 class DailyNotesDrawer extends StatelessWidget {
   final DailyNotesStore store;
 
-  const DailyNotesDrawer({super.key, required this.store});
+  final DailyNotesStyle style;
+  final ValueChanged<DailyNotesStyle>? onStyleChanged;
+
+  const DailyNotesDrawer({
+    super.key,
+    required this.store,
+    this.style = DailyNotesStyle.c,
+    this.onStyleChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
     final text = context.l10n.dailynotesNavigation;
+    final chinese = Localizations.localeOf(context).languageCode == 'zh';
+    final changeStyle = onStyleChanged;
+    final styleTitle = chinese ? '界面风格' : 'Interface style';
+
+    String styleName(DailyNotesStyle choice) => switch (choice) {
+      DailyNotesStyle.a => chinese ? 'A · 极简文档风' : 'A · Minimal document',
+      DailyNotesStyle.b => chinese ? 'B · 轻量现代风' : 'B · Light modern',
+      DailyNotesStyle.c => chinese ? 'C · 卡片工作台风' : 'C · Card workspace',
+      DailyNotesStyle.d => chinese ? 'D · 柔和浮层风' : 'D · Soft layers',
+    };
+
     void open(Widget page) {
       final navigator = Navigator.of(context);
       navigator.pop();
@@ -87,29 +107,66 @@ class DailyNotesDrawer extends StatelessWidget {
                   ),
                   item(text.customize, LucideIcons.palette, () {
                     Navigator.of(context).pop();
+                    var choosingStyle = false;
                     showModalBottomSheet<void>(
                       context: context,
+                      isScrollControlled: true,
                       builder: (sheetContext) => SafeArea(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ListTile(
-                              leading: const Icon(LucideIcons.palette),
-                              title: Text(text.customize),
-                              onTap: () {
-                                Navigator.of(sheetContext).pop();
-                                const AccentRoute().push(context);
-                              },
-                            ),
-                            ListTile(
-                              leading: const Icon(LucideIcons.layoutList),
-                              title: Text(text.diaryViewMode),
-                              onTap: () {
-                                Navigator.of(sheetContext).pop();
-                                ViewModeSheet.show(context);
-                              },
-                            ),
-                          ],
+                        child: StatefulBuilder(
+                          builder: (sheetContext, update) => ListView(
+                            shrinkWrap: true,
+                            children: choosingStyle && changeStyle != null
+                                ? [
+                                    ListTile(title: Text(styleTitle)),
+                                    for (final choice in DailyNotesStyle.values)
+                                      ListTile(
+                                        key: ValueKey(
+                                          'daily-notes-style-${choice.code}',
+                                        ),
+                                        title: Text(styleName(choice)),
+                                        selected: choice == style,
+                                        trailing: choice == style
+                                            ? const Icon(LucideIcons.check)
+                                            : null,
+                                        onTap: () {
+                                          changeStyle(choice);
+                                          Navigator.of(sheetContext).pop();
+                                        },
+                                      ),
+                                  ]
+                                : [
+                                    ListTile(
+                                      leading: const Icon(LucideIcons.palette),
+                                      title: Text(text.customize),
+                                      onTap: () {
+                                        Navigator.of(sheetContext).pop();
+                                        const AccentRoute().push(context);
+                                      },
+                                    ),
+                                    if (changeStyle != null)
+                                      ListTile(
+                                        key: const ValueKey(
+                                          'daily-notes-style-menu',
+                                        ),
+                                        leading: const Icon(LucideIcons.layers),
+                                        title: Text(styleTitle),
+                                        subtitle: Text(styleName(style)),
+                                        onTap: () {
+                                          update(() => choosingStyle = true);
+                                        },
+                                      ),
+                                    ListTile(
+                                      leading: const Icon(
+                                        LucideIcons.layoutList,
+                                      ),
+                                      title: Text(text.diaryViewMode),
+                                      onTap: () {
+                                        Navigator.of(sheetContext).pop();
+                                        ViewModeSheet.show(context);
+                                      },
+                                    ),
+                                  ],
+                          ),
                         ),
                       ),
                     );

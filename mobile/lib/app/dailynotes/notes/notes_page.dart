@@ -3,6 +3,7 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 import 'appflowy_preview_page.dart';
+import 'folder_pinyin_match.dart';
 import 'rich_note_editor_page.dart';
 
 class DailyNotesNotesPage extends StatefulWidget {
@@ -27,7 +28,10 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
   String? _folderId;
   bool _allNotes = true;
   bool _noteSearchOpen = false;
+  bool _managingFolder = false;
+  bool _linkingNotes = false;
   final _noteSearch = TextEditingController();
+  final _notesScroll = ScrollController();
   final List<String> _topicPath = [];
 
   bool get isKnowledgeContext => _tabs.index == 1;
@@ -53,6 +57,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     _tabs.removeListener(_contextChanged);
     _tabs.dispose();
     _noteSearch.dispose();
+    _notesScroll.dispose();
     super.dispose();
   }
 
@@ -84,20 +89,16 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
   Future<void> _createFolder({String? parentId}) =>
       _createFolderIn(context, widget.store, parentId: parentId);
 
-  Future<void> _createTopic() async {
+  Future<void> _createTopic() {
     final parentId = currentTopicId;
-    final name = await _askName(
+    final t = context.l10n.dailynotes;
+    return _showNameSaveDialog(
       context,
-      currentTopicId == null
-          ? context.l10n.dailynotes.newTopic
-          : context.l10n.dailynotes.newSubtopic,
+      title: parentId == null ? t.newTopic : t.newSubtopic,
+      save: (name) async {
+        await widget.store.createTopic(name, parentId: parentId);
+      },
     );
-    if (name == null || !mounted) return;
-    try {
-      await widget.store.createTopic(name, parentId: parentId);
-    } catch (_) {
-      _error();
-    }
   }
 
   Future<void> _browseFolders() async {
@@ -107,11 +108,32 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             _FolderBrowser(store: widget.store, onCreate: _createFolder),
       ),
     );
-    if (selected != null && mounted)
+    if (selected != null && mounted) {
       setState(() {
         _folderId = selected.isEmpty ? null : selected;
         _allNotes = false;
       });
+    }
+  }
+
+  void _reconcileTopicPath(Map<String, KnowledgeTopic> topics) {
+    if (_topicPath.isEmpty) return;
+    // A surviving topic may have been promoted or reattached on restore.
+    String? id = _topicPath.reversed.where(topics.containsKey).firstOrNull;
+    final chain = <String>[];
+    final seen = <String>{};
+    while (id != null) {
+      final topic = topics[id];
+      if (topic == null || !seen.add(id)) {
+        _topicPath.clear();
+        return;
+      }
+      chain.add(id);
+      id = topic.parentId;
+    }
+    _topicPath
+      ..clear()
+      ..addAll(chain.reversed);
   }
 
   @override
@@ -120,18 +142,15 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     return ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
-        // A removed topic must never leave an editable orphan context.
-        if (_topicPath.any((id) => !widget.store.topics.any((t) => t.id == id)))
-          _topicPath.clear();
+        final topics = {for (final topic in widget.store.topics) topic.id: topic};
+        _reconcileTopicPath(topics);
         if (_folderId != null &&
             !widget.store.folders.any((f) => f.id == _folderId)) {
           _folderId = null;
           _allNotes = true;
         }
-        final topic = widget.store.topics
-            .where((t) => t.id == currentTopicId)
-            .firstOrNull;
-        return Scaffold(
+        final topic = topics[currentTopicId];
+        final scaffold = Scaffold(
           appBar: AppBar(
             leading: isKnowledgeContext && currentTopicId != null
                 ? BackButton(
@@ -154,14 +173,21 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                 ),
               if (!isKnowledgeContext)
                 IconButton(
-                  tooltip: l10n.dailynotes.searchNotes,
+                  tooltip: _noteSearchOpen
+                      ? l10n.dailynotes.closeNotesSearch
+                      : l10n.dailynotes.searchNotes,
                   icon: Icon(
                     _noteSearchOpen ? LucideIcons.x : LucideIcons.search,
                   ),
-                  onPressed: () => setState(() {
-                    _noteSearchOpen = !_noteSearchOpen;
-                    if (!_noteSearchOpen) _noteSearch.clear();
-                  }),
+                  onPressed: () {
+                    if (!_noteSearchOpen && _notesScroll.hasClients) {
+                      _notesScroll.jumpTo(0);
+                    }
+                    setState(() {
+                      _noteSearchOpen = !_noteSearchOpen;
+                      if (!_noteSearchOpen) _noteSearch.clear();
+                    });
+                  },
                 ),
               if (!isKnowledgeContext)
                 IconButton(
@@ -203,126 +229,454 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                   children: [_notes(context), _knowledge(context)],
                 ),
         );
+        // Dialogs own input across the whole move, including transitions
+        // between confirmation, async writes and result routes.
+        return AbsorbPointer(
+          absorbing: _managingFolder || _linkingNotes,
+          child: scaffold,
+        );
       },
     );
+  }
+
+  Future<void> _manageFolderNotes(List<DailyNote> notes) async {
+    if (_managingFolder || notes.isEmpty) return;
+    setState(() => _managingFolder = true);
+    final store = widget.store;
+    final text = context.l10n.dailynotes;
+    final source = _folderId;
+    final selected = <String>{};
+    String title(DailyNote note) =>
+        note.title.trim().isEmpty ? text.untitledNote : note.title;
+    final titleCounts = <String, int>{};
+    for (final note in notes) {
+      titleCounts.update(title(note), (count) => count + 1, ifAbsent: () => 1);
+    }
+    Widget? sameTitlePreview(DailyNote note) {
+      if (titleCounts[title(note)] == 1) return null;
+      final body = note.body.trim();
+      if (body.isEmpty) return null;
+      final leading = body.characters.take(80).join();
+      final preview = leading.replaceAll(RegExp(r'\s+'), ' ');
+      return Text(
+        leading.length < body.length ? '$preview…' : preview,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
+    try {
+      final picked = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: Text(text.manage),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: notes.length,
+                itemBuilder: (_, index) {
+                  final note = notes[index];
+                  return CheckboxListTile(
+                    value: selected.contains(note.id),
+                    title: Text(title(note)),
+                    subtitle: sameTitlePreview(note),
+                    onChanged: (checked) => update(() {
+                      if (checked == true) {
+                        selected.add(note.id);
+                      } else {
+                        selected.remove(note.id);
+                      }
+                    }),
+                  );
+                },
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: Text(text.cancel),
+              ),
+              TextButton(
+                onPressed: selected.isEmpty
+                    ? null
+                    : () => Navigator.pop(dialog, true),
+                child: Text(text.moveNote),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (picked != true || !mounted) return;
+      final batch = notes.where((n) => selected.contains(n.id)).toList();
+      final paths = [
+        for (final id in <String?>[null, ...store.folders.map((f) => f.id)])
+          if (id != source) ?store.folderPathSnapshot(id),
+      ];
+      String label(DailyFolderPathSnapshot path) =>
+          path.folderId == null ? text.uncategorized : path.path;
+      final target = await showDialog<DailyFolderPathSnapshot>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(text.chooseFolder),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: paths.length,
+              itemBuilder: (_, index) => ListTile(
+                title: Text(label(paths[index])),
+                onTap: () => Navigator.pop(dialog, paths[index]),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(text.cancel),
+            ),
+          ],
+        ),
+      );
+      if (target == null || !mounted) return;
+      var submitted = false;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          scrollable: true,
+          title: Text(text.moveNote),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(text.moveConfirmTarget(target: label(target))),
+              Text('${text.selected} (${batch.length})'),
+              for (final note in batch) ...[
+                Text(title(note)),
+                ?sameTitlePreview(note),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(text.cancel),
+            ),
+            TextButton(
+              onPressed: () {
+                if (submitted) return;
+                submitted = true;
+                Navigator.pop(dialog, true);
+              },
+              child: Text(text.confirm),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      Future<({DailyNote note, String reason, bool retryable})?> attempt(
+        DailyNote note,
+      ) async {
+        try {
+          await store.moveNoteIfUnchanged(
+            note.id,
+            expectedRevision: note.storageRevision!,
+            expectedSourceFolderId: note.folderId,
+            destination: target,
+          );
+          return null;
+        } catch (error) {
+          final (reason, retryable) = switch (error) {
+            DailyNoteRevisionConflict() => (text.batchMoveNoteChanged, false),
+            DailyFolderPathConflict() => (
+              text.batchMoveDestinationChanged,
+              false,
+            ),
+            _ => (text.batchMoveWriteFailed, true),
+          };
+          return (note: note, reason: reason, retryable: retryable);
+        }
+      }
+
+      final failed = <({DailyNote note, String reason, bool retryable})>[];
+      for (final note in batch) {
+        final failure = await attempt(note);
+        if (failure != null) failed.add(failure);
+      }
+
+      Future<Set<String>?> showResult({required bool allowRetry}) async {
+        var refreshed = true;
+        try {
+          await store.refresh();
+        } catch (_) {
+          refreshed = false;
+        }
+        if (!mounted) return null;
+        final canRetry =
+            allowRetry && refreshed && failed.any((item) => item.retryable);
+        final retryIds = <String>{};
+        var retrySubmitted = false;
+        return showDialog<Set<String>>(
+          context: context,
+          builder: (dialog) => StatefulBuilder(
+            builder: (context, setDialogState) => AlertDialog(
+              scrollable: true,
+              title: Text(text.moveNote),
+              content: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    text.batchMoveResult(
+                      moved: batch.length - failed.length,
+                      failed: failed.length,
+                    ),
+                  ),
+                  if (canRetry)
+                    Text(text.moveConfirmTarget(target: label(target))),
+                  if (failed.isNotEmpty)
+                    ExpansionTile(
+                      title: Text(text.batchMoveFailureDetails),
+                      tilePadding: EdgeInsets.zero,
+                      children: [
+                        for (final item in failed)
+                          if (canRetry && item.retryable)
+                            CheckboxListTile(
+                              key: ValueKey('batch-move-retry-${item.note.id}'),
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(title(item.note)),
+                              subtitle: Text(item.reason),
+                              value: retryIds.contains(item.note.id),
+                              onChanged: (checked) => setDialogState(() {
+                                if (checked == true) {
+                                  retryIds.add(item.note.id);
+                                } else {
+                                  retryIds.remove(item.note.id);
+                                }
+                              }),
+                            )
+                          else
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(title(item.note)),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(item.reason),
+                                  if (!item.retryable)
+                                    Text(text.batchMoveConflictReview),
+                                ],
+                              ),
+                            ),
+                      ],
+                    ),
+                  if (!refreshed) Text(text.storeOpenFailed),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog),
+                  child: Text(text.confirm),
+                ),
+                if (canRetry)
+                  TextButton(
+                    onPressed: retryIds.isEmpty
+                        ? null
+                        : () {
+                            if (retrySubmitted) return;
+                            retrySubmitted = true;
+                            Navigator.pop(dialog, Set<String>.of(retryIds));
+                          },
+                    child: Text(text.batchMoveRetrySelected),
+                  ),
+              ],
+            ),
+          ),
+        );
+      }
+
+      final retryIds = await showResult(allowRetry: true);
+      if (retryIds == null || retryIds.isEmpty || !mounted) return;
+      for (final item in failed.toList()) {
+        if (!item.retryable || !retryIds.contains(item.note.id)) continue;
+        final i = failed.indexOf(item);
+        final retryFailure = await attempt(item.note);
+        if (retryFailure == null) {
+          failed.removeAt(i);
+        } else {
+          failed[i] = retryFailure;
+        }
+      }
+      await showResult(allowRetry: false);
+    } finally {
+      if (mounted) setState(() => _managingFolder = false);
+    }
   }
 
   Widget _notes(BuildContext context) {
     final l10n = context.l10n;
     final folders = widget.store.folders;
+    final frequent = folders.take(4).toList();
+    final names = <String>{};
+    final duplicates = <String>{
+      for (final f in frequent)
+        if (!names.add(f.name)) f.name,
+    };
+    final paths = <String, String>{
+      if (duplicates.isNotEmpty)
+        for (final entry in _folderPaths(widget.store))
+          if (duplicates.contains(entry.folder.name)) entry.folder.id: entry.path,
+    };
     final query = _noteSearchOpen ? _noteSearch.text.trim().toLowerCase() : '';
     final tagQuery = query.startsWith('#') ? query.substring(1).trim() : query;
     final notes = widget.store.unarchivedNotes.where((n) {
       if (query.isEmpty) return _allNotes || n.folderId == _folderId;
-      return n.title.toLowerCase().contains(query) ||
+      return _cardTitle(n, l10n.dailynotes.untitledNote)
+              .toLowerCase()
+              .contains(query) ||
           n.body.toLowerCase().contains(query) ||
           (tagQuery.isNotEmpty &&
               n.tags.any((tag) => tag.toLowerCase().contains(tagQuery)));
     }).toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    String titleOf(DailyNote n) => _cardTitle(n, l10n.dailynotes.untitledNote);
+    final seenTitles = <String>{};
+    final repeated = <String>{};
+    if (query.isNotEmpty) {
+      for (final note in notes) {
+        final title = titleOf(note);
+        if (!seenTitles.add(title)) repeated.add(title);
+      }
+    }
+    late final searchPaths = {
+      for (final entry in _folderPaths(widget.store)) entry.folder.id: entry.path,
+    };
     final folder = folders.where((f) => f.id == _folderId).firstOrNull;
-    return ListView(
+    final headers = <Widget>[
+      if (_noteSearchOpen)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: TextField(
+            controller: _noteSearch,
+            autofocus: true,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: l10n.dailynotes.searchNotesEverywhere,
+              suffixIcon: _noteSearch.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: l10n.dailynotes.clearFolderSearch,
+                      icon: const Icon(LucideIcons.x),
+                      onPressed: () => setState(_noteSearch.clear),
+                    ),
+            ),
+          ),
+        ),
+      if (query.isEmpty) ...[
+        Row(
+          children: [
+            Expanded(child: _SectionTitle(l10n.dailynotes.frequentFolders)),
+            TextButton(
+              onPressed: _browseFolders,
+              child: Text(l10n.dailynotes.allFolders),
+            ),
+          ],
+        ),
+        if (folders.isEmpty)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(LucideIcons.folderPlus),
+            title: Text(l10n.dailynotes.newFolder),
+            subtitle: Text(l10n.dailynotes.noFoldersHint),
+            onTap: () => _createFolder(),
+          )
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              // Until ranking is confirmed, stable creation order is a preview choice.
+              for (final f in frequent)
+                ActionChip(
+                  avatar: const Icon(LucideIcons.folder, size: 16),
+                  label: Text(
+                    paths[f.id] ?? f.name,
+                    maxLines: paths.containsKey(f.id) ? null : 1,
+                    overflow: paths.containsKey(f.id)
+                        ? TextOverflow.visible
+                        : TextOverflow.ellipsis,
+                  ),
+                  onPressed: () => setState(() {
+                    _folderId = f.id;
+                    _allNotes = false;
+                  }),
+                ),
+            ],
+          ),
+        const SizedBox(height: 12),
+      ],
+      Row(
+        children: [
+          Expanded(
+            child: _SectionTitle(
+              query.isNotEmpty
+                  ? l10n.dailynotes.noteSearchResults
+                  : _allNotes
+                  ? l10n.dailynotes.recentNotes
+                  : folder?.name ?? l10n.dailynotes.uncategorized,
+            ),
+          ),
+          if (!_allNotes &&
+              !_noteSearchOpen &&
+              notes.isNotEmpty &&
+              (folder != null || folders.isNotEmpty))
+            TextButton(
+              onPressed: _managingFolder
+                  ? null
+                  : () => _manageFolderNotes(notes),
+              child: Text(l10n.dailynotes.manage),
+            ),
+          if (!_allNotes && query.isEmpty)
+            TextButton(
+              onPressed: () => setState(() {
+                _allNotes = true;
+                _folderId = null;
+              }),
+              child: Text(l10n.dailynotes.allNotes),
+            ),
+        ],
+      ),
+      if (notes.isEmpty && query.isNotEmpty)
+        ListTile(title: Text(l10n.dailynotes.noMatches))
+      else if (notes.isEmpty)
+        DailyNotesEmptyState(
+          icon: LucideIcons.notebookPen,
+          title: l10n.dailynotes.noNotes,
+          message: l10n.dailynotes.noNotesHint,
+        ),
+    ];
+    return ListView.builder(
+      controller: _notesScroll,
       padding: EdgeInsets.fromLTRB(
         16,
         8,
         16,
         120 + MediaQuery.paddingOf(context).bottom,
       ),
-      children: [
-        if (_noteSearchOpen)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: TextField(
-              controller: _noteSearch,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                labelText: l10n.dailynotes.searchNotesEverywhere,
-                suffixIcon: _noteSearch.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: l10n.dailynotes.clearFolderSearch,
-                        icon: const Icon(LucideIcons.x),
-                        onPressed: () => setState(_noteSearch.clear),
-                      ),
-              ),
-            ),
+      itemCount: headers.length + notes.length,
+      itemBuilder: (context, index) {
+        if (index < headers.length) return headers[index];
+        final note = notes[index - headers.length];
+        return Padding(
+          key: ValueKey(note.id),
+          padding: const EdgeInsets.only(bottom: 8),
+          child: DailyNoteCard(
+            note: note,
+            onTap: () => _openNote(note),
+            folderPath: repeated.contains(titleOf(note))
+                ? searchPaths[note.folderId] ?? l10n.dailynotes.uncategorized
+                : null,
           ),
-        if (query.isEmpty) ...[
-          Row(
-            children: [
-              Expanded(child: _SectionTitle(l10n.dailynotes.frequentFolders)),
-              TextButton(
-                onPressed: _browseFolders,
-                child: Text(l10n.dailynotes.allFolders),
-              ),
-            ],
-          ),
-          if (folders.isEmpty)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(LucideIcons.folderPlus),
-              title: Text(l10n.dailynotes.newFolder),
-              subtitle: Text(l10n.dailynotes.noFoldersHint),
-              onTap: () => _createFolder(),
-            )
-          else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                // Until ranking is confirmed, stable creation order is a preview choice.
-                for (final f in folders.take(4))
-                  ActionChip(
-                    avatar: const Icon(LucideIcons.folder, size: 16),
-                    label: Text(
-                      f.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    onPressed: () => setState(() {
-                      _folderId = f.id;
-                      _allNotes = false;
-                    }),
-                  ),
-              ],
-            ),
-          const SizedBox(height: 12),
-        ],
-        Row(
-          children: [
-            Expanded(
-              child: _SectionTitle(
-                query.isNotEmpty
-                    ? l10n.dailynotes.noteSearchResults
-                    : _allNotes
-                    ? l10n.dailynotes.recentNotes
-                    : folder?.name ?? l10n.dailynotes.uncategorized,
-              ),
-            ),
-            if (!_allNotes && query.isEmpty)
-              TextButton(
-                onPressed: () => setState(() {
-                  _allNotes = true;
-                  _folderId = null;
-                }),
-                child: Text(l10n.dailynotes.allNotes),
-              ),
-          ],
-        ),
-        if (notes.isEmpty && query.isNotEmpty)
-          ListTile(title: Text(l10n.dailynotes.noMatches))
-        else if (notes.isEmpty)
-          DailyNotesEmptyState(
-            icon: LucideIcons.notebookPen,
-            title: l10n.dailynotes.noNotes,
-            message: l10n.dailynotes.noNotesHint,
-          )
-        else
-          for (final note in notes)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: DailyNoteCard(note: note, onTap: () => _openNote(note)),
-            ),
-      ],
+        );
+      },
     );
   }
 
@@ -334,119 +688,330 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final notes = currentTopicId == null
         ? <DailyNote>[]
         : widget.store.unarchivedNotesForTopic(currentTopicId!);
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        8,
-        16,
-        120 + MediaQuery.paddingOf(context).bottom,
-      ),
-      children: [
-        if (_topicPath.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                TextButton(
-                  onPressed: () => setState(_topicPath.clear),
-                  child: Text(l10n.dailynotes.knowledgeBase),
-                ),
-                for (var i = 0; i < _topicPath.length; i++) ...[
-                  const Icon(LucideIcons.chevronRight, size: 14),
-                  TextButton(
-                    onPressed: () => setState(
-                      () => _topicPath.removeRange(i + 1, _topicPath.length),
-                    ),
-                    child: Text(
-                      widget.store.topics
-                              .where((t) => t.id == _topicPath[i])
-                              .firstOrNull
-                              ?.title ??
-                          '',
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        _SectionTitle(
-          currentTopicId == null
-              ? l10n.dailynotes.rootTopics
-              : l10n.dailynotes.subtopics,
+    if (currentTopicId == null) {
+      return ListView(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          120 + MediaQuery.paddingOf(context).bottom,
         ),
-        const SizedBox(height: 8),
-        if (topics.isEmpty && currentTopicId == null)
-          DailyNotesEmptyState(
-            icon: LucideIcons.network,
-            title: l10n.dailynotes.noTopics,
-            message: widget.manageTopics
-                ? l10n.dailynotes.newTopic
-                : l10n.dailynotes.noTopicsHint,
-          )
-        else
-          for (final topic in topics)
+        children: [
+          if (_topicPath.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Card(
-                margin: EdgeInsets.zero,
-                child: ListTile(
-                  leading: const Icon(LucideIcons.network),
-                  title: Text(
-                    topic.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+              child: Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  TextButton(
+                    onPressed: () => setState(_topicPath.clear),
+                    child: Text(l10n.dailynotes.knowledgeBase),
                   ),
-                  trailing: const Icon(LucideIcons.chevronRight, size: 18),
-                  onTap: () => setState(() => _topicPath.add(topic.id)),
-                ),
+                  for (var i = 0; i < _topicPath.length; i++) ...[
+                    const Icon(LucideIcons.chevronRight, size: 14),
+                    TextButton(
+                      onPressed: () => setState(
+                        () => _topicPath.removeRange(i + 1, _topicPath.length),
+                      ),
+                      child: Text(
+                        widget.store.topics
+                                .where((t) => t.id == _topicPath[i])
+                                .firstOrNull
+                                ?.title ??
+                            '',
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-        if (currentTopicId != null) ...[
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(child: _SectionTitle(l10n.dailynotes.linkedNotes)),
-              TextButton.icon(
-                onPressed: _linkNotes,
-                icon: const Icon(LucideIcons.link, size: 16),
-                label: Text(l10n.dailynotes.linkNotes),
-              ),
-            ],
-          ),
-          if (notes.isEmpty)
+          _SectionTitle(l10n.dailynotes.rootTopics),
+          const SizedBox(height: 8),
+          if (topics.isEmpty)
             DailyNotesEmptyState(
-              icon: LucideIcons.link,
-              title: l10n.dailynotes.noLinkedNotes,
-              message: l10n.dailynotes.linkNotesHint,
+              icon: LucideIcons.network,
+              title: l10n.dailynotes.noTopics,
+              message: widget.manageTopics
+                  ? l10n.dailynotes.newTopic
+                  : l10n.dailynotes.noTopicsHint,
             )
           else
-            for (final note in notes)
+            for (final topic in topics)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: DailyNoteCard(
-                  note: note,
-                  onTap: () => _openNote(note),
-                  trailing: IconButton(
-                    onPressed: () => _unlink(note),
-                    tooltip: l10n.dailynotes.unlink,
-                    icon: const Icon(LucideIcons.unlink, size: 18),
+                child: Card(
+                  margin: EdgeInsets.zero,
+                  child: ListTile(
+                    leading: const Icon(LucideIcons.network),
+                    title: Text(
+                      topic.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.theme.typography.titleSmall.onSurface,
+                    ),
+                    trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                    onTap: () => setState(() => _topicPath.add(topic.id)),
                   ),
                 ),
               ),
         ],
+      );
+    }
+
+    String titleOf(DailyNote n) => _cardTitle(n, l10n.dailynotes.untitledNote);
+    final foldersByTitle = <String, Set<String?>>{};
+    for (final note in notes) {
+      foldersByTitle.putIfAbsent(titleOf(note), () => <String?>{}).add(note.folderId);
+    }
+    late final paths = {
+      for (final entry in _folderPaths(widget.store)) entry.folder.id: entry.path,
+    };
+    String? linkedPath(DailyNote note) {
+      if (foldersByTitle[titleOf(note)]!.length < 2) return null;
+      return note.folderId == null
+          ? l10n.dailynotes.uncategorized
+          : paths[note.folderId];
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    final groupDecoration = BoxDecoration(
+      color: scheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+    );
+
+    return CustomScrollView(
+      slivers: [
+        if (_topicPath.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            sliver: SliverToBoxAdapter(
+              child: Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  TextButton(
+                    onPressed: () => setState(_topicPath.clear),
+                    child: Text(l10n.dailynotes.knowledgeBase),
+                  ),
+                  for (var i = 0; i < _topicPath.length; i++) ...[
+                    const Icon(LucideIcons.chevronRight, size: 14),
+                    TextButton(
+                      onPressed: () => setState(
+                        () => _topicPath.removeRange(i + 1, _topicPath.length),
+                      ),
+                      child: Text(
+                        widget.store.topics
+                                .where((t) => t.id == _topicPath[i])
+                                .firstOrNull
+                                ?.title ??
+                            '',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(16, _topicPath.isEmpty ? 8 : 0, 16, 0),
+          sliver: DecoratedSliver(
+            key: const ValueKey('knowledge-subtopics-group'),
+            decoration: groupDecoration,
+            sliver: SliverPadding(
+              padding: EdgeInsets.fromLTRB(12, 12, 12, topics.isEmpty ? 12 : 4),
+              sliver: SliverMainAxisGroup(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: topics.isEmpty ? 0 : 8),
+                      child: _SectionTitle(l10n.dailynotes.subtopics),
+                    ),
+                  ),
+                  SliverList.builder(
+                    itemCount: topics.length,
+                    itemBuilder: (context, index) {
+                      final topic = topics[index];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Card(
+                          margin: EdgeInsets.zero,
+                          child: ListTile(
+                            leading: const Icon(LucideIcons.network),
+                            title: Text(
+                              topic.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: const Icon(
+                              LucideIcons.chevronRight,
+                              size: 18,
+                            ),
+                            onTap: () =>
+                                setState(() => _topicPath.add(topic.id)),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            14,
+            16,
+            120 + MediaQuery.paddingOf(context).bottom,
+          ),
+          sliver: DecoratedSliver(
+            key: const ValueKey('knowledge-linked-notes-group'),
+            decoration: groupDecoration,
+            sliver: SliverPadding(
+              padding: EdgeInsets.fromLTRB(12, 12, 12, notes.isEmpty ? 12 : 4),
+              sliver: SliverMainAxisGroup(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: OverflowBar(
+                        alignment: MainAxisAlignment.spaceBetween,
+                        overflowAlignment: OverflowBarAlignment.start,
+                        spacing: 8,
+                        children: [
+                          _SectionTitle(l10n.dailynotes.linkedNotes),
+                          Wrap(
+                            children: [
+                              TextButton.icon(
+                                onPressed: _linkNotes,
+                                icon: const Icon(LucideIcons.link, size: 16),
+                                label: Text(l10n.dailynotes.linkNotes),
+                              ),
+                              TextButton(
+                                key: const Key('topic-links-manage'),
+                                onPressed: _manageTopicLinks,
+                                child: Text(l10n.dailynotes.manage),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (notes.isEmpty)
+                    SliverToBoxAdapter(
+                      child: DailyNotesEmptyState(
+                        icon: LucideIcons.link,
+                        title: l10n.dailynotes.noLinkedNotes,
+                        message: l10n.dailynotes.linkNotesHint,
+                      ),
+                    )
+                  else
+                    SliverList.builder(
+                      itemCount: notes.length,
+                      itemBuilder: (context, index) {
+                        final note = notes[index];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: DailyNoteCard(
+                            note: note,
+                            folderPath: linkedPath(note),
+                            onTap: () => _openNote(note),
+                            trailing: IconButton(
+                              onPressed: () => _unlink(note),
+                              tooltip: l10n.dailynotes.unlink,
+                              icon: const Icon(LucideIcons.unlink, size: 18),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
 
   Future<void> _linkNotes() async {
     final topicId = currentTopicId;
-    if (topicId == null) return;
-    final existing = widget.store
-        .notesForTopic(topicId)
-        .map((n) => n.id)
-        .toSet();
+    if (topicId == null || _linkingNotes || !mounted) return;
+    setState(() => _linkingNotes = true);
+    try {
+      await _runLinkNotes(topicId);
+    } finally {
+      if (mounted) setState(() => _linkingNotes = false);
+    }
+  }
+
+  Map<String, Widget?> _linkSubtitles(
+    Iterable<DailyNote> candidates,
+    String Function(DailyNote) titleOf, {
+    Set<String> linked = const {},
+  }) {
+    final labels = context.l10n.dailynotes;
+    final titleCounts = <String, int>{};
+    final seen = <(String?, String)>{};
+    final collisions = <(String?, String)>{};
+    for (final note in candidates) {
+      final title = titleOf(note);
+      final key = (note.folderId, title);
+      if (!seen.add(key)) collisions.add(key);
+      titleCounts.update(title, (n) => n + 1, ifAbsent: () => 1);
+    }
+    final folderPaths = {
+      for (final entry in _folderPaths(widget.store)) entry.folder.id: entry.path,
+    };
+    String? description(DailyNote note) {
+      final isLinked = linked.contains(note.id);
+      if (titleCounts[titleOf(note)] == 1) {
+        return isLinked ? labels.linked : null;
+      }
+      final path = note.folderId == null
+          ? labels.uncategorized
+          : folderPaths[note.folderId];
+      return [if (isLinked) labels.linked, if (path != null) path].join(' · ');
+    }
+
+    Widget? subtitle(DailyNote note) {
+      final detail = description(note);
+      if (detail == null) return null;
+      final pathLabel = Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis);
+      final key = (note.folderId, titleOf(note));
+      if (!collisions.contains(key)) return pathLabel;
+      final body = note.body.trim();
+      if (body.isEmpty) return pathLabel;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          pathLabel,
+          Text(
+            body.characters.take(80).join().replaceAll(RegExp(r'\s+'), ' '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      );
+    }
+
+    return {for (final note in candidates) note.id: subtitle(note)};
+  }
+
+  Future<void> _runLinkNotes(String topicId) async {
+    final store = widget.store;
+    final existing = store.notesForTopic(topicId).map((n) => n.id).toSet();
+    final candidates = store.unarchivedNotes;
+    final subtitles = _linkSubtitles(
+      candidates,
+      (note) => _cardTitle(note, context.l10n.dailynotes.untitledNote),
+      linked: existing,
+    );
     final selected = <String>{};
+    var submitted = false;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -454,12 +1019,12 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           title: Text(context.l10n.dailynotes.selectNotes),
           content: SizedBox(
             width: double.maxFinite,
-            child: widget.store.unarchivedNotes.isEmpty
+            child: candidates.isEmpty
                 ? Text(context.l10n.dailynotes.noneAvailable)
                 : ListView(
                     shrinkWrap: true,
                     children: [
-                      for (final n in widget.store.unarchivedNotes)
+                      for (final n in candidates)
                         CheckboxListTile(
                           title: Text(
                             n.title.trim().isEmpty
@@ -468,9 +1033,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          subtitle: existing.contains(n.id)
-                              ? Text(context.l10n.dailynotes.linked)
-                              : null,
+                          subtitle: subtitles[n.id],
                           value:
                               existing.contains(n.id) ||
                               selected.contains(n.id),
@@ -493,21 +1056,360 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
               child: Text(context.l10n.dailynotes.cancel),
             ),
             TextButton(
-              onPressed: () => Navigator.pop(c, true),
+              onPressed: selected.isEmpty
+                  ? null
+                  : () {
+                      if (submitted) return;
+                      submitted = true;
+                      Navigator.pop(c, true);
+                    },
               child: Text(context.l10n.dailynotes.confirm),
             ),
           ],
         ),
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || selected.isEmpty || !mounted) return;
+    final titleSnapshot = {for (final note in store.notes) note.id: note.title};
+    final labels = context.l10n.dailynotes;
+    final picked = candidates.where((note) => selected.contains(note.id));
+    final titleCounts = <String, int>{};
+    String shownTitle(DailyNote note) => _cardTitle(note, labels.untitledNote);
+    for (final note in picked) {
+      titleCounts.update(
+        shownTitle(note),
+        (count) => count + 1,
+        ifAbsent: () => 1,
+      );
+    }
+    final resultPaths = <String, String>{};
+    for (final note in picked) {
+      if (titleCounts[shownTitle(note)] == 1) continue;
+      final path = store.folderPathSnapshot(note.folderId)?.path;
+      resultPaths[note.id] =
+          path == null || path.isEmpty ? labels.uncategorized : path;
+    }
+    final linkedIds = <String>[];
+    final failedIds = <String>[];
     for (final id in selected) {
       try {
-        await widget.store.linkNote(id, topicId);
+        await store.linkNoteToTopics(id, [topicId], requireUnarchived: true);
+        linkedIds.add(id);
       } catch (_) {
-        _error();
+        failedIds.add(id);
       }
     }
+    if (!mounted) return;
+    final t = context.l10n.dailynotes;
+
+    String titleFor(String id) {
+      final title = titleSnapshot[id]?.trim() ?? '';
+      return title.isEmpty ? t.untitledNote : title;
+    }
+
+    Widget details({
+      required String key,
+      required String label,
+      required List<String> ids,
+    }) => ExpansionTile(
+      key: ValueKey(key),
+      title: Text(label),
+      children: [
+        for (final id in ids)
+          ListTile(
+            dense: true,
+            title: Text(titleFor(id)),
+            subtitle: switch (resultPaths[id]) {
+              final String path =>
+                Text(path, maxLines: 2, overflow: TextOverflow.ellipsis),
+              null => null,
+            },
+          ),
+      ],
+    );
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('topic-link-result'),
+        scrollable: true,
+        title: Text(
+          failedIds.isEmpty
+              ? '${t.linked} (${linkedIds.length})'
+              : t.batchLinkResult(
+                  linked: linkedIds.length,
+                  failed: failedIds.length,
+                ),
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (linkedIds.isNotEmpty)
+                details(
+                  key: 'topic-link-result-details',
+                  label: t.linkedNotes,
+                  ids: linkedIds,
+                ),
+              if (failedIds.isNotEmpty)
+                details(
+                  key: 'topic-link-result-failed-details',
+                  label: t.topicUnlinkFailureDetails,
+                  ids: failedIds,
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(t.confirm),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _manageTopicLinks() async {
+    final topicId = currentTopicId;
+    if (topicId == null || !mounted) return;
+
+    final l10n = context.l10n.dailynotes;
+
+    String displayTitle(String? rawTitle) {
+      final trimmed = rawTitle?.trim() ?? '';
+      return trimmed.isEmpty ? l10n.untitledNote : trimmed;
+    }
+
+    final seenIds = <String>{};
+    final snapshot = <MapEntry<String, String>>[];
+    final candidates = widget.store.unarchivedNotesForTopic(topicId);
+    final subtitles = _linkSubtitles(candidates, (note) => displayTitle(note.title));
+    for (final note in candidates) {
+      final id = note.id;
+      if (seenIds.add(id)) {
+        snapshot.add(MapEntry(id, displayTitle(note.title)));
+      }
+    }
+
+    final selectedIds = <String>{};
+    final pickedIds = await showDialog<Set<String>>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            return AlertDialog(
+              key: const Key('topic-links-select'),
+              scrollable: true,
+              title: Text(l10n.linkedNotes),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final item in snapshot)
+                    CheckboxListTile(
+                      key: ValueKey<String>('topic-links-item-${item.key}'),
+                      value: selectedIds.contains(item.key),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: Text(item.value),
+                      subtitle: subtitles[item.key],
+                      onChanged: (checked) {
+                        setDialogState(() {
+                          if (checked ?? false) {
+                            selectedIds.add(item.key);
+                          } else {
+                            selectedIds.remove(item.key);
+                          }
+                        });
+                      },
+                    ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text(l10n.cancel),
+                ),
+                TextButton(
+                  onPressed: selectedIds.isEmpty
+                      ? null
+                      : () =>
+                            Navigator.of(dialogContext)
+                                .pop(Set<String>.from(selectedIds)),
+                  child: Text(l10n.unlink),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (pickedIds == null || pickedIds.isEmpty) return;
+    if (!mounted || currentTopicId != topicId) return;
+
+    final selectedItems = snapshot
+        .where((item) => pickedIds.contains(item.key))
+        .toList(growable: false);
+    if (selectedItems.isEmpty) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          key: const Key('topic-links-confirm'),
+          scrollable: true,
+          title: Text('${l10n.unlink} (${selectedItems.length})'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${l10n.linkedNotes}: ${selectedItems.length}'),
+              const SizedBox(height: 8),
+              for (final item in selectedItems)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(item.value),
+                      if (subtitles[item.key] case final subtitle?) subtitle,
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(l10n.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(l10n.confirm),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true) return;
+    if (!mounted || currentTopicId != topicId) return;
+
+    bool isStillLinked(String noteId) {
+      return widget.store
+          .notesForTopic(topicId)
+          .any((note) => note.id == noteId);
+    }
+
+    final succeeded = <MapEntry<String, String>>[];
+    final failed = <({MapEntry<String, String> item, String reason})>[];
+
+    for (final item in selectedItems) {
+      if (!mounted || currentTopicId != topicId) return;
+
+      bool linkedBefore;
+      try {
+        linkedBefore = isStillLinked(item.key);
+      } catch (_) {
+        failed.add((item: item, reason: l10n.topicUnlinkReadFailed));
+        continue;
+      }
+
+      if (!linkedBefore) {
+        failed.add((item: item, reason: l10n.topicUnlinkLinkUnavailable));
+        continue;
+      }
+
+      try {
+        await widget.store.unlinkNote(item.key, topicId);
+      } catch (_) {
+        failed.add((item: item, reason: l10n.topicUnlinkWriteFailed));
+        continue;
+      }
+
+      if (!mounted || currentTopicId != topicId) return;
+
+      bool linkedAfter;
+      try {
+        linkedAfter = isStillLinked(item.key);
+      } catch (_) {
+        failed.add((item: item, reason: l10n.topicUnlinkReadFailed));
+        continue;
+      }
+
+      if (linkedAfter) {
+        failed.add((item: item, reason: l10n.topicUnlinkStillLinked));
+      } else {
+        succeeded.add(item);
+      }
+    }
+
+    if (!mounted || currentTopicId != topicId) return;
+    setState(() {});
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          key: const Key('topic-links-result'),
+          scrollable: true,
+          title: Text(l10n.unlink),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${l10n.unlink}: ${succeeded.length}',
+                key: const Key('topic-links-success'),
+                style: Theme.of(dialogContext).textTheme.titleSmall,
+              ),
+              for (final item in succeeded)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(item.value),
+                ),
+              const SizedBox(height: 12),
+              Text(
+                '${l10n.saveFailed}: ${failed.length}',
+                key: const Key('topic-links-failure'),
+                style: Theme.of(dialogContext).textTheme.titleSmall,
+              ),
+              if (failed.isNotEmpty)
+                ExpansionTile(
+                  key: const Key('topic-links-failure-details'),
+                  initiallyExpanded: false,
+                  tilePadding: EdgeInsets.zero,
+                  expandedAlignment: Alignment.centerLeft,
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  title: Text(l10n.topicUnlinkFailureDetails),
+                  children: [
+                    for (final entry in failed)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4, bottom: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(entry.item.value),
+                            SelectableText(entry.reason),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(
+                MaterialLocalizations.of(dialogContext).closeButtonLabel,
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Future<void> _unlink(DailyNote note) async {
@@ -580,20 +1482,25 @@ class _SectionTitle extends StatelessWidget {
   );
 }
 
+String _cardTitle(DailyNote note, String untitled) =>
+    note.title.trim().isEmpty ? untitled : note.title;
+
 class DailyNoteCard extends StatelessWidget {
   const DailyNoteCard({
     super.key,
     required this.note,
     required this.onTap,
     this.trailing,
+    this.folderPath,
   });
   final DailyNote note;
   final VoidCallback onTap;
   final Widget? trailing;
+  final String? folderPath;
 
   @override
   Widget build(BuildContext context) {
-    final date = note.updatedAt;
+    final date = note.updatedAt.toLocal();
     final time =
         '${date.month.toString().padLeft(2, '0')}/${date.day.toString().padLeft(2, '0')}';
     return Card(
@@ -610,9 +1517,7 @@ class DailyNoteCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      note.title.trim().isEmpty
-                          ? context.l10n.dailynotes.untitledNote
-                          : note.title,
+                      _cardTitle(note, context.l10n.dailynotes.untitledNote),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: context.theme.typography.titleSmall.onSurface,
@@ -623,9 +1528,14 @@ class DailyNoteCard extends StatelessWidget {
                     time,
                     style: context.theme.typography.labelSmall.onSurfaceVariant,
                   ),
-                  if (trailing != null) trailing!,
+                  ?trailing,
                 ],
               ),
+              if (folderPath case final path?)
+                Text(
+                  path,
+                  style: context.theme.typography.labelSmall.onSurfaceVariant,
+                ),
               if (note.body.trim().isNotEmpty) ...[
                 const SizedBox(height: 5),
                 Text(
@@ -637,15 +1547,35 @@ class DailyNoteCard extends StatelessWidget {
               ],
               if (note.tags.isNotEmpty) ...[
                 const SizedBox(height: 7),
-                Text(
-                  [
-                    for (final tag in note.tags.take(2)) '#$tag',
-                    if (note.tags.length > 2) '+${note.tags.length - 2}',
-                  ].join('  '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.theme.typography.labelSmall.primary,
-                ),
+                if (note.tags.length <= 2)
+                  Text(
+                    [for (final tag in note.tags.take(2)) '#$tag'].join('  '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.theme.typography.labelSmall.primary,
+                  )
+                else
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          [for (final tag in note.tags.take(2)) '#$tag']
+                              .join('  '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.theme.typography.labelSmall.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '+${note.tags.length - 2}',
+                        maxLines: 1,
+                        softWrap: false,
+                        style: context.theme.typography.labelSmall.primary,
+                      ),
+                    ],
+                  ),
               ],
             ],
           ),
@@ -685,51 +1615,83 @@ class DailyNotesEmptyState extends StatelessWidget {
   );
 }
 
-Future<String?> _askName(BuildContext context, String title) {
-  var input = '';
-  return showDialog<String>(
-    context: context,
-    builder: (c) => AlertDialog(
-      title: Text(title),
-      content: TextField(
-        onChanged: (value) => input = value,
-        autofocus: true,
-        maxLength: 120,
-        onSubmitted: (name) {
-          if (name.trim().isNotEmpty) Navigator.pop(c, name.trim());
-        },
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c),
-          child: Text(context.l10n.dailynotes.cancel),
-        ),
-        TextButton(
-          onPressed: () {
-            if (input.trim().isNotEmpty) Navigator.pop(c, input.trim());
-          },
-          child: Text(context.l10n.dailynotes.confirm),
-        ),
-      ],
-    ),
-  );
-}
-
 Future<void> _createFolderIn(
   BuildContext context,
   DailyNotesStore store, {
   String? parentId,
-}) async {
-  final name = await _askName(context, context.l10n.dailynotes.newFolder);
-  if (name == null || !context.mounted) return;
-  try {
+}) => _showNameSaveDialog(
+  context,
+  title: context.l10n.dailynotes.newFolder,
+  save: (name) async {
     await store.createFolder(name, parentId: parentId);
-  } catch (_) {
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(context.l10n.dailynotes.saveFailed)));
-  }
+  },
+);
+
+Future<void> _showNameSaveDialog(
+  BuildContext context, {
+  required String title,
+  required Future<void> Function(String name) save,
+  String initialName = '',
+}) {
+  final t = context.l10n.dailynotes;
+  var input = initialName;
+  var saving = false;
+  var failed = false;
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialog) => StatefulBuilder(
+      builder: (context, update) {
+        Future<void> submit() async {
+          final name = input.trim();
+          if (saving || name.isEmpty) return;
+          update(() {
+            saving = true;
+            failed = false;
+          });
+          try {
+            await save(name);
+            if (dialog.mounted) Navigator.of(dialog).pop();
+          } catch (_) {
+            if (context.mounted) {
+              update(() {
+                saving = false;
+                failed = true;
+              });
+            }
+          }
+        }
+
+        return PopScope(
+          canPop: !saving,
+          child: AlertDialog(
+            title: Text(title),
+            content: TextFormField(
+              initialValue: initialName,
+              autofocus: true,
+              maxLength: 120,
+              readOnly: saving,
+              decoration: InputDecoration(
+                errorText: failed ? t.saveFailed : null,
+              ),
+              onChanged: (value) => input = value,
+              onFieldSubmitted: (_) => submit(),
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.of(dialog).pop(),
+                child: Text(t.cancel),
+              ),
+              TextButton(
+                onPressed: saving ? null : submit,
+                child: Text(t.confirm),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
 }
 
 /// Opens the same folder browser used by the notes workspace in manage mode.
@@ -808,29 +1770,39 @@ List<DailyFolder> _folderBranchPath(DailyNotesStore store, String? branchId) {
   return path.reversed.toList();
 }
 
+String _folderPathQuery(String query) => query.contains('/')
+    ? query.split('/').map((part) => part.trim()).join(' / ')
+    : query;
+
 List<_FolderPath> _searchFolderPaths(DailyNotesStore store, String query) {
-  final matches = _folderPaths(store)
-      .where((entry) => entry.path.toLowerCase().contains(query))
-      .toList();
+  final pathQuery = _folderPathQuery(query);
+  final matches = _folderPaths(store).where((entry) {
+    final path = entry.path.toLowerCase();
+    // Keep literal matches too: a folder name may itself contain a slash.
+    return path.contains(query) ||
+        (pathQuery != query && path.contains(pathQuery));
+  }).toList();
   // Preserve the original tree order within the exact and partial groups.
   return [
-    ...matches.where((entry) => _exactFolderPath(entry, query)),
-    ...matches.where((entry) => !_exactFolderPath(entry, query)),
+    ...matches.where((entry) => _exactFolderPath(entry, query, pathQuery)),
+    ...matches.where((entry) => !_exactFolderPath(entry, query, pathQuery)),
   ];
 }
 
-bool _exactFolderPath(_FolderPath entry, String query) =>
+bool _exactFolderPath(_FolderPath entry, String query, String pathQuery) =>
     entry.folder.name.toLowerCase() == query ||
-    entry.path.toLowerCase() == query;
+    entry.path.toLowerCase() == query ||
+    entry.path.toLowerCase() == pathQuery;
 
-/// Conservative local typo suggestions. Pinyin and alias dictionaries are
-/// deliberately not guessed by this provisional name-only matcher.
+/// Exact local full-pinyin and conservative name-only typo suggestions.
 List<_FolderPath> _suggestFolderPaths(
   DailyNotesStore store,
   String query,
   List<_FolderPath> matches,
 ) {
-  if (query.isEmpty || matches.any((entry) => _exactFolderPath(entry, query))) {
+  final pathQuery = _folderPathQuery(query);
+  if (query.isEmpty ||
+      matches.any((entry) => _exactFolderPath(entry, query, pathQuery))) {
     return const [];
   }
   final name = query.split('/').last.trim();
@@ -843,6 +1815,10 @@ List<_FolderPath> _suggestFolderPaths(
   for (var index = 0; index < indexed.length; index++) {
     final entry = indexed[index];
     if (matchedIds.contains(entry.folder.id)) continue;
+    if (matchesFullFolderPinyin(entry.folder.name, query)) {
+      suggestions.add((0, index, entry));
+      continue;
+    }
     final candidate = entry.folder.name.toLowerCase().runes.toList();
     if (candidate.length > 40 ||
         (candidate.length - input.length).abs() > limit) {
@@ -999,54 +1975,34 @@ class _FolderBrowserState extends State<_FolderBrowser> {
       return;
     }
     if (action == _FolderAction.rename) {
-      var name = folder.name;
-      final result = await showDialog<String>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(context.l10n.dailynotes.renameFolder),
-          content: TextFormField(
-            initialValue: folder.name,
-            maxLength: 120,
-            onChanged: (value) => name = value,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog),
-              child: Text(context.l10n.dailynotes.cancel),
-            ),
-            TextButton(
-              onPressed: () {
-                if (name.trim().isNotEmpty) Navigator.pop(dialog, name.trim());
-              },
-              child: Text(context.l10n.dailynotes.confirm),
-            ),
-          ],
-        ),
+      String? adjustedName;
+      await _showNameSaveDialog(
+        context,
+        title: context.l10n.dailynotes.renameFolder,
+        initialName: folder.name,
+        save: (name) async {
+          final renamed = await widget.store.renameFolder(folder.id, name);
+          if (renamed.name != name) adjustedName = renamed.name;
+        },
       );
-      if (result == null || !mounted) return;
-      try {
-        final renamed = await widget.store.renameFolder(folder.id, result);
-        if (mounted && renamed.name != result) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                context.l10n.dailynotes.folderRenamedTo(name: renamed.name),
-              ),
+      if (mounted && adjustedName != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.l10n.dailynotes.folderRenamedTo(name: adjustedName!),
             ),
-          );
-        }
-      } catch (_) {
-        _showError();
+          ),
+        );
       }
       return;
     }
     try {
       final plan = await widget.store.planFolderRemoval(folder.id);
       if (!mounted) return;
-      final parent = widget.store.folders
-          .where((f) => f.id == plan.parentId)
-          .firstOrNull;
-      final destination = parent?.name ?? context.l10n.dailynotes.uncategorized;
+      final parentPath = _folderBranchPath(widget.store, plan.parentId);
+      final destination = parentPath.isEmpty
+          ? context.l10n.dailynotes.uncategorized
+          : parentPath.map((folder) => folder.name).join(' / ');
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(

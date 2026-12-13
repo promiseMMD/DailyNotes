@@ -24,6 +24,7 @@ class _DailyNotesArchivedDiariesState extends State<DailyNotesArchivedDiaries> {
   late final _categories = getIt<CategoryRepository>();
   late final List<StreamSubscription<dynamic>> _updates;
   late Future<_ArchivedDiaries> _data;
+  bool _manualRetryActive = false;
 
   @override
   void initState() {
@@ -58,6 +59,19 @@ class _DailyNotesArchivedDiariesState extends State<DailyNotesArchivedDiaries> {
     });
   }
 
+  Future<void> _retry() async {
+    if (_manualRetryActive || !mounted) return;
+    _manualRetryActive = true;
+    _refresh();
+    try {
+      await _data;
+    } catch (_) {
+      // FutureBuilder shows the error and allows a new explicit retry.
+    } finally {
+      _manualRetryActive = false;
+    }
+  }
+
   Future<_ArchivedDiaries> _load() async {
     final diaries = await _diaries.getDiaryByCategory(archived: true);
     if (diaries.isEmpty) return (diaries, const <String, String>{});
@@ -87,10 +101,13 @@ class _DailyNotesArchivedDiariesState extends State<DailyNotesArchivedDiaries> {
             future: _data,
             builder: (context, snapshot) {
               if (snapshot.hasError) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
                 return ListTile(
                   title: Text(text.dailynotesNavigation.archiveLoadFailed),
                   trailing: TextButton(
-                    onPressed: _refresh,
+                    onPressed: _retry,
                     child: Text(text.dailynotes.retry),
                   ),
                 );

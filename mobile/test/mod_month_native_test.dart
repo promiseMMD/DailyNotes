@@ -66,6 +66,35 @@ void main() {
     expect((await diaries.getAllDiaries()).map((d)=>d.id), [topicId]);
   });
 
+  test('R139 read index includes visible legacy-only months without writing', () async {
+    Diary legacy(String id, String parent, DateTime date, {bool show = true}) =>
+        Diary.create(
+          title: id, content: body(id), contentText: id,
+          imageName: [], audioName: [], videoName: [],
+          tags: ['${ModDiary.entryPrefix}$parent'], type: DiaryType.tiptap,
+        ).copyWith(time: date.toUtc(), show: show);
+    final kept = legacy('kept legacy', topicId, DateTime(2024, 2, 29, 12));
+    await diaries.insertADiary(kept);
+    await diaries.insertADiary(
+      legacy('hidden legacy', topicId, DateTime(2024, 1, 12), show: false),
+    );
+    await diaries.insertADiary(
+      legacy('different topic', 'other-topic', DateTime(2023, 12, 20)),
+    );
+    final january = await native.load(topicId, month);
+    expect(january.months, [month]);
+    expect(january.readingMonths, unorderedEquals([month, '2024-02']));
+    final february = await native.load(topicId, '2024-02');
+    expect(february.legacyAppends.map((entry) => entry.id), [kept.id]);
+    expect(february.legacyAppends.single.contentText, 'kept legacy');
+    final pages = await db.customSelect(
+      'SELECT COUNT(*) AS n FROM mod_month_pages',
+    ).getSingle();
+    expect(pages.read<int>('n'), 0);
+    expect((await diaries.getAllDiaries()).length, 4);
+    expect(notifications, isEmpty);
+  });
+
   test('native create/edit preserves rich marks, event precision and stable identity', () async {
     final first = await native.commit(operation());
     final second = await native.commit(operation(base:first,text:'正文修改'));

@@ -32,6 +32,7 @@ class RichEditorToolbar extends StatefulWidget {
     this.toggleNesting,
     this.enableSimpleTablePreview = false,
     this.enableClipboardPreview = false,
+    this.enableSelectionPaste = false,
   });
 
   final af.EditorState editor;
@@ -43,6 +44,7 @@ class RichEditorToolbar extends StatefulWidget {
   final DocumentToggleNesting? toggleNesting;
   final bool enableSimpleTablePreview;
   final bool enableClipboardPreview;
+  final bool enableSelectionPaste;
   final Widget child;
 
   /// Loads usable user-imported font families for the formatting picker.
@@ -758,7 +760,10 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       simpleTableCellTextSpan(widget.editor, selection) != null;
 
   bool _canUsePreviewClipboard(af.Selection selection) =>
-      widget.enableClipboardPreview &&
+      widget.enableClipboardPreview && _canPasteText(selection);
+
+  bool _canPasteText(af.Selection selection) =>
+      (widget.enableClipboardPreview || widget.enableSelectionPaste) &&
       _editable &&
       selection.isSingle &&
       widget.editor.selectionType != af.SelectionType.block &&
@@ -836,8 +841,9 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           : _linkSpansFor(session.selection) != null
           ? 6
           : 5;
-      final itemCount =
-          baseItemCount + (_canUsePreviewClipboard(session.selection) ? 2 : 0);
+      final clipboardItems = widget.enableClipboardPreview ? 2 : 1;
+      final itemCount = baseItemCount +
+          (_canPasteText(session.selection) ? clipboardItems : 0);
       final maxColumns = (bounds.width / itemWidth).floor();
       if (maxColumns < 1) {
         if (_floating != null) setState(() => _floating = null);
@@ -997,7 +1003,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                         context.l10n.dailynotes.editorCutPlainText,
                         LucideIcons.scissors,
                         floating.session,
-                        () => unawaited(_runPreviewClipboard(cut: true)),
+                        () => unawaited(_runClipboard(cut: true)),
                       ),
                     ),
                   SizedBox(
@@ -1012,16 +1018,18 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                       requiresEditing: false,
                     ),
                   ),
-                  if (_canUsePreviewClipboard(floating.session.selection))
+                  if (_canPasteText(floating.session.selection))
                     SizedBox(
                       width: 42,
                       height: 44,
                       child: _floatingButton(
-                        'paste-preview',
+                        widget.enableClipboardPreview
+                            ? 'paste-preview'
+                            : 'paste-plain-text',
                         context.l10n.dailynotes.editorPastePlainText,
                         LucideIcons.clipboardPaste,
                         floating.session,
-                        () => unawaited(_runPreviewClipboard(cut: false)),
+                        () => unawaited(_runClipboard(cut: false)),
                       ),
                     ),
                   SizedBox(
@@ -1200,11 +1208,12 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     );
   }
 
-  Future<void> _runPreviewClipboard({required bool cut}) async {
+  Future<void> _runClipboard({required bool cut}) async {
     final session = _capture();
     if (_busy ||
         session == null ||
-        !_canUsePreviewClipboard(session.selection) ||
+        !_canPasteText(session.selection) ||
+        (cut && !widget.enableClipboardPreview) ||
         (cut && session.selection.isCollapsed) ||
         _formatSession != null) {
       return;
@@ -1242,7 +1251,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         keyboard.inputRevision == inputRevision &&
         keyboard.isInputSettled &&
         _sessionValid(session) &&
-        _canUsePreviewClipboard(session.selection);
+        (!cut || widget.enableClipboardPreview) &&
+        _canPasteText(session.selection);
 
     final clipboard = PlainTextClipboardEditor(
       readText: () async =>
@@ -2573,7 +2583,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           l10n.dailynotes.editorCutPlainText,
           LucideIcons.scissors,
           canClipboard && isRange
-              ? () => unawaited(_runPreviewClipboard(cut: true))
+              ? () => unawaited(_runClipboard(cut: true))
               : null,
         ),
         _ToolbarAction(
@@ -2581,7 +2591,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           l10n.dailynotes.editorPastePlainText,
           LucideIcons.clipboardPaste,
           canClipboard
-              ? () => unawaited(_runPreviewClipboard(cut: false))
+              ? () => unawaited(_runClipboard(cut: false))
               : null,
         ),
       ],

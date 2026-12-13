@@ -139,6 +139,8 @@ export function canApplyRemoteRead(
     !(hasDirtyDraft && editGenerationAtRequest !== currentEditGeneration)
 }
 
+export type TagNote = {id:string,title:string,folderPath:string|null,revision:number}
+
 export class LanClient {
   constructor(private readonly fetcher: typeof fetch = fetch) {}
   private csrf: string | null = null
@@ -149,7 +151,7 @@ export class LanClient {
     return !!this.csrf
   }
 
-  protected async call<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
+  protected async call<T>(url: string, method = 'GET', body?: unknown, expectedStatus?: number): Promise<T> {
     const write = method !== 'GET'
     if (write && !this.csrf) throw new LanApiError('pairing_required',401)
     const controller = new AbortController()
@@ -167,8 +169,31 @@ export class LanClient {
     try { result = await response.json() }
     catch { throw new LanApiError('invalid_response', response.status) }
     if (!response.ok) throw new LanApiError(typeof result.error==='string' ? result.error : 'request_failed',response.status)
+    if (expectedStatus !== undefined && response.status !== expectedStatus)
+      throw new LanApiError('invalid_response',response.status)
     return result as T
     } finally { clearTimeout(timeout) }
+  }
+
+  async tagNotes():Promise<TagNote[]> {
+    const rows=await this.call<unknown>('/api/note-tags','GET',undefined,200)
+    const ids=new Set<string>()
+    if(!Array.isArray(rows))throw new LanApiError('invalid_response',502)
+    return rows.map(row=>{
+      if(!isObject(row)||typeof row.id!=='string'||!row.id||ids.has(row.id)||
+        typeof row.title!=='string'||(row.folderPath!==null&&typeof row.folderPath!=='string')||
+        typeof row.revision!=='number'||!Number.isSafeInteger(row.revision))
+        throw new LanApiError('invalid_response',502)
+      ids.add(row.id)
+      return {id:row.id,title:row.title,folderPath:row.folderPath,revision:row.revision}
+    })
+  }
+
+  async appendTag({id,revision}:TagNote,tag:string):Promise<boolean> {
+    const result=await this.call<unknown>('/api/note-tags','POST',{id,revision,tag},200)
+    if(!isObject(result)||typeof result.changed!=='boolean')
+      throw new LanApiError('invalid_response',502)
+    return result.changed
   }
 
   async list(): Promise<DiaryPreview[]> {
