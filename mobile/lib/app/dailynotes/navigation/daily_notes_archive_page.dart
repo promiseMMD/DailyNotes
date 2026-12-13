@@ -105,7 +105,9 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
     }
   }
 
-  Future<void> _openNote(DailyNote note) async {
+  Future<void> _openNote(String id) async {
+    final note = widget.store.notes.where((item) => item.id == id).firstOrNull;
+    if (note == null) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => RichNoteEditorPage(store: widget.store, note: note),
@@ -308,6 +310,6 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
           : note.title,
     ),
     trailing: const Icon(LucideIcons.chevronRight),
-    onTap: () => _openNote(note),
+    onTap: () => _openNote(note.id),
   );
 }

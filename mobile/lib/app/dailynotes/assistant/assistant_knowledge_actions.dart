@@ -1,3 +1,5 @@
+import 'package:moodiary_assistant/moodiary_assistant.dart'
+    show AssistantNoteSource, LocalNoteCitationBody;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
@@ -54,7 +56,14 @@ class _KnowledgePage extends StatefulWidget {
 }
 
 class _KnowledgePageState extends State<_KnowledgePage> {
+  final _search = TextEditingController();
   String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -73,9 +82,23 @@ class _KnowledgePageState extends State<_KnowledgePage> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: TextField(
+                controller: _search,
                 decoration: InputDecoration(
                   labelText: t.assistantKnowledgeSearch,
                   prefixIcon: const Icon(LucideIcons.search),
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          key: const ValueKey(
+                            'assistant-knowledge-clear-query',
+                          ),
+                          tooltip: t.clearFolderSearch,
+                          icon: const Icon(LucideIcons.x),
+                          onPressed: () => setState(() {
+                            _search.clear();
+                            _query = '';
+                          }),
+                        ),
                 ),
                 onChanged: (value) =>
                     setState(() => _query = value.trim().toLowerCase()),
@@ -88,37 +111,61 @@ class _KnowledgePageState extends State<_KnowledgePage> {
                 if (widget.search && _query.isEmpty) {
                   return Center(child: Text(t.assistantKnowledgeSearchHint));
                 }
-                final topics = widget.store.topics.where(
-                  (topic) => topic.title.toLowerCase().contains(_query),
-                );
+                final allTopics = widget.store.topics;
+                final activeIds = widget.search
+                    ? const <String>{}
+                    : {for (final topic in allTopics) topic.id};
+                final topics = allTopics.where(
+                  (topic) => widget.search
+                      ? topic.title.toLowerCase().contains(_query)
+                      : !activeIds.contains(topic.parentId),
+                ).toList(growable: false);
+                final topicPaths = widget.search
+                    ? _duplicateTopicPaths(topics, allTopics)
+                    : const <String, String>{};
+                final tagQuery = _query.startsWith('#')
+                    ? _query.substring(1).trim()
+                    : _query;
                 final notes = widget.search
                     ? widget.store.unarchivedNotes.where(
                         (note) =>
                             note.title.toLowerCase().contains(_query) ||
                             note.body.toLowerCase().contains(_query) ||
-                            note.tags.any(
-                              (tag) => tag.toLowerCase().contains(_query),
-                            ),
-                      )
+                            (tagQuery.isNotEmpty &&
+                                note.tags.any(
+                                  (tag) => tag.toLowerCase().contains(tagQuery),
+                                )),
+                      ).toList(growable: false)
                     : const <DailyNote>[];
+                final rows = _NoteRows(context, widget.store, notes);
+                final sources = <int, AssistantNoteSource>{
+                  for (final (index, note) in notes.take(5).indexed)
+                    index + 1: (
+                      id: note.id,
+                      title: rows.title(note),
+                      excerpt: _searchExcerpt(note.body, _query),
+                    ),
+                };
                 final entries = [
-                  for (final topic in topics)
-                    ListTile(
-                      leading: const Icon(LucideIcons.folderTree),
-                      title: Text(topic.title),
-                      trailing: const Icon(LucideIcons.chevronRight),
-                      onTap: () => Navigator.of(context).push<void>(
-                        MaterialPageRoute(
-                          builder: (_) => _TopicNotesPage(
-                            store: widget.store,
-                            topicId: topic.id,
-                            title: topic.title,
-                          ),
-                        ),
+                  if (sources.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: LocalNoteCitationBody(
+                        key: ValueKey(_query),
+                        heading: t.assistantKnowledgeExcerpts,
+                        text: sources.keys
+                            .map((number) => '[$number]')
+                            .join(' '),
+                        sources: sources,
                       ),
                     ),
-                  for (final note in notes)
-                    _NoteResult(store: widget.store, note: note),
+                  for (final topic in topics)
+                    _TopicResult(
+                      store: widget.store,
+                      topic: topic,
+                      parentPath: topicPaths[topic.id],
+                    ),
+                  for (final note in notes) rows.build(note),
                 ];
                 return entries.isEmpty
                     ? Center(
@@ -141,6 +188,97 @@ class _KnowledgePageState extends State<_KnowledgePage> {
   }
 }
 
+String _searchExcerpt(String body, String query) {
+  const limit = 120;
+  final characters = body.characters;
+  final prefix = characters.take(limit).toString();
+  if (prefix.length == body.length) return body;
+
+  final match = body.toLowerCase().indexOf(query);
+  if (match < 0 || prefix.toLowerCase().contains(query)) return '$prefix…';
+
+  // Search offsets count UTF-16 units in the lowercase text. Slice the
+  // original by grapheme instead, including when lowercase expands a letter.
+  var offset = 0;
+  var first = 0;
+  var matched = 0;
+  for (final character in characters) {
+    final end = offset + character.toLowerCase().length;
+    if (end <= match) {
+      first++;
+    } else {
+      matched++;
+    }
+    offset = end;
+    if (offset >= match + query.length) break;
+  }
+  final context = (limit - matched.clamp(0, limit)) ~/ 2;
+  final start = (first - context).clamp(0, characters.length - limit);
+  final window = characters.skip(start).take(limit).toString();
+  return '${start > 0 ? '…' : ''}$window${start + limit < characters.length ? '…' : ''}';
+}
+
+Map<String, String> _duplicateTopicPaths(
+  List<KnowledgeTopic> matches,
+  Iterable<KnowledgeTopic> allTopics,
+) {
+  final seen = <String>{};
+  final duplicate = <String>{};
+  String label(KnowledgeTopic topic) => topic.title.trim().toLowerCase();
+  for (final topic in matches) {
+    if (!seen.add(label(topic))) duplicate.add(label(topic));
+  }
+  if (duplicate.isEmpty) return const {};
+  final byId = {for (final topic in allTopics) topic.id: topic};
+  final paths = <String, String>{};
+  for (final topic in matches) {
+    if (!duplicate.contains(label(topic))) continue;
+    final ancestors = <String>[];
+    final visited = <String>{topic.id};
+    var parentId = topic.parentId;
+    while (parentId != null && visited.add(parentId)) {
+      final parent = byId[parentId];
+      if (parent == null) break;
+      final name = parent.title.trim();
+      if (name.isNotEmpty) ancestors.add(name);
+      parentId = parent.parentId;
+    }
+    if (ancestors.isNotEmpty) paths[topic.id] = ancestors.reversed.join(' / ');
+  }
+  return paths;
+}
+
+class _TopicResult extends StatelessWidget {
+  const _TopicResult({required this.store, required this.topic, this.parentPath});
+
+  final DailyNotesStore store;
+  final KnowledgeTopic topic;
+  final String? parentPath;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    key: ValueKey(topic.id),
+    leading: const Icon(LucideIcons.folderTree),
+    title: Text(topic.title),
+    subtitle: parentPath == null
+        ? null
+        : Text(parentPath!, maxLines: 2, overflow: TextOverflow.ellipsis),
+    trailing: const Icon(LucideIcons.chevronRight),
+    onTap: () {
+      if (!store.topics.any((current) => current.id == topic.id)) return;
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => _TopicNotesPage(
+            store: store,
+            topicId: topic.id,
+            title: topic.title,
+          ),
+        ),
+      );
+    },
+  );
+}
+
 class _TopicNotesPage extends StatelessWidget {
   const _TopicNotesPage({
     required this.store,
@@ -158,21 +296,84 @@ class _TopicNotesPage extends StatelessWidget {
     body: ListenableBuilder(
       listenable: store,
       builder: (context, _) {
+        final children = store.topics
+            .where((topic) => topic.parentId == topicId)
+            .toList(growable: false);
         final notes = store.unarchivedNotesForTopic(topicId);
-        return notes.isEmpty
+        final rows = _NoteRows(context, store, notes, crossFolderOnly: true);
+        return children.isEmpty && notes.isEmpty
             ? Center(child: Text(context.l10n.dailynotes.noLinkedNotes))
             : ListView.builder(
-                itemCount: notes.length,
-                itemBuilder: (_, i) =>
-                    _NoteResult(store: store, note: notes[i]),
+                itemCount: children.length + notes.length,
+                itemBuilder: (_, i) => i < children.length
+                    ? _TopicResult(store: store, topic: children[i])
+                    : rows.build(notes[i - children.length], topicId: topicId),
               );
       },
     ),
   );
 }
 
+class _NoteRows {
+  _NoteRows(
+    BuildContext context,
+    this.store,
+    List<DailyNote> notes, {
+    bool crossFolderOnly = false,
+  }) : _untitled = context.l10n.dailynotes.untitledNote,
+       _uncategorized = context.l10n.dailynotes.uncategorized {
+    final firstFolder = <String, String?>{};
+    for (final note in notes) {
+      final label = title(note);
+      if (!firstFolder.containsKey(label)) {
+        firstFolder[label] = note.folderId;
+      } else if (!crossFolderOnly || firstFolder[label] != note.folderId) {
+        _duplicates.add(label);
+      }
+    }
+  }
+
+  final DailyNotesStore store;
+  final String _untitled;
+  final String _uncategorized;
+  final _duplicates = <String>{};
+  final _paths = <String?, String>{};
+
+  String title(DailyNote note) =>
+      note.title.trim().isEmpty ? _untitled : note.title;
+
+  Widget build(DailyNote note, {String? topicId}) {
+    final label = title(note);
+    final path = !_duplicates.contains(label)
+        ? null
+        : _paths.putIfAbsent(note.folderId, () {
+            final value = store.folderPathSnapshot(note.folderId)?.path;
+            return value == null || value.isEmpty ? _uncategorized : value;
+          });
+    return _NoteResult(
+      key: ValueKey((topicId, note.id)),
+      store: store,
+      note: note,
+      title: label,
+      folderPath: path,
+      topicId: topicId,
+    );
+  }
+}
+
 class _NoteResult extends StatelessWidget {
-  const _NoteResult({required this.store, required this.note});
+  const _NoteResult({
+    super.key,
+    this.topicId,
+    required this.store,
+    required this.note,
+    required this.title,
+    this.folderPath,
+  });
+
+  final String title;
+  final String? topicId;
+  final String? folderPath;
 
   final DailyNotesStore store;
   final DailyNote note;
@@ -180,14 +381,37 @@ class _NoteResult extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListTile(
     leading: const Icon(LucideIcons.notebookPen),
-    title: Text(note.title),
-    subtitle: note.body.trim().isEmpty
-        ? null
-        : Text(note.body, maxLines: 2, overflow: TextOverflow.ellipsis),
-    onTap: () => Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => RichNoteEditorPage(store: store, note: note),
-      ),
-    ),
+    title: Text(title),
+    subtitle: folderPath == null
+        ? (note.body.trim().isEmpty
+            ? null
+            : Text(note.body, maxLines: 2, overflow: TextOverflow.ellipsis))
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(folderPath!, maxLines: 2, overflow: TextOverflow.ellipsis),
+              if (note.body.trim().isNotEmpty)
+                Text(note.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+            ],
+          ),
+    onTap: () {
+      if (!context.mounted) return;
+      final topic = topicId;
+      final current = topic == null
+          ? store.unarchivedNotes.where((n) => n.id == note.id).firstOrNull
+          : store.unarchivedNotesForTopic(topic).where((n) => n.id == note.id).firstOrNull;
+      if (current == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.l10n.dailynotes.batchMoveNoteChanged)),
+        );
+        return;
+      }
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => RichNoteEditorPage(store: store, note: current),
+        ),
+      );
+    },
   );
 }

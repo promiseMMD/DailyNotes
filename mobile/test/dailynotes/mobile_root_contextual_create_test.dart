@@ -1,0 +1,3101 @@
+import 'dart:async';
+
+import 'package:appflowy_editor/appflowy_editor.dart' as af;
+import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moodiary_assistant/moodiary_assistant.dart';
+import 'package:moodiary_assistant/src/data/chat_repository.dart';
+import 'package:moodiary_assistant/src/data/llm_provider_repository.dart';
+import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_di/moodiary_di.dart';
+import 'package:moodiary_diary/moodiary_diary.dart' show DiaryDateLayout;
+import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/diary/rich_diary_page.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
+import 'package:moodiary_mobile/app/dailynotes/navigation/theme_style_preference.dart';
+import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
+import 'package:moodiary_mobile/app/dailynotes/notes/rich_note_editor_page.dart';
+import 'package:moodiary_mobile/app/dailynotes/todos/task_groups.dart';
+import 'package:moodiary_mobile/app/dailynotes/todos/todo_editor_page.dart';
+import 'package:moodiary_models/moodiary_models.dart';
+import 'package:moodiary_mobile/app/router/router.dart';
+import 'package:moodiary_mobile/app/shell/root_shell.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
+import 'package:moodiary_storage/testing.dart';
+import 'package:moodiary_sync/moodiary_sync.dart';
+import 'package:mui/mui.dart';
+
+class _OfflineAssistantProbe implements AssistantService {
+  int calls = 0;
+
+  @override
+  Stream<AssistantStreamEvent> chat(AssistantChatRequest request) {
+    calls++;
+    return const Stream<AssistantStreamEvent>.empty();
+  }
+}
+
+class _IdleSyncRunner implements SyncRunner {
+  @override
+  final ValueNotifier<SyncStatus> status = ValueNotifier(const SyncStatus());
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _PausedUnlinkStore extends DailyNotesStore {
+  _PausedUnlinkStore(super.database);
+
+  final release = Completer<void>();
+  final calls = <(String, String)>[];
+
+  @override
+  Future<void> unlinkNote(String noteId, String topicId) async {
+    calls.add((noteId, topicId));
+    await release.future;
+    await super.unlinkNote(noteId, topicId);
+  }
+}
+
+class _FailOneDiaryDeletion extends DiaryRepository {
+  _FailOneDiaryDeletion(super.database);
+
+  String? failOnce;
+  final attempted = <String>[];
+
+  @override
+  Future<void> setVisibility(Diary diary, {required bool show}) async {
+    if (!show) {
+      attempted.add(diary.id);
+      if (diary.id == failOnce) {
+        failOnce = null;
+        throw StateError('synthetic diary trash failure');
+      }
+    }
+    await super.setVisibility(diary, show: show);
+  }
+}
+
+void main() {
+  late MoodiaryDatabase database;
+  late DiaryRepository diaries;
+
+  setUpAll(() async {
+    await setupPluralResolvers();
+    await LocaleSettings.setLocale(AppLocale.zh);
+  });
+
+  setUp(() {
+    database = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    diaries = DiaryRepository(database);
+    final secure = MemorySecureKVStorage();
+    getIt.registerSingleton<MoodiaryDatabase>(database);
+    getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
+    getIt.registerSingleton<ISecureKVStorage>(secure);
+    getIt.registerSingleton<DiaryRepository>(diaries);
+    getIt.registerSingleton<CategoryRepository>(CategoryRepository(database));
+    getIt.registerSingleton<PlaceRepository>(PlaceRepository(database));
+    getIt.registerSingleton<OpenDiaryRegistry>(OpenDiaryRegistry());
+    getIt.registerSingleton<SyncPendingTracker>(SyncPendingTracker());
+    getIt.registerSingleton<SyncDirtyTracker>(SyncDirtyTracker());
+    final sync = _IdleSyncRunner();
+    getIt.registerSingleton<SyncRunner>(
+      sync,
+      dispose: (_) => sync.status.dispose(),
+    );
+    getIt.registerSingleton<LlmProviderRepository>(
+      LlmProviderRepository(database, secure),
+    );
+    MoodiaryKVs.assistantDisclaimerAccepted.set(true);
+  });
+
+  tearDown(() async {
+    await getIt.reset();
+    await database.close();
+  });
+
+  Finder navItem(Finder child) =>
+      find.descendant(of: find.byType(MNavBar), matching: child);
+
+  Future<GoRouter> mount(
+    WidgetTester tester, {
+    Size size = const Size(430, 900),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final router = createMobileRouter(
+      navigatorKey: GlobalKey<NavigatorState>(),
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: TranslationProvider(
+          child: MaterialApp.router(
+            routerConfig: router,
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              af.AppFlowyEditorLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            builder: (context, child) =>
+                // Match the application's current Material wrapper.
+                // ignore: deprecated_member_use
+                MaterialUiCompatibilityBridge(child: child!),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MobileRootShell), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    return router;
+  }
+
+  Future<void> tapTab(WidgetTester tester, String label, int index) async {
+    await tester.tap(navItem(find.text(label)));
+    await tester.pumpAndSettle();
+    expect(tester.widget<MNavBar>(find.byType(MNavBar)).selectedIndex, index);
+    expect(tester.takeException(), isNull);
+  }
+
+  Future<void> tapAction(WidgetTester tester, String tooltip) async {
+    final action = navItem(find.byTooltip(tooltip));
+    expect(action, findsOneWidget);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  }
+
+  Future<void> expectTabAndUnmount(
+    WidgetTester tester,
+    int index,
+    String tooltip,
+  ) async {
+    expect(find.text(l10n.dailynotes.unsavedChanges), findsNothing);
+    expect(find.byType(MobileRootShell), findsOneWidget);
+    expect(tester.widget<MNavBar>(find.byType(MNavBar)).selectedIndex, index);
+    expect(navItem(find.byTooltip(tooltip)), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> backToTab(
+    WidgetTester tester,
+    int index,
+    String tooltip, {
+    bool useToolbar = false,
+  }) async {
+    if (useToolbar) {
+      await tester.tap(find.byType(BackButton));
+    } else {
+      await tester.binding.handlePopRoute();
+    }
+    await tester.pumpAndSettle();
+    await expectTabAndUnmount(tester, index, tooltip);
+  }
+
+  testWidgets('bottom diary action opens the real new diary route', (
+    tester,
+  ) async {
+    await mount(tester);
+    final action = l10n.app.homePageAddDiaryButton;
+    await tapAction(tester, action);
+    expect(
+      GoRouterState.of(tester.element(find.byType(RichDiaryPage))).uri.path,
+      NewDiaryRoute.path,
+    );
+    final page = tester.widget<RichDiaryPage>(find.byType(RichDiaryPage));
+    expect(page.diary, isNull);
+    expect(page.categoryId, isNull);
+    await backToTab(tester, 0, action);
+    expect(await diaries.getAllDiaries(), isEmpty);
+  });
+
+  testWidgets('bottom todo action opens a new task for the selected day', (
+    tester,
+  ) async {
+    await mount(tester);
+    final action = l10n.dailynotes.addTask;
+    await tapTab(tester, l10n.dailynotes.todosTitle, 1);
+    expect(find.byKey(const ValueKey('todo-upcoming-shortcut')), findsNothing);
+    final today = DateTime.now();
+    final day = today.day == 15 ? 14 : 15;
+    final chosenDay = DateTime(today.year, today.month, day);
+    await tester.tap(find.byTooltip(l10n.dailynotes.chooseDate));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(CalendarDatePicker),
+        matching: find.text(day.toString()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tapAction(tester, action);
+    final page = tester.widget<DailyNotesTodoEditorPage>(
+      find.byType(DailyNotesTodoEditorPage),
+    );
+    expect(page.task, isNull);
+    expect(page.initialDueDate, taskCalendarDay(chosenDay));
+    expect(page.store.tasks, isEmpty);
+    await backToTab(tester, 1, action, useToolbar: true);
+    expect(page.store.tasks, isEmpty);
+  });
+
+  testWidgets('ordinary note search distinguishes matching titles by path', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final east = await seed.createFolder('East');
+    final west = await seed.createFolder('West');
+    final first = await seed.saveNote(
+      title: 'Inspection', body: 'Same result', folderId: east.id,
+    );
+    final second = await seed.saveNote(
+      title: 'Inspection', body: 'Same result', folderId: west.id,
+    );
+    final distinct = await seed.saveNote(
+      title: 'Inspection checklist', body: 'Unique', folderId: east.id,
+    );
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await mount(tester, size: const Size(320, 800));
+    await tapTab(tester, l10n.dailynotes.notesTitle, 2);
+    await tester.tap(find.byTooltip(l10n.dailynotes.searchNotes));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Inspection');
+    await tester.pumpAndSettle();
+    final unique = find.byKey(ValueKey(distinct.id));
+    expect(
+      find.descendant(of: unique, matching: find.text('East')),
+      findsNothing,
+    );
+    for (final entry in [(first, 'East'), (second, 'West')]) {
+      final (note, path) = entry;
+      final card = find.byKey(ValueKey(note.id));
+      await tester.ensureVisible(card);
+      expect(find.descendant(of: card, matching: find.text(path)), findsOneWidget);
+      await tester.tap(find.descendant(of: card, matching: find.text(path)));
+      await tester.pumpAndSettle();
+      final editor = tester.widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage));
+      expect(editor.note!.id, note.id);
+      expect(editor.store.pendingOperationCount, pending);
+      await tester.tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byType(RichNoteEditorPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('frequent folders distinguish matching names by path', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    for (final name in ['East', 'West']) {
+      final parent = await seed.createFolder(name);
+      final child = await seed.createFolder('Logs', parentId: parent.id);
+      await seed.saveNote(title: '$name note', body: 'x', folderId: child.id);
+    }
+    seed.dispose();
+    await mount(tester, size: const Size(320, 800));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await tapTab(tester, l10n.dailynotes.notesTitle, 2);
+    for (final name in ['East', 'West']) {
+      expect(find.widgetWithText(ActionChip, name), findsOneWidget);
+      final chip = find.widgetWithText(ActionChip, '$name / Logs');
+      await tester.ensureVisible(chip);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(find.text('$name note'), findsOneWidget);
+      expect(find.text(name == 'East' ? 'West note' : 'East note'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('today opens only unfinished tasks in the next seven days', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final today = taskCalendarDay(DateTime.now());
+    DateTime day(int offset) =>
+        DateTime(today.year, today.month, today.day + offset);
+    for (final offset in [-1, 0, 1, 8]) {
+      await seed.saveTask(title: 'Day $offset', dueAt: day(offset));
+    }
+    await seed.saveTask(title: 'Done', dueAt: day(2), completed: true);
+    await seed.saveTask(title: 'Undated');
+    final target = await seed.saveTask(title: 'Day 7', dueAt: day(7));
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await mount(tester, size: const Size(320, 1000));
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.todosTitle, 1);
+    final shortcut = find.byKey(const ValueKey('todo-upcoming-shortcut'));
+    final count = find.text('${t.nextSevenDays} · 2');
+    expect(count.hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('todo-overdue-shortcut')), findsOneWidget);
+    expect(find.text('Day 0'), findsOneWidget);
+    expect(find.text('Undated'), findsOneWidget);
+    await tester.tap(shortcut);
+    await tester.pumpAndSettle();
+    expect(find.text('Day 1'), findsOneWidget);
+    for (final title in ['Day -1', 'Day 0', 'Day 8', 'Done', 'Undated']) {
+      expect(find.text(title), findsNothing);
+    }
+    expect(find.byType(Checkbox), findsNothing);
+    await tester.tap(find.text('Day 7').hitTestable());
+    await tester.pumpAndSettle();
+    final editor = tester.widget<DailyNotesTodoEditorPage>(
+      find.byType(DailyNotesTodoEditorPage),
+    );
+    expect(editor.task!.id, target.id);
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byType(BackButton).hitTestable());
+      await tester.pumpAndSettle();
+    }
+    expect(count.hitTestable(), findsOneWidget);
+    expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 0);
+    await tester.tap(find.byTooltip(t.chooseDate));
+    await tester.pumpAndSettle();
+    final picker = find.byType(CalendarDatePicker);
+    expect(tester.widget<CalendarDatePicker>(picker).initialDate, today);
+    final other = today.day == 10 ? 11 : 10;
+    final date = find.descendant(of: picker, matching: find.text('$other'));
+    await tester.ensureVisible(date);
+    await tester.pumpAndSettle();
+    await tester.tap(date.hitTestable());
+    await tester.pumpAndSettle();
+    expect(shortcut, findsNothing);
+    expect(editor.store.pendingOperationCount, pending);
+    await expectTabAndUnmount(tester, 1, t.addTask);
+  });
+
+  testWidgets('upcoming dates distinguish identical long task titles', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final now = DateTime.now();
+    const title = 'Review the monthly project plan with the whole team';
+    final tasks = [
+      for (final offset in [1, 7])
+        await seed.saveTask(
+          title: title,
+          body: 'Same details',
+          dueAt: DateTime(now.year, now.month, now.day + offset),
+        ),
+    ];
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await mount(tester, size: const Size(320, 1000));
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.todosTitle, 1);
+    final shortcut = find.byKey(const ValueKey('todo-upcoming-shortcut'));
+    await tester.tap(shortcut.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text(title), findsNWidgets(2));
+    final dates = MaterialLocalizations.of(tester.element(find.text(title).first));
+    final yearEnd = DateTime(2026, 12, 30);
+    for (final date in [DateTime(2026, 12, 31), DateTime(2027, 1, 1)]) {
+      expect(taskDateGroup(date, yearEnd), TaskDateGroup.nextSevenDays);
+      final sameDayNextYear = DateTime(date.year + 1, date.month, date.day);
+      expect(dates.formatShortDate(date), isNot(dates.formatShortDate(sameDayNextYear)));
+    }
+    for (final task in tasks) {
+      final date = find.text(dates.formatShortDate(task.dueAt!));
+      expect(date, findsOneWidget);
+      await tester.ensureVisible(date);
+      await tester.pumpAndSettle();
+      await tester.tap(date.hitTestable());
+      await tester.pumpAndSettle();
+      final editor = tester.widget<DailyNotesTodoEditorPage>(
+        find.byType(DailyNotesTodoEditorPage),
+      );
+      expect(editor.task!.id, task.id);
+      await tester.tap(find.byType(BackButton).hitTestable());
+      await tester.pumpAndSettle();
+      expect(editor.store.pendingOperationCount, pending);
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(shortcut, findsOneWidget);
+    await expectTabAndUnmount(tester, 1, t.addTask);
+  });
+
+  testWidgets('grouped todo creation uses today without replacing the selected day', (
+    tester,
+  ) async {
+    await mount(tester, size: const Size(320, 800));
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.todosTitle, 1);
+    final now = DateTime.now();
+    final day = now.day == 10 ? 9 : 10;
+    final selected = DateTime(now.year, now.month, day);
+    await tester.tap(find.byTooltip(text.chooseDate));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+      of: find.byType(CalendarDatePicker),
+      matching: find.text(day.toString()),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(Tab, text.groupedTodos));
+    await tester.pumpAndSettle();
+    expect(find.byType(CalendarDatePicker), findsNothing);
+    await tapAction(tester, text.addTask);
+    final grouped = tester.widget<DailyNotesTodoEditorPage>(
+      find.byType(DailyNotesTodoEditorPage),
+    );
+    expect(grouped.task, isNull);
+    expect(grouped.initialDueDate, taskCalendarDay(now));
+    expect(grouped.initialDueDate, isNot(taskCalendarDay(selected)));
+    expect(grouped.store.tasks, isEmpty);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(Tab, text.todayTodos));
+    await tester.pumpAndSettle();
+    await tapAction(tester, text.addTask);
+    final today = tester.widget<DailyNotesTodoEditorPage>(
+      find.byType(DailyNotesTodoEditorPage),
+    );
+    expect(today.initialDueDate, taskCalendarDay(selected));
+    await backToTab(tester, 1, text.addTask, useToolbar: true);
+    expect(today.store.tasks, isEmpty);
+  });
+
+  testWidgets(
+    'existing todo may select a real list without writing until save',
+    (tester) async {
+      final seed = DailyNotesStore(database);
+      final day = taskCalendarDay(DateTime.now());
+      const from = 'Field work';
+      const dest = 'Office / planning checklists and long follow-up notes';
+      await seed.open();
+      final target = await seed.saveTask(
+        title: 'Move this task',
+        body: 'Keep this body',
+        listName: from,
+        dueAt: day,
+      );
+      final untouched = await seed.saveTask(
+        title: 'Other task',
+        listName: dest,
+        dueAt: day,
+      );
+      final pending = seed.pendingOperationCount;
+      seed.dispose();
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await mount(tester, size: const Size(320, 900));
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.todosTitle, 1);
+      final page = find.byType(DailyNotesTodoEditorPage);
+      Future<void> openTask() async {
+        await tester.tap(find.text(target.title).hitTestable());
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<DailyNotesTodoEditorPage>(page).task!.id,
+          target.id,
+        );
+      }
+
+      final row = find.byKey(const ValueKey('todo-list-membership'));
+      final choice = find.byKey(const ValueKey(('todo-list-choice', dest)));
+      Future<void> choose() async {
+        await tester.ensureVisible(row);
+        await tester.pumpAndSettle();
+        expect(
+          row.hitTestable(),
+          findsOneWidget,
+          reason: 'Missing existing-list picker',
+        );
+        await tester.tap(row.hitTestable());
+        await tester.pumpAndSettle();
+        expect(choice.hitTestable(), findsOneWidget);
+        await tester.tap(choice.hitTestable());
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: row, matching: find.text(dest)),
+          findsOneWidget,
+        );
+      }
+
+      await openTask();
+      var editor = tester.widget<DailyNotesTodoEditorPage>(page);
+      await choose();
+      expect(editor.store.pendingOperationCount, pending);
+      expect(
+        editor.store.tasks.singleWhere((task) => task.id == target.id).listName,
+        from,
+      );
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.discardChanges));
+      await tester.pumpAndSettle();
+      await openTask();
+      editor = tester.widget<DailyNotesTodoEditorPage>(page);
+      expect(editor.task!.listName, from);
+      await choose();
+      await tester.tap(find.widgetWithText(TextButton, t.save).hitTestable());
+      await tester.pumpAndSettle();
+      expect(page, findsNothing);
+      final verify = DailyNotesStore(database);
+      await verify.open();
+      try {
+        final moved = verify.tasks.singleWhere((task) => task.id == target.id);
+        expect(
+          (moved.title, moved.body, moved.dueAt, moved.listName),
+          (target.title, target.body, target.dueAt, dest),
+        );
+        final other = verify.tasks.singleWhere(
+          (task) => task.id == untouched.id,
+        );
+        expect((other.listName, other.title), (dest, untouched.title));
+        expect(verify.tasks, hasLength(2));
+        expect(verify.pendingOperationCount, pending + 1);
+      } finally {
+        verify.dispose();
+      }
+      await openTask();
+      editor = tester.widget<DailyNotesTodoEditorPage>(page);
+      expect(editor.task!.listName, dest);
+      final titleInput = find
+          .descendant(of: page, matching: find.byType(TextField))
+          .first;
+      await tester.enterText(titleInput, 'Task title edited after moving');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, t.save).hitTestable());
+      await tester.pumpAndSettle();
+      expect(page, findsNothing);
+      final finalRead = DailyNotesStore(database);
+      await finalRead.open();
+      try {
+        final edited = finalRead.tasks.singleWhere(
+          (task) => task.id == target.id,
+        );
+        expect(
+          (edited.title, edited.listName),
+          ('Task title edited after moving', dest),
+        );
+        expect(finalRead.pendingOperationCount, pending + 2);
+      } finally {
+        finalRead.dispose();
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'new todo can select an existing list without changing its date',
+    (tester) async {
+      final seed = DailyNotesStore(database);
+      const name = 'Work';
+      await seed.open();
+      await seed.saveTask(title: 'Already in Work', listName: name);
+      final pending = seed.pendingOperationCount;
+      seed.dispose();
+      await mount(tester, size: const Size(320, 900));
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.todosTitle, 1);
+      await tester.tap(find.widgetWithText(Tab, t.groupedTodos));
+      await tester.pumpAndSettle();
+      await tapAction(tester, t.addTask);
+      final page = find.byType(DailyNotesTodoEditorPage);
+      final editor = tester.widget<DailyNotesTodoEditorPage>(page);
+      final row = find.byKey(const ValueKey('todo-list-membership'));
+      final choice = find.byKey(const ValueKey(('todo-list-choice', name)));
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(row);
+      await tester.tap(row.hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(choice.hitTestable());
+      await tester.pumpAndSettle();
+      expect(editor.store.pendingOperationCount, pending);
+      await tester.enterText(
+        find.descendant(of: page, matching: find.byType(TextField)).first,
+        'New Work task',
+      );
+      await tester.tap(find.widgetWithText(TextButton, t.save).hitTestable());
+      await tester.pumpAndSettle();
+      expect(page, findsNothing);
+      final verify = DailyNotesStore(database);
+      await verify.open();
+      try {
+        final created = verify.tasks.singleWhere(
+          (task) => task.title == 'New Work task',
+        );
+        expect(created.listName, name);
+        expect(created.dueAt, editor.initialDueDate);
+        expect(verify.pendingOperationCount, pending + 1);
+      } finally {
+        verify.dispose();
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('grouped todo discard then rename its same-title sibling', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final day = taskCalendarDay(DateTime.now());
+    final legacy = await seed.saveTask(
+      title: 'Shared title',
+      body: 'Legacy body',
+      listName: '   ',
+      dueAt: day,
+    );
+    final target = await seed.saveTask(
+      title: legacy.title,
+      body: 'Target body',
+      listName: 'Office',
+      dueAt: day,
+    );
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    Future<void> verify({required bool saved}) async {
+      final fresh = DailyNotesStore(database);
+      try {
+        await fresh.open();
+        expect(fresh.tasks, hasLength(2));
+        for (final original in [legacy, target]) {
+          final task = fresh.tasks.singleWhere((e) => e.id == original.id);
+          expect(
+            task.title,
+            saved && original.id == target.id ? 'Renamed' : original.title,
+          );
+          expect(task.body, original.body);
+          expect(task.dueAt, original.dueAt);
+          expect(task.listName, original.listName);
+        }
+        expect(fresh.pendingOperationCount, pending + (saved ? 1 : 0));
+      } finally {
+        fresh.dispose();
+      }
+    }
+
+    await mount(tester);
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.todosTitle, 1);
+    await tester.tap(find.widgetWithText(Tab, t.groupedTodos));
+    await tester.pumpAndSettle();
+    final page = find.byType(DailyNotesTodoEditorPage);
+    Future<void> edit(DailyTask task, String title) async {
+      await tester.tap(find.text(task.body).hitTestable());
+      await tester.pumpAndSettle();
+      final editor = tester.widget<DailyNotesTodoEditorPage>(page);
+      expect(editor.task!.id, task.id);
+      final fields = find.descendant(of: page, matching: find.byType(TextField));
+      await tester.enterText(fields.first, title);
+      await tester.pumpAndSettle();
+    }
+
+    await edit(legacy, 'Discard me');
+    await tester.tap(find.byType(BackButton).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.discardChanges).hitTestable());
+    await tester.pumpAndSettle();
+    expect(page, findsNothing);
+    expect(find.text(t.savedLocally), findsNothing);
+    await verify(saved: false);
+
+    await edit(target, 'Renamed');
+    await tester.tap(find.widgetWithText(TextButton, t.save).hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(SnackBar, t.savedLocally), findsOneWidget);
+    expect(page, findsNothing);
+    expect(find.text('Renamed').hitTestable(), findsOneWidget);
+    await verify(saved: true);
+    final last = await database.customSelect(
+      'SELECT entity_id FROM dn_outbox ORDER BY sequence DESC LIMIT 1',
+    ).getSingle();
+    expect(last.read<String>('entity_id'), target.id);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('grouped todo saves once through commit and route exit', (
+    tester,
+  ) async {
+    await mount(tester);
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.todosTitle, 1);
+    await tester.tap(find.widgetWithText(Tab, t.groupedTodos));
+    await tester.pumpAndSettle();
+    await tapAction(tester, t.addTask);
+    final page = find.byType(DailyNotesTodoEditorPage);
+    final editor = tester.widget<DailyNotesTodoEditorPage>(page);
+    final store = editor.store;
+    final pending = store.pendingOperationCount;
+    await tester.enterText(
+      find.descendant(of: page, matching: find.byType(TextField)).first,
+      'Return book',
+    );
+    await tester.pumpAndSettle();
+    final save = find.widgetWithText(TextButton, t.save).hitTestable();
+    final submit = tester.widget<TextButton>(save).onPressed!;
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final lock = database.transaction(() async {
+      entered.complete();
+      await release.future;
+    });
+    await entered.future;
+    try {
+      await tester.tap(save);
+      await tester.tap(save);
+      await tester.pump();
+      expect(page, findsOneWidget);
+      expect(find.text(t.savedLocally), findsNothing);
+      expect(store.tasks, isEmpty);
+      expect(store.pendingOperationCount, pending);
+    } finally {
+      release.complete();
+      await lock;
+    }
+    // Drain queued writes without pumping the frame that pops the editor.
+    await store.refresh();
+    expect(store.tasks.single.title, 'Return book');
+    submit(); // A late activation of the original button.
+    await store.refresh();
+    await tester.pumpAndSettle();
+    expect(page, findsNothing);
+    expect(store.tasks.single.dueAt, editor.initialDueDate);
+    expect(store.pendingOperationCount, pending + 1);
+  });
+
+  testWidgets('untouched todo returns without an alert after focus moves', (
+    tester,
+  ) async {
+    await mount(tester);
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.todosTitle, 1);
+    await tapAction(tester, text.addTask);
+    final store = tester
+        .widget<DailyNotesTodoEditorPage>(find.byType(DailyNotesTodoEditorPage))
+        .store;
+    await tester.tap(find.widgetWithText(TextField, text.todoDetails));
+    await tester.pumpAndSettle();
+
+    await backToTab(tester, 1, text.addTask);
+    expect(store.tasks, isEmpty);
+    expect(store.pendingOperationCount, 0);
+  });
+
+  testWidgets('invalid todo save reveals title without losing a long draft', (
+    tester,
+  ) async {
+    await mount(tester);
+    tester.view.physicalSize = const Size(320, 760);
+    await tester.pumpAndSettle();
+    final l = l10n.dailynotes;
+    await tapTab(tester, l.todosTitle, 1);
+    await tapAction(tester, l.addTask);
+    final page = find.byType(DailyNotesTodoEditorPage);
+    final store = tester.widget<DailyNotesTodoEditorPage>(page).store;
+    final fields = find.descendant(of: page, matching: find.byType(TextField));
+    final title = fields.first;
+    final body = fields.last;
+    final draft = List.generate(28, (i) => 'Test draft line $i').join('\n');
+    await tester.enterText(body, draft);
+    await tester.pumpAndSettle();
+    await tester.drag(
+      find.byType(ListView).hitTestable().last,
+      const Offset(0, -620),
+    );
+    await tester.pumpAndSettle();
+    final save = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.text(l.save),
+    );
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    final visibleTitle = find
+        .widgetWithText(TextField, l.titleRequired)
+        .hitTestable();
+    expect(visibleTitle, findsOneWidget);
+    expect(tester.widget<TextField>(title).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<TextField>(body).controller!.text, draft);
+    expect(store.tasks, isEmpty);
+    expect(store.pendingOperationCount, 0);
+
+    await tester.enterText(title, 'New task title');
+    await tester.pumpAndSettle();
+    expect(find.text(l.titleRequired), findsNothing);
+    expect(tester.widget<TextField>(body).controller!.text, draft);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(store.tasks, hasLength(1));
+    expect(store.tasks.single.title, 'New task title');
+    expect(store.tasks.single.body, draft);
+    await expectTabAndUnmount(tester, 1, l.addTask);
+  });
+
+  testWidgets('rapid todo back presses show only one discard prompt', (
+    tester,
+  ) async {
+    await mount(tester);
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.todosTitle, 1);
+    await tapAction(tester, t.addTask);
+    final editor = find.byType(DailyNotesTodoEditorPage);
+    final store = tester.widget<DailyNotesTodoEditorPage>(editor).store;
+    final fields = find.descendant(
+      of: editor,
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.first, 'Unsaved heading');
+    await tester.enterText(fields.last, 'Unsaved content');
+    await tester.pumpAndSettle();
+    final position = tester.getCenter(find.byType(BackButton));
+    await tester.tapAt(position);
+    await tester.tapAt(position);
+    await tester.pumpAndSettle();
+    expect(find.text(t.unsavedChanges).hitTestable(), findsOneWidget);
+    await tester.tap(find.text(t.keepEditing));
+    await tester.pumpAndSettle();
+    expect(find.text(t.unsavedChanges), findsNothing);
+    expect(
+      tester.widget<TextField>(fields.first).controller!.text,
+      'Unsaved heading',
+    );
+    expect(
+      tester.widget<TextField>(fields.last).controller!.text,
+      'Unsaved content',
+    );
+    expect(store.tasks, isEmpty);
+    expect(store.pendingOperationCount, 0);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text(t.unsavedChanges), findsOneWidget);
+    await tester.tap(find.text(t.discardChanges));
+    await tester.pumpAndSettle();
+    await expectTabAndUnmount(tester, 1, t.addTask);
+  });
+
+  testWidgets('todo text and date edits retain the discard confirmation', (
+    tester,
+  ) async {
+    await mount(tester);
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.todosTitle, 1);
+    await tapAction(tester, text.addTask);
+    final store = tester
+        .widget<DailyNotesTodoEditorPage>(find.byType(DailyNotesTodoEditorPage))
+        .store;
+    final title = find
+        .descendant(
+          of: find.byType(DailyNotesTodoEditorPage),
+          matching: find.byType(TextField),
+        )
+        .first;
+    await tester.enterText(title, 'R10 unsaved task');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text(text.unsavedChanges), findsOneWidget);
+    await tester.tap(find.text(text.keepEditing));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(title).controller!.text,
+      'R10 unsaved task',
+    );
+
+    await tester.enterText(title, '');
+    await tester.tap(find.byTooltip(text.clearDate));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text(text.unsavedChanges), findsOneWidget);
+
+    await tester.tap(find.text(text.discardChanges));
+    await tester.pumpAndSettle();
+    await expectTabAndUnmount(tester, 1, text.addTask);
+    expect(store.tasks, isEmpty);
+    expect(store.pendingOperationCount, 0);
+  });
+
+  testWidgets(
+    'bottom notes action opens the editor in the selected nested folder',
+    (tester) async {
+      final seed = DailyNotesStore(database);
+      await seed.open();
+      final parent = await seed.createFolder('R10 parent');
+      final child = await seed.createFolder('R10 nested', parentId: parent.id);
+      seed.dispose();
+      await mount(tester);
+      final action = l10n.dailynotes.create;
+      await tapTab(tester, l10n.dailynotes.notesTitle, 2);
+      await tester.tap(find.text(l10n.dailynotes.allFolders));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey(parent.id)),
+          matching: find.byIcon(LucideIcons.chevronDown),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey(child.id)),
+          matching: find.text('R10 nested'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tapAction(tester, action);
+      final page = tester.widget<RichNoteEditorPage>(
+        find.byType(RichNoteEditorPage),
+      );
+      expect(page.note, isNull);
+      expect(page.folderId, child.id);
+      expect(page.store.notes, isEmpty);
+      await backToTab(tester, 2, action);
+      expect(page.store.notes, isEmpty);
+    },
+  );
+
+  testWidgets('body-only note can be found by its displayed card title', (
+    tester,
+  ) async {
+    const body = 'R065 synthetic body';
+    final labels = l10n.dailynotes;
+    await mount(tester);
+    await tapTab(tester, labels.notesTitle, 2);
+    expect(find.text(labels.noNotes), findsOneWidget);
+    await tapAction(tester, labels.create);
+    final editor = tester.widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor));
+    await editor.editorState.insertText(0, body, path: [0]);
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(labels.savedLocally), findsOneWidget);
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+    await tester.pumpAndSettle();
+    expect(find.text(labels.untitledNote), findsOneWidget);
+    await tester.tap(find.byTooltip(labels.searchNotes));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), labels.untitledNote);
+    await tester.pumpAndSettle();
+    expect(find.text(body), findsOneWidget);
+    await tester.tap(find.text(body));
+    await tester.pumpAndSettle();
+    final page = tester.widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage));
+    expect(page.note!.id, page.store.notes.single.id);
+    expect(page.note!.title.trim(), isEmpty);
+    expect(page.note!.body, body);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('nested folder note survives save, return and reopen', (
+    tester,
+  ) async {
+    const title = 'R012 synthetic title';
+    const body = 'R012 synthetic body';
+    const folderName = 'R012 child';
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final parent = await seed.createFolder('R012 parent');
+    final child = await seed.createFolder(folderName, parentId: parent.id);
+    expect(seed.notes, isEmpty);
+    seed.dispose();
+
+    final text = l10n.dailynotes;
+    await mount(tester);
+    await tapTab(tester, text.notesTitle, 2);
+    await tester.tap(find.widgetWithText(ActionChip, folderName));
+    await tester.pumpAndSettle();
+    await tapAction(tester, text.create);
+
+    final titleField = find.descendant(
+      of: find.byKey(const ValueKey('note-document-header')),
+      matching: find.byType(TextField),
+    );
+    af.EditorState editor() => tester
+        .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+        .editorState;
+    await tester.enterText(titleField, title);
+    await editor().insertText(0, body, path: [0]);
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(text.savedLocally), findsOneWidget);
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+    await tester.pumpAndSettle();
+
+    // The selected folder appears both in its chip and as the list heading.
+    expect(find.text(folderName), findsNWidgets(2));
+    expect(find.text(text.allNotes), findsOneWidget);
+    await tester.ensureVisible(find.text(title));
+    await tester.tap(find.text(title));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(titleField).controller!.text, title);
+    expect(DailyNotesDocumentEnvelope.plainText(editor().document), body);
+
+    final persisted = DailyNotesStore(database);
+    await persisted.open();
+    final note = persisted.notes.single;
+    expect(
+      note.id,
+      tester
+          .widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage))
+          .note!
+          .id,
+    );
+    expect(note.folderId, child.id);
+    expect(note.title, title);
+    expect(note.body, body);
+    expect(persisted.notes.where((entry) => entry.folderId == null), isEmpty);
+    persisted.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'drawer style applies on tap and stays separate from diary dates',
+    (tester) async {
+      const key = 'dailynotes.theme-style.v1';
+      final storage = getIt<IKVStorage>();
+      final preference = ThemeStylePreference(storage);
+      final record = Diary.empty(type: DiaryType.tiptap).copyWith(
+        title: 'Style acceptance diary',
+        content: '{"type":"doc","content":[{"type":"paragraph"}]}',
+        time: DateTime(2026, 11, 14, 16),
+      );
+      await tester.runAsync(
+        () => diaries.insertDiaries([record], index: .skip),
+      );
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await mount(tester, size: const Size(320, 830));
+
+      final note = find.text(record.title);
+      for (var i = 0; i < 40 && note.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump();
+      }
+      expect(note, findsOneWidget);
+      final original = (await tester.runAsync(diaries.getAllDiaries))!.single;
+      final nav = find.byType(MNavBar);
+      Color canvas() => Theme.of(tester.element(nav)).scaffoldBackgroundColor;
+      (Color?, ShapeBorder?, double?) styleSurface() {
+        final theme = Theme.of(tester.element(nav));
+        return (
+          theme.cardTheme.color,
+          theme.cardTheme.shape,
+          theme.cardTheme.elevation,
+        );
+      }
+
+      Future<void> selectLayout(DiaryDateLayout layout) async {
+        await tester.tap(find.byTooltip(l10n.diary.sortTitle).hitTestable());
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(l10n.dailynotes.diaryDateLayout));
+        await tester.pumpAndSettle();
+        final option = find.byWidgetPredicate(
+          (w) =>
+              w is MSheetOptionTile<DiaryDateLayout> &&
+              w.option.value == layout,
+        );
+        await tester.ensureVisible(option);
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> openStyles() async {
+        await tester.tap(find.byTooltip(l10n.diary.allCategories));
+        await tester.pumpAndSettle();
+        final customize = find.text(l10n.dailynotesNavigation.customize);
+        await tester.ensureVisible(customize);
+        await tester.tap(customize);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('daily-notes-style-menu')));
+        await tester.pumpAndSettle();
+      }
+
+      Finder choice(String letter) =>
+          find.byKey(ValueKey('daily-notes-style-$letter'));
+      Future<void> tapStyle(DailyNotesStyle style) async {
+        final option = choice(style.code);
+        await tester.ensureVisible(option);
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+        expect(choice(style.code), findsNothing);
+        expect(preference.read(), style);
+        expect(tester.takeException(), isNull);
+      }
+
+      await selectLayout(DiaryDateLayout.dateRail);
+      final rail = find.byKey(const ValueKey('diary-date-rail'));
+      expect(rail, findsOneWidget);
+      final before = canvas();
+      final initialCards = styleSurface();
+      expect(storage.get<String>(key), isNull);
+      await openStyles();
+      expect(tester.widget<ListTile>(choice('C')).selected, isTrue);
+      expect(storage.get<String>(key), isNull);
+      await tapStyle(DailyNotesStyle.d);
+      final selected = canvas();
+      final layerCards = styleSurface();
+      expect(selected, isNot(before));
+      expect(layerCards, isNot(initialCards));
+      expect(rail, findsOneWidget);
+      expect(note, findsOneWidget);
+
+      await tapTab(tester, l10n.dailynotes.todosTitle, 1);
+      expect(canvas(), selected);
+      await tapTab(tester, l10n.dailynotes.notesTitle, 2);
+      expect(canvas(), selected);
+      await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+      expect(canvas(), selected);
+      await tapTab(tester, l10n.app.homeNavigatorDiary, 0);
+      expect(rail, findsOneWidget);
+      await selectLayout(DiaryDateLayout.continuous);
+      expect(rail, findsNothing);
+      expect(canvas(), selected);
+      expect(preference.read(), DailyNotesStyle.d);
+
+      // Remount the real shell using the same persistent settings service.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await mount(tester, size: const Size(320, 830));
+      expect(canvas(), selected);
+      await openStyles();
+      expect(tester.widget<ListTile>(choice('D')).selected, isTrue);
+      await tapStyle(DailyNotesStyle.a);
+      final minimalCards = styleSurface();
+      await openStyles();
+      await tapStyle(DailyNotesStyle.b);
+      final lightCards = styleSurface();
+      await openStyles();
+      await tapStyle(DailyNotesStyle.c);
+      expect(canvas(), before);
+      expect({
+        initialCards,
+        layerCards,
+        minimalCards,
+        lightCards,
+      }, hasLength(4));
+      final remaining = (await tester.runAsync(diaries.getAllDiaries))!.single;
+      expect(
+        (remaining.id, remaining.title, remaining.content),
+        (original.id, original.title, original.content),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('diary sort sheet offers three real date layouts independently', (
+    tester,
+  ) async {
+    final records = [
+      Diary.empty(type: DiaryType.tiptap).copyWith(
+        title: 'Synthetic latest diary',
+        time: DateTime(2026, 11, 14, 16),
+      ),
+      Diary.empty(type: DiaryType.tiptap).copyWith(
+        title: 'Synthetic second diary',
+        time: DateTime(2026, 11, 14, 9),
+      ),
+      Diary.empty(type: DiaryType.tiptap).copyWith(
+        title: 'Synthetic older diary',
+        time: DateTime(2026, 10, 30, 10),
+      ),
+    ];
+    await tester.runAsync(() => diaries.insertDiaries(records, index: .skip));
+    final before = (await tester.runAsync(diaries.getAllDiaries))!
+        .map((d) => (d.id, d.time, d.title))
+        .toList();
+    MoodiaryKVs.homeSortMode.set(DiarySort.timeDesc.number);
+    await mount(tester);
+    tester.view.physicalSize = const Size(320, 830);
+    final t = l10n.dailynotes;
+    final sort = find.byTooltip(l10n.diary.sortTitle);
+    Finder keyed(String type, {int? month, int? day}) =>
+        find.byWidgetPredicate((w) {
+          final k = w.key;
+          if (k is! ValueKey) return false;
+          return switch (k.value) {
+            (final String marker, 2026, final int m) =>
+              marker == type && (month == null || month == m),
+            (final String marker, 2026, final int m, final int d) =>
+              marker == type &&
+                  (month == null || month == m) &&
+                  (day == null || day == d),
+            _ => false,
+          };
+        });
+    final dates = keyed('diary-date-heading');
+    final months = keyed('diary-month-heading');
+    final rails = find.byKey(const ValueKey('diary-date-rail'));
+    final newest = find.text(records.first.title);
+    final oldest = find.text(records.last.title);
+
+    Future<void> waitForDiaries() async {
+      for (var i = 0; i < 40 && newest.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(newest, findsOneWidget);
+      expect(oldest, findsOneWidget);
+    }
+
+    Future<void> selectLayout(DiaryDateLayout layout) async {
+      await tester.tap(sort);
+      await tester.pumpAndSettle();
+      final options = find.byType(MSheetOptionTile<DiaryDateLayout>);
+      expect(options, findsNothing);
+      await tester.tap(find.text(t.diaryDateLayout));
+      await tester.pumpAndSettle();
+      expect(options, findsNWidgets(3));
+      final choice = find.byWidgetPredicate(
+        (w) =>
+            w is MSheetOptionTile<DiaryDateLayout> && w.option.value == layout,
+      );
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      await waitForDiaries();
+      expect(
+        tester.getTopLeft(newest).dy,
+        lessThan(tester.getTopLeft(oldest).dy),
+      );
+      expect(MoodiaryKVs.homeSortMode.get(), DiarySort.timeDesc.number);
+    }
+
+    await waitForDiaries();
+    await selectLayout(DiaryDateLayout.continuous);
+    expect(dates, findsNWidgets(2));
+    expect(months, findsNothing);
+    expect(rails, findsNothing);
+
+    await selectLayout(DiaryDateLayout.dateRail);
+    expect(dates, findsNothing);
+    expect(months, findsNothing);
+    expect(rails, findsNWidgets(3));
+
+    await selectLayout(DiaryDateLayout.monthHierarchy);
+    expect(dates, findsNWidgets(2));
+    expect(months, findsNWidgets(2));
+    expect(rails, findsNothing);
+
+    await tester.tap(sort);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.diaryOrderGroup));
+    await tester.pumpAndSettle();
+    final earlier = find.byWidgetPredicate(
+      (w) =>
+          w is MSheetOptionTile<int> &&
+          w.option.value == DiarySort.timeAsc.number,
+    );
+    await tester.ensureVisible(earlier);
+    await tester.tap(earlier);
+    await tester.pumpAndSettle();
+    await waitForDiaries();
+    expect(months, findsNWidgets(2));
+    expect(
+      tester.getTopLeft(oldest).dy,
+      lessThan(tester.getTopLeft(newest).dy),
+    );
+    final stored = await tester.runAsync(diaries.getAllDiaries);
+    expect(
+      stored!.map((d) => (d.id, d.time, d.title)),
+      unorderedEquals(before),
+    );
+    await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+  });
+
+  testWidgets('large text diary layouts keep dates and original records', (
+    tester,
+  ) async {
+    const document = '{"type":"doc","content":[{"type":"paragraph"}]}';
+    final records = [
+      Diary.empty(type: DiaryType.tiptap).copyWith(
+        title: 'November diary',
+        content: document,
+        time: DateTime(2026, 11, 14, 16),
+      ),
+      Diary.empty(type: DiaryType.tiptap).copyWith(
+        title: 'October diary',
+        content: document,
+        time: DateTime(2026, 10, 30, 10),
+      ),
+    ];
+    await tester.runAsync(() => diaries.insertDiaries(records, index: .skip));
+    final before = (await tester.runAsync(diaries.getAllDiaries))!
+        .map((d) => (d.id, d.time, d.title))
+        .toList();
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final router = await mount(tester, size: const Size(320, 830));
+    final sort = find.byTooltip(l10n.diary.sortTitle);
+    final newest = find.text(records.first.title);
+
+    for (var i = 0; i < 40 && newest.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(newest, findsOneWidget);
+
+    for (final layout in DiaryDateLayout.values) {
+      await tester.tap(sort);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l10n.dailynotes.diaryDateLayout));
+      await tester.pumpAndSettle();
+      final option = find.byWidgetPredicate(
+        (w) =>
+            w is MSheetOptionTile<DiaryDateLayout> && w.option.value == layout,
+      );
+      await tester.ensureVisible(option);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: layout.name);
+
+      for (final record in records) {
+        final card = find.text(record.title);
+        await tester.ensureVisible(card);
+        await tester.pumpAndSettle();
+        if (layout == DiaryDateLayout.monthHierarchy) {
+          final month = find.byKey(ValueKey((
+            'diary-month-heading',
+            record.time.year,
+            record.time.month,
+          )));
+          expect(month, findsOneWidget);
+          final labels = find.descendant(of: month, matching: find.byType(Text));
+          expect(labels, findsWidgets);
+          final bounds = tester.getRect(month).inflate(0.1);
+          for (final element in labels.evaluate()) {
+            final box = element.renderObject! as RenderBox;
+            final label = box.localToGlobal(Offset.zero) & box.size;
+            expect(bounds.contains(label.topLeft), isTrue);
+            expect(bounds.contains(label.bottomRight), isTrue);
+          }
+        }
+        if (layout == DiaryDateLayout.dateRail) {
+          final rail = find.ancestor(
+            of: card,
+            matching: find.byKey(const ValueKey('diary-date-rail')),
+          );
+          final abbreviatedDate = MaterialLocalizations.of(
+            tester.element(card),
+          ).formatShortMonthDay(record.time);
+          expect(
+            find.descendant(of: rail, matching: find.text(abbreviatedDate)),
+            findsOneWidget,
+          );
+        }
+        await tester.tap(card);
+        final editorFinder = find.byType(RichDiaryPage);
+        for (var i = 0; i < 40 && editorFinder.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        final editor = tester.widget<RichDiaryPage>(find.byType(RichDiaryPage));
+        expect(editor.diary?.id, record.id);
+        router.pop();
+        await tester.pumpAndSettle();
+      }
+    }
+
+    final stored = await tester.runAsync(diaries.getAllDiaries);
+    expect(stored!.map((d) => (d.id, d.time, d.title)), unorderedEquals(before));
+    await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+  });
+
+  testWidgets('partial diary trash keeps the failed original selected', (
+    tester,
+  ) async {
+    final source = _FailOneDiaryDeletion(database);
+    await getIt.unregister<DiaryRepository>();
+    getIt.registerSingleton<DiaryRepository>(source);
+    final first = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: 'First synthetic diary',
+      time: DateTime(2026, 11, 14, 16),
+    );
+    final second = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: 'Second synthetic diary',
+      time: DateTime(2026, 11, 14, 9),
+    );
+    await tester.runAsync(
+      () => source.insertDiaries([first, second], index: .skip),
+    );
+    await mount(tester);
+    final firstTitle = find.text(first.title).hitTestable();
+    final secondTitle = find.text(second.title).hitTestable();
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 40 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      expect(finder, findsOneWidget);
+    }
+
+    await waitFor(firstTitle);
+    await tester.longPress(firstTitle);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.app.homeSelected(count: 1)), findsOneWidget);
+    await tester.tap(secondTitle);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.app.homeSelected(count: 2)), findsOneWidget);
+
+    Future<void> openConfirmation() async {
+      await tester.tap(find.byTooltip(l10n.common.delete));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.app.homeDeleteTitle), findsOneWidget);
+    }
+
+    Future<void> confirm() async {
+      await tester.runAsync(
+        () => tester.tap(find.text(l10n.common.delete).hitTestable()),
+      );
+    }
+
+    await openConfirmation();
+    final cancel = tester
+        .element(find.text(l10n.app.homeDeleteTitle))
+        .muiL10n
+        .cancel;
+    await tester.tap(find.text(cancel).hitTestable());
+    await tester.pumpAndSettle();
+    expect(source.attempted, isEmpty);
+    expect(find.text(l10n.app.homeSelected(count: 2)), findsOneWidget);
+
+    await openConfirmation();
+    source.failOnce = second.id;
+    await confirm();
+    await waitFor(find.text(l10n.app.homeRecyclePartial(moved: 1, remaining: 1)));
+    final trashed = await tester.runAsync(source.getRecycleBinDiaries);
+    expect(trashed!.map((diary) => diary.id), [first.id]);
+    expect(find.text(l10n.app.homeSelected(count: 1)), findsOneWidget);
+    expect(secondTitle, findsOneWidget);
+
+    await openConfirmation();
+    await confirm();
+    await waitFor(find.text(l10n.app.homeMovedToRecycle(count: 1)));
+    expect(source.attempted, [first.id, second.id, second.id]);
+    final allTrashed = await tester.runAsync(source.getRecycleBinDiaries);
+    expect(allTrashed!.map((diary) => diary.id), unorderedEquals([
+      first.id,
+      second.id,
+    ]));
+    expect(find.text(l10n.app.homeSelected(count: 1)), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('knowledge preserves promoted topics and drops deleted paths', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final root = await seed.createTopic('Root');
+    final parent = await seed.createTopic('Parent', parentId: root.id);
+    final child = await seed.createTopic('Child', parentId: parent.id);
+    final leaf = await seed.createTopic('Leaf', parentId: child.id);
+    final note = await seed.saveNote(title: 'Original', body: 'Linked');
+    await seed.linkNote(note.id, child.id);
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    await mount(tester);
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.notesTitle, 2);
+    Future<void> tap(Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.widgetWithText(Tab, text.knowledgeBase));
+    final page = tester.state<DailyNotesNotesPageState>(
+      find.byType(DailyNotesNotesPage),
+    );
+    final store = page.widget.store;
+    for (final topic in [root, parent, child]) {
+      await tap(find.widgetWithText(ListTile, topic.title));
+      expect(page.currentTopicId, topic.id);
+    }
+    expect(store.pendingOperationCount, pending);
+    Future<void> remove(String id, {bool subtree = true}) async {
+      await store.deleteTopic(id, includeChildren: subtree);
+      final afterDelete = store.pendingOperationCount;
+      await tester.pumpAndSettle();
+      expect(store.pendingOperationCount, afterDelete);
+    }
+
+    await remove(parent.id, subtree: false);
+    final afterPromotion = store.pendingOperationCount;
+    expect(page.currentTopicId, child.id);
+    expect(find.text(parent.title), findsNothing);
+    expect(tester.widget<DailyNoteCard>(find.byType(DailyNoteCard)).note.id, note.id);
+    await tap(find.byType(BackButton));
+    expect(page.currentTopicId, root.id);
+    await tap(find.widgetWithText(ListTile, child.title));
+    await tap(find.widgetWithText(ListTile, leaf.title));
+    expect(page.currentTopicId, leaf.id);
+    expect(store.pendingOperationCount, afterPromotion);
+
+    await remove(leaf.id);
+    expect(page.currentTopicId, child.id);
+    await remove(root.id);
+    expect(page.currentTopicId, isNull);
+    expect(find.byType(BackButton), findsNothing);
+    expect(find.byType(DailyNoteCard), findsNothing);
+    expect(store.notes.single.id, note.id);
+    await expectTabAndUnmount(tester, 2, text.create);
+  });
+
+  testWidgets('knowledge bottom action uses the visible parent or root', (
+    tester,
+  ) async {
+    const rootTitle = 'R013 root';
+    const childTitle = 'R013 child';
+    const secondRootTitle = 'R013 second root';
+    const canceledTitle = 'R013 canceled';
+
+    await mount(tester);
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.notesTitle, 2);
+    await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
+    await tester.pumpAndSettle();
+
+    final dialog = find.byType(AlertDialog);
+    Finder dialogText(String value) =>
+        find.descendant(of: dialog, matching: find.text(value));
+    Finder topicTile(String value) => find.widgetWithText(ListTile, value);
+
+    Future<void> openTopicDialog(String expectedTitle) async {
+      await tapAction(tester, text.create);
+      expect(dialog, findsOneWidget);
+      expect(dialogText(expectedTitle), findsOneWidget);
+      expect(find.byType(RichNoteEditorPage), findsNothing);
+    }
+
+    Future<void> typeTopic(String title) async {
+      await tester.enterText(
+        find.descendant(of: dialog, matching: find.byType(TextField)),
+        title,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> pressDialog(String action) async {
+      await tester.tap(dialogText(action));
+      await tester.pumpAndSettle();
+    }
+
+    await openTopicDialog(text.newTopic);
+    await typeTopic('   ');
+    await pressDialog(text.confirm);
+    expect(dialog, findsOneWidget);
+    await typeTopic(rootTitle);
+    await pressDialog(text.confirm);
+    expect(dialog, findsNothing);
+    expect(topicTile(rootTitle), findsOneWidget);
+
+    await tester.tap(topicTile(rootTitle));
+    await tester.pumpAndSettle();
+    expect(find.text(text.subtopics), findsOneWidget);
+    await openTopicDialog(text.newSubtopic);
+    await typeTopic(canceledTitle);
+    await pressDialog(text.cancel);
+    expect(dialog, findsNothing);
+    expect(topicTile(canceledTitle), findsNothing);
+
+    await openTopicDialog(text.newSubtopic);
+    await typeTopic(childTitle);
+    await pressDialog(text.confirm);
+    expect(dialog, findsNothing);
+    expect(topicTile(childTitle), findsOneWidget);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text(text.rootTopics), findsOneWidget);
+    expect(topicTile(childTitle), findsNothing);
+    await openTopicDialog(text.newTopic);
+    await typeTopic(secondRootTitle);
+    await pressDialog(text.confirm);
+    expect(topicTile(rootTitle), findsOneWidget);
+    expect(topicTile(secondRootTitle), findsOneWidget);
+    expect(topicTile(childTitle), findsNothing);
+
+    final persisted = DailyNotesStore(database);
+    await persisted.open();
+    expect(persisted.topics, hasLength(3));
+    final root = persisted.topics.singleWhere((t) => t.title == rootTitle);
+    final child = persisted.topics.singleWhere((t) => t.title == childTitle);
+    final secondRoot = persisted.topics.singleWhere(
+      (t) => t.title == secondRootTitle,
+    );
+    expect(root.parentId, isNull);
+    expect(child.parentId, root.id);
+    expect(secondRoot.parentId, isNull);
+    expect(persisted.notes, isEmpty);
+    expect(persisted.pendingOperationCount, 3);
+    persisted.dispose();
+    await expectTabAndUnmount(tester, 2, text.create);
+  });
+
+  testWidgets(
+    'topic detail groups are distinct and retain linked note identity',
+    (tester) async {
+      const parentTitle = 'R014 parent topic';
+      const noteTitle = 'R014 existing linked note';
+      final seed = DailyNotesStore(database);
+      await seed.open();
+      final parent = await seed.createTopic(parentTitle);
+      for (var i = 0; i < 32; i++) {
+        await seed.createTopic('R014 child $i', parentId: parent.id);
+      }
+      final children = seed.topics
+          .where((t) => t.parentId == parent.id)
+          .toList();
+      final note = await seed.saveNote(
+        title: noteTitle,
+        body: 'R014 sample body',
+      );
+      await seed.linkNote(note.id, parent.id);
+      seed.dispose();
+
+      await mount(tester);
+      tester.view.physicalSize = const Size(320, 800);
+      await tester.pumpAndSettle();
+      final text = l10n.dailynotes;
+      await tapTab(tester, text.notesTitle, 2);
+      await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
+      await tester.pumpAndSettle();
+      final childGroup = find.byKey(
+        const ValueKey('knowledge-subtopics-group'),
+      );
+      final noteGroup = find.byKey(
+        const ValueKey('knowledge-linked-notes-group'),
+      );
+      expect(childGroup, findsNothing);
+      expect(noteGroup, findsNothing);
+      await tester.tap(find.widgetWithText(ListTile, parentTitle));
+      await tester.pumpAndSettle();
+
+      expect(childGroup, findsOneWidget);
+      expect(
+        find.descendant(of: childGroup, matching: find.text(text.subtopics)),
+        findsOneWidget,
+      );
+      final firstChild = find.descendant(
+        of: childGroup,
+        matching: find.widgetWithText(ListTile, children.first.title),
+      );
+      expect(firstChild.hitTestable(), findsOneWidget);
+      expect(find.text(children.last.title, skipOffstage: false), findsNothing);
+      await tester.tap(firstChild);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, children.first.title), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, parentTitle), findsOneWidget);
+
+      final detailScroll = find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final endChild = find.descendant(
+        of: childGroup,
+        matching: find.widgetWithText(ListTile, children.last.title),
+      );
+      await tester.scrollUntilVisible(endChild, 280, scrollable: detailScroll);
+      expect(endChild, findsOneWidget);
+      final linkedNote = find.descendant(
+        of: noteGroup,
+        matching: find.text(noteTitle),
+      );
+      await tester.scrollUntilVisible(
+        linkedNote,
+        280,
+        scrollable: detailScroll,
+      );
+      expect(
+        find.descendant(of: noteGroup, matching: find.text(text.linkedNotes)),
+        findsOneWidget,
+      );
+      expect(noteGroup, findsOneWidget);
+      expect(linkedNote.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(linkedNote);
+      await tester.pumpAndSettle();
+      final editor = tester.widget<RichNoteEditorPage>(
+        find.byType(RichNoteEditorPage),
+      );
+      expect(editor.note!.id, note.id);
+      expect(editor.store.notes, hasLength(1));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('ordinary note card keeps overflow count visible at 320 dp', (
+    tester,
+  ) async {
+    const longA =
+        'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const longB =
+        'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+    final store = DailyNotesStore(database);
+    await store.open();
+    await store.saveNote(title: 'R031 no tags', body: 'Body 0');
+    await store.saveNote(
+      title: 'R031 two tags',
+      body: 'Body 2',
+      tags: ['small-A', 'small-B'],
+    );
+    final target = await store.saveNote(
+      title: 'R031 four tags',
+      body: 'Body 4',
+      tags: [longA, longB, 'folded-C', 'folded-D'],
+    );
+    store.dispose();
+
+    await mount(tester);
+    tester.view.physicalSize = const Size(320, 800);
+    await tester.pumpAndSettle();
+    await tapTab(tester, l10n.dailynotes.notesTitle, 2);
+    final zero = find.widgetWithText(DailyNoteCard, 'R031 no tags');
+    final two = find.widgetWithText(DailyNoteCard, 'R031 two tags');
+    final four = find.widgetWithText(DailyNoteCard, 'R031 four tags');
+    Finder tagText(Finder card) => find.descendant(
+      of: card,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Text && (widget.data?.startsWith('#') ?? false),
+      ),
+    );
+    expect(tagText(zero), findsNothing);
+    expect(tester.widget<Text>(tagText(two)).data, '#small-A  #small-B');
+    final tag = tester.widget<Text>(tagText(four)).data!;
+    expect(tag, startsWith('#$longA  #$longB'));
+    expect(tag, isNot(contains('folded-C')));
+    expect(tag, isNot(contains('folded-D')));
+    final independent = find.descendant(of: four, matching: find.text('+2'));
+    final rendered = find.descendant(
+      of: tagText(four),
+      matching: find.byType(RichText),
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(rendered);
+    final offset = tag.indexOf('+2');
+    final separate = independent.evaluate().isNotEmpty;
+    if (separate) {
+      final counter = tester.getRect(independent);
+      final labels = tester.getRect(tagText(four));
+      final card = tester.getRect(four);
+      expect(counter.width, greaterThan(0));
+      expect(counter.left, greaterThanOrEqualTo(labels.right));
+      expect(counter.right, lessThanOrEqualTo(card.right));
+      expect(counter.center.dy, closeTo(labels.center.dy, 0.5));
+      final counterParagraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: independent, matching: find.byType(RichText)),
+      );
+      expect(
+        counterParagraph.getBoxesForSelection(
+          const TextSelection(baseOffset: 0, extentOffset: 2),
+        ),
+        isNotEmpty,
+      );
+    }
+    final painted =
+        offset >= 0 &&
+        paragraph
+                .getBoxesForSelection(
+                  TextSelection(baseOffset: offset, extentOffset: offset + 2),
+                )
+                .length >
+            0;
+    await tester.tap(find.text('R031 four tags'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage))
+          .note
+          ?.id,
+      target.id,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    expect(
+      separate || painted,
+      isTrue,
+      reason: 'The +2 count must have its own visible paragraph or real selection box',
+    );
+  });
+
+  testWidgets('knowledge root and ordinary note use matching title hierarchy', (
+    tester,
+  ) async {
+    const rootTitle = 'R015 root topic with a long synthetic title';
+    const noteTitle = 'R015 ordinary note with a long synthetic title';
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final root = await seed.createTopic(rootTitle);
+    const childTitle = 'R015 existing child';
+    await seed.createTopic(childTitle, parentId: root.id);
+    await seed.saveNote(title: noteTitle, body: 'R015 synthetic summary');
+    seed.dispose();
+
+    await mount(tester);
+    tester.view.physicalSize = const Size(320, 800);
+    await tester.pumpAndSettle();
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.notesTitle, 2);
+    final noteFinder = find.text(noteTitle);
+    final noteLabel = tester.widget<Text>(noteFinder);
+    expect(noteLabel.maxLines, 1);
+    TextStyle renderedStyle(Finder title) => tester
+        .widget<RichText>(
+          find.descendant(of: title, matching: find.byType(RichText)),
+        )
+        .text
+        .style!;
+    final ordinaryStyle = renderedStyle(noteFinder);
+
+    await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
+    await tester.pumpAndSettle();
+    final rootTile = find.widgetWithText(ListTile, rootTitle);
+    final rootFinder = find.descendant(
+      of: rootTile,
+      matching: find.text(rootTitle),
+    );
+    final topicLabel = tester.widget<Text>(rootFinder);
+    expect(topicLabel.maxLines, 1);
+    expect(topicLabel.overflow, TextOverflow.ellipsis);
+    final topicStyle = renderedStyle(rootFinder);
+    expect(topicStyle.fontSize, ordinaryStyle.fontSize);
+    expect(topicStyle.fontWeight, ordinaryStyle.fontWeight);
+    expect(topicLabel.style, noteLabel.style);
+
+    await tester.tap(rootTile);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, rootTitle), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('knowledge-subtopics-group')),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(ListTile, childTitle), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('R133 link picker distinguishes notes with identical titles', (
+    tester,
+  ) async {
+    const title = 'Shift note';
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final east = await seed.createFolder('East');
+    final west = await seed.createFolder('West');
+    final eastLogs = await seed.createFolder('Logs', parentId: east.id);
+    final westLogs = await seed.createFolder('Logs', parentId: west.id);
+    final topic = await seed.createTopic('R133 source topic');
+    final eastNote = await seed.saveNote(
+      title: title,
+      body: 'Source 1',
+      folderId: eastLogs.id,
+    );
+    final westNote = await seed.saveNote(
+      title: title,
+      body: 'Source 2',
+      folderId: westLogs.id,
+    );
+    seed.dispose();
+
+    await mount(tester, size: const Size(320, 800));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.notesTitle, 2);
+    await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'R133 source topic'));
+    await tester.pumpAndSettle();
+    final link = find.widgetWithText(TextButton, text.linkNotes);
+    await tester.ensureVisible(link);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(CheckboxListTile, title), findsNWidgets(2));
+    final target = find.widgetWithText(CheckboxListTile, 'West / Logs');
+    expect(target, findsOneWidget);
+    expect(
+      find.widgetWithText(CheckboxListTile, 'East / Logs'),
+      findsOneWidget,
+    );
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(text.confirm));
+    await tester.pumpAndSettle();
+    final persisted = DailyNotesStore(database);
+    await persisted.open();
+    expect(persisted.notesForTopic(topic.id).single.id, westNote.id);
+    expect(
+      persisted.notes.map((n) => n.id),
+      unorderedEquals([eastNote.id, westNote.id]),
+    );
+    persisted.dispose();
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('same-folder link candidates can be selected by body excerpt', (
+    tester,
+  ) async {
+    const title = 'Shift note';
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final folder = await seed.createFolder('Logs');
+    final topic = await seed.createTopic('Shared topic');
+    final eastNote = await seed.saveNote(
+      title: title,
+      body: 'Source 1',
+      folderId: folder.id,
+    );
+    final westNote = await seed.saveNote(
+      title: title,
+      body: 'Source 2',
+      folderId: folder.id,
+    );
+    seed.dispose();
+
+    await mount(tester, size: const Size(320, 800));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.notesTitle, 2);
+    await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Shared topic'));
+    await tester.pumpAndSettle();
+    final link = find.widgetWithText(TextButton, text.linkNotes);
+    await tester.ensureVisible(link);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(CheckboxListTile, title), findsNWidgets(2));
+    expect(find.widgetWithText(CheckboxListTile, 'Logs'), findsNWidgets(2));
+    final target = find.widgetWithText(CheckboxListTile, 'Source 2');
+    expect(target, findsOneWidget);
+    expect(
+      find.widgetWithText(CheckboxListTile, 'Source 1'),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(target);
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(text.confirm));
+    await tester.pumpAndSettle();
+    final persisted = DailyNotesStore(database);
+    await persisted.open();
+    expect(persisted.notesForTopic(topic.id).single.id, westNote.id);
+    expect(
+      {for (final n in persisted.notes) n.id: n.toJson()},
+      {eastNote.id: eastNote.toJson(), westNote.id: westNote.toJson()},
+    );
+    persisted.dispose();
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('unlink management identifies the same-folder note before confirmation', (
+    tester,
+  ) async {
+    const title = 'Shift note';
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final folder = await seed.createFolder('Logs');
+    final topic = await seed.createTopic('Shared topic');
+    final eastNote = await seed.saveNote(
+      title: title,
+      body: 'Source 1',
+      folderId: folder.id,
+    );
+    final westNote = await seed.saveNote(
+      title: title,
+      body: 'Source 2',
+      folderId: folder.id,
+    );
+    await seed.linkNote(eastNote.id, topic.id);
+    await seed.linkNote(westNote.id, topic.id);
+    seed.dispose();
+
+    await mount(tester, size: const Size(320, 800));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.notesTitle, 2);
+    await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Shared topic'));
+    await tester.pumpAndSettle();
+    final manage = find.byKey(const ValueKey('topic-links-manage'));
+    await tester.ensureVisible(manage);
+    await tester.tap(manage);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(CheckboxListTile, 'Logs'), findsNWidgets(2));
+    final target = find.widgetWithText(CheckboxListTile, 'Source 2');
+    await tester.ensureVisible(target);
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, text.unlink));
+    await tester.pumpAndSettle();
+    final confirmation = find.byKey(const ValueKey('topic-links-confirm'));
+    Finder inConfirmation(String value) =>
+        find.descendant(of: confirmation, matching: find.text(value));
+    expect(inConfirmation(title), findsOneWidget);
+    expect(inConfirmation('Logs'), findsOneWidget);
+    expect(inConfirmation('Source 2'), findsOneWidget);
+    expect(inConfirmation('Source 1'), findsNothing);
+    final before = DailyNotesStore(database);
+    await before.open();
+    expect(before.notesForTopic(topic.id).length, 2);
+    before.dispose();
+    await tester.tap(inConfirmation(text.confirm));
+    await tester.pumpAndSettle();
+    final persisted = DailyNotesStore(database);
+    await persisted.open();
+    expect(persisted.notesForTopic(topic.id).single.id, eastNote.id);
+    expect(
+      {for (final n in persisted.notes) n.id: n.toJson()},
+      {eastNote.id: eastNote.toJson(), westNote.id: westNote.toJson()},
+    );
+    persisted.dispose();
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('R142 note management links just the selected topics', (tester) async {
+    const noteTitle = 'R142 distinct note';
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final note = await seed.saveNote(title: noteTitle, body: 'Original note text');
+    final parent = await seed.createTopic('R142 Parent');
+    final child = await seed.createTopic('Child', parentId: parent.id);
+    final sibling = await seed.createTopic('Sibling', parentId: parent.id);
+    final existing = await seed.createTopic('R142 Existing');
+    await seed.linkNote(note.id, existing.id);
+    final before = seed.pendingOperationCount;
+    seed.dispose();
+
+    await mount(tester, size: const Size(320, 800));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.notesTitle, 2);
+    await tester.tap(find.text(noteTitle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(t.unlockEditing));
+    await tester.pumpAndSettle();
+    Future<void> openPicker() async {
+      await tester.tap(find.byKey(const ValueKey('note-document-more')));
+      await tester.pumpAndSettle();
+      final action = find.byKey(const ValueKey('note-document-link-topics'));
+      await tester.ensureVisible(action);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+    }
+    Finder choice(KnowledgeTopic topic) => find.byKey(ValueKey('note-link-topic-${topic.id}'));
+    CheckboxListTile box(KnowledgeTopic topic) => tester.widget<CheckboxListTile>(choice(topic));
+    Future<void> mark(KnowledgeTopic topic) async {
+      await tester.ensureVisible(choice(topic));
+      await tester.tap(choice(topic));
+      await tester.pumpAndSettle();
+    }
+
+    await openPicker();
+    expect(box(existing).value, isTrue);
+    expect(box(existing).onChanged, isNull);
+    await mark(parent);
+    expect(box(parent).value, isTrue);
+    expect(box(child).value, isFalse);
+    expect(box(sibling).value, isFalse);
+    await tester.tap(find.text(t.cancel).last);
+    await tester.pumpAndSettle();
+    final persisted = DailyNotesStore(database);
+    await persisted.open();
+    expect(persisted.pendingOperationCount, before);
+    expect(persisted.topicsForNote(note.id).map((topic) => topic.id), [existing.id]);
+
+    await openPicker();
+    await mark(child);
+    expect(box(parent).value, isFalse);
+    await mark(parent);
+    expect(box(sibling).value, isFalse);
+    await tester.tap(find.text(t.confirm).last);
+    await tester.pumpAndSettle();
+    await persisted.refresh();
+    expect(persisted.topicsForNote(note.id).map((topic) => topic.id),
+        unorderedEquals([parent.id, child.id, existing.id]));
+    expect(persisted.notes.single.toJson(), note.toJson());
+    expect(persisted.pendingOperationCount, before + 2);
+    persisted.dispose();
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('topic link result is brief until details are expanded', (
+    tester,
+  ) async {
+    const topicTitle = 'R017 topic';
+    const selectedTitle = 'R017 chosen note';
+    const untouchedTitle = 'R017 untouched note';
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final topic = await seed.createTopic(topicTitle);
+    final selectedNote = await seed.saveNote(
+      title: selectedTitle,
+      body: 'R017',
+    );
+    await seed.saveNote(title: untouchedTitle, body: 'R017');
+    seed.dispose();
+
+    await mount(tester);
+    tester.view.physicalSize = const Size(320, 800);
+    await tester.pumpAndSettle();
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.notesTitle, 2);
+    await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, topicTitle));
+    await tester.pumpAndSettle();
+
+    final link = find.widgetWithText(TextButton, text.linkNotes);
+    final result = find.byKey(const ValueKey('topic-link-result'));
+    Future<void> selectNote() async {
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CheckboxListTile, selectedTitle));
+      await tester.pumpAndSettle();
+    }
+
+    await selectNote();
+    await tester.tap(find.text(text.cancel));
+    await tester.pumpAndSettle();
+    expect(result, findsNothing);
+    expect(find.text(text.noLinkedNotes), findsOneWidget);
+
+    await selectNote();
+    await tester.tap(find.text(text.confirm));
+    await tester.pumpAndSettle();
+    final persisted = DailyNotesStore(database);
+    await persisted.open();
+    expect(persisted.notesForTopic(topic.id).single.id, selectedNote.id);
+    expect(persisted.notes, hasLength(2));
+    persisted.dispose();
+
+    expect(result, findsOneWidget);
+    expect(
+      find.descendant(
+        of: result,
+        matching: find.byWidgetPredicate((widget) {
+          return widget is Text &&
+              (widget.data?.contains(text.linked) ?? false) &&
+              (widget.data?.contains('1') ?? false);
+        }),
+      ),
+      findsOneWidget,
+    );
+    final details = find.byKey(const ValueKey('topic-link-result-details'));
+    expect(details, findsOneWidget);
+    Finder resultText(String title) =>
+        find.descendant(of: result, matching: find.text(title));
+    expect(resultText(selectedTitle).hitTestable(), findsNothing);
+    await tester.tap(
+      find.descendant(of: details, matching: find.text(text.linkedNotes)),
+    );
+    await tester.pumpAndSettle();
+    expect(resultText(selectedTitle).hitTestable(), findsOneWidget);
+    expect(resultText(untouchedTitle), findsNothing);
+    await tester.tap(resultText(text.confirm));
+    await tester.pumpAndSettle();
+    expect(result, findsNothing);
+    expect(find.text(selectedTitle).hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('pending topic link ignores taps behind the dialog', (
+    tester,
+  ) async {
+    final release = Completer<void>();
+    var armed = false;
+    var writes = 0;
+    final store = DailyNotesStore(
+      database,
+      beforeOutboxWrite: () async {
+        if (armed) {
+          writes++;
+          await release.future;
+        }
+      },
+    );
+    addTearDown(store.dispose);
+    await store.open();
+    final topic = await store.createTopic('Busy link topic');
+    final note = await store.saveNote(
+      title: 'One linked note',
+      body: 'Tap race draft',
+    );
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesNotesPage(store: store),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.widgetWithText(Tab, t.knowledgeBase));
+    await tap(find.widgetWithText(ListTile, topic.title));
+    final link = find.widgetWithText(TextButton, t.linkNotes);
+    final backgroundTap = tester.getCenter(link);
+    await tap(link);
+    await tap(find.widgetWithText(CheckboxListTile, note.title));
+    armed = true;
+    await tap(find.widgetWithText(TextButton, t.confirm));
+    expect(writes, 1);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tapAt(backgroundTap);
+    await tester.pumpAndSettle();
+    final reopenedWhilePending = find.byType(AlertDialog).evaluate().isNotEmpty;
+    if (reopenedWhilePending) await tap(find.text(t.cancel));
+    release.complete();
+    await tester.pumpAndSettle();
+    expect(reopenedWhilePending, isFalse);
+    expect(find.byKey(const ValueKey('topic-link-result')), findsOneWidget);
+    expect(store.notesForTopic(topic.id).single.id, note.id);
+    expect(writes, 1);
+    await tap(find.widgetWithText(TextButton, t.confirm));
+    expect(link.hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('topic link confirmation checks if a chosen note was archived', (
+    tester,
+  ) async {
+    final store = DailyNotesStore(database);
+    addTearDown(store.dispose);
+    await store.open();
+    final target = await store.createTopic('Target topic');
+    final previous = await store.createTopic('Existing topic');
+    final laterArchived = await store.saveNote(
+      title: 'Archive between selection and confirmation',
+      body: 'Keep this original',
+    );
+    final active = await store.saveNote(title: 'Keep active', body: 'Active source');
+    await store.linkNote(laterArchived.id, previous.id);
+    await tester.pumpWidget(TranslationProvider(
+      child: MaterialApp(
+        theme: buildMuiTheme(brightness: Brightness.light),
+        localizationsDelegates: const [
+          ...GlobalMaterialLocalizations.delegates,
+          GlobalMuiLocalizations.delegate,
+        ],
+        home: DailyNotesNotesPage(store: store),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+    await tap(find.widgetWithText(Tab, t.knowledgeBase));
+    await tap(find.widgetWithText(ListTile, 'Target topic'));
+    await tap(find.widgetWithText(TextButton, t.linkNotes));
+    await tap(find.widgetWithText(CheckboxListTile, laterArchived.title));
+    await tap(find.widgetWithText(CheckboxListTile, active.title));
+    await store.setNoteArchived(laterArchived.id, archived: true);
+    final pending = store.pendingOperationCount;
+    await tester.pumpAndSettle();
+    await tap(find.widgetWithText(TextButton, t.confirm));
+    final result = find.byKey(const ValueKey('topic-link-result'));
+    expect(
+      find.descendant(of: result, matching: find.text(t.batchLinkResult(linked: 1, failed: 1))),
+      findsOneWidget,
+      reason: 'A newly archived selection cannot appear as a successful link',
+    );
+    expect(store.notesForTopic(target.id).map((note) => note.id), [active.id]);
+    expect(store.isNoteArchived(laterArchived.id), isTrue);
+    expect(store.pendingOperationCount, pending + 1);
+    await store.setNoteArchived(laterArchived.id, archived: false);
+    await store.refresh();
+    expect(store.notesForTopic(target.id).map((note) => note.id), [active.id]);
+    expect(store.notesForTopic(previous.id).single.id, laterArchived.id);
+    expect(store.notes.firstWhere((n) => n.id == laterArchived.id).body, 'Keep this original');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('topic links show truthful partial result after a failed write', (
+    tester,
+  ) async {
+    var armed = false;
+    var calls = 0;
+    final store = DailyNotesStore(
+      database,
+      beforeOutboxWrite: () async {
+        if (armed && ++calls == 2) throw StateError('synthetic write failure');
+      },
+    );
+    addTearDown(store.dispose);
+    await store.open();
+    final topic = await store.createTopic('Partial link topic');
+    final scanner = await store.createFolder('Scanner folder');
+    final track = await store.createFolder('Track folder');
+    final a = await store.saveNote(
+      title: 'Same titled note', body: 'Body A', folderId: scanner.id,
+    );
+    final b = await store.saveNote(
+      title: 'Same titled note', body: 'Body B', folderId: track.id,
+    );
+    final c = await store.saveNote(title: 'Untouched C', body: 'Body C');
+    final pending = store.pendingOperationCount;
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesNotesPage(store: store),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.widgetWithText(Tab, t.knowledgeBase));
+    await tap(find.widgetWithText(ListTile, 'Partial link topic'));
+    await tap(find.widgetWithText(TextButton, t.linkNotes));
+    await tap(find.widgetWithText(CheckboxListTile, scanner.name));
+    await tap(find.widgetWithText(CheckboxListTile, track.name));
+    armed = true;
+    await tap(find.widgetWithText(TextButton, t.confirm));
+    expect(calls, 2);
+    final result = find.byKey(const ValueKey('topic-link-result'));
+    expect(result, findsOneWidget);
+    Finder label(String value) =>
+        find.descendant(of: result, matching: find.text(value));
+    expect(label(t.batchLinkResult(linked: 1, failed: 1)), findsOneWidget);
+    expect(label(a.title), findsNothing);
+    expect(label(scanner.name), findsNothing);
+    expect(label(track.name), findsNothing);
+    expect(label(c.title), findsNothing);
+    await tap(label(t.linkedNotes));
+    final success = find.byKey(const ValueKey('topic-link-result-details'));
+    final failure = find.byKey(const ValueKey('topic-link-result-failed-details'));
+    Finder detail(Finder section, String value) =>
+        find.descendant(of: section, matching: find.text(value));
+    expect(detail(success, a.title), findsOneWidget);
+    expect(detail(success, scanner.name), findsOneWidget);
+    expect(detail(success, track.name), findsNothing);
+    await tap(label(t.topicUnlinkFailureDetails));
+    expect(detail(failure, b.title), findsOneWidget);
+    expect(detail(failure, track.name), findsOneWidget);
+    expect(detail(failure, scanner.name), findsNothing);
+    expect(label('Body A'), findsNothing);
+    expect(label('Body B'), findsNothing);
+    expect(label(c.title), findsNothing);
+    expect(label('synthetic write failure'), findsNothing);
+    await tap(label(t.confirm));
+    expect(result, findsNothing);
+    await store.refresh();
+    expect(store.notesForTopic(topic.id).map((n) => n.id), [a.id]);
+    expect(store.pendingOperationCount, pending + 1);
+    expect(
+      {for (final note in store.notes) note.id: note.body},
+      {a.id: 'Body A', b.id: 'Body B', c.id: 'Body C'},
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+    'topic management safely unlinks selected relations with partial results',
+    (tester) async {
+      const topicTitle = 'Selected topic';
+      var armed = false;
+      var attempted = 0;
+      final store = DailyNotesStore(
+        database,
+        beforeOutboxWrite: () async {
+          if (armed && ++attempted == 2) {
+            throw StateError('synthetic second-transaction failure');
+          }
+        },
+      );
+      addTearDown(store.dispose);
+      await store.open();
+      final topic = await store.createTopic(topicTitle);
+      final other = await store.createTopic('Other topic');
+      final first = await store.saveNote(title: 'Chosen alpha', body: 'A');
+      final second = await store.saveNote(title: 'Chosen beta', body: 'B');
+      final fixed = await store.saveNote(title: 'Untouched gamma', body: 'C');
+      final originals = {first.id: 'A', second.id: 'B', fixed.id: 'C'};
+      for (final note in [first, second, fixed]) {
+        await store.linkNote(note.id, topic.id);
+        await store.linkNote(note.id, other.id);
+      }
+
+      tester.view.physicalSize = const Size(320, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            home: DailyNotesNotesPage(store: store),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final text = l10n.dailynotes;
+      await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, topicTitle));
+      await tester.pumpAndSettle();
+
+      final manage = find.byKey(const ValueKey('topic-links-manage'));
+      final selection = find.byKey(const ValueKey('topic-links-select'));
+      final confirmation = find.byKey(const ValueKey('topic-links-confirm'));
+      final result = find.byKey(const ValueKey('topic-links-result'));
+      Finder inside(Finder parent, Finder matching) =>
+          find.descendant(of: parent, matching: matching);
+      Finder action(Finder parent, String label) => inside(
+        parent,
+        find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+        ),
+      );
+      Future<void> tap(Finder target) async {
+        expect(target.hitTestable(), findsOneWidget);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> select(List<DailyNote> notes) async {
+        await tap(manage);
+        expect(selection, findsOneWidget);
+        for (final note in notes) {
+          await tap(
+            inside(
+              selection,
+              find.widgetWithText(CheckboxListTile, note.title),
+            ),
+          );
+        }
+        await tap(action(selection, text.unlink));
+        expect(confirmation, findsOneWidget);
+        for (final note in notes) {
+          expect(
+            inside(confirmation, find.textContaining(note.title)),
+            findsWidgets,
+          );
+        }
+      }
+
+      Set<String> idsFor(String topicId) =>
+          store.notesForTopic(topicId).map((note) => note.id).toSet();
+      final allIds = originals.keys.toSet();
+      final pending = store.pendingOperationCount;
+      await select([first, second]);
+      expect(idsFor(topic.id), allIds);
+      await tap(action(confirmation, text.cancel));
+      expect(result, findsNothing);
+      expect(idsFor(topic.id), allIds);
+      expect(store.pendingOperationCount, pending);
+
+      await select([first, second]);
+      armed = true;
+      await tap(action(confirmation, text.confirm));
+      armed = false;
+      expect(attempted, 2);
+      expect(result, findsOneWidget);
+      final kept = [
+        first,
+        second,
+      ].singleWhere((n) => idsFor(topic.id).contains(n.id));
+      final unlinked = [first, second].singleWhere((n) => n.id != kept.id);
+      void expectCount(String tag, int count) {
+        final f = inside(result, find.byKey(ValueKey('topic-links-$tag')));
+        expect(f, findsOneWidget);
+        final caption = tester.widget<Text>(f).data!;
+        expect(
+          RegExp(r'[0-9]+').allMatches(caption).map((m) => m.group(0)),
+          contains('$count'),
+        );
+      }
+
+      expectCount('success', 1);
+      expectCount('failure', 1);
+      expect(inside(result, find.textContaining(unlinked.title)), findsWidgets);
+      final failureDetails = find.byKey(
+        const ValueKey('topic-links-failure-details'),
+      );
+      expect(inside(result, failureDetails), findsOneWidget);
+      expect(inside(result, find.textContaining(kept.title)), findsNothing);
+      final realWriteFailure = find.byWidgetPredicate(
+        (w) => w is SelectableText && w.data == '本机关联写入失败，未确认解除。',
+      );
+      expect(inside(result, realWriteFailure), findsNothing);
+      await tap(inside(failureDetails, find.text('查看失败详情')));
+      expect(
+        inside(failureDetails, find.textContaining(kept.title)),
+        findsWidgets,
+      );
+      expect(inside(failureDetails, realWriteFailure), findsOneWidget);
+      expect(
+        inside(failureDetails, find.textContaining(unlinked.title)),
+        findsNothing,
+      );
+      expect(
+        inside(
+          result,
+          find.textContaining('synthetic second-transaction failure'),
+        ),
+        findsNothing,
+      );
+      await tap(inside(failureDetails, find.text('查看失败详情')));
+      expect(inside(result, find.textContaining(kept.title)), findsNothing);
+      expect(idsFor(topic.id), {fixed.id, kept.id});
+      expect(idsFor(other.id), allIds);
+      expect({for (final n in store.notes) n.id: n.body}, originals);
+      expect(store.pendingOperationCount, pending + 1);
+      await tap(
+        inside(result, find.byWidgetPredicate((w) => w is ButtonStyleButton)),
+      );
+      expect(find.widgetWithText(AppBar, topicTitle), findsOneWidget);
+
+      await select([kept]);
+      await tap(action(confirmation, text.confirm));
+      expectCount('success', 1);
+      expectCount('failure', 0);
+      expect(inside(result, failureDetails), findsNothing);
+      expect(idsFor(topic.id), {fixed.id});
+      expect(idsFor(other.id), allIds);
+      expect({for (final n in store.notes) n.id: n.body}, originals);
+      expect(store.pendingOperationCount, pending + 2);
+      await tap(
+        inside(result, find.byWidgetPredicate((w) => w is ButtonStyleButton)),
+      );
+      expect(find.widgetWithText(AppBar, topicTitle), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('repeated confirm taps submit a pending unlink batch once', (
+    tester,
+  ) async {
+    final store = _PausedUnlinkStore(database);
+    addTearDown(store.dispose);
+    await store.open();
+    final topic = await store.createTopic('R026 topic');
+    final first = await store.saveNote(title: 'R026 first', body: 'A');
+    final second = await store.saveNote(title: 'R026 second', body: 'B');
+    for (final note in [first, second]) {
+      await store.linkNote(note.id, topic.id);
+    }
+    final pending = store.pendingOperationCount;
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesNotesPage(store: store),
+        ),
+      ),
+    );
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    final text = l10n.dailynotes;
+    await tester.pumpAndSettle();
+    await tap(find.widgetWithText(Tab, text.knowledgeBase));
+    await tap(find.widgetWithText(ListTile, topic.title));
+    await tap(find.byKey(const ValueKey('topic-links-manage')));
+    for (final note in [first, second]) {
+      await tap(find.widgetWithText(CheckboxListTile, note.title));
+    }
+    await tap(find.widgetWithText(TextButton, text.unlink));
+    final confirm = find.descendant(
+      of: find.byKey(const ValueKey('topic-links-confirm')),
+      matching: find.widgetWithText(TextButton, text.confirm),
+    );
+    final position = tester.getCenter(confirm.hitTestable());
+    await tester.tapAt(position);
+    await tester.pump();
+    expect(store.calls, hasLength(1));
+    await tester.tapAt(position);
+    await tester.pump();
+    expect(store.calls, hasLength(1));
+    expect(store.pendingOperationCount, pending);
+    store.release.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('topic-links-result')), findsOneWidget);
+    expect(
+      store.calls,
+      unorderedEquals([(first.id, topic.id), (second.id, topic.id)]),
+    );
+    expect(store.pendingOperationCount, pending + 2);
+    expect(store.notesForTopic(topic.id), isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('topic cards show paths for cross-folder title matches', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final topic = await seed.createTopic('Routes');
+    final paths = <String, String>{};
+    for (final name in ['East', 'West']) {
+      final root = await seed.createFolder(name);
+      final logs = await seed.createFolder('Logs', parentId: root.id);
+      final note = await seed.saveNote(
+        title: 'Shift',
+        body: '$name body',
+        folderId: logs.id,
+      );
+      paths[note.id] = '$name / Logs';
+      await seed.linkNote(note.id, topic.id);
+      if (name == 'East') {
+        final unique = await seed.saveNote(
+          title: 'Plan',
+          body: 'Only one',
+          folderId: logs.id,
+        );
+        await seed.linkNote(unique.id, topic.id);
+      }
+    }
+    final originals = seed.unarchivedNotesForTopic(topic.id);
+    expect(originals, hasLength(3));
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    await mount(tester, size: const Size(320, 800));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final labels = l10n.dailynotes;
+    await tapTab(tester, labels.notesTitle, 2);
+    await tester.tap(find.widgetWithText(Tab, labels.knowledgeBase));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, topic.title));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: find.byType(Scrollable),
+    ).first;
+    for (final note in originals) {
+      final card = find.widgetWithText(DailyNoteCard, note.body);
+      await tester.scrollUntilVisible(card, 90, scrollable: scroll);
+      await Scrollable.ensureVisible(tester.element(card), alignment: .45);
+      await tester.pumpAndSettle();
+      final path = paths[note.id];
+      expect(tester.widget<DailyNoteCard>(card).folderPath, path);
+      if (path == null) continue;
+      final label = find.descendant(of: card, matching: find.text(path));
+      expect(label.hitTestable(), findsOneWidget);
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+      final editor = tester.widget<RichNoteEditorPage>(
+        find.byType(RichNoteEditorPage),
+      );
+      expect(editor.note!.id, note.id);
+      expect(editor.note!.body, note.body);
+      await tester.tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
+      await tester.pumpAndSettle();
+      expect(editor.store.pendingOperationCount, pending);
+      expect(
+        editor.store.unarchivedNotesForTopic(topic.id).map((n) => n.id),
+        originals.map((n) => n.id),
+      );
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  Future<void> checkAssistantPaths(
+    WidgetTester tester, {
+    required bool organize,
+  }) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final east = await seed.createFolder('East');
+    final west = await seed.createFolder('West');
+    final eastLogs = await seed.createFolder('Logs', parentId: east.id);
+    final westLogs = await seed.createFolder('Logs', parentId: west.id);
+    final originals = <String, DailyNote>{
+      'East / Logs': await seed.saveNote(
+        title: 'Shift note',
+        body: 'Same shift details',
+        folderId: eastLogs.id,
+      ),
+      'West / Logs': await seed.saveNote(
+        title: 'Shift note',
+        body: 'Same shift details',
+        folderId: westLogs.id,
+      ),
+    };
+    final checklist = await seed.saveNote(
+      title: 'Shift checklist',
+      body: 'Only one',
+      folderId: eastLogs.id,
+    );
+    if (organize) {
+      final parent = await seed.createTopic('Parent');
+      final child = await seed.createTopic('Child', parentId: parent.id);
+      for (final note in [...originals.values, checklist]) {
+        await seed.linkNote(note.id, child.id);
+      }
+    }
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    await mount(tester, size: const Size(320, 800));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    final labels = l10n.dailynotes;
+    if (organize) {
+      await tester.tap(find.text(labels.assistantKnowledgeOrganize));
+      await tester.pumpAndSettle();
+      expect(find.text('Child'), findsNothing);
+      for (final name in ['Parent', 'Child']) {
+        await tester.tap(find.widgetWithText(ListTile, name));
+        await tester.pumpAndSettle();
+      }
+    } else {
+      await tester.tap(find.text(labels.assistantKnowledgeSearch));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'shift');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+    }
+
+    final unique = find.widgetWithText(ListTile, 'Shift checklist');
+    expect(unique, findsOneWidget);
+    expect(tester.widget<ListTile>(unique).subtitle, isA<Text>());
+    expect(
+      find.descendant(of: unique, matching: find.text('East / Logs')),
+      findsNothing,
+    );
+    final scrollable = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byType(Scrollable),
+    );
+    for (final entry in originals.entries.toList().reversed) {
+      final pathText = find.text(entry.key);
+      if (organize) {
+        expect(pathText, findsOneWidget, reason: 'Missing topic path ${entry.key}');
+      }
+      await tester.scrollUntilVisible(pathText, 90, scrollable: scrollable);
+      await Scrollable.ensureVisible(tester.element(pathText), alignment: .45);
+      await tester.pumpAndSettle();
+      expect(pathText.hitTestable(), findsOneWidget);
+      await tester.tap(pathText.hitTestable());
+      await tester.pumpAndSettle();
+      final editor = tester.widget<RichNoteEditorPage>(
+        find.byType(RichNoteEditorPage),
+      );
+      expect(editor.note!.id, entry.value.id);
+      expect(editor.note!.body, entry.value.body);
+      expect(editor.store.pendingOperationCount, pending);
+      await tester.tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
+      await tester.pumpAndSettle();
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'assistant search labels duplicate titles with their folder paths',
+    (tester) => checkAssistantPaths(tester, organize: false),
+  );
+
+  testWidgets(
+    'assistant organize opens original cross-folder notes in a child topic',
+    (tester) => checkAssistantPaths(tester, organize: true),
+  );
+
+  testWidgets('knowledge excerpt reveals a late body match and opens its note', (
+    tester,
+  ) async {
+    final store = DailyNotesStore(database);
+    await store.open();
+    const cluster = '👩🏽‍🔬';
+    final note = await store.saveNote(
+      title: '合成记录',
+      body: '${cluster * 140}温室 ABC 读数${'尾' * 140}第二次 abc',
+    );
+    store.dispose();
+    await mount(tester);
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    await tester.tap(find.text(l10n.dailynotes.assistantKnowledgeSearch));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'abc');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('[1]'));
+    await tester.pumpAndSettle();
+    final snippet = tester.widgetList<Text>(find.descendant(
+      of: find.byType(LocalNoteCitationBody), matching: find.byType(Text),
+    )).map((w) => w.data ?? '').firstWhere((value) => value.contains('…'));
+    expect(snippet, contains('温室 ABC 读数'));
+    expect(snippet, startsWith('…$cluster'));
+    expect(snippet, endsWith('尾…'));
+    expect(snippet.characters.length, 122);
+    await tester.tap(find.widgetWithText(ListTile, note.title));
+    await tester.pumpAndSettle();
+    final page = tester.widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage));
+    expect(page.note!.id, note.id);
+    expect(page.note!.body, note.body);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('assistant shows untitled local hits without changing search or records', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    for (final body in ['合成温室甲', '合成温室乙']) {
+      await seed.saveNote(title: '', body: body);
+    }
+    final notes = seed.unarchivedNotes.toList();
+    final operations = seed.pendingOperationCount;
+    seed.dispose();
+    await mount(tester);
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    final labels = l10n.dailynotes;
+    await tester.tap(find.text(labels.assistantKnowledgeSearch));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), labels.untitledNote);
+    await tester.pumpAndSettle();
+    expect(find.text(labels.assistantKnowledgeNoMatches), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '温室');
+    await tester.pumpAndSettle();
+    for (final (index, note) in notes.indexed) {
+      final row = find.widgetWithText(ListTile, note.body);
+      final rowTitle = (tester.widget<ListTile>(row).title! as Text).data;
+      await tester.tap(find.text('[${index + 1}]'));
+      await tester.pumpAndSettle();
+      final excerpt = find.byType(LocalNoteCitationBody);
+      expect(find.descendant(of: excerpt, matching: find.text(note.body)), findsOneWidget);
+      final excerptTitle = tester.widgetList<Text>(
+        find.descendant(of: excerpt, matching: find.byType(Text)),
+      ).map((widget) => widget.data).whereType<String>().toList();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      final page = tester.widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage));
+      expect(page.note!.id, note.id);
+      expect(page.note!.title, '');
+      expect(page.note!.body, note.body);
+      await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+      await tester.pumpAndSettle();
+      expect(page.store.pendingOperationCount, operations);
+      expect((rowTitle, excerptTitle.contains(labels.untitledNote)),
+          (labels.untitledNote, true));
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('no assistant provider preserves draft without a model request', (
+    tester,
+  ) async {
+    final assistant = _OfflineAssistantProbe();
+    final chats = ChatRepository(database);
+    getIt.registerSingleton<AssistantService>(assistant);
+    getIt.registerSingleton<ChatRepository>(chats);
+    await mount(tester);
+
+    final labels = l10n.assistant;
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    await tapAction(tester, labels.newChat);
+    expect(find.text(labels.notConfiguredBanner), findsOneWidget);
+    const input = 'Synthetic offline draft';
+    final editor = find.byType(EditableText);
+    final composer = tester.widget<EditableText>(editor).controller;
+    await tester.enterText(editor, input);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(labels.send));
+    await tester.pumpAndSettle();
+
+    expect(
+      composer.text,
+      input,
+      reason: 'without a provider, keep the unsent draft in the composer',
+    );
+    expect(find.text(labels.needProvider, findRichText: true), findsOneWidget);
+    expect(assistant.calls, 0);
+    final sessions = await tester.runAsync(chats.getAllSessions);
+    expect(sessions, isEmpty);
+    await backToTab(tester, 3, labels.newChat);
+  });
+
+  testWidgets('assistant provider without a key preserves draft without a model request', (
+    tester,
+  ) async {
+    final assistant = _OfflineAssistantProbe();
+    final chats = ChatRepository(database);
+    getIt.registerSingleton<AssistantService>(assistant);
+    getIt.registerSingleton<ChatRepository>(chats);
+    const providerName = 'Synthetic no-key provider';
+    await tester.runAsync(() => getIt<LlmProviderRepository>().upsertProvider(
+      LlmProvider(
+        id: 'offline-provider',
+        name: providerName,
+        type: AssistantProviderType.openaiCompletions.id,
+        baseUrl: 'https://provider.invalid',
+        defaultModel: 'dummy-model',
+        createdAt: DateTime.utc(2026),
+        sortOrder: 0,
+      ),
+    ));
+    await mount(tester);
+
+    final labels = l10n.assistant;
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    await tapAction(tester, labels.newChat);
+    expect(
+      find.text(labels.providerKeyMissingBanner(name: providerName)),
+      findsOneWidget,
+    );
+    const input = 'Synthetic offline draft';
+    final editor = find.byType(EditableText);
+    final composer = tester.widget<EditableText>(editor).controller;
+    await tester.enterText(editor, input);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(labels.send));
+    await tester.pumpAndSettle();
+
+    expect(
+      composer.text,
+      input,
+      reason: 'without a key, keep the unsent draft in the composer',
+    );
+    expect(find.text(labels.needApiKey, findRichText: true), findsOneWidget);
+    expect(assistant.calls, 0);
+    final sessions = await tester.runAsync(chats.getAllSessions);
+    expect(sessions, isEmpty);
+    await backToTab(tester, 3, labels.newChat);
+  });
+
+  testWidgets('bottom assistant action opens the real new conversation route', (
+    tester,
+  ) async {
+    await mount(tester);
+    final action = l10n.assistant.newChat;
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    expect(
+      tester.widget<AssistantPage>(find.byType(AssistantPage)).homeActions,
+      isNotNull,
+    );
+    await tapAction(tester, action);
+    expect(
+      GoRouterState.of(tester.element(find.byType(AssistantPage))).uri.path,
+      AssistantConversationRoute.path,
+    );
+    final page = tester.widget<AssistantPage>(find.byType(AssistantPage));
+    expect(page.homeActions, isNull);
+    expect(page.initialSessionId, isNull);
+    await backToTab(tester, 3, action);
+  });
+}

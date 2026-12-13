@@ -49,10 +49,60 @@ async function mount(api:MonthApiClient){
 const body=()=>within(screen.getByRole('dialog')).getByLabelText('正文草稿') as HTMLTextAreaElement
 const save=()=>fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'保存到手机'}))
 
-beforeEach(()=>vi.stubGlobal('confirm',vi.fn(()=>true)))
-afterEach(()=>{cleanup();vi.unstubAllGlobals()})
+beforeEach(()=>{
+  // The fixtures model November 2026; do not tie them to the current month.
+  vi.setSystemTime(new Date(2026,10,7,12))
+  vi.stubGlobal('confirm',vi.fn(()=>true))
+})
+afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.useRealTimers()})
 
 describe('monthly PC editor user flow',()=>{
+  it('keeps the same month, records and draft across layout changes',async()=>{
+    const december={...fixture(),blockId:'december-block',monthKey:'2026-12',
+      dayKey:'2026-12-07',occurredAtMs:Date.parse('2026-12-07T08:20:00Z'),
+      document:doc('十二月记录')}
+    const {api,raw}=fakeApi([fixture(),december])
+    const {ui,onLock}=await mount(api)
+    const workspace=ui.container.querySelector('.month-layout')!
+    const picker=screen.getByLabelText<HTMLInputElement>('选择月份')
+    const selected=screen.getByRole('button',{name:/日常记录/})
+    const change=(layout:'A'|'B'|'C')=>{
+      ui.rerender(<MonthWorkspace api={api} refreshTick={0} onLock={onLock} layout={layout}/>)
+      expect(workspace.getAttribute('data-layout')).toBe(layout)
+      expect(screen.getByLabelText('选择月份')).toBe(picker)
+      expect(selected.isConnected && selected.classList.contains('selected')).toBe(true)
+    }
+    expect(workspace.getAttribute('data-layout')).toBe('A')
+    const original=screen.getByText('原来的记录')
+    change('B')
+    expect(screen.getByText('原来的记录')).toBe(original)
+    fireEvent.click(screen.getByRole('button',{name:'2026-12'}))
+    const entry=await screen.findByText('十二月记录')
+    const search=screen.getByLabelText<HTMLInputElement>('搜索本月记录')
+    fireEvent.change(search,{target:{value:'十二月'}})
+    for(const mode of ['C','A','B'] as const){
+      change(mode)
+      expect(picker.value).toBe('2026-12')
+      expect(screen.getByText('十二月记录')).toBe(entry)
+      expect(screen.getByLabelText('搜索本月记录')).toBe(search)
+      expect(search.value).toBe('十二月')
+    }
+    fireEvent.click(screen.getByRole('button',{name:'编辑记录'}))
+    const dialog=screen.getByRole('dialog')
+    const editor=body()
+    fireEvent.change(editor,{target:{value:'未保存草稿'}})
+    // Simulate a parent render without interacting with the locked background.
+    change('C')
+    expect(screen.getByRole('dialog')).toBe(dialog)
+    expect(body()).toBe(editor)
+    expect(editor.value).toBe('未保存草稿')
+    expect(picker.disabled).toBe(true)
+    expect(onLock).toHaveBeenLastCalledWith(true)
+    expect(raw.month.mock.calls).toEqual([[topic,'2026-11'],[topic,'2026-12']])
+    expect(raw.topics).toHaveBeenCalledTimes(1)
+    expect(raw.append).not.toHaveBeenCalled()
+    expect(raw.session).not.toHaveBeenCalled()
+  })
   it('appends a block and closes the dialog while remaining in the same month',async()=>{
     const f=fakeApi();await mount(f.api)
     fireEvent.click(screen.getByRole('button',{name:'＋ 追加记录'}))

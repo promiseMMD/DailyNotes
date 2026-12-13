@@ -46,3 +46,33 @@ a{color:#2563a8}
 .center{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px;padding:25px}
 .subtle{color:#68778a}
 @media(max-width:700px){.app{display:flex;flex-direction:column;overflow:hidden}.sidebar{max-height:40vh;min-height:190px;border-right:0;border-bottom:1px solid #ddd}.document-pane{flex:1;padding:14px}.document-header{flex-wrap:wrap;gap:8px}.title-input{font-size:20px}.sidebar-foot{display:none}}
+
+/* Ordinary diary: keep the same three siblings mounted in every layout. */
+.layout-switch{display:flex;gap:2px;border-left:1px solid #dfe3e7;padding-left:8px}
+.layout-switch button:focus-visible{outline:2px solid #175eab;outline-offset:1px}
+.ordinary-app{grid-template-columns:210px 280px minmax(0,1fr)}
+.ordinary-app .sidebar{overflow:auto}
+.ordinary-app .sidebar-foot{margin-top:auto}
+.record-list{display:flex;flex-direction:column;min-height:0;min-width:0;gap:12px;padding:16px;background:#fff;border-right:1px solid #dfe3e7}
+.ordinary-app[data-layout=B]{grid-template-columns:300px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+.ordinary-app[data-layout=B] .document-pane{grid-area:1/2/3/3}
+.ordinary-app[data-layout=B] .sidebar{max-height:35vh;padding-bottom:0}
+.ordinary-app[data-layout=C]{grid-template-columns:minmax(0,1fr)}
+.ordinary-app[data-layout=C] :is(.sidebar,.record-list){display:none}
+@media(max-width:900px){
+  nav.workspace-tabs{height:auto;min-height:54px;flex-wrap:wrap;gap:4px;padding:6px 8px}
+  nav.workspace-tabs button{padding:6px 9px}
+  .layout-switch{order:1;flex-basis:100%;border:0;padding:0;flex-wrap:wrap}
+  .app.ordinary-app{display:flex;flex-direction:column;height:auto;min-height:0;overflow:visible}
+  .ordinary-app .sidebar,.ordinary-app[data-layout=B] .sidebar{min-height:0;max-height:none;padding:10px;gap:8px}
+  .ordinary-app .sidebar-foot{display:flex}
+  .record-list{padding:10px;gap:8px}
+  .record-list .note-list{flex:auto;max-height:25vh}
+  .ordinary-app .document-pane{flex:auto;min-height:60vh;padding:14px}
+}
+
+.note-tags{width:min(420px,94vw);border:1px solid #d3dce6;border-radius:12px;color:inherit}
+.note-tags::backdrop{background:#17283b55}
+.note-tags form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;overflow-wrap:anywhere}
+.note-tags :is(select,input){font:inherit;min-width:0;padding:9px;border:1px solid #d3dce6;border-radius:6px}
+.workspace-tabs .note-tags button{padding:8px;background:#e9f2fc;margin:2px}

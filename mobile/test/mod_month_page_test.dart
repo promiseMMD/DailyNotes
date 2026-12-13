@@ -25,10 +25,13 @@ class _ControlledRepository extends ModNativeMonthRepository {
   String text = body;
   ModStoredBlock? appended;
   List<ModStoredBlock> extra = [];
+  List<String> indexed = [];
+  final loads = <String>[];
   _ControlledRepository(ModMonthStore store, DiaryRepository diaries)
     : super(store: store, diaries: diaries);
   @override
   Future<ModNativeMonthSnapshot> load(String id, String month) async {
+    loads.add(month);
     if (fail) throw StateError('format or storage failure');
     return ModNativeMonthSnapshot(
       topic: Diary.create(
@@ -42,7 +45,7 @@ class _ControlledRepository extends ModNativeMonthRepository {
         type: DiaryType.tiptap,
       ).copyWith(id: topicId),
       monthKey: month,
-      months: [month],
+      months: {month, ...indexed},
       legacyCount: 7,
       blocks: [
         ModStoredBlock(
@@ -116,6 +119,66 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('R139 follows selected February on month to quarter and year', (tester) async {
+    const feb = '2024-02';
+    repository.indexed = [feb, '2024-03', '2024-07', '2023-12'];
+    ModStoredBlock dated(String id, String text, int hour, {bool deleted = false}) =>
+        ModStoredBlock(
+          blockId: id, revisionId: '$id-rev', parentRevisionId: null,
+          topicId: topicId, monthKey: feb, kind: 'entry', dayKey: '2024-02-29',
+          occurredAtMs: DateTime(2024, 2, 29, hour).millisecondsSinceEpoch,
+          editedAtMs: DateTime(2024, 2, 29, hour).millisecondsSinceEpoch,
+          tiptapJson: body.replaceFirst('cached native record', text),
+          deleted: deleted,
+        );
+    repository.extra = [
+      dated('second', 'second leap day entry', 11),
+      dated('removed', 'removed leap day entry', 12, deleted: true),
+      dated('first', 'first leap day entry', 10),
+    ];
+    await mount(tester);
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(feb).last);
+    await tester.pumpAndSettle();
+    final scale = find.byKey(const ValueKey('long-record-reading-scale'));
+    final t = LocaleSettings.instance.currentTranslations.month;
+    Future<void> open(String title) async {
+      await tester.tap(scale);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+    }
+    final before = repository.loads.length;
+    await open(t.quarterView);
+    expect(find.text('2024 Q1'), findsOneWidget);
+    expect(find.text('2024-02-29'), findsOneWidget);
+    expect(find.text('first leap day entry'), findsOneWidget);
+    expect(find.text('second leap day entry'), findsOneWidget);
+    expect(find.text('removed leap day entry'), findsNothing);
+    expect(tester.getTopLeft(find.text('first leap day entry')).dy,
+        lessThan(tester.getTopLeft(find.text('second leap day entry')).dy));
+    expect(repository.loads.length, before);
+    await tester.tap(find.byTooltip(t.hideEntryTimes));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(t.showEntryTimes), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await open(t.yearView);
+    expect(find.text('2024 Q1'), findsOneWidget);
+    expect(find.text(feb), findsOneWidget);
+    expect(find.text('2024-07'), findsNothing);
+    expect(find.text('first leap day entry'), findsNothing);
+    expect(repository.loads.length, before);
+    await tester.tap(find.text(feb));
+    await tester.pumpAndSettle();
+    expect(find.text('2024-02-29'), findsOneWidget);
+    expect(find.text('first leap day entry'), findsOneWidget);
+    expect(repository.loads.length, before);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'native month shows local-only status, real block and explicit legacy boundary',
@@ -292,6 +355,44 @@ void main() {
     expect(saved.values.map((item) => item['blockId']).toSet().length, 2);
     expect(find.text(l10n.month.pendingDrafts), findsOneWidget);
     store.dispose();
+  });
+
+  testWidgets('a damaged sibling does not block a readable append draft', (
+    tester,
+  ) async {
+    const bad = 'long-record:$topicId:2026-11:append-corrupt:edit';
+    const good = 'long-record:$topicId:2026-11:append-readable:edit';
+    final store = DailyNotesStore(db);
+    await store.open();
+    await store.saveDraft(bad, {'schemaVersion': 99, 'body': 'unreadable'});
+    await store.saveDraft(good, {
+      'schemaVersion': 1,
+      'blockId': 'draft-block-123',
+      'body': body,
+      'dayKey': '2026-11-05',
+      'occurredAtMs': 1793865600000,
+      'baselineBody': '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph"}]}',
+      'baselineDay': '2026-11-05',
+      'baselineEventMs': 1793865600000,
+    });
+    store.dispose();
+    Future<String> bytes() async => (await db.customSelect(
+      "SELECT hex(value) AS raw FROM dn_metadata WHERE key = 'draft:$bad'",
+    ).getSingle()).read<String>('raw');
+    final before = await bytes();
+    await mount(tester, composerController: _DraftEditor());
+    expect(find.text(l10n.month.draftListFailed), findsOneWidget);
+    expect(find.byKey(const ValueKey(bad)), findsNothing);
+    final tile = find.byKey(const ValueKey(good));
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    final composer = tester.widget<ModMonthComposer>(find.byType(ModMonthComposer));
+    expect(composer.draftKey, good);
+    expect(composer.initialDraft!['blockId'], 'draft-block-123');
+    expect(tester.widget<MoodiaryEditor>(find.byType(MoodiaryEditor)).initialContent, body);
+    expect(await bytes(), before);
   });
 
   testWidgets('an unreadable draft is reported and left in storage', (

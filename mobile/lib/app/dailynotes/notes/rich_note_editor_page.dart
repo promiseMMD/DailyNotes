@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
@@ -46,6 +47,7 @@ enum _NoteDocumentAction {
   bookmarks,
   folder,
   tags,
+  linkTopics,
   archive,
   unarchive,
   delete,
@@ -237,7 +239,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
   Future<void> _leave() async {
     if (_leaving) return;
     if (_editorBack.handleBack()) return;
-    _leaving = true;
+    setState(() => _leaving = true);
     _timer?.cancel();
     await _save();
     if (!mounted) return;
@@ -320,7 +322,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         ),
       );
       if (discard != true || !mounted) {
-        _leaving = false;
+        if (mounted) setState(() => _leaving = false);
         return;
       }
     }
@@ -395,6 +397,14 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                   : null,
               child: Text(context.l10n.dailynotes.noteTags),
             ),
+            if (_id != null && !widget.store.isNoteArchived(_id!))
+              SimpleDialogOption(
+                key: const ValueKey('note-document-link-topics'),
+                onPressed: _editing && editor.editable
+                    ? () => Navigator.pop(dialog, _NoteDocumentAction.linkTopics)
+                    : null,
+                child: Text(context.l10n.dailynotes.linkTopics),
+              ),
             if (_id != null)
               SimpleDialogOption(
                 key: const ValueKey('note-document-archive'),
@@ -442,12 +452,94 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         if (_editing && editor.editable) await _chooseFolder();
       case _NoteDocumentAction.tags:
         if (_editing && editor.editable) await _editTags();
+      case _NoteDocumentAction.linkTopics:
+        await _linkTopics(editor);
       case _NoteDocumentAction.archive:
         await _setArchived(editor, archived: true);
       case _NoteDocumentAction.unarchive:
         await _setArchived(editor, archived: false);
       case _NoteDocumentAction.delete:
         if (_editing && editor.editable) await _delete();
+    }
+  }
+
+  Future<void> _linkTopics(EditorState editor) async {
+    final noteId = _id;
+    if (noteId == null || !_editing || !editor.editable) return;
+    final store = widget.store;
+    final t = context.l10n.dailynotes;
+    final topics = store.topics;
+    final byId = {for (final topic in topics) topic.id: topic};
+    final existing = store.topicsForNote(noteId).map((topic) => topic.id).toSet();
+    String path(String id) {
+      final parts = <String>[];
+      final seen = <String>{};
+      var topic = byId[id];
+      while (topic != null && seen.add(topic.id)) {
+        parts.add(topic.title);
+        topic = byId[topic.parentId];
+      }
+      return parts.reversed.join(' / ');
+    }
+    final choices = [for (final topic in topics) (id: topic.id, path: path(topic.id))]
+      ..sort((a, b) {
+        final order = a.path.compareTo(b.path);
+        return order != 0 ? order : a.id.compareTo(b.id);
+      });
+    final selected = <String>{};
+    final confirmed = await showDialog<Set<String>>(
+      context: context,
+      requestFocus: false,
+      builder: (context) => StatefulBuilder(
+        builder: (dialog, change) => AlertDialog(
+          key: const ValueKey('note-link-topics-dialog'),
+          scrollable: true,
+          title: Text(t.linkTopics),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: choices.isEmpty ? Text(t.noTopics) : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final choice in choices)
+                  CheckboxListTile(
+                    key: ValueKey('note-link-topic-${choice.id}'),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(choice.path),
+                    subtitle: existing.contains(choice.id) ? Text(t.linked) : null,
+                    value: existing.contains(choice.id) || selected.contains(choice.id),
+                    onChanged: existing.contains(choice.id) ? null : (value) => change(() {
+                      if (value == true) {
+                        selected.add(choice.id);
+                      } else {
+                        selected.remove(choice.id);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: Text(t.cancel)),
+            TextButton(
+              onPressed: selected.isEmpty ? null : () => Navigator.pop(dialog, Set<String>.of(selected)),
+              child: Text(t.confirm),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || confirmed == null || !_editing || _leaving ||
+        !identical(_editor, editor) || editor.isDisposed || !editor.editable ||
+        _id != noteId || store.isNoteArchived(noteId)) return;
+    try {
+      await store.linkNoteToTopics(noteId, confirmed);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(t.linked)),
+      );
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(t.saveFailed)),
+      );
     }
   }
 
@@ -662,7 +754,8 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
   }
 
   Future<void> _editTags() async {
-    final text = TextEditingController(text: _tags.join(', '));
+    final initial = _tags.join(', ');
+    final text = TextEditingController(text: initial);
     final result = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
@@ -689,12 +782,15 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     );
     // A dialog route may still be animating after its result completes.
     if (result == null || !mounted || !_editing) return;
-    _tags = result
+    if (result == initial) return;
+    final tags = result
         .split(RegExp('[,，]'))
         .map((t) => t.trim())
         .where((t) => t.isNotEmpty)
         .toSet()
         .toList();
+    if (listEquals(tags, _tags)) return;
+    _tags = tags;
     _changed();
   }
 
@@ -842,6 +938,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
   Widget build(BuildContext context) {
     final t = context.l10n.dailynotes;
     final editor = _editor;
+    final actionsEnabled = !_leaving && !_allowPop;
     final status = _failed
         ? (_deletedWithDraft
               ? t.noteDeletedWithDraft
@@ -887,7 +984,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                       ? LucideIcons.circle
                       : LucideIcons.circleCheck,
                 ),
-                onPressed: () => showDialog<void>(
+                onPressed: !actionsEnabled ? null : () => showDialog<void>(
                   context: context,
                   builder: (dialog) => AlertDialog(
                     title: Text(status),
@@ -916,7 +1013,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
               IconButton(
                 tooltip: _editing ? t.lockEditing : t.unlockEditing,
                 icon: Icon(_editing ? LucideIcons.lock : LucideIcons.lockOpen),
-                onPressed: () {
+                onPressed: !actionsEnabled ? null : () {
                   if (_editing) {
                     FocusScope.of(context).unfocus();
                     _timer?.cancel();
@@ -935,7 +1032,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                   key: const ValueKey('note-document-outline-button'),
                   tooltip: t.documentOutline,
                   icon: const Icon(LucideIcons.listTree),
-                  onPressed: () => unawaited(_openOutline(editor)),
+                  onPressed: !actionsEnabled ? null : () => unawaited(_openOutline(editor)),
                 ),
               ),
             if (editor != null)
@@ -945,7 +1042,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                   key: const ValueKey('note-document-more'),
                   tooltip: t.documentActions,
                   icon: const Icon(LucideIcons.ellipsis),
-                  onPressed: () => _showDocumentActions(editor),
+                  onPressed: !actionsEnabled ? null : () => _showDocumentActions(editor),
                 ),
               ),
           ],
@@ -989,6 +1086,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                         readingPositionIsSaved: _readingPositionSaved,
                         readingPositionCanStore: () => _readingPositionSaved,
                         editable: _editing,
+                        enableSelectionPaste: _editing && actionsEnabled,
                         showHistoryActionsInToolbar: false,
                         autoFocus: widget.note == null,
                         header: Column(

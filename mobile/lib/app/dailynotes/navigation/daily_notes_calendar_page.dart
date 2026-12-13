@@ -27,6 +27,7 @@ class DailyNotesCalendarPage extends StatelessWidget {
         },
         daySupplement: (_, day) => _CalendarDayTasks(
           store: store,
+          day: taskCalendarDay(day),
           tasks: byDay[taskCalendarDay(day)] ?? const [],
         ),
       );
@@ -36,9 +37,10 @@ class DailyNotesCalendarPage extends StatelessWidget {
 
 /// Tasks are read from the same store as the dedicated to-do tab.
 class _CalendarDayTasks extends StatelessWidget {
-  const _CalendarDayTasks({required this.store, required this.tasks});
+  const _CalendarDayTasks({required this.store, required this.day, required this.tasks});
 
   final DailyNotesStore store;
+  final DateTime day;
   final List<DailyTask> tasks;
 
   @override
@@ -74,12 +76,19 @@ class _CalendarDayTasks extends StatelessWidget {
             title: Text(task.title),
             subtitle: task.completed ? Text(t.dailynotes.completed) : null,
             trailing: const Icon(LucideIcons.chevronRight),
-            onTap: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) =>
-                    DailyNotesTodoEditorPage(store: store, task: task),
-              ),
-            ),
+            onTap: () {
+              final current = store.tasks.where((t) => t.id == task.id).firstOrNull;
+              final due = current?.dueAt;
+              if (current == null || due == null || taskCalendarDay(due) != day) {
+                return;
+              }
+              Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      DailyNotesTodoEditorPage(store: store, task: current),
+                ),
+              );
+            },
           ),
       ],
     );

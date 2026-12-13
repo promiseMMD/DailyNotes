@@ -22,7 +22,8 @@ const message=(e:unknown)=>e instanceof LanApiError?({
 } as Record<string,string>)[e.code]??'未完成操作，请保留草稿并重试。':
   '连接中断，尚未确认保存。请重试同一次保存。'
 
-export function MonthWorkspace({api,refreshTick,onLock}:{
+export function MonthWorkspace({api,refreshTick,onLock,layout='A'}:{
+  layout?:'A'|'B'|'C',
   api:MonthApiClient,refreshTick:number,onLock:(locked:boolean)=>void,
 }){
   const [topics,setTopics]=useState<MonthTopic[]|null>(null)
@@ -202,7 +203,7 @@ export function MonthWorkspace({api,refreshTick,onLock}:{
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();void save()}
   }
 
-  return <div className='month-layout'>
+  return <div className='month-layout' data-layout={layout}>
     <aside className='month-sidebar'>
       <div className='sidebar-top'><strong>我的长期记录</strong></div>
       <button className='secondary' disabled={!!draft} onClick={()=>{void refreshTopics();void readSelection()}}>刷新主题与记录</button>
@@ -213,12 +214,14 @@ export function MonthWorkspace({api,refreshTick,onLock}:{
           <small>{t.months.length} 个已记录月份</small></button>)}</div>}
       <a href='/' target='_blank' rel='noopener noreferrer'>打开配对页面</a>
     </aside>
-    <main className='month-main' aria-label='月度记录工作区'>
-      <header className='month-heading'><div><p className='eyebrow'>长期记录</p><h1>{topic?.title??'选择一个主题'}</h1></div>
-        <label>月份 <input aria-label='选择月份' type='month' min='0001-01' max='9999-12'
-          value={month} disabled={!!draft} onChange={e=>choose(topicId,e.target.value)}/></label></header>
+    <section className='month-picker' aria-label='月份导航'>
+      <label>月份 <input aria-label='选择月份' type='month' min='0001-01' max='9999-12'
+          value={month} disabled={!!draft} onChange={e=>choose(topicId,e.target.value)}/></label>
       {!!topic?.months.length&&<nav className='month-history' aria-label='已记录月份'>{topic.months.map(m=>
         <button key={m} className='secondary' disabled={!!draft} aria-pressed={month===m} onClick={()=>choose(topicId,m)}>{m}</button>)}</nav>}
+    </section>
+    <main className='month-main' aria-label='月度记录工作区'>
+      <header className='month-heading'><div><p className='eyebrow'>长期记录 · {month}</p><h1>{topic?.title??'选择一个主题'}</h1></div></header>
       <div className='month-notice'>新月度记录目前仅保存在手机，尚未接入云端同步。请勿将本版作为唯一长期存档。</div>
       {!!topic?.legacyCount&&<p className='legacy-notice'>此主题另有 {topic.legacyCount} 条旧记录，仍可在手机原有页面查看；本页暂不合并显示。</p>}
       <div role='status' className={'save-state'+(conflict||uncertain?' alert':'')}>{loading?'正在读取手机记录…':status}</div>

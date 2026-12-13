@@ -14,8 +14,14 @@ class TodoCompletionHistoryPage extends StatefulWidget {
 }
 
 class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
-  String _query = '';
+  final _search = TextEditingController();
   DateTime? _month;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   DateTime? _completionMonth(DailyTask task) {
     final local = task.completedAt?.toLocal();
@@ -48,19 +54,20 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
               .whereType<DateTime>()
               .toSet();
           final selectedMonth = months.contains(_month) ? _month : null;
+          final query = _search.text.trim().toLowerCase();
           final groups = <DateTime?, List<DailyTask>>{};
           for (final task in tasks) {
             final month = _completionMonth(task);
             if (selectedMonth != null && month != selectedMonth) continue;
-            if (!task.title.toLowerCase().contains(_query) &&
-                !task.body.toLowerCase().contains(_query)) {
+            if (!task.title.toLowerCase().contains(query) &&
+                !task.body.toLowerCase().contains(query)) {
               continue;
             }
             (groups[month] ??= []).add(task);
           }
-          final rows = <Widget>[
+          final rows = <Widget Function()>[
             for (final group in groups.entries) ...[
-              Padding(
+              () => Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
                 child: Text(
                   group.key == null
@@ -70,7 +77,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                 ),
               ),
               for (final task in group.value)
-                ListTile(
+                () => ListTile(
                   leading: const Icon(LucideIcons.check),
                   title: Text(task.title),
                   subtitle: task.body.trim().isEmpty ? null : Text(task.body),
@@ -86,12 +93,22 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                   children: [
                     Expanded(
                       child: TextField(
+                        controller: _search,
                         decoration: InputDecoration(
                           hintText: t.todoHistorySearch,
                           prefixIcon: const Icon(LucideIcons.search),
+                          suffixIcon: _search.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  key: const ValueKey(
+                                    'todo-history-clear-query',
+                                  ),
+                                  tooltip: t.todoHistoryClearSearch,
+                                  icon: const Icon(LucideIcons.x),
+                                  onPressed: () => setState(_search.clear),
+                                ),
                         ),
-                        onChanged: (value) =>
-                            setState(() => _query = value.trim().toLowerCase()),
+                        onChanged: (_) => setState(() {}),
                       ),
                     ),
                     PopupMenuButton<DateTime>(
@@ -124,7 +141,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                     ? Center(child: Text(t.todoHistoryNoMatches))
                     : ListView.builder(
                         itemCount: rows.length,
-                        itemBuilder: (_, index) => rows[index],
+                        itemBuilder: (_, index) => rows[index](),
                       ),
               ),
             ],

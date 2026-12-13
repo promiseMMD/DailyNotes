@@ -38,12 +38,29 @@ class DiarySearchController extends _$DiarySearchController {
   late final _repository = getIt<DiaryRepository>();
 
   int _seq = 0;
+  bool _searchFailed = false;
+  bool _loadMoreFailed = false;
+
+  bool get searchFailed => _searchFailed;
+  bool get loadMoreFailed => _loadMoreFailed;
 
   @override
   DiarySearchState build() {
-    unawaited(_repository.warmUpSearch());
+    unawaited(_warmUpSearch());
     return const DiarySearchState();
   }
+
+  Future<void> _warmUpSearch() async {
+    try {
+      await _repository.warmUpSearch();
+    } catch (_) {
+      // Warming the index is optional. Explicit queries still use _run's
+      // normal error and retry handling if the index is unavailable.
+    }
+  }
+
+  /// The pending input is already different, even before its debounce fires.
+  void invalidatePendingSearch() => _seq++;
 
   Future<void> search(String text) async {
     state = state.copyWith(query: text.trim());
@@ -106,6 +123,8 @@ class DiarySearchController extends _$DiarySearchController {
   }
 
   Future<void> _run() async {
+    _searchFailed = false;
+    _loadMoreFailed = false;
     final trimmed = state.query;
     if (trimmed.isEmpty) {
       _seq++;
@@ -124,56 +143,78 @@ class DiarySearchController extends _$DiarySearchController {
     state = state.copyWith(isSearching: true, isLoadingMore: false);
     final stopwatch = Stopwatch()..start();
     final range = _resolveRange();
-    final (total, results) = await (
-      _repository.countSearchDiaries(
-        query: trimmed,
-        categoryId: state.categoryId,
-        start: range.start,
-        end: range.end,
-      ),
-      _repository.searchDiaries(
-        query: trimmed,
+    try {
+      final (total, results) = await (
+        _repository.countSearchDiaries(
+          query: trimmed,
+          categoryId: state.categoryId,
+          start: range.start,
+          end: range.end,
+        ),
+        _repository.searchDiaries(
+          query: trimmed,
+          categoryId: state.categoryId,
+          start: range.start,
+          end: range.end,
+          sort: state.sort,
+          limit: _pageSize,
+        ),
+      ).wait;
+      stopwatch.stop();
+      if (!ref.mounted || seq != _seq) return;
+      state = state.copyWith(
+        results: results,
+        totalCount: total,
+        isSearching: false,
+        elapsed: stopwatch.elapsed,
+      );
+    } catch (_) {
+      if (!ref.mounted || seq != _seq) return;
+      _searchFailed = true;
+      state = state.copyWith(
+        results: [],
+        totalCount: 0,
+        isSearching: false,
+        isLoadingMore: false,
+        elapsed: null,
+      );
+    }
+  }
+
+  Future<void> loadMore({bool retry = false}) async {
+    if (state.isSearching || state.isLoadingMore || !state.hasMore ||
+        (_loadMoreFailed && !retry)) return;
+    final seq = _seq;
+    _loadMoreFailed = false;
+    state = state.copyWith(isLoadingMore: true);
+    final range = _resolveRange();
+    try {
+      final next = await _repository.searchDiaries(
+        query: state.query,
         categoryId: state.categoryId,
         start: range.start,
         end: range.end,
         sort: state.sort,
         limit: _pageSize,
-      ),
-    ).wait;
-    stopwatch.stop();
-    if (!ref.mounted || seq != _seq) return;
-    state = state.copyWith(
-      results: results,
-      totalCount: total,
-      isSearching: false,
-      elapsed: stopwatch.elapsed,
-    );
-  }
-
-  Future<void> loadMore() async {
-    if (state.isSearching || state.isLoadingMore || !state.hasMore) return;
-    final seq = _seq;
-    state = state.copyWith(isLoadingMore: true);
-    final range = _resolveRange();
-    final next = await _repository.searchDiaries(
-      query: state.query,
-      categoryId: state.categoryId,
-      start: range.start,
-      end: range.end,
-      sort: state.sort,
-      limit: _pageSize,
-      offset: state.results.length,
-    );
-    if (!ref.mounted || seq != _seq) return;
-    state = state.copyWith(
-      results: [...state.results, ...next],
-      isLoadingMore: false,
-    );
+        offset: state.results.length,
+      );
+      if (!ref.mounted || seq != _seq) return;
+      state = state.copyWith(
+        results: [...state.results, ...next],
+        isLoadingMore: false,
+      );
+    } catch (_) {
+      if (!ref.mounted || seq != _seq) return;
+      _loadMoreFailed = true;
+      state = state.copyWith(isLoadingMore: false);
+    }
   }
 
   void clear() {
     _seq++;
     if (!ref.mounted) return;
+    _searchFailed = false;
+    _loadMoreFailed = false;
     state = const DiarySearchState();
   }
 

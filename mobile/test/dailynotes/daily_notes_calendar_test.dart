@@ -1,20 +1,47 @@
+import 'dart:async';
+
+import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
+// The existing calendar uses the diary feature's actual entry tile.
+// ignore: implementation_imports
+import 'package:moodiary_diary/src/presentation/widget/diary_entry_tile.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/diary/rich_diary_page.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
+import 'package:moodiary_mobile/app/dailynotes/todos/todos_page.dart';
+import 'package:moodiary_mobile/app/router/router.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_calendar_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todo_editor_page.dart';
+import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_drawer.dart';
+import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
 import 'package:mui/mui.dart';
 
-class _EmptyDashboard extends DashboardController {
+class _RetryDiaries extends Fake implements DiaryRepository {
+  final reads = <String>[];
+  final retry = Completer<Diary?>();
+
   @override
-  Future<DashboardStats> build() async => const DashboardStats(
+  Future<Diary?> getDiaryByBusinessId(String id) async {
+    reads.add(id);
+    if (reads.length == 1) throw StateError('read failed');
+    return retry.future;
+  }
+}
+
+class _CalendarDashboard extends DashboardController {
+  _CalendarDashboard([this.days = const {}]);
+  final Map<DateTime, DayWriting> days;
+
+  @override
+  Future<DashboardStats> build() async => DashboardStats(
     journalDays: 0,
     diaryCount: 0,
     wordCount: 0,
@@ -22,7 +49,7 @@ class _EmptyDashboard extends DashboardController {
     streakDays: 0,
     thisMonthCount: 0,
     tagCount: 0,
-    byDay: {},
+    byDay: days,
     lastYearCount: 0,
   );
 }
@@ -34,6 +61,339 @@ void main() {
     await LocaleSettings.setLocale(AppLocale.zh);
   });
   tearDownAll(() => getIt.reset());
+
+  testWidgets('calendar round trips preserve original diary, task and date', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 1040);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    final repo = DiaryRepository(db);
+    getIt.registerSingleton<DiaryRepository>(repo);
+    getIt.registerSingleton<OpenDiaryRegistry>(OpenDiaryRegistry());
+    getIt.registerSingleton<CategoryRepository>(CategoryRepository(db));
+    addTearDown(() async {
+      await getIt.unregister<CategoryRepository>();
+      await getIt.unregister<OpenDiaryRegistry>();
+      await getIt.unregister<DiaryRepository>();
+      store.dispose();
+      await db.close();
+    });
+    final now = DateTime.now();
+    final number = now.day == 7 ? 8 : 7;
+    final date = DateTime(now.year, now.month, number);
+    final adjacent = DateTime(now.year, now.month, number + 1);
+    const title = 'Shared calendar title';
+    final document = af.Document(
+      root: af.pageNode(children: [af.paragraphNode(text: 'Source diary body')]),
+    );
+    final diary = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: title,
+      content: DailyNotesDocumentEnvelope.encode(document),
+      contentText: 'Source diary body',
+      time: date,
+    );
+    document.dispose();
+    final pair = (await tester.runAsync(() async {
+      await store.open();
+      await repo.insertDiaries([diary], index: .skip);
+      final original = await store.saveTask(title: title, dueAt: date);
+      final decoy = await store.saveTask(title: title, dueAt: adjacent);
+      return (original, decoy);
+    }))!;
+    final before = store.pendingOperationCount;
+    final router = GoRouter(routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, _) => Scaffold(
+          appBar: AppBar(),
+          drawer: DailyNotesDrawer(store: store),
+          body: DailyNotesTodosPage(store: store),
+        ),
+      ),
+      buildMobileRoutes().whereType<GoRoute>().singleWhere(
+        (route) => route.path == DiaryRoute.path,
+      ),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        dashboardControllerProvider.overrideWith(() => _CalendarDashboard({
+          date: DayWriting(
+            count: 1, words: 3, level: 1, ids: [diary.id],
+            coverName: null, coverIsVideo: false, categoryId: null, title: title,
+          ),
+        })),
+      ],
+      child: TranslationProvider(
+        child: MaterialApp.router(
+          routerConfig: router,
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            af.AppFlowyEditorLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          // ignore: deprecated_member_use
+          builder: (_, child) => MaterialUiCompatibilityBridge(child: child!),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    Future<void> expectTaskAndReturn(Finder row) async {
+      await tester.ensureVisible(row);
+      await tester.tap(row.hitTestable());
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<DailyNotesTodoEditorPage>(
+          find.byType(DailyNotesTodoEditorPage),
+        ).task?.id,
+        pair.$1.id,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(row, findsOneWidget);
+    }
+
+    await tester.tap(find.byTooltip(l10n.dailynotes.chooseDate));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+      of: find.byType(CalendarDatePicker),
+      matching: find.text('$number'),
+    ).hitTestable());
+    await tester.pumpAndSettle();
+    await expectTaskAndReturn(find.text(title));
+    final selected = MaterialLocalizations.of(
+      tester.element(find.byType(DailyNotesTodosPage)),
+    ).formatFullDate(date);
+    expect(find.text(selected), findsOneWidget);
+
+    final outer = find.ancestor(
+      of: find.byType(DailyNotesTodosPage),
+      matching: find.byType(Scaffold),
+    ).first;
+    tester.state<ScaffoldState>(outer).openDrawer();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.dailynotesNavigation.calendar));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('$number').hitTestable().first);
+    await tester.pumpAndSettle();
+    final taskRow = find.byKey(ValueKey('calendar-task-${pair.$1.id}'));
+    final decoy = find.byKey(ValueKey('calendar-task-${pair.$2.id}'));
+    expect(taskRow, findsOneWidget);
+    expect(decoy, findsNothing);
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 70 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(finder, findsOneWidget);
+    }
+
+    final diaryTile = find.byWidgetPredicate(
+      (widget) => widget is DiaryEntryTile && widget.diary.id == diary.id,
+    );
+    await waitFor(diaryTile);
+    final diaryTitle = find.descendant(of: diaryTile, matching: find.text(title));
+    await tester.ensureVisible(diaryTitle);
+    await tester.tap(diaryTitle.hitTestable());
+    await waitFor(find.byType(RichDiaryPage));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<RichDiaryPage>(find.byType(RichDiaryPage)).diary?.id,
+      diary.id,
+    );
+    await tester.tap(find.byTooltip(l10n.common.close));
+    await tester.pumpAndSettle();
+    expect(taskRow, findsOneWidget);
+    expect(decoy, findsNothing);
+    await expectTaskAndReturn(taskRow);
+    expect(decoy, findsNothing);
+    expect(store.pendingOperationCount, before);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('drawer calendar retries only the failed day and keeps tasks', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    final repo = _RetryDiaries();
+    getIt.registerSingleton<DiaryRepository>(repo);
+    addTearDown(() async {
+      await getIt.unregister<DiaryRepository>();
+      store.dispose();
+      await db.close();
+    });
+    final now = DateTime.now();
+    final day = DateTime(now.year, now.month, now.day);
+    final diary = Diary.create(
+      title: 'Recovered',
+      content: '',
+      contentText: '',
+      imageName: [],
+      audioName: [],
+      videoName: [],
+      tags: [],
+      type: DiaryType.tiptap,
+    );
+    DayWriting writing(String id) => DayWriting(
+      count: 1,
+      words: 0,
+      level: 1,
+      ids: [id],
+      coverName: null,
+      coverIsVideo: false,
+      categoryId: null,
+      title: 'Index',
+    );
+    await tester.runAsync(() async {
+      await store.open();
+      await store.saveTask(title: 'Task', dueAt: day);
+    });
+    final pending = store.pendingOperationCount;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          dashboardControllerProvider.overrideWith(() => _CalendarDashboard({
+            day: writing(diary.id),
+            DateTime(day.year, day.month, day.day + 1): writing('other'),
+          })),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            home: Scaffold(
+              appBar: AppBar(),
+              drawer: DailyNotesDrawer(store: store),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
+    await tester.pumpAndSettle();
+    final labels = l10n.dailynotesNavigation;
+    await tester.tap(find.text(labels.calendar));
+    await tester.pumpAndSettle();
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final retry = find.widgetWithText(TextButton, l10n.common.retry);
+    final error = find.text(labels.calendarDiaryReadFailed);
+    final task = find.text('Task').hitTestable();
+    expect(repo.reads, [diary.id]);
+    expect(error, findsOneWidget);
+    expect(task, findsOneWidget);
+    await tester.tap(retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(repo.reads, [diary.id, diary.id]);
+    expect(retry, findsNothing);
+    expect(error, findsNothing);
+    expect(task, findsOneWidget);
+    repo.retry.complete(diary);
+    await tester.pumpAndSettle();
+    expect(find.text(diary.title), findsOneWidget);
+    expect(task, findsOneWidget);
+    expect(error, findsNothing);
+    expect(retry, findsNothing);
+    expect(repo.reads, [diary.id, diary.id]);
+    expect(store.pendingOperationCount, pending);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'calendar rejects a rescheduled task before repaint and keeps both IDs',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+      });
+      final now = DateTime.now();
+      final otherDay = now.day == 1 ? 2 : 1;
+      final moved = DateTime(now.year, now.month, otherDay, 15);
+      await store.open();
+      final a = await store.saveTask(title: 'Same', body: 'A', dueAt: now);
+      final b = await store.saveTask(title: 'Same', body: 'B', dueAt: now);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            dashboardControllerProvider.overrideWith(_CalendarDashboard.new),
+          ],
+          child: TranslationProvider(
+            child: MaterialApp(
+              theme: buildMuiTheme(brightness: Brightness.light),
+              localizationsDelegates: const [
+                ...GlobalMaterialLocalizations.delegates,
+                GlobalMuiLocalizations.delegate,
+              ],
+              home: DailyNotesCalendarPage(store: store),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Finder row(String id) => find.byKey(ValueKey('calendar-task-$id'));
+      expect(find.text('Same'), findsNWidgets(2));
+      await tester.ensureVisible(row(a.id));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => store.saveTask(
+        id: a.id, title: a.title, body: a.body, dueAt: moved,
+      ));
+      final pending = store.pendingOperationCount;
+      // The old row is still mounted until the next frame.
+      await tester.tap(row(a.id).hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byType(DailyNotesTodoEditorPage, skipOffstage: false), findsNothing);
+      expect(store.pendingOperationCount, pending);
+
+      Future<void> openAndReturn(String id, String absent, DateTime due) async {
+        expect(row(absent), findsNothing);
+        await tester.ensureVisible(row(id));
+        await tester.pumpAndSettle();
+        await tester.tap(row(id).hitTestable());
+        await tester.pumpAndSettle();
+        final editor = tester.widget<DailyNotesTodoEditorPage>(
+          find.byType(DailyNotesTodoEditorPage),
+        );
+        expect(editor.task?.id, id);
+        expect(editor.task?.dueAt, due);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(row(id), findsOneWidget);
+        expect(row(absent), findsNothing);
+        expect(store.pendingOperationCount, pending);
+      }
+
+      await openAndReturn(b.id, a.id, now);
+      await tester.tap(find.text('$otherDay').hitTestable().first);
+      await tester.pumpAndSettle();
+      await openAndReturn(a.id, b.id, moved);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'changing calendar date selects real tasks and opens the original task',
@@ -57,7 +417,7 @@ void main() {
         final label = RegExp.escape(
           l10n.dailynotesNavigation.calendarScheduledTaskCount(count: count),
         );
-        return find.bySemanticsLabel(RegExp('^$date.*$label'));
+        return find.bySemanticsLabel(RegExp('^$date · .* · $label' r'$'));
       }
 
       final original = await tester.runAsync(() async {
@@ -79,7 +439,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            dashboardControllerProvider.overrideWith(_EmptyDashboard.new),
+            dashboardControllerProvider.overrideWith(_CalendarDashboard.new),
           ],
           child: TranslationProvider(
             child: MaterialApp(

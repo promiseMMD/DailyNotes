@@ -48,7 +48,7 @@ class DailyNotesCategoryPage extends StatelessWidget {
             subtitle: Text(t.manageTaskListsScope),
             leading: const Icon(LucideIcons.listTodo),
             trailing: const Icon(LucideIcons.chevronRight),
-            onTap: () => open(_TaskListsPage(store: store)),
+            onTap: () => open(DailyNotesTaskListsPage(store: store)),
           ),
           const Divider(),
           ListTile(
@@ -70,8 +70,8 @@ class DailyNotesCategoryPage extends StatelessWidget {
   }
 }
 
-class _TaskListsPage extends StatelessWidget {
-  const _TaskListsPage({required this.store});
+class DailyNotesTaskListsPage extends StatelessWidget {
+  const DailyNotesTaskListsPage({super.key, required this.store});
   final DailyNotesStore store;
 
   @override

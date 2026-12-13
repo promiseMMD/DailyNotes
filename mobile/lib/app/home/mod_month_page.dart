@@ -16,6 +16,7 @@ import 'mod_month_order.dart';
 import 'mod_month_recovery.dart';
 import 'mod_month_store.dart';
 import 'mod_month_updates.dart';
+import 'mod_period_reader.dart';
 
 class ModMonthPage extends StatefulWidget {
   final String topicId;
@@ -54,6 +55,7 @@ class _ModMonthPageState extends State<ModMonthPage>
   bool _verified = false;
   bool _loading = false;
   bool _recycle = false;
+  bool _showEntryTimes = true;
   bool _opened = false;
   bool _composing = false;
   bool _archiving = false;
@@ -61,6 +63,7 @@ class _ModMonthPageState extends State<ModMonthPage>
   bool _recovering = false;
   List<ModAppendDraft> _drafts = const [];
   bool _draftLoadFailed = false;
+  bool _hasUnreadableDraft = false;
   int _generation = 0;
   int _limit = 50;
   String? _locatedBlockId;
@@ -111,8 +114,13 @@ class _ModMonthPageState extends State<ModMonthPage>
       }
       final data = await widget.repository.load(widget.topicId, month);
       List<ModAppendDraft>? drafts;
+      var unreadable = false;
       try {
-        drafts = await loadModAppendDrafts(widget.repository, widget.topicId);
+        drafts = await loadModAppendDrafts(
+          widget.repository,
+          widget.topicId,
+          onUnreadableDraft: () => unreadable = true,
+        );
       } catch (_) {
         // A damaged or unreadable draft must never disappear silently.
       }
@@ -121,6 +129,7 @@ class _ModMonthPageState extends State<ModMonthPage>
         _snapshot = data;
         if (drafts != null) _drafts = drafts;
         _draftLoadFailed = drafts == null;
+        _hasUnreadableDraft = unreadable;
         _verified = true;
         _loading = false;
       });
@@ -576,6 +585,41 @@ class _ModMonthPageState extends State<ModMonthPage>
                       onChanged: _selectMonth,
                     ),
                   ),
+                if (_day == null && !_recycle && snapshot != null)
+                  PopupMenuButton<ModReadingScale>(
+                    key: const ValueKey('long-record-reading-scale'),
+                    icon: const Icon(LucideIcons.layers),
+                    tooltip: context.l10n.month.readingScale,
+                    onSelected: (scale) async {
+                      final selectedMonth = await Navigator.of(context).push<String>(
+                        MaterialPageRoute(builder: (_) => ModPeriodReader(
+                          scale: scale,
+                          topicId: widget.topicId,
+                          anchorMonth: _month,
+                          snapshot: snapshot,
+                          repository: widget.repository,
+                          showEntryTimes: _showEntryTimes,
+                        )),
+                      );
+                      if (mounted && selectedMonth != null) {
+                        _selectMonth(selectedMonth);
+                      }
+                    },
+                    itemBuilder: (context) => [
+                      PopupMenuItem(value: ModReadingScale.quarter, child: Text(context.l10n.month.quarterView)),
+                      PopupMenuItem(value: ModReadingScale.year, child: Text(context.l10n.month.yearView)),
+                    ],
+                  ),
+                IconButton(
+                  tooltip: _showEntryTimes
+                      ? l10n.month.hideEntryTimes
+                      : l10n.month.showEntryTimes,
+                  isSelected: _showEntryTimes,
+                  icon: const Icon(LucideIcons.timerOff),
+                  selectedIcon: const Icon(LucideIcons.clock),
+                  onPressed: () =>
+                      setState(() => _showEntryTimes = !_showEntryTimes),
+                ),
                 IconButton(
                   onPressed: _pickMonth,
                   tooltip: _day == null
@@ -666,7 +710,7 @@ class _ModMonthPageState extends State<ModMonthPage>
               children: [
                 if (!_recycle &&
                     _day == null &&
-                    (_drafts.isNotEmpty || _draftLoadFailed)) ...[
+                    (_drafts.isNotEmpty || _draftLoadFailed || _hasUnreadableDraft)) ...[
                   Padding(
                     padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
                     child: Text(
@@ -674,7 +718,7 @@ class _ModMonthPageState extends State<ModMonthPage>
                       style: context.theme.typography.titleSmall.primary,
                     ),
                   ),
-                  if (_draftLoadFailed)
+                  if (_draftLoadFailed || _hasUnreadableDraft)
                     ListTile(
                       title: Text(l10n.month.draftListFailed),
                       trailing: TextButton(
@@ -809,15 +853,17 @@ class _ModMonthPageState extends State<ModMonthPage>
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          subtitle: Text(
-                            shown[i].kind == 'summary'
-                                ? l10n.month.summary
-                                : TimeOfDay.fromDateTime(
+                          subtitle: shown[i].kind == 'summary'
+                              ? Text(l10n.month.summary)
+                              : _showEntryTimes
+                              ? Text(
+                                  TimeOfDay.fromDateTime(
                                     DateTime.fromMillisecondsSinceEpoch(
                                       shown[i].occurredAtMs,
                                     ),
                                   ).format(context),
-                          ),
+                                )
+                              : null,
                           onTap: writable
                               ? () => _compose(
                                   block: shown[i],

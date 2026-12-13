@@ -13,15 +13,21 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
 
+/// Requested presentation only; this never changes the diary query or sort.
+enum DiaryDateLayout { continuous, dateRail, monthHierarchy }
+
 class DiaryTimelineView extends ConsumerWidget {
   final DiaryFilter filter;
 
   final DiarySort sort;
 
+  final DiaryDateLayout? dateLayout;
+
   const DiaryTimelineView({
     super.key,
     this.filter = const .all(),
     this.sort = .timeDesc,
+    this.dateLayout,
   });
 
   @override
@@ -49,15 +55,22 @@ class DiaryTimelineView extends ConsumerWidget {
             if (diaries.isEmpty) {
               body = Center(child: Text(context.l10n.diary.tabViewEmpty));
             } else {
-              final monthCounts = ref
-                  .watch(
-                    timelineMonthCountsProvider(
-                      categoryId: filter.categoryId,
-                      uncategorized: filter.uncategorized,
-                      sort: sort,
-                    ),
-                  )
-                  .value;
+              final showMonths =
+                  dateLayout == null ||
+                  dateLayout == DiaryDateLayout.monthHierarchy;
+              final showRail =
+                  dateLayout == null || dateLayout == DiaryDateLayout.dateRail;
+              final monthCounts = !showMonths
+                  ? null
+                  : ref
+                        .watch(
+                          timelineMonthCountsProvider(
+                            categoryId: filter.categoryId,
+                            uncategorized: filter.uncategorized,
+                            sort: sort,
+                          ),
+                        )
+                        .value;
               final months = buildTimeline(diaries, sort);
               final flat = [for (final m in months) ...m.entries];
               final selNotifier = ref.read(diarySelectionProvider.notifier);
@@ -67,9 +80,8 @@ class DiaryTimelineView extends ConsumerWidget {
               for (final month in months) {
                 final base = offset;
                 offset += month.entries.length;
-                final header = SliverPersistentHeader(
-                  pinned: true,
-                  delegate: _MonthHeaderDelegate(
+                final header = PinnedHeaderSliver(
+                  child: _MonthHeader(
                     month: month.month,
                     count: monthCounts?[month.month],
                   ),
@@ -98,11 +110,14 @@ class DiaryTimelineView extends ConsumerWidget {
                         final next = flatIndex == flat.length - 1
                             ? null
                             : flat[flatIndex + 1];
-                        return DiaryTimelineTile(
+                        final tile = DiaryTimelineTile(
                           key: ValueKey(diary.id),
                           diary: diary,
                           stamp: entry.stamp,
                           dayStart: entry.dayStart,
+                          showDateRail: showRail,
+                          showMonthInRail:
+                              dateLayout == DiaryDateLayout.dateRail,
                           breakBefore: entry.breakBefore,
                           breakAfter: next?.breakBefore ?? false,
                           hasAbove: flatIndex > 0,
@@ -121,11 +136,43 @@ class DiaryTimelineView extends ConsumerWidget {
                               ? null
                               : () => selNotifier.enter(diary.id),
                         );
+                        if (showRail || !entry.dayStart) return tile;
+                        return Column(
+                          crossAxisAlignment: .stretch,
+                          children: [
+                            Padding(
+                              key: ValueKey((
+                                'diary-date-heading',
+                                entry.stamp.year,
+                                entry.stamp.month,
+                                entry.stamp.day,
+                              )),
+                              padding: const EdgeInsets.only(
+                                top: 12,
+                                bottom: 4,
+                              ),
+                              child: Text(
+                                MaterialLocalizations.of(context)
+                                    .formatFullDate(entry.stamp),
+                                style: context
+                                    .theme
+                                    .typography
+                                    .labelLarge
+                                    .onSurfaceVariant,
+                              ),
+                            ),
+                            tile,
+                          ],
+                        );
                       },
                     );
                   },
                 );
-                slivers.add(SliverMainAxisGroup(slivers: [header, list]));
+                slivers.add(
+                  showMonths
+                      ? SliverMainAxisGroup(slivers: [header, list])
+                      : list,
+                );
               }
               slivers.add(
                 SliverToBoxAdapter(
@@ -183,48 +230,47 @@ class DiaryTimelineView extends ConsumerWidget {
   }
 }
 
-class _MonthHeaderDelegate extends SliverPersistentHeaderDelegate {
+class _MonthHeader extends StatelessWidget {
   final DateTime month;
   final int? count;
 
-  const _MonthHeaderDelegate({required this.month, required this.count});
-
-  static const double _height = 34.0;
+  const _MonthHeader({required this.month, required this.count});
 
   @override
-  double get minExtent => _height;
-
-  @override
-  double get maxExtent => _height;
-
-  @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlaps) {
+  Widget build(BuildContext context) {
     final colors = context.theme.colors;
+    final typo = context.theme.typography;
     return Container(
-      height: _height,
+      key: ValueKey(('diary-month-heading', month.year, month.month)),
+      constraints: const BoxConstraints(minHeight: 34),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       alignment: .centerLeft,
       color: colors.surface,
       child: Row(
         children: [
-          Text(
-            TimeFormat.monthTitle(month),
-            style: context.theme.typography.titleSmall.emphasized.onSurface,
-          ),
-          if (count != null) ...[
-            const SizedBox(width: 8),
-            Text(
-              context.l10n.diary.timelineMonthCount(count: count!),
-              style: context.theme.typography.labelSmall.onSurfaceVariant,
+          Flexible(
+            flex: 50,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 2,
+              crossAxisAlignment: .center,
+              children: [
+                Text(
+                  TimeFormat.monthTitle(month),
+                  style: typo.titleSmall.emphasized.onSurface,
+                ),
+                if (count != null)
+                  Text(
+                    context.l10n.diary.timelineMonthCount(count: count!),
+                    style: typo.labelSmall.onSurfaceVariant,
+                  ),
+              ],
             ),
-          ],
+          ),
           const SizedBox(width: 10),
           Expanded(child: Divider(height: 1, color: colors.outlineVariant)),
         ],
       ),
     );
   }
-
-  @override
-  bool shouldRebuild(covariant _MonthHeaderDelegate old) =>
-      old.month != month || old.count != count;
 }

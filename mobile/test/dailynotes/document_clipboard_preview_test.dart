@@ -2,14 +2,25 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
+import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/diary/rich_diary_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_canvas.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
+import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/appflowy_preview_page.dart';
+import 'package:moodiary_mobile/app/dailynotes/notes/rich_note_editor_page.dart';
+import 'package:moodiary_mobile/app/home/mod_continuous.dart';
+import 'package:moodiary_mobile/app/home/mod_month_composer.dart';
+import 'package:moodiary_mobile/app/home/mod_month_native.dart';
+import 'package:moodiary_mobile/app/home/mod_month_store.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
@@ -108,6 +119,242 @@ void main() {
     return button.evaluate().isNotEmpty &&
         tester.widget<IconButton>(button).onPressed != null;
   }
+
+  for (final relock in [false, true]) {
+    testWidgets('ordinary note selection paste, relock=$relock', (tester) async {
+      await phone(tester);
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+      });
+      await store.open();
+      const original = 'left old right';
+      final note = await store.saveNote(title: 'Test', body: original);
+      final pending = store.pendingOperationCount;
+      final read = Completer<Object?>();
+      final calls = <String>[];
+      mockClipboard(tester, (call) async {
+        // Flutter's standard selection UI can ask whether text exists. This
+        // is not a clipboard content read or write.
+        if (call.method == 'Clipboard.hasStrings') return {'value': true};
+        if (call.method.startsWith('Clipboard.')) calls.add(call.method);
+        if (call.method == 'Clipboard.getData') return read.future;
+        return null;
+      });
+      af.EditorState current() => tester
+          .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+          .editorState;
+      await tester.pumpWidget(app(RichNoteEditorPage(store: store, note: note)));
+      await tester.pumpAndSettle();
+      final editor = current();
+      final paste = find.byKey(const ValueKey('rich-floating-paste-plain-text'));
+      final t = l10n.dailynotes;
+      await select(tester, editor, 5, 8);
+      expect(paste, findsNothing);
+      expect(calls, isEmpty);
+      await tester.tap(find.byTooltip(t.unlockEditing));
+      await tester.pumpAndSettle();
+      await select(tester, editor, 5, 8);
+      expect(find.byKey(const ValueKey('rich-floating-cut-preview')), findsNothing);
+      expect(calls, isEmpty);
+      await tester.tap(paste.hitTestable());
+      await tester.pump();
+      expect(calls, ['Clipboard.getData']);
+      if (relock) {
+        await tester.tap(find.byTooltip(t.lockEditing));
+        await tester.pump();
+        expect(find.byTooltip(t.unlockEditing), findsOneWidget);
+      }
+      read.complete({'text': 'A **B**'});
+      if (relock) {
+        await waitFor(tester, () =>
+            find.text(t.editorClipboardUnavailable).evaluate().isNotEmpty);
+      } else {
+        await waitFor(tester, () => body(editor) == 'left A **B** right');
+      }
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      final expected = relock ? original : 'left A **B** right';
+      expect(body(editor), expected);
+      await tester.pumpWidget(const SizedBox());
+      final fresh = DailyNotesStore(db);
+      addTearDown(fresh.dispose);
+      await fresh.open();
+      final saved = fresh.notes.single;
+      expect(saved.id, note.id);
+      expect(saved.body, expected);
+      expect(fresh.pendingOperationCount, pending + (relock ? 0 : 1));
+      await tester.pumpWidget(app(RichNoteEditorPage(store: fresh, note: saved)));
+      await tester.pumpAndSettle();
+      expect(body(current()), expected);
+      expect(calls, ['Clipboard.getData']);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final relock in [false, true]) {
+    testWidgets('ordinary diary selection paste, relock=$relock', (tester) async {
+      await phone(tester);
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final diaries = DiaryRepository(db);
+      addTearDown(db.close);
+      const original = 'left old right';
+      final document = af.Document(
+        root: af.pageNode(children: [af.paragraphNode(text: original)]),
+      );
+      final seed = Diary.empty(type: DiaryType.tiptap).copyWith(
+        title: 'R197 Diary',
+        content: DailyNotesDocumentEnvelope.encode(document),
+        contentText: original,
+      );
+      document.dispose();
+      expect(await tester.runAsync(() => diaries.insertADiaryIfAbsent(seed)), isTrue);
+      final diary = (await tester.runAsync(() => diaries.getDiaryByBusinessId(seed.id)))!;
+      final read = Completer<Object?>();
+      final calls = <String>[];
+      mockClipboard(tester, (call) async {
+        // Flutter's standard selection UI can ask whether text exists. This
+        // is not a clipboard content read or write.
+        if (call.method == 'Clipboard.hasStrings') return {'value': true};
+        if (call.method.startsWith('Clipboard.')) calls.add(call.method);
+        if (call.method == 'Clipboard.getData') return read.future;
+        return null;
+      });
+      af.EditorState current() => tester
+          .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+          .editorState;
+      await tester.pumpWidget(app(RichDiaryPage(repository: diaries, diary: diary)));
+      await tester.pumpAndSettle();
+      final editor = current();
+      final paste = find.byKey(const ValueKey('rich-floating-paste-plain-text'));
+      final t = l10n.dailynotes;
+      await select(tester, editor, 5, 8);
+      expect(paste, findsNothing);
+      expect(calls, isEmpty);
+      await tester.tap(find.byTooltip(t.unlockEditing));
+      await tester.pumpAndSettle();
+      await select(tester, editor, 5, 8);
+      expect(find.byKey(const ValueKey('rich-floating-cut-preview')), findsNothing);
+      expect(calls, isEmpty);
+      await tester.tap(paste.hitTestable());
+      await tester.pump();
+      expect(calls, ['Clipboard.getData']);
+      if (relock) {
+        await tester.tap(find.byTooltip(t.lockEditing));
+        await tester.pump();
+        expect(find.byTooltip(t.unlockEditing), findsOneWidget);
+      }
+      read.complete({'text': 'A **B**'});
+      if (relock) {
+        await waitFor(tester, () =>
+            find.text(t.editorClipboardUnavailable).evaluate().isNotEmpty);
+      } else {
+        await waitFor(tester, () => body(editor) == 'left A **B** right');
+      }
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      final expected = relock ? original : 'left A **B** right';
+      expect(body(editor), expected);
+      await waitFor(tester, () => find.byTooltip(t.savedLocally).evaluate().isNotEmpty);
+      await tester.pumpWidget(const SizedBox());
+      final fresh = DiaryRepository(db);
+      final saved = (await tester.runAsync(fresh.getAllDiaries))!.single;
+      expect(saved.id, diary.id);
+      expect(saved.title, diary.title);
+      final reopened = DailyNotesDocumentEnvelope.decode(saved.content);
+      expect(reopened.root.children.single.delta!.toPlainText(), expected);
+      reopened.dispose();
+      await tester.pumpWidget(app(RichDiaryPage(repository: fresh, diary: saved)));
+      await tester.pumpAndSettle();
+      expect(body(current()), expected);
+      expect(calls, ['Clipboard.getData']);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('new long record paste stays a draft until one explicit save', (
+    tester,
+  ) async {
+    await phone(tester);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final diaries = DiaryRepository(db);
+    addTearDown(db.close);
+    final topic = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: 'Test topic',
+      tags: [ModDiary.topicTag],
+    );
+    await tester.runAsync(() => diaries.insertADiary(topic));
+    final repo = ModNativeMonthRepository(store: ModMonthStore(db), diaries: diaries);
+    final drafts = DailyNotesStore(db);
+    await drafts.open();
+    addTearDown(drafts.dispose);
+    final reads = <String>[];
+    mockClipboard(tester, (call) async {
+      if (call.method == 'Clipboard.hasStrings') return {'value': true};
+      if (call.method.startsWith('Clipboard.')) reads.add(call.method);
+      if (call.method == 'Clipboard.getData') return {'text': 'A **B**'};
+      return null;
+    });
+    Future<void> open({ModStoredBlock? block, bool summary = false}) async {
+      await tester.pumpWidget(app(Builder(
+        builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => ModMonthComposer(
+                repository: repo, topicId: topic.id, topicTitle: topic.title,
+                monthKey: '2026-11', initialDayKey: '2026-11-17',
+                draftStore: drafts, draftKey: 'r200-append',
+                block: block, summary: summary,
+              ),
+            )),
+            child: const Text('Open'),
+          ),
+        ),
+      )));
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+    }
+    af.EditorState editor() => tester
+        .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+        .editorState;
+    final paste = find.byKey(const ValueKey('rich-floating-paste-plain-text'));
+    await open();
+    await editor().insertText(0, 'left old right', path: [0]);
+    await select(tester, editor(), 5, 8);
+    expect(reads, isEmpty);
+    expect(find.byKey(const ValueKey('rich-floating-cut-preview')), findsNothing);
+    expect(paste.hitTestable(), findsOneWidget);
+    await tester.tap(paste.hitTestable());
+    await waitFor(tester, () => body(editor()) == 'left A **B** right');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect((await repo.load(topic.id, '2026-11')).blocks, isEmpty);
+    await tester.tap(find.widgetWithText(FilledButton, l10n.common.save));
+    await tester.pumpAndSettle();
+    final saved = (await repo.load(topic.id, '2026-11')).blocks.single;
+    expect(saved.topicId, topic.id);
+    expect(saved.kind, 'entry');
+    expect(saved.dayKey, '2026-11-17');
+    final document = DailyNotesDocumentEnvelope.decode(saved.tiptapJson);
+    expect(DailyNotesDocumentEnvelope.plainText(document), 'left A **B** right');
+    document.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await open(block: saved);
+    await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+    await select(tester, editor(), 5, 6);
+    expect(paste, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await open(summary: true);
+    await editor().insertText(0, 'summary', path: [0]);
+    await select(tester, editor(), 0, 2);
+    expect(paste, findsNothing);
+    expect(reads, ['Clipboard.getData']);
+    final unchanged = (await repo.load(topic.id, '2026-11')).blocks.single;
+    expect(unchanged.revisionId, saved.revisionId);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('preview cuts and pastes plain text with independent undo', (
     tester,

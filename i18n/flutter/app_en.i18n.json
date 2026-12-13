@@ -48,6 +48,7 @@
   "homeDeleteMessage": "{count} entries will be moved to the recycle bin, where you can restore them.",
   "homeNothingToDelete": "Nothing to delete",
   "homeMovedToRecycle": "Moved {count} entries to the recycle bin",
+  "homeRecyclePartial": "Moved {moved} to the recycle bin. {remaining} not moved. You can retry.",
   "aboutCheckUpdate": "Check for updates",
   "aboutUpToDate": "You are on the latest version",
   "aboutUpdateAvailable": "Version {version} is available",

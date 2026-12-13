@@ -15,6 +15,7 @@ import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_files/moodiary_files.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 
+import '../dailynotes/data/daily_notes_store.dart';
 import 'mod_continuous.dart' show ModDiary;
 import 'mod_monthly_index.dart';
 import 'mod_lan_events.dart';
@@ -57,6 +58,7 @@ class _LanSession {
   final String csrf;
   final DateTime created;
   DateTime active;
+  Object? tagGrant;
   _LanSession(this.id, this.csrf, DateTime now)
     : created = now, active = now;
 
@@ -94,10 +96,75 @@ class ModLanPolicy {
 /// service retains the process during ordinary lock-screen use; this is NOT
 /// a claim of survival after a system force-stop or engine termination.
 class ModLanServer {
-  ModLanServer._();
+  ModLanServer._() : _port = 11220;
+
+  @visibleForTesting
+  ModLanServer.loopback(HttpServer server) : _port = server.port {
+    if (!server.address.isLoopback) throw ArgumentError('loopback only');
+    _server = server;
+    _localIp = server.address.address;
+    running.value = true;
+    unawaited(_accept(server));
+  }
+
+  DailyNotesStore? _notes;
+  final tagChanges = ValueNotifier<int>(0);
+
+  void attachNoteStore(DailyNotesStore store) {
+    for (final session in _sessions.values) {
+      _disableTags(session);
+    }
+    _notes = store;
+    tagChanges.value++;
+  }
+
+  void detachNoteStore(DailyNotesStore? store) {
+    if (store == null || !identical(_notes, store)) return;
+    _notes = null;
+    for (final session in _sessions.values) {
+      _disableTags(session);
+    }
+  }
+
+  void _disableTags(_LanSession session) {
+    if (session.tagGrant == null) return;
+    session.tagGrant = null;
+    for (final entry in _webSockets.entries.toList()) {
+      if (entry.value != session.id) continue;
+      try {
+        entry.key.add(jsonEncode({'type': 'note-tags-invalidated'}));
+      } catch (_) {
+        unawaited(entry.key.close());
+      }
+    }
+  }
+
+  bool _current(_LanSession session) =>
+      isRunning && running.value && !_stopping &&
+      identical(_sessions[session.id], session) &&
+      !session.expired(DateTime.now()) && _notes?.isOpen == true;
+
+  // Capture the displayed session so an old switch cannot grant its successor.
+  ({bool enabled, ValueChanged<bool> change})? get noteTagControl {
+    final session = _sessions.values.singleOrNull;
+    if (session == null || !_current(session)) return null;
+    return (
+      enabled: session.tagGrant != null,
+      change: (bool enabled) {
+        if (!_current(session)) return;
+        if (enabled) {
+          session.tagGrant = Object();
+        } else {
+          _disableTags(session);
+        }
+        tagChanges.value++;
+      },
+    );
+  }
+
   static final instance = ModLanServer._();
   static const _serviceChannel = MethodChannel('moodiary.mod/lan_foreground');
-  static const int _port = 11220;
+  final int _port;
 
   final ValueNotifier<bool> running = ValueNotifier(false);
   final ValueNotifier<ModLanPairingRequest?> pendingPair = ValueNotifier(null);
@@ -203,6 +270,7 @@ class ModLanServer {
     _stopping = true;
     running.value = false;
     final server = _server;
+    final loopback = server?.address.isLoopback == true;
     _server = null;
     _localIp = null;
     _pairs.clear();
@@ -228,6 +296,10 @@ class ModLanServer {
       }
     }
     await _hub.close();
+    if (loopback) {
+      _stopping = false;
+      return;
+    }
     try { await _serviceChannel.invokeMethod<void>('stop'); } catch (_) {}
     _stopping = false;
   }
@@ -247,6 +319,7 @@ class ModLanServer {
     pair.granted = sess;
     pair.approved = true;
     _sessions[sess.id] = sess;
+    tagChanges.value++;
     connections.value = _sessions.length;
     pendingPair.value = null;
   }
@@ -373,6 +446,57 @@ class ModLanServer {
     };
   }
 
+  Future<void> _noteTags(HttpRequest r, _LanSession session) async {
+    final store = _notes;
+    final grant = session.tagGrant;
+    void checkAccess() {
+      if (grant == null || !identical(grant, session.tagGrant) ||
+          !identical(store, _notes) || !_current(session)) {
+        throw const ModLanWriteException(403, 'note_tags_disabled');
+      }
+    }
+
+    try {
+      checkAccess();
+      if (store == null) throw const ModLanWriteException(403, 'note_tags_disabled');
+      if (r.method == 'GET') {
+        return _json(r, 200, [
+          for (final note in store.unarchivedNotes)
+            {
+              'id': note.id,
+              'title': note.title,
+              'folderPath': note.folderId == null
+                  ? null : store.folderPathSnapshot(note.folderId)?.path,
+              'revision': note.storageRevision,
+            },
+        ]);
+      }
+      if (r.method != 'POST') throw const ModLanWriteException(405, 'method');
+      if (r.headers.value('x-moodiary-csrf') != session.csrf) {
+        throw const ModLanWriteException(403, 'csrf_required');
+      }
+      final data = await _readJson(r);
+      checkAccess();
+      final id = data['id'];
+      final tag = data['tag'];
+      final revision = data['revision'];
+      if (data.length != 3 || id is! String || tag is! String || revision is! int) {
+        throw const ModLanWriteException(400, 'invalid_tag_request');
+      }
+      final changed = await store.appendNoteTag(id, tag,
+          expectedRevision: revision, checkAccess: checkAccess);
+      return _json(r, 200, {'changed': changed});
+    } on ModLanWriteException catch (e) {
+      return _json(r, e.status, {'error': e.code});
+    } on DailyNoteRevisionConflict {
+      return _json(r, 409, {'error': 'note_unavailable_or_changed'});
+    } on ArgumentError {
+      return _json(r, 400, {'error': 'invalid_tag'});
+    } catch (_) {
+      return _json(r, 500, {'error': 'note_tags_failed'});
+    }
+  }
+
   Future<void> _handle(HttpRequest r) async {
     _headers(r.response);
     if (!_originAllowed(r)) {
@@ -457,6 +581,9 @@ class ModLanServer {
     if (session == null) {
       await _json(r, HttpStatus.unauthorized, {'error': 'pairing_required'});
       return;
+    }
+    if (path == '/api/note-tags') {
+      return _noteTags(r, session);
     }
     // Static Tiptap app files are *only* served after phone pairing.
     // Restrict names; never construct an arbitrary filesystem path from a URL.

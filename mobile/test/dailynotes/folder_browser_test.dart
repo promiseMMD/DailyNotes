@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
@@ -28,7 +30,7 @@ void main() {
     await db.close();
   });
 
-  Future<void> mountNotes(WidgetTester tester) async {
+  Future<void> mountNotes(WidgetTester tester, {DailyNotesStore? source}) async {
     tester.view.physicalSize = const Size(430, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -43,18 +45,341 @@ void main() {
           ],
           builder: (context, child) =>
               MaterialUiCompatibilityBridge(child: child!),
-          home: DailyNotesNotesPage(store: store),
+          home: DailyNotesNotesPage(store: source ?? store),
         ),
       ),
     );
     await tester.pumpAndSettle();
   }
 
+  testWidgets('opening and closing note search announce distinct actions', (
+    tester,
+  ) async {
+    await mountNotes(tester);
+    tester.view.physicalSize = const Size(320, 730);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final pending = store.pendingOperationCount;
+    final labels = l10n.dailynotes;
+    final open = find.byTooltip(labels.searchNotes);
+    final close = find.byTooltip(labels.closeNotesSearch);
+    final clear = find.byTooltip(labels.clearFolderSearch);
+    final field = find.byType(TextField);
+    for (final query in ['', 'synthetic keyword']) {
+      expect(open.hitTestable(), findsOneWidget);
+      expect(close, findsNothing);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(close.hitTestable(), findsOneWidget);
+      expect(clear, findsNothing);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      if (query.isNotEmpty) {
+        await tester.enterText(field, query);
+        await tester.pumpAndSettle();
+        expect(clear.hitTestable(), findsOneWidget);
+      }
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+      expect(open.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+    expect(store.pendingOperationCount, pending);
+  });
+
   Future<void> openFolders(WidgetTester tester) async {
     await mountNotes(tester);
     await tester.tap(find.byTooltip(l10n.dailynotes.folderTree));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('large notes list builds rows on demand and searches old notes', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      var time = DateTime(2026, 12, 12, 10);
+      store.dispose();
+      store = DailyNotesStore(db, clock: () => time);
+      await store.open();
+      for (var i = 0; i < 48; i++) {
+        time = time.add(const Duration(minutes: 1));
+        await store.saveNote(
+          title: 'List record ${i.toString().padLeft(2, '0')}',
+          body: i == 0 ? 'specific old phrase' : 'general phrase',
+        );
+      }
+    });
+    await mountNotes(tester);
+    tester.view.physicalSize = const Size(320, 800);
+    await tester.pumpAndSettle();
+    final list = tester.widget<ListView>(find.byType(ListView));
+    expect(list.childrenDelegate, isA<SliverChildBuilderDelegate>());
+    expect(find.widgetWithText(DailyNoteCard, 'List record 47'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.widgetWithText(DailyNoteCard, 'List record 00'),
+      550,
+      scrollable: find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    expect(find.widgetWithText(DailyNoteCard, 'List record 00'), findsOneWidget);
+    await tester.tap(find.byTooltip(l10n.dailynotes.searchNotes));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField).hitTestable(), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'specific old phrase');
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(DailyNoteCard, 'List record 00'), findsOneWidget);
+    expect(find.widgetWithText(DailyNoteCard, 'List record 47'), findsNothing);
+    expect(store.notes, hasLength(48));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('note card shows the local day across midnight after reopen', (
+    tester,
+  ) async {
+    var local = DateTime(2026, 12, 11, 23, 50);
+    late DailyNote before, after;
+    await tester.runAsync(() async {
+      store.dispose();
+      store = DailyNotesStore(db, clock: () => local);
+      await store.open();
+      before = await store.saveNote(title: 'Before midnight', body: 'First');
+      local = DateTime(2026, 12, 12, 0, 10);
+      after = await store.saveNote(title: 'After midnight', body: 'Second');
+      store.dispose();
+      store = DailyNotesStore(db);
+      await store.open();
+    });
+
+    await mountNotes(tester);
+    tester.view.physicalSize = const Size(320, 800);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.widgetWithText(DailyNoteCard, 'Before midnight'),
+        matching: find.text('12/11'),
+      ),
+      findsOneWidget,
+      reason: 'note card date must follow the local calendar before midnight',
+    );
+    expect(
+      find.descendant(
+        of: find.widgetWithText(DailyNoteCard, 'After midnight'),
+        matching: find.text('12/12'),
+      ),
+      findsOneWidget,
+      reason: 'note card date must follow the local calendar after midnight',
+    );
+    expect(store.notes.map((note) => note.updatedAt), containsAll([
+      before.updatedAt,
+      after.updatedAt,
+    ]));
+    expect(after.updatedAt.isUtc, isTrue);
+    expect(after.updatedAt.difference(before.updatedAt), const Duration(minutes: 20));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('failed folder creation keeps name for retry', (tester) async {
+    var attempts = 0;
+    store.dispose();
+    final retryStore = store = DailyNotesStore(
+      db,
+      beforeOutboxWrite: () async {
+        if (++attempts == 1) throw StateError('synthetic write failure');
+      },
+    );
+    await retryStore.open();
+    await mountNotes(tester, source: retryStore);
+    final t = l10n.dailynotes;
+    await tester.tap(find.text(t.newFolder));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    final input = find.descendant(of: dialog, matching: find.byType(TextField));
+    final confirm = find.descendant(of: dialog, matching: find.text(t.confirm));
+    const name = 'ASML synthetic folder';
+    await tester.enterText(input, name);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(attempts, 1);
+    expect(retryStore.folders, isEmpty);
+    expect(retryStore.pendingOperationCount, 0);
+    expect(dialog, findsOneWidget);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      name,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text(t.saveFailed)),
+      findsOneWidget,
+    );
+
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(dialog, findsNothing);
+    expect(retryStore.folders.single.name, name);
+    expect(retryStore.pendingOperationCount, 1);
+    final reopened = DailyNotesStore(db);
+    try {
+      await reopened.open();
+      expect(reopened.folders.single.id, retryStore.folders.single.id);
+    } finally {
+      reopened.dispose();
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('folder rename failure keeps typed name and original folder', (
+    tester,
+  ) async {
+    var failNextWrite = false;
+    store.dispose();
+    final source = store = DailyNotesStore(
+      db,
+      beforeOutboxWrite: () async {
+        if (!failNextWrite) return;
+        failNextWrite = false;
+        throw StateError('synthetic rename write failure');
+      },
+    );
+    await source.open();
+    final folder = await source.createFolder('Before rename');
+    final note = await source.saveNote(
+      title: 'Original note',
+      body: 'Original text',
+      folderId: folder.id,
+    );
+    final pending = source.pendingOperationCount;
+    await mountNotes(tester, source: source);
+    final t = l10n.dailynotes;
+    await tester.tap(find.byTooltip(t.folderTree));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(t.folderMore));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.rename));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    final confirm = find.descendant(of: dialog, matching: find.text(t.confirm));
+    final editable = find.descendant(
+      of: dialog,
+      matching: find.byType(EditableText),
+    );
+    String input() => tester.widget<EditableText>(editable).controller.text;
+    expect(input(), 'Before rename');
+    const edited = 'After rename';
+    await tester.enterText(editable, edited);
+    failNextWrite = true;
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(source.folders.single.name, 'Before rename');
+    expect(source.pendingOperationCount, pending);
+    expect(dialog, findsOneWidget);
+    expect(
+      find.descendant(of: dialog, matching: find.text(t.saveFailed)),
+      findsOneWidget,
+    );
+    expect(input(), edited);
+
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(source.folders.single.id, folder.id);
+    expect(source.folders.single.name, edited);
+    expect(source.notes.single.id, note.id);
+    expect(source.notes.single.folderId, folder.id);
+    expect(source.pendingOperationCount, pending + 1);
+    final reopened = DailyNotesStore(db);
+    try {
+      await reopened.open();
+      expect(reopened.folders.single.id, folder.id);
+      expect(reopened.folders.single.name, edited);
+      expect(reopened.notes.single.folderId, folder.id);
+    } finally {
+      reopened.dispose();
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('failed root and child topic creation keeps the same name', (
+    tester,
+  ) async {
+    var attempts = 0;
+    store.dispose();
+    final retryStore = store = DailyNotesStore(
+      db,
+      beforeOutboxWrite: () async {
+        if ((++attempts).isOdd) throw StateError('synthetic write failure');
+      },
+    );
+    await retryStore.open();
+    await mountNotes(tester, source: retryStore);
+    final t = l10n.dailynotes;
+    await tester.tap(find.widgetWithText(Tab, t.knowledgeBase));
+    await tester.pumpAndSettle();
+    final view = tester.state<DailyNotesNotesPageState>(
+      find.byType(DailyNotesNotesPage),
+    );
+
+    Future<void> createWithRetry(String button, String title, int prior) async {
+      final opener = find.byTooltip(button);
+      if (opener.evaluate().isNotEmpty) {
+        await tester.tap(opener);
+      } else {
+        unawaited(view.createInCurrentContext());
+      }
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      expect(
+        find.descendant(of: dialog, matching: find.text(button)),
+        findsOneWidget,
+      );
+      final input = find.descendant(of: dialog, matching: find.byType(TextField));
+      final confirm = find.descendant(of: dialog, matching: find.text(t.confirm));
+      await tester.enterText(input, title);
+      final before = attempts;
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(attempts, before + 1);
+      expect(retryStore.topics, hasLength(prior));
+      expect(retryStore.pendingOperationCount, prior);
+      expect(dialog, findsOneWidget);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        title,
+      );
+      expect(
+        find.descendant(of: dialog, matching: find.text(t.saveFailed)),
+        findsOneWidget,
+      );
+
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(attempts, before + 2);
+      expect(dialog, findsNothing);
+      expect(retryStore.topics, hasLength(prior + 1));
+      expect(retryStore.pendingOperationCount, prior + 1);
+      expect(find.widgetWithText(ListTile, title), findsOneWidget);
+    }
+
+    await createWithRetry(t.newTopic, 'Synthetic root', 0);
+    final root = retryStore.topics.single;
+    expect(root.parentId, isNull);
+    await tester.tap(find.widgetWithText(ListTile, root.title));
+    await tester.pumpAndSettle();
+    await createWithRetry(t.newSubtopic, 'Synthetic child', 1);
+    final reopened = DailyNotesStore(db);
+    try {
+      await reopened.open();
+      final child = reopened.topics.singleWhere((topic) => topic.id != root.id);
+      expect(child.title, 'Synthetic child');
+      expect(child.parentId, root.id);
+    } finally {
+      reopened.dispose();
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'tag search spans folders and restores the previous folder when cleared',
@@ -88,6 +413,11 @@ void main() {
       expect(find.text('Beta note'), findsNothing);
       await tester.tap(find.byTooltip(l10n.dailynotes.searchNotes));
       await tester.pumpAndSettle();
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+        isTrue,
+        reason: 'opening note search is enough to start typing',
+      );
       await tester.enterText(find.byType(TextField), '#shared');
       await tester.pumpAndSettle();
       expect(find.text('Alpha note'), findsOneWidget);
@@ -97,9 +427,43 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Alpha note'), findsOneWidget);
       expect(find.text('Beta note'), findsNothing);
+      await tester.tap(find.byTooltip(l10n.dailynotes.closeNotesSearch));
+      await tester.pumpAndSettle();
+      expect(find.byType(EditableText), findsNothing);
+      expect(find.text('Alpha note'), findsOneWidget);
+      expect(find.text('Beta note'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  List<String> resultKeys(WidgetTester tester, String prefix) => [
+    for (final tile in tester.widgetList<ListTile>(find.byType(ListTile)))
+      if (tile.key case ValueKey<String>(value: final key))
+        if (key.startsWith(prefix)) key,
+  ];
+
+  testWidgets('literal slash names remain selectable beside paths', (
+    tester,
+  ) async {
+    late DailyFolder literal, child;
+    await tester.runAsync(() async {
+      literal = await store.createFolder('Alpha/Project');
+      final root = await store.createFolder('Alpha');
+      child = await store.createFolder('Project', parentId: root.id);
+    });
+    final pending = store.pendingOperationCount;
+    await openFolders(tester);
+    await tester.tap(find.byTooltip(l10n.dailynotes.searchFolders));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Alpha/Project');
+    await tester.pumpAndSettle();
+    expect(resultKeys(tester, 'folder-search-'), [
+      'folder-search-${literal.id}',
+      'folder-search-${child.id}',
+    ]);
+    expect(store.pendingOperationCount, pending);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('folder search spans the tree and displays complete paths', (
     tester,
@@ -128,18 +492,25 @@ void main() {
         .getTopLeft(find.byKey(ValueKey('folder-search-${partial.id}')))
         .dy;
     expect(first, lessThan(second));
-    await tester.enterText(find.byType(TextField), 'Beta / Project archive');
-    await tester.pumpAndSettle();
-    expect(find.byKey(ValueKey('folder-search-${partial.id}')), findsOneWidget);
-    expect(find.byKey(ValueKey('folder-search-${nested.id}')), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.byKey(ValueKey('folder-search-${partial.id}'))).dy,
-      lessThan(
-        tester
-            .getTopLeft(find.byKey(ValueKey('folder-search-${nested.id}')))
-            .dy,
-      ),
-    );
+    final pending = store.pendingOperationCount;
+    for (final query in [
+      'Beta / Project archive',
+      'Beta/Project archive',
+      'Beta  /Project archive',
+    ]) {
+      await tester.enterText(find.byType(TextField), query);
+      await tester.pumpAndSettle();
+      expect(resultKeys(tester, 'folder-search-'), [
+        'folder-search-${partial.id}',
+        'folder-search-${nested.id}',
+      ]);
+      expect(
+        find.textContaining('Beta / Project archive / Documents'),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.dailynotes.similarFolders), findsNothing);
+    }
+    expect(store.pendingOperationCount, pending);
     await tester.enterText(find.byType(TextField), 'no such folder');
     await tester.pumpAndSettle();
     expect(find.text(l10n.dailynotes.noFolderMatches), findsOneWidget);
@@ -212,6 +583,65 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('folder removal identifies the full path of a same-name parent', (
+    tester,
+  ) async {
+    late DailyFolder selected;
+    late DailyNote note;
+    await tester.runAsync(() async {
+      final alpha = await store.createFolder('Alpha');
+      final beta = await store.createFolder('Beta');
+      final first = await store.createFolder('Projects', parentId: alpha.id);
+      final second = await store.createFolder('Projects', parentId: beta.id);
+      selected = await store.createFolder('Drafts', parentId: second.id);
+      await store.createFolder('Drafts', parentId: first.id);
+      note = await store.saveNote(
+        title: 'Original',
+        body: 'Original content',
+        folderId: selected.id,
+      );
+    });
+    await openFolders(tester);
+    await tester.tap(find.byTooltip(l10n.dailynotes.searchFolders));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Beta / Projects / Drafts');
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(ValueKey('folder-search-${selected.id}')),
+        matching: find.byTooltip(l10n.dailynotes.folderMore),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.dailynotes.delete).last);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    expect(
+      find.descendant(
+        of: dialog,
+        matching: find.text(
+          l10n.dailynotes.removeFolderImpact(
+            notes: 1,
+            trashed: 0,
+            folders: 0,
+            destination: 'Beta / Projects',
+          ),
+        ),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.descendant(of: dialog, matching: find.text(l10n.dailynotes.cancel)),
+    );
+    await tester.pumpAndSettle();
+    expect(store.notes.single.id, note.id);
+    expect(store.notes.single.folderId, selected.id);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('deep folders use a branch view with clickable ancestors', (
     tester,
@@ -317,14 +747,14 @@ void main() {
           parent = folder.id;
         }
         other = await store.createFolder('Other');
+        partial = await store.createFolder(
+          'Project archive',
+          parentId: other.id,
+        );
         exact = await store.createFolder('Project', parentId: other.id);
         destination = await store.createFolder(
           'Destination',
           parentId: exact.id,
-        );
-        partial = await store.createFolder(
-          'Project archive',
-          parentId: other.id,
         );
       });
       await openFolders(tester);
@@ -405,13 +835,22 @@ void main() {
         find.byKey(ValueKey('folder-suggestion-${exact.id}')),
         findsOneWidget,
       );
-      await tester.enterText(
-        find.byKey(const ValueKey('folder-path-search')),
-        'Other / Project',
-      );
-      await tester.pumpAndSettle();
+      final pending = store.pendingOperationCount;
+      for (final query in ['Other / Project', 'Other/Project']) {
+        await tester.enterText(
+          find.byKey(const ValueKey('folder-path-search')),
+          query,
+        );
+        await tester.pumpAndSettle();
+        expect(resultKeys(tester, 'folder-path-result-'), [
+          'folder-path-result-${exact.id}',
+          'folder-path-result-${partial.id}',
+          'folder-path-result-${destination.id}',
+        ]);
+      }
       await tester.tap(exactResult);
       await tester.pumpAndSettle();
+      expect(store.pendingOperationCount, pending);
       expect(find.byKey(ValueKey(destination.id)), findsOneWidget);
       expect(
         store.folders.singleWhere((folder) => folder.id == exact.id).parentId,

@@ -35,8 +35,9 @@ class _ModLanWebPageState extends State<ModLanWebPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('局域网 Web 工作台（W4）')),
     body: AnimatedBuilder(
-      animation: Listenable.merge([service.running, service.pendingPair, service.connections]),
+      animation: Listenable.merge([service.running, service.pendingPair, service.connections, service.tagChanges]),
       builder: (context, _) {
+        final tags = service.noteTagControl;
         final running = service.isRunning;
         final pending = service.pendingPair.value;
         return ListView(padding: const EdgeInsets.all(16), children: [
@@ -56,6 +57,12 @@ class _ModLanWebPageState extends State<ModLanWebPage> {
                 trailing: const Icon(Icons.monitor)),
               ListTile(title: const Text('已授权会话'),
                 trailing: Text('${service.connections.value}')),
+              SwitchListTile(
+                title: const Text('允许这台电脑给笔记加标签'),
+                subtitle: const Text('仅本次配对，可查看未归档笔记标题和文件夹路径，不能读取正文。HTTP 未加密，仅限可信局域网。'),
+                value: tags?.enabled ?? false,
+                onChanged: busy ? null : tags?.change,
+              ),
               TextButton.icon(onPressed: service.revokeAll,
                 icon: const Icon(Icons.phonelink_erase),
                 label: const Text('撤销全部电脑授权')),

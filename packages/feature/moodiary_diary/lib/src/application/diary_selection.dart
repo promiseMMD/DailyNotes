@@ -12,6 +12,8 @@ class DiarySelectionNotifier extends Notifier<Set<String>> {
     state = next;
   }
 
+  void removeAll(Set<String> ids) => state = state.difference(ids);
+
   void clear() => state = const {};
 }
 

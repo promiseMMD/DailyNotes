@@ -9,7 +9,7 @@ import '../../home/mod_month_store.dart';
 import '../data/daily_notes_store.dart';
 import 'long_record_recycle_page.dart';
 
-enum _RecycleFilter { all, diaries, notes }
+enum _RecycleFilter { all, diaries, notes, longRecords, topics }
 
 class DailyNotesRecyclePage extends StatefulWidget {
   final DailyNotesStore store;
@@ -21,9 +21,12 @@ class DailyNotesRecyclePage extends StatefulWidget {
 
 class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
   var _filter = _RecycleFilter.all;
+  bool get _canManageNotes =>
+      _filter == .all || _filter == .notes;
   var _managing = false;
   var _restoring = false;
   final _selectedNotes = <String, DailyNote>{};
+  final _singleRestores = <(String, String)>{};
 
   Future<void> _restoreSelected(List<DailyNote> visibleNotes) async {
     final selected = [
@@ -91,28 +94,47 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
   Widget build(BuildContext context) {
     final text = context.l10n.dailynotesNavigation;
     final store = widget.store;
-    Future<void> restore(Future<void> Function() action) async {
+    Future<void> restore(
+      (String, String) key,
+      Future<void> Function() action,
+    ) async {
+      if (_singleRestores.contains(key)) return;
+      setState(() => _singleRestores.add(key));
+      String? reason;
       try {
         await action();
       } catch (error) {
-        if (!context.mounted) return;
-        await showDialog<void>(
-          context: context,
-          builder: (_) => AlertDialog(
-            title: Text(text.restoreFailed),
-            content: SelectableText(error.toString()),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(context.l10n.common.cancel),
-              ),
-            ],
-          ),
-        );
+        reason = switch (error) {
+          DailyNoteRevisionConflict() => text.recycleRevisionConflict,
+          DailyNoteRestoreFolderConflict() => text.recycleFolderConflict,
+          _ => text.restoreCheckAfterFailure,
+        };
+      } finally {
+        if (mounted) setState(() => _singleRestores.remove(key));
       }
+      if (!context.mounted || reason == null) return;
+      final message = reason;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(text.restoreFailed),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(context.l10n.common.cancel),
+            ),
+          ],
+        ),
+      );
     }
 
-    Widget deleted(String title, String kind, Future<void> Function() action) =>
+    Widget deleted(
+      (String, String) key,
+      String title,
+      String kind,
+      Future<void> Function() action,
+    ) =>
         ListTile(
           dense: true,
           title: Text(
@@ -122,7 +144,9 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
           ),
           subtitle: Text(kind),
           trailing: TextButton(
-            onPressed: () => restore(action),
+            onPressed: _singleRestores.contains(key)
+                ? null
+                : () => restore(key, action),
             child: Text(text.restore),
           ),
         );
@@ -130,7 +154,7 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
       appBar: AppBar(
         title: Text(text.recycle),
         actions: [
-          if (_filter != .diaries)
+          if (_canManageNotes)
             TextButton(
               onPressed: _restoring
                   ? null
@@ -145,12 +169,15 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
       body: ListenableBuilder(
         listenable: store,
         builder: (context, _) {
-          final showDiaries = !_managing && _filter != .notes;
-          final showNotes = _filter != .diaries;
+          final showDiaries = !_managing &&
+              (_filter == .all || _filter == .diaries);
+          final showNotes = _canManageNotes;
           final showOther = !_managing && _filter == .all;
+          final showLongRecords = showOther || _filter == .longRecords;
+          final showTopics = showOther || _filter == .topics;
           final notes = showNotes ? store.deletedNotes : const <DailyNote>[];
           final tasks = showOther ? store.deletedTasks : const <DailyTask>[];
-          final topics = showOther
+          final topics = showTopics
               ? store.deletedTopics
               : const <KnowledgeTopic>[];
           final selectedCount = notes
@@ -161,6 +188,8 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
             _RecycleFilter.all: text.recycleAll,
             _RecycleFilter.diaries: text.archiveDiary,
             _RecycleFilter.notes: text.archiveNotes,
+            _RecycleFilter.longRecords: text.archiveLongRecords,
+            _RecycleFilter.topics: text.topics,
           };
           return ListView(
             padding: const EdgeInsets.all(12),
@@ -178,7 +207,7 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                               if (_filter == entry.key) return;
                               _filter = entry.key;
                               _selectedNotes.clear();
-                              if (_filter == .diaries) _managing = false;
+                              if (!_canManageNotes) _managing = false;
                             }),
                     ),
                 ],
@@ -236,7 +265,7 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                     onTap: () => const RecycleRoute().push(context),
                   ),
                 ),
-              if (showOther)
+              if (showLongRecords)
                 Card.filled(
                   child: ListTile(
                     dense: true,
@@ -295,21 +324,36 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                   )
                 else
                   deleted(
+                    ('note', note.id),
                     note.title,
                     text.archiveNotes,
                     () => store.restoreNote(note.id),
                   ),
               for (final task in tasks)
                 deleted(
+                  ('task', task.id),
                   task.title,
                   context.l10n.dailynotes.todosTitle,
                   () => store.restoreTask(task.id),
                 ),
+              if (_filter == .topics && topics.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Center(child: Text(context.l10n.diary.recycleEmpty)),
+                ),
               for (final topic in topics)
                 deleted(
+                  ('topic', topic.id),
                   topic.title,
                   text.topics,
-                  () => store.restoreTopic(topic.id),
+                  () async {
+                    final moved = await store.restoreTopic(topic.id);
+                    if (!context.mounted || !moved) return;
+                    final message = text.recycleTopicRestoredToRoot;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(message)),
+                    );
+                  },
                 ),
             ],
           );

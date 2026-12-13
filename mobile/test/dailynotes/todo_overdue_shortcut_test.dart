@@ -17,6 +17,52 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
+  testWidgets('completed-only todo pages do not claim there are no tasks', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final now = DateTime.now();
+    final store = DailyNotesStore(db, clock: () => now);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    await tester.runAsync(store.open);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesTodosPage(store: store),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final labels = l10n.dailynotes;
+    expect(find.text(labels.noTodos), findsOneWidget);
+    await tester.runAsync(() async {
+      await store.saveTask(title: 'Done only', completed: true);
+    });
+    await tester.pumpAndSettle();
+    final completed = find.text('${labels.completed} · 1');
+    for (final tab in [labels.todayTodos, labels.groupedTodos]) {
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+      expect(completed, findsOneWidget);
+      expect(find.text(labels.noTodos), findsNothing);
+      expect(find.text(labels.noTodosHint), findsNothing);
+      await tester.tap(completed);
+      await tester.pumpAndSettle();
+      expect(find.text('Done only').hitTestable(), findsOneWidget);
+    }
+    expect(store.tasks.single.completed, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('today links to the real overdue tasks without changing them', (
     tester,
   ) async {
@@ -120,9 +166,7 @@ void main() {
     for (final tab in [t.todayTodos, t.groupedTodos]) {
       await tester.tap(find.text(tab));
       await tester.pumpAndSettle();
-      final activeTab = DefaultTabController.of(
-        tester.element(find.byType(TabBar)),
-      );
+      final activeTab = tester.widget<TabBar>(find.byType(TabBar)).controller!;
       final index = activeTab.index;
       await tester.tap(history);
       await tester.pumpAndSettle();
@@ -148,6 +192,77 @@ void main() {
       expect(activeTab.index, index);
     }
     expect(store.tasks.where((task) => task.completed), hasLength(2));
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('clear history keyword keeps selected month and task records', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var now = DateTime(2025, 12, 20, 12);
+    final store = DailyNotesStore(db, clock: () => now);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    await tester.runAsync(() async {
+      await store.open();
+      await store.saveTask(title: 'December saved task', completed: true);
+      now = DateTime(2026, 1, 3, 12);
+      await store.saveTask(title: 'January saved task', completed: true);
+    });
+    final before = store.tasks.map((task) => task.toJson()).toList();
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesTodosPage(store: store),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    await tester.tap(find.byTooltip(t.todoHistory));
+    await tester.pumpAndSettle();
+
+    final field = find.byType(TextField);
+    final january = MaterialLocalizations.of(tester.element(field))
+        .formatMonthYear(DateTime(2026, 1));
+    await tester.tap(find.byTooltip(t.todoHistoryAllMonths));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is CheckedPopupMenuItem<DateTime> &&
+            widget.value == DateTime(2026, 1),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(january), findsOneWidget);
+    expect(find.text('January saved task'), findsOneWidget);
+    expect(find.text('December saved task'), findsNothing);
+
+    final clear = find.byKey(const ValueKey('todo-history-clear-query'));
+    expect(clear, findsNothing);
+    await tester.enterText(field, 'December');
+    await tester.pumpAndSettle();
+    expect(find.text(t.todoHistoryNoMatches), findsOneWidget);
+    expect(find.text('December'), findsOneWidget);
+    expect(clear, findsOneWidget);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+
+    expect(find.text('December'), findsNothing);
+    expect(clear, findsNothing);
+    expect(find.byTooltip(january), findsOneWidget);
+    expect(find.text('January saved task'), findsOneWidget);
+    expect(find.text('December saved task'), findsNothing);
+    expect(store.tasks.map((task) => task.toJson()).toList(), before);
     await tester.pumpWidget(const SizedBox());
   });
 }

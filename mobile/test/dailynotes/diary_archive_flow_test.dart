@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,6 +29,25 @@ Diary _entry(String title, {String? categoryId, List<String> tags = const []}) {
   );
   document.dispose();
   return result;
+}
+
+class _RetryArchiveRepository extends DiaryRepository {
+  _RetryArchiveRepository(super.db);
+  final retry = Completer<List<Diary>>();
+  int reads = 0;
+
+  @override
+  Future<List<Diary>> getDiaryByCategory({
+    String? categoryId,
+    bool uncategorized = false,
+    int? offset,
+    int? limit,
+    DiarySort sort = .timeDesc,
+    bool? archived,
+  }) async {
+    if (++reads == 1) throw StateError('synthetic archive read failure');
+    return retry.future;
+  }
 }
 
 void main() {
@@ -85,6 +106,50 @@ void main() {
       expect(events, isEmpty);
     },
   );
+
+  testWidgets('archived diary retry is single-flight while reading', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final repository = _RetryArchiveRepository(db);
+    final store = DailyNotesStore(db);
+    await store.open();
+    final before = store.pendingOperationCount;
+    getIt.registerSingleton<DiaryRepository>(repository);
+    getIt.registerSingleton<CategoryRepository>(CategoryRepository(db));
+    addTearDown(db.close);
+    addTearDown(store.dispose);
+    await tester.pumpWidget(TranslationProvider(
+      child: MaterialApp(
+        theme: buildMuiTheme(brightness: Brightness.light),
+        localizationsDelegates: const [
+          ...GlobalMaterialLocalizations.delegates,
+          GlobalMuiLocalizations.delegate,
+        ],
+        home: DailyNotesArchivePage(store: store),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final t = l10n;
+    await tester.tap(find.widgetWithText(Tab, t.dailynotesNavigation.archiveDiary));
+    await tester.pumpAndSettle();
+    expect(repository.reads, 1);
+    expect(find.text(t.dailynotesNavigation.archiveLoadFailed), findsOneWidget);
+    final retry = find.widgetWithText(TextButton, t.dailynotes.retry);
+    final position = tester.getCenter(retry);
+    await tester.tapAt(position);
+    await tester.tapAt(position);
+    await tester.pump();
+    expect(repository.reads, 2, reason: 'Retry must not issue another read while pending');
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    final diary = _entry('Recovered archived diary');
+    repository.retry.complete([diary]);
+    await tester.pumpAndSettle();
+    expect(find.byKey(ValueKey('archive-diary-${diary.id}')), findsOneWidget);
+    expect(find.text(t.dailynotesNavigation.archiveLoadFailed), findsNothing);
+    expect(store.pendingOperationCount, before);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('archive and reopen the same diary in its original category', (
     tester,

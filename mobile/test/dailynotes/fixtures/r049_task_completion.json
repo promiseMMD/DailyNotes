@@ -1,0 +1,152 @@
+{
+  "fixtureVersion": 1,
+  "productionAdapterStatus": "TODO_NOT_IMPLEMENTED",
+  "cases": [
+    {
+      "id": "replay_same_operation",
+      "input": {
+        "clockNowUtc": "2026-12-10T09:00:00Z",
+        "template": {
+          "sourceId": "syn_src_001",
+          "title": "Synthetic Hydration Check",
+          "scheduleRule": "fixed_calendar"
+        },
+        "operations": [
+          {
+            "operationId": "syn_op_101",
+            "sourceId": "syn_src_001",
+            "completedAtUtc": "2026-12-10T08:15:00Z",
+            "titleSnapshot": "Synthetic Hydration Check",
+            "scheduleRuleSnapshot": "fixed_calendar"
+          },
+          {
+            "operationId": "syn_op_101",
+            "sourceId": "syn_src_001",
+            "completedAtUtc": "2026-12-10T08:15:00Z",
+            "titleSnapshot": "Synthetic Hydration Check",
+            "scheduleRuleSnapshot": "fixed_calendar"
+          }
+        ]
+      },
+      "expected": {
+        "historyFactCount": 1,
+        "historyFacts": [
+          {
+            "operationId": "syn_op_101",
+            "sourceId": "syn_src_001",
+            "completedAtUtc": "2026-12-10T08:15:00Z",
+            "titleSnapshot": "Synthetic Hydration Check",
+            "scheduleRuleSnapshot": "fixed_calendar"
+          }
+        ]
+      }
+    },
+    {
+      "id": "two_distinct_completions",
+      "input": {
+        "clockNowUtc": "2026-12-11T10:00:00Z",
+        "template": {
+          "sourceId": "syn_src_002",
+          "title": "Synthetic Walk Log",
+          "scheduleRule": "fixed_calendar"
+        },
+        "operations": [
+          {
+            "operationId": "syn_op_201",
+            "sourceId": "syn_src_002",
+            "completedAtUtc": "2026-12-10T07:30:00Z",
+            "titleSnapshot": "Synthetic Walk Log",
+            "scheduleRuleSnapshot": "fixed_calendar"
+          },
+          {
+            "operationId": "syn_op_202",
+            "sourceId": "syn_src_002",
+            "completedAtUtc": "2026-12-11T07:45:00Z",
+            "titleSnapshot": "Synthetic Walk Log",
+            "scheduleRuleSnapshot": "fixed_calendar"
+          }
+        ]
+      },
+      "expected": {
+        "historyFactCount": 2,
+        "historyFacts": [
+          {
+            "operationId": "syn_op_201",
+            "sourceId": "syn_src_002",
+            "completedAtUtc": "2026-12-10T07:30:00Z",
+            "titleSnapshot": "Synthetic Walk Log",
+            "scheduleRuleSnapshot": "fixed_calendar"
+          },
+          {
+            "operationId": "syn_op_202",
+            "sourceId": "syn_src_002",
+            "completedAtUtc": "2026-12-11T07:45:00Z",
+            "titleSnapshot": "Synthetic Walk Log",
+            "scheduleRuleSnapshot": "fixed_calendar"
+          }
+        ]
+      }
+    },
+    {
+      "id": "template_edit_preserves_snapshot",
+      "input": {
+        "clockNowUtc": "2026-12-10T12:00:00Z",
+        "initialTemplate": {
+          "sourceId": "syn_src_003",
+          "title": "Synthetic Morning Stretch",
+          "scheduleRule": "fixed_calendar"
+        },
+        "completionOperation": {
+          "operationId": "syn_op_301",
+          "sourceId": "syn_src_003",
+          "completedAtUtc": "2026-12-10T06:30:00Z",
+          "titleSnapshot": "Synthetic Morning Stretch",
+          "scheduleRuleSnapshot": "fixed_calendar"
+        },
+        "templateMutation": {
+          "sourceId": "syn_src_003",
+          "title": "Synthetic Evening Mobility",
+          "scheduleRule": "after_completion_interval",
+          "updatedAtUtc": "2026-12-10T11:00:00Z"
+        }
+      },
+      "expected": {
+        "currentTemplate": {
+          "sourceId": "syn_src_003",
+          "title": "Synthetic Evening Mobility",
+          "scheduleRule": "after_completion_interval"
+        },
+        "historyFactCount": 1,
+        "historyFacts": [
+          {
+            "operationId": "syn_op_301",
+            "sourceId": "syn_src_003",
+            "completedAtUtc": "2026-12-10T06:30:00Z",
+            "titleSnapshot": "Synthetic Morning Stretch",
+            "scheduleRuleSnapshot": "fixed_calendar"
+          }
+        ]
+      }
+    },
+    {
+      "id": "legacy_missing_type",
+      "input": {
+        "legacyDailyTaskJson": {
+          "id": "syn_legacy_401",
+          "title": "Synthetic Legacy Entry",
+          "body": "Synthetic note payload without type discriminator",
+          "listName": "SyntheticList",
+          "completed": true,
+          "createdAt": "2026-12-09T14:00:00Z",
+          "updatedAt": "2026-12-09T14:30:00Z",
+          "completedAt": "2026-12-09T14:30:00Z"
+        }
+      },
+      "expected": {
+        "resolvedKind": "unknown_not_ordinary",
+        "treatedAsOrdinary": false,
+        "preservedLegacyId": "syn_legacy_401"
+      }
+    }
+  ]
+}

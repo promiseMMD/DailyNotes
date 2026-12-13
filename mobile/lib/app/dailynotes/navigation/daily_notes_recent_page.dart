@@ -147,6 +147,17 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
     final refreshing = snapshot.connectionState != ConnectionState.done;
     final notes = {for (final note in widget.store.notes) note.id: note};
     final tasks = {for (final task in widget.store.tasks) task.id: task};
+    String displayTitle(String title) =>
+        title.trim().isEmpty ? t.common.untitled : title;
+    final seen = <String>{};
+    final duplicates = <String>{};
+    for (final visit in visits) {
+      if (visit.kind != RecentRecordKind.note) continue;
+      final note = notes[visit.id];
+      if (note == null) continue;
+      final name = displayTitle(note.title).trim();
+      if (!seen.add(name)) duplicates.add(name);
+    }
     final rows = <Widget>[];
     DateTime? previousDay;
 
@@ -170,23 +181,39 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
           note.title,
           t.dailynotesNavigation.notes,
           LucideIcons.notebookPen,
-          () => Navigator.of(context).push<void>(
-            MaterialPageRoute(
-              builder: (_) =>
-                  RichNoteEditorPage(store: widget.store, note: note),
-            ),
-          ),
+          () {
+            final current = widget.store.notes
+                .where((item) => item.id == visit.id)
+                .firstOrNull;
+            if (current == null) return;
+            Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => RichNoteEditorPage(
+                  store: widget.store,
+                  note: current,
+                ),
+              ),
+            );
+          },
         ),
         RecentRecordKind.task when task != null => (
           task.title,
           t.dailynotes.todosTitle,
           LucideIcons.listTodo,
-          () => Navigator.of(context).push<void>(
-            MaterialPageRoute(
-              builder: (_) =>
-                  DailyNotesTodoEditorPage(store: widget.store, task: task),
-            ),
-          ),
+          () {
+            final current = widget.store.tasks
+                .where((item) => item.id == visit.id)
+                .firstOrNull;
+            if (current == null) return;
+            Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => DailyNotesTodoEditorPage(
+                  store: widget.store,
+                  task: current,
+                ),
+              ),
+            );
+          },
         ),
         _ => ('', '', LucideIcons.history, null),
       };
@@ -207,12 +234,26 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
         );
         previousDay = day;
       }
+      final name = displayTitle(title);
+      String? folder;
+      if (visit.kind == RecentRecordKind.note &&
+          note != null &&
+          duplicates.contains(name.trim())) {
+        final path = widget.store.folderPathSnapshot(note.folderId)?.path;
+        folder = path == null || path.isEmpty ? t.dailynotes.uncategorized : path;
+      }
       rows.add(
         ListTile(
           key: ValueKey((visit.kind, visit.id)),
           leading: Icon(icon),
-          title: Text(title.trim().isEmpty ? t.common.untitled : title),
-          subtitle: Text(label),
+          title: Text(name),
+          subtitle: folder == null
+              ? Text(label)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [Text(label), Text(folder)],
+                ),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: refreshing && visit.kind == RecentRecordKind.diary
               ? null

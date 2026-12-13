@@ -31,6 +31,8 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
   late final _tabs = TabController(length: 2, vsync: this)
     ..addListener(_tabChanged);
   bool _showLongRecords = false;
+  bool _movingToRecycle = false;
+  DiaryDateLayout? _dateLayout;
 
   void _tabChanged() {
     final showLongRecords = _tabs.index == 1;
@@ -40,7 +42,18 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
   }
 
   @override
+  void initState() {
+    super.initState();
+    MoodiaryKVs.homeViewMode.getNotifier().addListener(_legacyViewChanged);
+  }
+
+  void _legacyViewChanged() {
+    if (_dateLayout != null) setState(() => _dateLayout = null);
+  }
+
+  @override
   void dispose() {
+    MoodiaryKVs.homeViewMode.getNotifier().removeListener(_legacyViewChanged);
     _tabs.dispose();
     super.dispose();
   }
@@ -57,10 +70,18 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
             return AnimatedSwitcher(
               duration: Durations.short3,
               child: KeyedSubtree(
-                key: ValueKey('$viewMode-$sortMode-$filter'),
-                child: switch (viewModeType) {
-                  .timeline => DiaryTimelineView(filter: filter, sort: sort),
-                  .feed => DiaryFeedView(filter: filter, sort: sort),
+                key: ValueKey('$viewMode-$sortMode-$filter-$_dateLayout'),
+                child: switch ((_dateLayout, viewModeType)) {
+                  (final layout?, _) => DiaryTimelineView(
+                    filter: filter,
+                    sort: sort,
+                    dateLayout: layout,
+                  ),
+                  (null, .timeline) => DiaryTimelineView(
+                    filter: filter,
+                    sort: sort,
+                  ),
+                  (null, .feed) => DiaryFeedView(filter: filter, sort: sort),
                 },
               ),
             );
@@ -122,7 +143,7 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
         IconButton(
           tooltip: context.l10n.common.delete,
           icon: const Icon(LucideIcons.trash2),
-          onPressed: count == 0 ? null : _deleteSelected,
+          onPressed: count == 0 || _movingToRecycle ? null : _deleteSelected,
         ),
       ],
     );
@@ -177,7 +198,11 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
           IconButton(
             tooltip: context.l10n.diary.sortTitle,
             icon: const Icon(LucideIcons.arrowDownUp),
-            onPressed: () => showDailyNotesDiarySort(context),
+            onPressed: () => showDailyNotesDiarySort(
+              context,
+              currentLayout: _dateLayout,
+              onLayout: (layout) => setState(() => _dateLayout = layout),
+            ),
           ),
       ],
     );
@@ -185,31 +210,39 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
 
   Future<void> _deleteSelected() async {
     final ids = ref.read(diarySelectionProvider);
-    if (ids.isEmpty) return;
-    final confirmed = await MAlert.confirm(
-      context,
-      title: l10n.app.homeDeleteTitle,
-      message: l10n.app.homeDeleteMessage(count: ids.length),
-      confirmLabel: l10n.common.delete,
-      isDestructive: true,
-    );
-    if (!confirmed) return;
-    final filter = ref.read(homeDiaryFilterProvider);
-    final n = await ref
-        .read(
-          diaryControllerProvider(
-            categoryId: filter.categoryId,
-            uncategorized: filter.uncategorized,
-            ordinaryOnly: true,
-          ).notifier,
-        )
-        .softDeleteByIds(ids);
-    if (!mounted) return;
-    ref.read(diarySelectionProvider.notifier).clear();
-    if (n == 0) {
-      toast.info(message: l10n.app.homeNothingToDelete);
-    } else {
-      toast.success(message: l10n.app.homeMovedToRecycle(count: n));
+    if (ids.isEmpty || _movingToRecycle) return;
+    setState(() => _movingToRecycle = true);
+    try {
+      final t = context.l10n;
+      final confirmed = await MAlert.confirm(
+        context,
+        title: t.app.homeDeleteTitle,
+        message: t.app.homeDeleteMessage(count: ids.length),
+        confirmLabel: t.common.delete,
+        isDestructive: true,
+      );
+      if (!confirmed || !mounted) return;
+      final filter = ref.read(homeDiaryFilterProvider);
+      final moved = await ref
+          .read(
+            diaryControllerProvider(
+              categoryId: filter.categoryId,
+              uncategorized: filter.uncategorized,
+              ordinaryOnly: true,
+            ).notifier,
+          )
+          .softDeleteByIds(ids);
+      if (!mounted) return;
+      ref.read(diarySelectionProvider.notifier).removeAll(moved);
+      final remaining = ids.length - moved.length;
+      final message = remaining == 0
+          ? t.app.homeMovedToRecycle(count: moved.length)
+          : t.app.homeRecyclePartial(moved: moved.length, remaining: remaining);
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _movingToRecycle = false);
     }
   }
 }

@@ -359,9 +359,20 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                       ),
                     ),
                   );
+                  final day = _current;
+                  final request = _dayEntries;
                   final entries = _DayEntries(
                     day: _current,
-                    entries: byDay == null ? null : _dayEntries,
+                    entries: byDay == null ? null : request,
+                    onRetry: () {
+                      if (byDay == null || day != _current || request != _dayEntries) {
+                        return;
+                      }
+                      setState(() {
+                        _dayKey = '';
+                        _syncDayEntries(byDay[day]);
+                      });
+                    },
                     indexFailed: byDay == null && dashboard.hasError,
                     supplement: widget.daySupplement?.call(context, _current),
                     scrollingCalendar: scrollTogether ? calendar : null,
@@ -1091,6 +1102,7 @@ class _DayEntries extends StatelessWidget {
   final Widget? supplement;
   final Widget? scrollingCalendar;
   final bool indexFailed;
+  final VoidCallback onRetry;
 
   const _DayEntries({
     required this.day,
@@ -1098,6 +1110,7 @@ class _DayEntries extends StatelessWidget {
     this.supplement,
     this.scrollingCalendar,
     required this.indexFailed,
+    required this.onRetry,
   });
 
   @override
@@ -1127,7 +1140,12 @@ class _DayEntries extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _summary(context, loaded?.length, snapshot.hasError),
+              child: _summary(
+                context,
+                loaded?.length,
+                snapshot.connectionState == ConnectionState.done &&
+                    snapshot.hasError,
+              ),
             ),
           ],
         ),
@@ -1170,7 +1188,17 @@ class _DayEntries extends StatelessWidget {
 
   Widget _summary(BuildContext context, int? count, bool readFailed) {
     if (indexFailed || readFailed) {
-      return Text(context.l10n.dailynotesNavigation.calendarDiaryReadFailed);
+      final message = Text(
+        context.l10n.dailynotesNavigation.calendarDiaryReadFailed,
+      );
+      if (indexFailed) return message;
+      return Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          message,
+          TextButton(onPressed: onRetry, child: Text(context.l10n.common.retry)),
+        ],
+      );
     }
     if (count == null) return const SizedBox.shrink();
     return Text(

@@ -210,6 +210,9 @@ class Translations$app$zh {
 	/// zh: '已移入回收站（{count} 篇）'
 	String homeMovedToRecycle({required Object count}) => '已移入回收站（${count} 篇）';
 
+	/// zh: '已移入回收站 {moved} 篇，{remaining} 篇未移入，可重试。'
+	String homeRecyclePartial({required Object moved, required Object remaining}) => '已移入回收站 ${moved} 篇，${remaining} 篇未移入，可重试。';
+
 	/// zh: '检查更新'
 	String get aboutCheckUpdate => '检查更新';
 
@@ -1542,6 +1545,9 @@ class Translations$dailynotes$zh {
 	/// zh: '输入关键词检索本机笔记和知识主题'
 	String get assistantKnowledgeSearchHint => '输入关键词检索本机笔记和知识主题';
 
+	/// zh: '本地摘录'
+	String get assistantKnowledgeExcerpts => '本地摘录';
+
 	/// zh: '没有匹配的笔记或主题'
 	String get assistantKnowledgeNoMatches => '没有匹配的笔记或主题';
 
@@ -1557,11 +1563,29 @@ class Translations$dailynotes$zh {
 	/// zh: '搜索已完成任务'
 	String get todoHistorySearch => '搜索已完成任务';
 
+	/// zh: '清除搜索'
+	String get todoHistoryClearSearch => '清除搜索';
+
 	/// zh: '全部月份'
 	String get todoHistoryAllMonths => '全部月份';
 
 	/// zh: '没有匹配的已完成任务'
 	String get todoHistoryNoMatches => '没有匹配的已完成任务';
+
+	/// zh: '显示布局'
+	String get diaryDateLayout => '显示布局';
+
+	/// zh: '排序方式'
+	String get diaryOrderGroup => '排序方式';
+
+	/// zh: '日期分组连续时间流'
+	String get diaryDateContinuous => '日期分组连续时间流';
+
+	/// zh: '左侧日期轨'
+	String get diaryDateRail => '左侧日期轨';
+
+	/// zh: '月份层级时间流'
+	String get diaryDateMonth => '月份层级时间流';
 
 	/// zh: '首页'
 	String get diaryHomeTab => '首页';
@@ -1668,6 +1692,9 @@ class Translations$dailynotes$zh {
 	/// zh: '关联笔记'
 	String get linkedNotes => '关联笔记';
 
+	/// zh: '关联主题'
+	String get linkTopics => '关联主题';
+
 	/// zh: '关联已有笔记'
 	String get linkNotes => '关联已有笔记';
 
@@ -1683,8 +1710,47 @@ class Translations$dailynotes$zh {
 	/// zh: '确认取消这篇笔记与当前主题的关联？原始笔记会保留。'
 	String get unlinkConfirm => '确认取消这篇笔记与当前主题的关联？原始笔记会保留。';
 
+	/// zh: '查看失败详情'
+	String get topicUnlinkFailureDetails => '查看失败详情';
+
+	/// zh: '未能核验当前关联状态。'
+	String get topicUnlinkReadFailed => '未能核验当前关联状态。';
+
+	/// zh: '该关联已不可用，未尝试解除。'
+	String get topicUnlinkLinkUnavailable => '该关联已不可用，未尝试解除。';
+
+	/// zh: '本机关联写入失败，未确认解除。'
+	String get topicUnlinkWriteFailed => '本机关联写入失败，未确认解除。';
+
+	/// zh: '已检查：该笔记仍与当前主题关联。'
+	String get topicUnlinkStillLinked => '已检查：该笔记仍与当前主题关联。';
+
 	/// zh: '选择文件夹'
 	String get chooseFolder => '选择文件夹';
+
+	/// zh: '已移动 {moved} 篇，失败 {failed} 篇'
+	String batchMoveResult({required Object moved, required Object failed}) => '已移动 ${moved} 篇，失败 ${failed} 篇';
+
+	/// zh: '已关联 {linked} 篇，失败 {failed} 篇'
+	String batchLinkResult({required Object linked, required Object failed}) => '已关联 ${linked} 篇，失败 ${failed} 篇';
+
+	/// zh: '查看失败详情'
+	String get batchMoveFailureDetails => '查看失败详情';
+
+	/// zh: '这篇笔记已变更或不可用。'
+	String get batchMoveNoteChanged => '这篇笔记已变更或不可用。';
+
+	/// zh: '目标文件夹或所在路径已变化。'
+	String get batchMoveDestinationChanged => '目标文件夹或所在路径已变化。';
+
+	/// zh: '这篇笔记未能移动。'
+	String get batchMoveWriteFailed => '这篇笔记未能移动。';
+
+	/// zh: '重试所选'
+	String get batchMoveRetrySelected => '重试所选';
+
+	/// zh: '状态有冲突，请重新检查后再移动。'
+	String get batchMoveConflictReview => '状态有冲突，请重新检查后再移动。';
 
 	/// zh: '移动笔记'
 	String get moveNote => '移动笔记';
@@ -1706,6 +1772,9 @@ class Translations$dailynotes$zh {
 
 	/// zh: '搜索笔记'
 	String get searchNotes => '搜索笔记';
+
+	/// zh: '关闭搜索'
+	String get closeNotesSearch => '关闭搜索';
 
 	/// zh: '无标题笔记'
 	String get untitledNote => '无标题笔记';
@@ -1880,6 +1949,9 @@ class Translations$dailynotes$zh {
 
 	/// zh: '待办将移入回收站。'
 	String get deleteTodoHint => '待办将移入回收站。';
+
+	/// zh: '删除失败，待办未删除。'
+	String get deleteTodoFailed => '删除失败，待办未删除。';
 
 	/// zh: '新建待办'
 	String get addTask => '新建待办';
@@ -2559,11 +2631,35 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '同步一致性'
 	String get syncConsistency => '同步一致性';
 
+	/// zh: '本机与远端的一致性待验证'
+	String get syncConsistencyPending => '本机与远端的一致性待验证';
+
+	/// zh: '检查 WebDAV 清单'
+	String get runSyncManifestCheck => '检查 WebDAV 清单';
+
+	/// zh: '只读取当前 WebDAV 同步清单的元数据。清单内容、版本和附件一致性待验证。'
+	String get syncManifestScope => '只读取当前 WebDAV 同步清单的元数据。清单内容、版本和附件一致性待验证。';
+
+	/// zh: '已读取 WebDAV 清单元数据'
+	String get syncManifestMetadataReceived => '已读取 WebDAV 清单元数据';
+
+	/// zh: '无法确认 WebDAV 清单元数据'
+	String get syncManifestMetadataUnknown => '无法确认 WebDAV 清单元数据';
+
+	/// zh: '请先在同步设置中启用并配置 WebDAV'
+	String get syncManifestNeedsWebDav => '请先在同步设置中启用并配置 WebDAV';
+
+	/// zh: 'WebDAV 鉴权失败'
+	String get syncManifestAuthFailed => 'WebDAV 鉴权失败';
+
+	/// zh: '读取 WebDAV 清单元数据失败'
+	String get syncManifestCheckFailed => '读取 WebDAV 清单元数据失败';
+
+	/// zh: '本机暂无同步成功记录'
+	String get syncNoRecordedSuccess => '本机暂无同步成功记录';
+
 	/// zh: '尚未验证'
 	String get unverified => '尚未验证';
-
-	/// zh: '当前预览版尚未实现此类完整检查，没有足够证据判断是否正常。'
-	String get unverifiedDetail => '当前预览版尚未实现此类完整检查，没有足够证据判断是否正常。';
 
 	/// zh: '执行本地数据库检查'
 	String get runLocalCheck => '执行本地数据库检查';
@@ -2717,6 +2813,12 @@ class Translations$dailynotesNavigation$zh {
 
 	/// zh: '恢复失败，内容仍保留'
 	String get restoreFailed => '恢复失败，内容仍保留';
+
+	/// zh: '已恢复到知识库首页，原父级未一起恢复。'
+	String get recycleTopicRestoredToRoot => '已恢复到知识库首页，原父级未一起恢复。';
+
+	/// zh: '请核对回收站及原位置，再尝试恢复。'
+	String get restoreCheckAfterFailure => '请核对回收站及原位置，再尝试恢复。';
 
 	/// zh: '无标题'
 	String get untitled => '无标题';
@@ -4169,6 +4271,21 @@ class Translations$month$zh {
 	/// zh: '刷新'
 	String get refresh => '刷新';
 
+	/// zh: '阅读尺度'
+	String get readingScale => '阅读尺度';
+
+	/// zh: '季度阅读'
+	String get quarterView => '季度阅读';
+
+	/// zh: '年度阅读'
+	String get yearView => '年度阅读';
+
+	/// zh: '该分组没有记录'
+	String get periodEmpty => '该分组没有记录';
+
+	/// zh: '打开月度原文'
+	String get openOriginalMonth => '打开月度原文';
+
 	/// zh: '选择月份'
 	String get pickMonth => '选择月份';
 
@@ -4291,6 +4408,12 @@ class Translations$month$zh {
 
 	/// zh: '附件依赖、备份和同步状态尚未验证。'
 	String get impactUnverified => '附件依赖、备份和同步状态尚未验证。';
+
+	/// zh: '隐藏条目时间'
+	String get hideEntryTimes => '隐藏条目时间';
+
+	/// zh: '显示条目时间'
+	String get showEntryTimes => '显示条目时间';
 
 	/// zh: '移入回收站'
 	String get trashDayAction => '移入回收站';
