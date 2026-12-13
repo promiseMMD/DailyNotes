@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
@@ -12,13 +14,55 @@ void main() {
     await LocaleSettings.setLocale(AppLocale.zh);
   });
 
+  test('legacy and malformed reminders load without rewriting tasks', () async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final legacy = await store.saveTask(title: 'Legacy', body: 'Original');
+    final task = await store.saveTask(
+      title: 'Broken reminder',
+      body: 'Keep this',
+      dueAt: DateTime(2028, 3, 1),
+    );
+    Future<int> changes() async => (await db
+            .customSelect('SELECT total_changes() AS n')
+            .getSingle())
+        .read<int>('n');
+    const valid = {'day': '2028-02-29', 'hour': 23, 'minute': 59};
+    for (final raw in <Object?>[
+      null, 'invalid', [], {}, {...valid, 'day': '2027-02-29'},
+      {...valid, 'day': '2028-13-01'}, {...valid, 'day': 'not-a-date'},
+      {...valid, 'hour': '1'}, {...valid, 'hour': -1}, {...valid, 'hour': 24},
+      {...valid, 'minute': -1}, {...valid, 'minute': 60},
+    ]) {
+      await db.customStatement('UPDATE dn_records SET payload = ? WHERE id = ?', [
+        jsonEncode({...task.toJson(), 'reminder': raw}),
+        task.id,
+      ]);
+      final before = await changes();
+      await store.refresh();
+      expect(store.tasks.map((item) => item.toJson()),
+          unorderedEquals([legacy.toJson(), task.toJson()]), reason: '$raw');
+      expect(await changes(), before);
+    }
+  });
+
   for (final completesWhileEditing in [true, false]) {
     testWidgets('editing a title preserves the current completed state ($completesWhileEditing)', (
       tester,
     ) async {
       final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
       var now = DateTime(2026, 12, 15, 14, 37);
-      final store = DailyNotesStore(db, clock: () => now);
+      var failNext = false;
+      final store = DailyNotesStore(db, clock: () => now, beforeOutboxWrite: () async {
+        if (!failNext) return;
+        failNext = false;
+        throw StateError('synthetic disk error');
+      });
       addTearDown(() async {
         store.dispose();
         await db.close();
@@ -26,7 +70,9 @@ void main() {
       const body = 'Do not modify these details';
       final originalDate = DateTime(2026, 12, 21, 10, 15);
       await store.open();
+      final reminder = (day: DateTime(2028, 2, 29), hour: 23, minute: 59);
       final task = await store.saveTask(
+        reminder: reminder,
         title: 'Original title',
         body: body,
         dueAt: originalDate,
@@ -61,12 +107,24 @@ void main() {
       final priorFacts = await store.taskCompletions(task.id);
       final pending = store.pendingOperationCount;
       now = now.add(const Duration(hours: 1));
+      if (completesWhileEditing) {
+        failNext = true;
+        await tester.tap(find.widgetWithText(TextButton, t.save));
+        await tester.pumpAndSettle();
+        expect(find.text(t.savedLocally), findsNothing);
+        expect(find.text(t.saveFailed), findsOneWidget);
+        await store.refresh();
+        expect(store.tasks.single.toJson(), live.toJson());
+        expect(store.tasks.single.reminder, reminder);
+        expect(store.pendingOperationCount, pending);
+      }
       await tester.tap(find.widgetWithText(TextButton, t.save));
       await tester.pumpAndSettle();
       expect(find.byType(DailyNotesTodoEditorPage), findsNothing);
       await store.refresh();
       final saved = store.tasks.single;
       expect(saved.id, task.id);
+      expect(saved.reminder, reminder);
       expect(saved.title, 'Updated title');
       expect(saved.body, body);
       expect(saved.dueAt?.millisecondsSinceEpoch, originalDate.millisecondsSinceEpoch);

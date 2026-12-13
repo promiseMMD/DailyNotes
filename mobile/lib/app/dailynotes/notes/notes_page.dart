@@ -7,13 +7,24 @@ import 'folder_pinyin_match.dart';
 import 'rich_note_editor_page.dart';
 
 class DailyNotesNotesPage extends StatefulWidget {
-  const DailyNotesNotesPage({super.key, required this.store})
-    : manageTopics = false;
+  const DailyNotesNotesPage({
+    super.key,
+    required this.store,
+    this.builtInFolderAliases = const <String, List<String>>{},
+    this.userFolderAliases = const <String, List<String>>{},
+  }) : manageTopics = false;
 
   const DailyNotesNotesPage.manageTopics({super.key, required this.store})
-    : manageTopics = true;
+    : manageTopics = true,
+      builtInFolderAliases = const <String, List<String>>{},
+      userFolderAliases = const <String, List<String>>{};
 
   final bool manageTopics;
+
+  /// Explicit folder aliases (alias -> folder IDs) used only by the plain
+  /// notes page folder-tree search. Empty by default; never persisted here.
+  final Map<String, List<String>> builtInFolderAliases;
+  final Map<String, List<String>> userFolderAliases;
 
   final DailyNotesStore store;
 
@@ -104,8 +115,12 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
   Future<void> _browseFolders() async {
     final selected = await Navigator.of(context).push<String>(
       MaterialPageRoute(
-        builder: (_) =>
-            _FolderBrowser(store: widget.store, onCreate: _createFolder),
+        builder: (_) => _FolderBrowser(
+          store: widget.store,
+          onCreate: _createFolder,
+          builtInFolderAliases: widget.builtInFolderAliases,
+          userFolderAliases: widget.userFolderAliases,
+        ),
       ),
     );
     if (selected != null && mounted) {
@@ -1714,8 +1729,12 @@ class _FolderBrowser extends StatefulWidget {
     required this.store,
     required this.onCreate,
     this.manage = false,
+    this.builtInFolderAliases = const <String, List<String>>{},
+    this.userFolderAliases = const <String, List<String>>{},
   });
   final bool manage;
+  final Map<String, List<String>> builtInFolderAliases;
+  final Map<String, List<String>> userFolderAliases;
   final DailyNotesStore store;
   final Future<void> Function({String? parentId}) onCreate;
 
@@ -1793,6 +1812,37 @@ bool _exactFolderPath(_FolderPath entry, String query, String pathQuery) =>
     entry.folder.name.toLowerCase() == query ||
     entry.path.toLowerCase() == query ||
     entry.path.toLowerCase() == pathQuery;
+
+/// Appends explicit-alias hits after the existing [ordered] results.
+///
+/// Existing literal results keep their order; alias-only folders follow in
+/// original tree order, de-duplicated by folder ID. No navigation, no writes.
+List<_FolderPath> _appendFolderAliasPaths(
+  DailyNotesStore store,
+  String query,
+  List<_FolderPath> ordered, {
+  required Map<String, List<String>> builtInAliases,
+  required Map<String, List<String>> userAliases,
+}) {
+  if (query.isEmpty || (builtInAliases.isEmpty && userAliases.isEmpty)) {
+    return ordered;
+  }
+  final paths = _folderPaths(store).toList();
+  final aliasIds = matchExplicitFolderAliasIds(
+    query: query,
+    folderIds: paths.map((entry) => entry.folder.id),
+    builtInAliases: builtInAliases,
+    userAliases: userAliases,
+  );
+  if (aliasIds.isEmpty) return ordered;
+  final hits = aliasIds.toSet();
+  final seen = {for (final entry in ordered) entry.folder.id};
+  return [
+    ...ordered,
+    for (final entry in paths)
+      if (hits.contains(entry.folder.id) && seen.add(entry.folder.id)) entry,
+  ];
+}
 
 /// Exact local full-pinyin and conservative name-only typo suggestions.
 List<_FolderPath> _suggestFolderPaths(
@@ -2110,7 +2160,13 @@ class _FolderBrowserState extends State<_FolderBrowser> {
           }
           final branchId = branchPath.isEmpty ? null : _branchId;
           final query = _search.text.trim().toLowerCase();
-          final ordered = _searchFolderPaths(widget.store, query);
+          final ordered = _appendFolderAliasPaths(
+            widget.store,
+            query,
+            _searchFolderPaths(widget.store, query),
+            builtInAliases: widget.builtInFolderAliases,
+            userAliases: widget.userFolderAliases,
+          );
           return ListView(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
             children: [

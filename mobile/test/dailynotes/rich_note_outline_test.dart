@@ -161,6 +161,70 @@ void main() {
     editor.dispose();
   });
 
+  testWidgets('outline exposes full long headings without jumping on hold', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 830);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final prefix = List.filled(8, '共同标题').join(' ');
+    final labelA = '$prefix 甲专属';
+    final labelB = '$prefix 乙专属';
+    final first = headingNode(level: 1, text: labelA);
+    final second = headingNode(level: 1, text: labelB);
+    final editor = EditorState(
+      document: Document(root: pageNode(children: [first, second])),
+    );
+    final before = jsonEncode(editor.document.toJson());
+    final selected = <Node>[];
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            AppFlowyEditorLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          builder: (context, child) =>
+              MaterialUiCompatibilityBridge(child: child!),
+          home: Scaffold(
+            body: RichNoteOutline(editor: editor, onSelect: selected.add),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Finder row(Node node) => find.byKey(ValueKey('outline-${node.id}'));
+    Finder title(Node node, String label) => find.descendant(
+      of: row(node),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Text && widget.data == label,
+      ),
+    );
+    final label = tester.widget<Text>(title(second, labelB));
+    expect(label.maxLines, 2);
+    expect(label.overflow, TextOverflow.ellipsis);
+    await tester.longPress(title(second, labelB));
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(selected, isEmpty);
+    expect(find.text(labelB), findsNWidgets(2)); // list row and tooltip overlay
+    expect(find.text(labelA), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(title(second, labelB));
+    await tester.pumpAndSettle();
+    expect(selected.single, same(second));
+    expect(jsonEncode(editor.document.toJson()), before);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    editor.dispose();
+  });
+
   testWidgets('outline stays current through long-document edits and undo', (
     tester,
   ) async {

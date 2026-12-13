@@ -475,10 +475,15 @@ class _RichNoteOutlineState extends State<RichNoteOutline> {
                                   )
                                 : null,
                           ),
-                          title: Text(
-                            label(node),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                          title: Tooltip(
+                            message: label(node),
+                            excludeFromSemantics: true,
+                            triggerMode: TooltipTriggerMode.longPress,
+                            child: Text(
+                              label(node),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                           onTap: () => widget.onSelect(node),
                         );

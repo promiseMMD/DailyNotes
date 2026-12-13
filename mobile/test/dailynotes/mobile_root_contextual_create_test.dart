@@ -218,6 +218,76 @@ void main() {
     expect(await diaries.getAllDiaries(), isEmpty);
   });
 
+  testWidgets('diary plus autosaves two independent entries on one local day', (
+    tester,
+  ) async {
+    await mount(tester);
+    final action = l10n.app.homePageAddDiaryButton;
+    final page = find.byType(RichDiaryPage);
+    final created = <Diary>[];
+
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 40 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(finder, findsOneWidget);
+    }
+
+    for (final suffix in ['Alpha', 'Beta']) {
+      final title = 'Diary $suffix';
+      final body = 'Body marker $suffix';
+      await tapAction(tester, action);
+      expect(tester.widget<RichDiaryPage>(page).diary, isNull);
+      await tester.enterText(find.descendant(
+        of: find.byKey(const ValueKey('diary-document-header')),
+        matching: find.byType(TextField),
+      ), title);
+      final editor = tester.widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor));
+      await editor.editorState.insertText(0, body, path: [0]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await waitFor(find.byTooltip(l10n.dailynotes.savedLocally));
+
+      // Read before leaving so the exit-time save cannot mask a missed autosave.
+      final rows = (await tester.runAsync(diaries.getAllDiaries))!;
+      expect(rows, hasLength(created.length + 1));
+      final row = rows.singleWhere((d) => d.title == title);
+      expect(row.contentText, body);
+      created.add(row);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await waitFor(navItem(find.byTooltip(action)));
+      await waitFor(find.text(title));
+    }
+    expect(created.first.id, isNot(created.last.id));
+    expect(DateUtils.isSameDay(
+      created.first.time.toLocal(),
+      created.last.time.toLocal(),
+    ), isTrue);
+
+    for (final row in created) {
+      final card = find.text(row.title);
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      await tester.tap(card);
+      await waitFor(page);
+      final opened = tester.widget<RichDiaryPage>(page).diary!;
+      expect(opened.id, row.id);
+      expect(opened.contentText, row.contentText);
+      expect(DailyNotesDocumentEnvelope.plainText(
+        DailyNotesDocumentEnvelope.decode(opened.content),
+      ), row.contentText);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await waitFor(navItem(find.byTooltip(action)));
+    }
+    await expectTabAndUnmount(tester, 0, action);
+  });
+
   testWidgets('bottom todo action opens a new task for the selected day', (
     tester,
   ) async {
@@ -737,6 +807,84 @@ void main() {
     expect(last.read<String>('entity_id'), target.id);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('todo reminder requires both choices and preserves due date', (
+    tester,
+  ) async {
+    await mount(tester);
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.todosTitle, 1);
+    await tapAction(tester, t.addTask);
+    final page = find.byType(DailyNotesTodoEditorPage);
+    final toggle = find.byKey(const ValueKey('todo-reminder'));
+    final store = tester.widget<DailyNotesTodoEditorPage>(page).store;
+    bool enabled() => tester.widget<Switch>(toggle).value;
+    Future<void> tap(Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+    Future<void> accept(Type type, {bool cancel = false}) async {
+      final dialog = find.byType(type);
+      final labels = MaterialLocalizations.of(tester.element(dialog));
+      await tap(find.descendant(
+        of: dialog,
+        matching: find.text(cancel ? labels.cancelButtonLabel : labels.okButtonLabel),
+      ));
+    }
+
+    await tester.enterText(
+      find.descendant(of: page, matching: find.byType(TextField)).first,
+      'Reminder sample',
+    );
+    await tester.pumpAndSettle();
+    expect(enabled(), isFalse);
+    await tap(find.byTooltip(t.clearDate));
+    await tap(find.text(t.dueDate));
+    final dialog = find.byType(DatePickerDialog);
+    final due = tester.widget<DatePickerDialog>(dialog).initialDate!;
+    await accept(DatePickerDialog);
+    expect(enabled(), isFalse);
+    await tap(toggle);
+    await accept(DatePickerDialog);
+    await accept(TimePickerDialog, cancel: true);
+    expect(enabled(), isFalse);
+    expect(store.tasks, isEmpty);
+    await tap(toggle);
+    final day = due.day == 15 ? 16 : 15;
+    await tap(find.descendant(of: dialog, matching: find.text('$day')));
+    await accept(DatePickerDialog);
+    final time = tester
+        .widget<TimePickerDialog>(find.byType(TimePickerDialog))
+        .initialTime;
+    await accept(TimePickerDialog);
+    expect(enabled(), isTrue);
+    final save = find.widgetWithText(TextButton, t.save);
+    await tap(save);
+    expect(find.widgetWithText(SnackBar, t.savedLocally), findsOneWidget);
+    await store.refresh();
+    await tester.pumpAndSettle();
+    final saved = store.tasks.single;
+    expect(saved.dueAt, due);
+    expect(saved.reminder, (
+      day: DateTime(due.year, due.month, day),
+      hour: time.hour,
+      minute: time.minute,
+    ));
+    await tap(find.text('Reminder sample'));
+    expect(tester.widget<DailyNotesTodoEditorPage>(page).task!.id, saved.id);
+    expect(enabled(), isTrue);
+    expect(find.text('仅保存设置，不发送通知'), findsOneWidget);
+    await tap(toggle);
+    expect(enabled(), isFalse);
+    await tap(save);
+    await store.refresh();
+    expect(store.tasks.single.id, saved.id);
+    expect(store.tasks.single.reminder, isNull);
+    expect(store.tasks.single.dueAt, due);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('grouped todo saves once through commit and route exit', (

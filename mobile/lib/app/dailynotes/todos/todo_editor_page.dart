@@ -29,6 +29,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
   bool _titleMissing = false;
   late final ({String title, String body, DateTime? dueAt}) _initial;
   DateTime? _dueAt;
+  TaskReminder? _reminder;
   String? _listName;
   bool _busy = false;
   bool _allowPop = false;
@@ -38,6 +39,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       _title.text != _initial.title ||
       _body.text != _initial.body ||
       !DateUtils.isSameDay(_dueAt, _initial.dueAt) ||
+      _reminder != widget.task?.reminder ||
       _listName != widget.task?.listName;
 
   @override
@@ -54,6 +56,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
     _title = TextEditingController(text: _initial.title);
     _body = TextEditingController(text: _initial.body);
     _dueAt = _initial.dueAt;
+    _reminder = widget.task?.reminder;
     _listName = widget.task?.listName;
   }
 
@@ -70,6 +73,56 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
     _titleFocus.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  Future<void> _chooseReminder() async {
+    final previous = _reminder;
+    final day = await showDatePicker(
+      context: context,
+      initialDate: previous?.day ?? DateTime.now(),
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100, 12, 31),
+    );
+    if (!mounted || day == null) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: previous == null
+          ? TimeOfDay.now()
+          : TimeOfDay(hour: previous.hour, minute: previous.minute),
+    );
+    if (!mounted || time == null) return;
+    setState(() => _reminder = (day: day, hour: time.hour, minute: time.minute));
+  }
+
+  Widget _reminderTile() {
+    final zh = LocaleSettings.currentLocale == AppLocale.zh;
+    final r = _reminder;
+    final local = MaterialLocalizations.of(context);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(zh ? '提醒设置' : 'Reminder settings'),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (r != null)
+            Text('${local.formatFullDate(r.day)} '
+                '${TimeOfDay(hour: r.hour, minute: r.minute).format(context)}'),
+          Text(zh ? '仅保存设置，不发送通知' : 'Settings only. No notifications.'),
+        ],
+      ),
+      onTap: _busy ? null : _chooseReminder,
+      trailing: Switch(
+        key: const ValueKey('todo-reminder'),
+        value: r != null,
+        onChanged: _busy ? null : (enabled) {
+          if (enabled) {
+            _chooseReminder();
+          } else {
+            setState(() => _reminder = null);
+          }
+        },
+      ),
+    );
   }
 
   Future<void> _chooseDate() async {
@@ -170,6 +223,8 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
         title: _title.text.trim(),
         body: _body.text,
         dueAt: _dueAt,
+        reminder: _reminder == widget.task?.reminder ? null : _reminder,
+        clearReminder: widget.task?.reminder != null && _reminder == null,
         listName: selected ?? context.l10n.dailynotes.defaultTaskList,
         preserveExistingCompletion: widget.task != null,
       );
@@ -388,12 +443,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
                         ),
                 ),
                 ?_listMembership(context),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(LucideIcons.bellOff),
-                  title: Text(context.l10n.dailynotes.notificationsOff),
-                  subtitle: Text(context.l10n.dailynotes.localOnly),
-                ),
+                _reminderTile(),
               ],
             ),
           ),

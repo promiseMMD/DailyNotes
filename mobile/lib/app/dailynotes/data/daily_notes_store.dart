@@ -193,10 +193,29 @@ class KnowledgeTopic {
   };
 }
 
+/// User-selected calendar fields only. No notification or instant is implied.
+typedef TaskReminder = ({DateTime day, int hour, int minute});
+
+TaskReminder? _readReminder(Map<String, dynamic> value) {
+  final raw = value['reminder'];
+  if (raw is! Map) return null;
+  final date = raw['day'];
+  final hour = raw['hour'];
+  final minute = raw['minute'];
+  if (date is! String || date.length != 10) return null;
+  if (hour is! int || hour < 0 || hour > 23) return null;
+  if (minute is! int || minute < 0 || minute > 59) return null;
+  final day = DateTime.tryParse(date);
+  // Parsing alone normalizes invalid dates such as February 30.
+  if (day == null || day.toIso8601String().split('T').first != date) return null;
+  return (day: day, hour: hour, minute: minute);
+}
+
 @immutable
 class DailyTask {
   final String id, title, body, listName;
   final bool completed;
+  final TaskReminder? reminder;
   final DateTime createdAt, updatedAt;
   final DateTime? dueAt, deletedAt, completedAt;
   const DailyTask({
@@ -208,6 +227,7 @@ class DailyTask {
     required this.createdAt,
     required this.updatedAt,
     this.dueAt,
+    this.reminder,
     this.deletedAt,
     this.completedAt,
   });
@@ -221,6 +241,7 @@ class DailyTask {
     createdAt: _date(value, 'createdAt'),
     updatedAt: _date(value, 'updatedAt'),
     dueAt: _optionalDate(value, 'dueAt'),
+    reminder: _readReminder(value),
     deletedAt: _optionalDate(value, 'deletedAt'),
     completedAt: _optionalDate(value, 'completedAt'),
   );
@@ -234,6 +255,11 @@ class DailyTask {
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
     'dueAt': dueAt?.toIso8601String(),
+    if (reminder case final r?) 'reminder': {
+      'day': r.day.toIso8601String().split('T').first,
+      'hour': r.hour,
+      'minute': r.minute,
+    },
     'deletedAt': deletedAt?.toIso8601String(),
   };
 }
@@ -1245,6 +1271,8 @@ class DailyNotesStore extends ChangeNotifier {
     required String title,
     String body = '',
     DateTime? dueAt,
+    TaskReminder? reminder,
+    bool clearReminder = false,
     String listName = '默认清单',
     bool completed = false,
     // Metadata-only edits must not replay the editor's stale completion state.
@@ -1260,6 +1288,9 @@ class DailyNotesStore extends ChangeNotifier {
       title: title.trim(),
       body: body,
       dueAt: dueAt,
+      reminder: clearReminder
+          ? null
+          : reminder ?? (old == null ? null : _readReminder(old)),
       listName: listName,
       completed: isCompleted,
       completedAt: !isCompleted
