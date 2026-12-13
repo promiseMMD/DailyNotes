@@ -34,16 +34,18 @@
 > **更早版本**：[DailyNotes开发规范_V3.102.md](./DailyNotes开发规范_V3.102.md)（DN-001～DN-288，保留不删除）  
 > **更早版本**：[DailyNotes开发规范_V3.101.md](./DailyNotes开发规范_V3.101.md)（DN-001～DN-287，保留不删除）  
 > **更早版本**：[DailyNotes开发规范_V3.100.md](./DailyNotes开发规范_V3.100.md)（DN-001～DN-286，保留不删除）  
-> **更早版本**：[DailyNotes开发规范_V3.99.md](./DailyNotes开发规范_V3.99.md)（DN-001～DN-285，保留不删除）  
-> **更早版本**：[DailyNotes开发规范_V3.98.md](./DailyNotes开发规范_V3.98.md)（DN-001～DN-284，保留不删除）  
-> **更早版本**：[DailyNotes开发规范_V3.97.md](./DailyNotes开发规范_V3.97.md)（DN-001～DN-283，保留不删除）  
-> **更早版本**：[DailyNotes开发规范_V3.96.md](./DailyNotes开发规范_V3.96.md)（DN-001～DN-282，保留不删除）  
-> **更早版本**：[DailyNotes开发规范_V3.95.md](./DailyNotes开发规范_V3.95.md)（DN-001～DN-281，保留不删除）  
-> **更早历史基线**：[DailyNotes开发规范_V3.49.md](./DailyNotes开发规范_V3.49.md)（DN-001～DN-240，保留不删除）  
-> **较早完整版本**：[DailyNotes开发规范_V3.27.md](./DailyNotes开发规范_V3.27.md)（DN-001～DN-228，保留不删除）  
+> **更早版本**：[DailyNotes开发规范_V3.99.md](https://github.com/promiseMMD/DailyNotes/blob/2063dc0460040852eef27d6ddeac692b21cd058a/docs/requirements/DailyNotes%E5%BC%80%E5%8F%91%E8%A7%84%E8%8C%83_V3.99.md)（DN-001～DN-285，Git 历史原件保留）  
+> **更早版本**：[DailyNotes开发规范_V3.98.md](https://github.com/promiseMMD/DailyNotes/blob/2063dc0460040852eef27d6ddeac692b21cd058a/docs/requirements/DailyNotes%E5%BC%80%E5%8F%91%E8%A7%84%E8%8C%83_V3.98.md)（DN-001～DN-284，Git 历史原件保留）  
+> **更早版本**：[DailyNotes开发规范_V3.97.md](https://github.com/promiseMMD/DailyNotes/blob/2063dc0460040852eef27d6ddeac692b21cd058a/docs/requirements/DailyNotes%E5%BC%80%E5%8F%91%E8%A7%84%E8%8C%83_V3.97.md)（DN-001～DN-283，Git 历史原件保留）  
+> **更早版本**：[DailyNotes开发规范_V3.96.md](https://github.com/promiseMMD/DailyNotes/blob/2063dc0460040852eef27d6ddeac692b21cd058a/docs/requirements/DailyNotes%E5%BC%80%E5%8F%91%E8%A7%84%E8%8C%83_V3.96.md)（DN-001～DN-282，Git 历史原件保留）  
+> **更早版本**：[DailyNotes开发规范_V3.95.md](https://github.com/promiseMMD/DailyNotes/blob/2063dc0460040852eef27d6ddeac692b21cd058a/docs/requirements/DailyNotes%E5%BC%80%E5%8F%91%E8%A7%84%E8%8C%83_V3.95.md)（DN-001～DN-281，Git 历史原件保留）  
+> **更早历史基线**：[DailyNotes开发规范_V3.49.md](https://github.com/promiseMMD/DailyNotes/blob/2063dc0460040852eef27d6ddeac692b21cd058a/docs/requirements/DailyNotes%E5%BC%80%E5%8F%91%E8%A7%84%E8%8C%83_V3.49.md)（DN-001～DN-240，Git 历史原件保留）  
+> **较早完整版本**：[DailyNotes开发规范_V3.27.md](https://github.com/promiseMMD/DailyNotes/blob/2063dc0460040852eef27d6ddeac692b21cd058a/docs/requirements/DailyNotes%E5%BC%80%E5%8F%91%E8%A7%84%E8%8C%83_V3.27.md)（DN-001～DN-228，Git 历史原件保留）  
 > **上一份完整规范**：[DailyNotes开发规范_V3.12.md](./DailyNotes开发规范_V3.12.md)（DN-001～DN-216）  
 > **最近的完整历史基线**：[DailyNotes开发规范_V2.77.md](./DailyNotes开发规范_V2.77.md)（DN-001～DN-203）  
 > **更早的归档**：[DailyNotes开发规范_V2.51.md](./DailyNotes开发规范_V2.51.md) 等版本仍保留。
+
+> **历史归档：** V3.27、V3.49、V3.65～V3.99 共37份旧规范已移出本分支工作树；原件保留于[清理前固定提交目录](https://github.com/promiseMMD/DailyNotes/tree/2063dc0460040852eef27d6ddeac692b21cd058a/docs/requirements)，不改变任何历史决策或治理资料。
 
 ## 版本与交接约束
 
