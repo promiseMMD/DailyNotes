@@ -31,11 +31,15 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
   DateTime? _dueAt;
   TaskReminder? _reminder;
   String? _listName;
+  bool _createWeekly = false;
+  bool get _weekly => _createWeekly || widget.task?.isWeekly == true;
+  bool get _zh => LocaleSettings.currentLocale == AppLocale.zh;
   bool _busy = false;
   bool _allowPop = false;
   String? _error;
 
   bool get _changed =>
+      _createWeekly ||
       _title.text != _initial.title ||
       _body.text != _initial.body ||
       !DateUtils.isSameDay(_dueAt, _initial.dueAt) ||
@@ -128,7 +132,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
   Future<void> _chooseDate() async {
     final date = await showDatePicker(
       context: context,
-      initialDate: _dueAt ?? DateTime.now(),
+      initialDate: _dueAt ?? widget.store.taskNow,
       firstDate: DateTime(2000),
       lastDate: DateTime(2100, 12, 31),
     );
@@ -206,6 +210,12 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       if (mounted && _titleMissing) _titleFocus.requestFocus();
       return;
     }
+    if (_createWeekly && (_dueAt == null || _body.text.isNotEmpty || _reminder != null)) {
+      setState(() => _error = _zh
+          ? '每周重复需要首期日期，暂不支持备注和提醒。'
+          : 'Weekly tasks need a first date and cannot include notes or reminders yet.');
+      return;
+    }
     final selected = _listName;
     if (selected != null &&
         selected != widget.task?.listName &&
@@ -220,6 +230,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
     try {
       await widget.store.saveTask(
         id: widget.task?.id,
+        createWeekly: _createWeekly,
         title: _title.text.trim(),
         body: _body.text,
         dueAt: _dueAt,
@@ -418,6 +429,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: _body,
+                  readOnly: _weekly,
                   onChanged: _onTextChanged,
                   enabled: !_busy,
                   textCapitalization: TextCapitalization.sentences,
@@ -440,8 +452,8 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
                         : MaterialLocalizations.of(context)
                               .formatFullDate(_dueAt!),
                   ),
-                  onTap: _busy ? null : _chooseDate,
-                  trailing: _dueAt == null
+                  onTap: _busy || widget.task?.isWeekly == true ? null : _chooseDate,
+                  trailing: _weekly ? null : _dueAt == null
                       ? const Icon(LucideIcons.chevronRight)
                       : IconButton(
                           tooltip: context.l10n.dailynotes.clearDate,
@@ -452,7 +464,31 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
                         ),
                 ),
                 ?_listMembership(context),
-                _reminderTile(),
+                if (!_weekly) _reminderTile(),
+                if (widget.task == null || _weekly)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_zh ? '每周重复' : 'Repeat weekly'),
+                    subtitle: Text(_zh
+                        ? '按首期日期的星期重复。暂不支持备注、提醒、提前完成或撤销完成。'
+                        : 'Repeats on the first date’s weekday. No notes, reminders, early completion or undo yet.'),
+                    trailing: widget.task != null ? null : Switch(
+                      key: const ValueKey('todo-weekly'),
+                      value: _createWeekly,
+                      onChanged: _busy ? null : (enabled) {
+                        if (enabled && (_body.text.isNotEmpty || _reminder != null)) {
+                          setState(() => _error = _zh
+                              ? '已保留备注和提醒，不能开启每周重复。'
+                              : 'Weekly repeat unavailable. Notes and reminders kept.');
+                          return;
+                        }
+                        setState(() {
+                          _error = null;
+                          _createWeekly = enabled;
+                        });
+                      },
+                    ),
+                  ),
               ],
             ),
           ),

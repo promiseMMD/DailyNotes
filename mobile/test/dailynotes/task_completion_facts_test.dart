@@ -470,6 +470,90 @@ void main() {
     },
   );
 
+  testWidgets('DN-056 weekly creation, today retry and overdue successor', (tester) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var now = DateTime(2027, 1, 4, 12);
+    var reject = false;
+    final store = DailyNotesStore(db, clock: () => now, beforeOutboxWrite: () async {
+      if (reject) throw StateError('synthetic rejection');
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final key = GlobalKey<DailyNotesTodosPageState>();
+    await tester.pumpWidget(TranslationProvider(
+      child: MaterialApp(
+        theme: buildMuiTheme(brightness: Brightness.light),
+        localizationsDelegates: const [
+          ...GlobalMaterialLocalizations.delegates,
+          GlobalMuiLocalizations.delegate,
+        ],
+        home: DailyNotesTodosPage(key: key, store: store),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final route = key.currentState!.createTodo();
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Weekly');
+    final weekly = find.byKey(const ValueKey('todo-weekly'));
+    await tester.ensureVisible(weekly);
+    expect(tester.widget<Switch>(weekly).value, isFalse);
+    await tester.tap(weekly);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, l10n.dailynotes.save));
+    await tester.pumpAndSettle();
+    await route;
+    final first = store.tasks.single;
+    expect(first.isWeekly, isTrue);
+    expect(first.dueAt, DateTime(2027, 1, 4));
+    // Let the creation acknowledgement finish before testing the failure notice.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    final box = find.byType(Checkbox).hitTestable();
+    reject = true;
+    await tester.tap(box);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.dailynotes.saveFailed), findsOneWidget);
+    expect(store.tasks.single.completed, isFalse);
+    expect(await store.taskCompletions(), isEmpty);
+    reject = false;
+    await tester.tap(box);
+    await tester.tap(box);
+    await tester.pumpAndSettle();
+    DailyTask active() => store.tasks.singleWhere((t) => !t.completed);
+    final second = active();
+    expect(second.dueAt, DateTime(2027, 1, 11));
+    expect(second.weeklySeriesId, first.weeklySeriesId);
+    await expectLater(store.toggleTask(first.id), throwsStateError);
+    await expectLater(store.setTaskCompleted(first.id, false), throwsStateError);
+    await expectLater(store.completeTaskOnce(second.id, operationId: 'bypass'), throwsStateError);
+    await expectLater(store.saveTask(id: second.id, title: 'Moved',
+        dueAt: DateTime(2027, 1, 12)), throwsStateError);
+    await tester.tap(find.widgetWithText(Tab, l10n.dailynotes.groupedTodos));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Checkbox>(box).onChanged, isNull);
+    now = DateTime(2027, 1, 26, 12);
+    await store.refresh();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已错过 3 次'), findsOneWidget);
+    await tester.tap(box);
+    await tester.pumpAndSettle();
+    final reader = DailyNotesStore(db, clock: () => now);
+    addTearDown(reader.dispose);
+    await reader.open();
+    final next = reader.tasks.singleWhere((t) => !t.completed);
+    expect(next.weeklySeriesId, first.weeklySeriesId);
+    expect(next.dueAt, DateTime(2027, 2, 1));
+    expect(next.body, isEmpty);
+    expect(reader.tasks, hasLength(3));
+    expect((await reader.taskCompletions()).map((f) => f.snapshot.id),
+        unorderedEquals([first.id, second.id]));
+    expect(reader.pendingOperationCount, 5);
+  });
+
   testWidgets('checking a task on the today page records its completion', (
     tester,
   ) async {

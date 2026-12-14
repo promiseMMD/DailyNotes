@@ -233,6 +233,9 @@ class DailyTask {
   final TaskReminder? reminder;
   final TaskRecurrence? recurrence;
   final String? weeklySeriesId;
+  final int? storageRevision;
+  bool get isWeekly => recurrence == TaskRecurrence.fixedCalendar &&
+      weeklySeriesId?.trim().isNotEmpty == true;
   final DateTime createdAt, updatedAt;
   final DateTime? dueAt, deletedAt, completedAt;
   const DailyTask({
@@ -247,11 +250,13 @@ class DailyTask {
     this.reminder,
     this.recurrence,
     this.weeklySeriesId,
+    this.storageRevision,
     this.deletedAt,
     this.completedAt,
   });
   String get details => body;
-  factory DailyTask.fromJson(Map<String, dynamic> value) => DailyTask(
+  factory DailyTask.fromJson(Map<String, dynamic> value, {int? storageRevision}) => DailyTask(
+    storageRevision: storageRevision,
     id: value['id'] as String,
     title: value['title'] as String,
     body: value['body'] as String,
@@ -372,6 +377,14 @@ class _State {
 
   void put(String kind, Map<String, dynamic> value) {
     final id = value['id'] as String;
+    final series = value['weeklySeriesId'];
+    if (kind == 'task' && series is String && series.isNotEmpty &&
+        value['deletedAt'] == null && value['completed'] == false &&
+        records.entries.any((e) => e.key != id && e.value.kind == 'task' &&
+            e.value.value['weeklySeriesId'] == series &&
+            e.value.value['deletedAt'] == null && e.value.value['completed'] != true)) {
+      throw StateError('weekly_series_conflict');
+    }
     records[id] = _Stored(kind, (records[id]?.revision ?? 0) + 1, value);
     writes.add(id);
   }
@@ -450,7 +463,7 @@ class DailyNotesStore extends ChangeNotifier {
         .where(
           (r) => r.kind == 'task' && (r.value['deletedAt'] != null) == deleted,
         )
-        .map((r) => DailyTask.fromJson(r.value)),
+        .map((r) => DailyTask.fromJson(r.value, storageRevision: r.revision)),
   );
   List<KnowledgeTopic> _topics({required bool deleted}) => List.unmodifiable(
     _state.records.values
@@ -1557,6 +1570,8 @@ class DailyNotesStore extends ChangeNotifier {
     ];
   }
 
+  DateTime get taskNow => _clock().toLocal();
+
   Future<DailyTask> saveTask({
     String? id,
     required String title,
@@ -1564,6 +1579,7 @@ class DailyNotesStore extends ChangeNotifier {
     DateTime? dueAt,
     TaskReminder? reminder,
     TaskRecurrence? recurrence,
+    bool createWeekly = false,
     bool clearReminder = false,
     String listName = '默认清单',
     bool completed = false,
@@ -1589,13 +1605,26 @@ class DailyNotesStore extends ChangeNotifier {
     final isCompleted = preserveExistingCompletion && old != null
         ? old['completed'] == true
         : completed;
+    final taskId = id ?? _id();
+    if (createWeekly && (id != null || completed || body.isNotEmpty ||
+        reminder != null || listName.trim().isEmpty || dueAt == null ||
+        dueAt.isUtc || dueAt != DateTime(dueAt.year, dueAt.month, dueAt.day) ||
+        recurrence != null || state.records.containsKey(taskId))) {
+      throw StateError('invalid_weekly_creation');
+    }
+    if (old != null && old['weeklySeriesId'] != null &&
+        (old['completed'] != isCompleted || old['dueAt'] != dueAt?.toIso8601String() ||
+         old['body'] != body || old['reminder'] != null || reminder != null ||
+         recurrence != null || listName.trim().isEmpty)) {
+      throw StateError('protected_weekly_instance');
+    }
     final task = DailyTask(
-      id: id ?? _id(),
+      id: taskId,
       title: title.trim(),
       body: body,
       dueAt: dueAt,
-      recurrence: recurrence ?? _recurrence(old?['recurrence']),
-      weeklySeriesId: old?['weeklySeriesId'] is String
+      recurrence: createWeekly ? TaskRecurrence.fixedCalendar : recurrence ?? _recurrence(old?['recurrence']),
+      weeklySeriesId: createWeekly ? taskId : old?['weeklySeriesId'] is String
           ? old!['weeklySeriesId'] as String : null,
       reminder: clearReminder
           ? null
@@ -1662,7 +1691,7 @@ class DailyNotesStore extends ChangeNotifier {
         : nextWeeklyAfterCatchUp(due, today);
     final nextId = _id();
     if (state.records.containsKey(nextId)) throw StateError('weekly_id_conflict');
-    _setTaskCompleted(state, raw, true, now, operationId: operationId);
+    _setTaskCompleted(state, raw, true, now, operationId: operationId, rollover: true);
     state.putTask(DailyTask(
       id: nextId, title: source.title, listName: source.listName,
       dueAt: next, createdAt: now, updatedAt: now,
@@ -1703,7 +1732,11 @@ class DailyNotesStore extends ChangeNotifier {
     bool complete,
     DateTime now, {
     String? operationId,
+    bool rollover = false,
   }) {
+    if (!rollover && task['weeklySeriesId'] != null) {
+      throw StateError('protected_weekly_completion');
+    }
     final value = {...task, 'completed': complete};
     if (complete) {
       value['completedAt'] = now.toIso8601String();

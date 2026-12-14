@@ -3,6 +3,7 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 import '../navigation/daily_notes_category_page.dart' show DailyNotesTaskListsPage;
+import 'fixed_weekly.dart';
 import 'task_groups.dart';
 import 'todo_completion_history_page.dart';
 import 'todo_editor_page.dart';
@@ -21,7 +22,7 @@ class DailyNotesTodosPage extends StatefulWidget {
 class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
-  DateTime _selectedDay = taskCalendarDay(DateTime.now());
+  late DateTime _selectedDay = taskCalendarDay(widget.store.taskNow);
   bool _calendarVisible = false;
   final Set<String> _mutating = {};
   final _groupScroll = ScrollController(keepScrollOffset: false);
@@ -42,7 +43,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
   Future<void> createTodo() => _openEditor(
     initialDueDate: _tabs.index == 0
         ? _selectedDay
-        : taskCalendarDay(DateTime.now()),
+        : taskCalendarDay(widget.store.taskNow),
   );
 
   Future<void> _openEditor({DailyTask? task, DateTime? initialDueDate}) async {
@@ -61,7 +62,16 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     if (!_mutating.add(task.id)) return;
     setState(() {});
     try {
-      await widget.store.setTaskCompleted(task.id, completed);
+      if (task.isWeekly) {
+        if (!completed || task.completed) return;
+        await widget.store.completeFixedWeekly(
+          task.id, seriesId: task.weeklySeriesId!,
+          expectedRevision: task.storageRevision!,
+          operationId: 'weekly:${task.id}:${task.storageRevision}',
+        );
+      } else {
+        await widget.store.setTaskCompleted(task.id, completed);
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -125,7 +135,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
         listenable: widget.store,
         builder: (context, _) {
           final tasks = widget.store.tasks;
-          final today = taskCalendarDay(DateTime.now());
+          final today = taskCalendarDay(widget.store.taskNow);
           final overdue = tasks.where(
             (task) =>
                 !task.completed &&
@@ -272,7 +282,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
         body: ListenableBuilder(
           listenable: widget.store,
           builder: (context, _) {
-            final tasks = _sorted(_upcoming(widget.store.tasks, DateTime.now()));
+            final tasks = _sorted(_upcoming(widget.store.tasks, widget.store.taskNow));
             if (tasks.isEmpty) return Center(child: Text(context.l10n.dailynotes.noTodos));
             return ListView.builder(
               padding: const EdgeInsets.all(16),
@@ -347,6 +357,20 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     children: [for (final task in tasks) _taskRow(task)],
   );
 
+  bool _blocked(DailyTask task) => task.isWeekly &&
+      (task.completed || task.storageRevision == null || task.dueAt == null ||
+       task.dueAt!.isAfter(widget.store.taskNow));
+
+  String _weeklyLabel(DailyTask task) {
+    final zh = LocaleSettings.currentLocale == AppLocale.zh;
+    final label = zh ? '每周重复' : 'Weekly';
+    if (task.completed) return zh ? '$label · 暂不支持撤销' : '$label · Undo unavailable';
+    if (_blocked(task)) return zh ? '$label · 到期后可完成' : '$label · Complete when due';
+    final missed = missedWeeklyDates(task.dueAt!, widget.store.taskNow);
+    if (missed == 0) return label;
+    return zh ? '$label · 已错过 $missed 次' : '$label · Missed: $missed';
+  }
+
   Widget _taskRow(DailyTask task, {bool canToggle = true}) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 2),
     child: Row(
@@ -355,7 +379,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
         if (canToggle)
           Checkbox(
             value: task.completed,
-            onChanged: _mutating.contains(task.id)
+            onChanged: _mutating.contains(task.id) || _blocked(task)
                 ? null
                 : (value) {
                     if (value != null) _setCompleted(task, value);
@@ -382,6 +406,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
                               : TextDecoration.none,
                         ),
                   ),
+                  if (task.isWeekly) Text(_weeklyLabel(task)),
                   if (task.body.trim().isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Text(
