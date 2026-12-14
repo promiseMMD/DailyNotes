@@ -17,6 +17,93 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
+  testWidgets('DN-316 folds only matching weekly facts in one month', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var now = DateTime(2027, 1, 25, 12);
+    final store = DailyNotesStore(db, clock: () => now);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    Future<void> finish(String series) async {
+      final task = store.tasks.singleWhere(
+        (t) => !t.completed && t.weeklySeriesId == series,
+      );
+      expect(await store.completeFixedWeekly(task.id,
+          seriesId: series, expectedRevision: task.storageRevision!,
+          operationId: task.id), isTrue);
+    }
+
+    final first = await store.saveTask(
+      title: 'Review', createWeekly: true, dueAt: DateTime(2027, 1, 25),
+    );
+    final series = first.weeklySeriesId!;
+    await finish(series);
+    now = DateTime(2027, 2, 1, 12);
+    await finish(series);
+    now = DateTime(2027, 2, 3, 12);
+    final other = await store.saveTask(
+      title: 'Review', createWeekly: true, dueAt: DateTime(2027, 2, 3),
+    );
+    await finish(other.weeklySeriesId!);
+    now = DateTime(2027, 2, 8, 12);
+    final next = store.tasks.singleWhere(
+      (t) => !t.completed && t.weeklySeriesId == series,
+    );
+    await store.saveTask(id: next.id, title: 'Review later', dueAt: next.dueAt,
+        preserveExistingCompletion: true);
+    await finish(series);
+    await store.saveTask(title: 'Review', body: 'Ordinary', completed: true);
+    Future<int> changes() async => (await db.customSelect(
+      'SELECT total_changes() AS n',
+    ).getSingle()).read<int>('n');
+    final before = await changes();
+    await tester.pumpWidget(TranslationProvider(
+      child: MaterialApp(
+        theme: buildMuiTheme(brightness: Brightness.light),
+        localizationsDelegates: const [
+          ...GlobalMaterialLocalizations.delegates,
+          GlobalMuiLocalizations.delegate,
+        ],
+        home: DailyNotesTodosPage(store: store),
+      ),
+    ));
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    await tap(find.byTooltip(t.todoHistory));
+    final group = find.byKey(ValueKey((DateTime(2027, 2), series)));
+    expect(find.text('Review'), findsNWidgets(4));
+    expect(find.text('Review later'), findsOneWidget);
+    await tap(group);
+    expect(find.text('Review'), findsNWidgets(3));
+    expect(find.text('Review later'), findsNothing);
+    expect(find.text('Ordinary'), findsOneWidget);
+    await tap(group);
+    expect(find.text('Review'), findsNWidgets(4));
+    expect(find.text('Review later'), findsOneWidget);
+    await tap(find.widgetWithText(ChoiceChip, '固定每周'));
+    final field = find.byType(TextField);
+    final feb = MaterialLocalizations.of(tester.element(field))
+        .formatMonthYear(DateTime(2027, 2));
+    await tap(find.byTooltip(t.todoHistoryAllMonths));
+    await tap(find.widgetWithText(CheckedPopupMenuItem<DateTime>, feb));
+    await tap(group);
+    expect(find.text('Review'), findsOneWidget);
+    await tester.enterText(field, 'later');
+    await tester.pumpAndSettle();
+    expect(group, findsNothing);
+    expect(find.text('Review later'), findsOneWidget);
+    expect(await changes(), before);
+  });
+
   testWidgets('DN-315 weekly history uses frozen occurrences and combines filters', (tester) async {
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     var now = DateTime(2027, 1, 25, 12);

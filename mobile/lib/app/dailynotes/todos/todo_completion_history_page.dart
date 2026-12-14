@@ -17,6 +17,12 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
   final _search = TextEditingController();
   DateTime? _month;
   bool _weekly = false;
+  final _collapsed = <(DateTime, String)>{};
+
+  void _filter(VoidCallback change) => setState(() {
+    change();
+    _collapsed.clear();
+  });
   late Future<List<DailyTaskCompletion>> _facts;
 
   @override
@@ -30,6 +36,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
   void didUpdateWidget(TodoCompletionHistoryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.store != widget.store) {
+      _collapsed.clear();
       oldWidget.store.removeListener(_reload);
       widget.store.addListener(_reload);
       _facts = widget.store.taskCompletions();
@@ -50,6 +57,50 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
   DateTime? _completionMonth(DailyTask task) {
     final local = task.completedAt?.toLocal();
     return local == null ? null : DateTime(local.year, local.month);
+  }
+
+  Iterable<Widget Function()> _monthRows(
+    DateTime? month,
+    List<DailyTask> tasks,
+  ) sync* {
+    final counts = <String, int>{};
+    for (final task in tasks) {
+      if (month != null && task.isWeekly) {
+        counts.update(task.weeklySeriesId!, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    // Keep interleaved facts in place. The number links each row to its header.
+    final numbers = <String, int>{};
+    for (final task in tasks) {
+      final id = task.weeklySeriesId;
+      final count = counts[id] ?? 0;
+      if (month != null && task.isWeekly && id != null && count > 1) {
+        final key = (month, id);
+        if (!numbers.containsKey(id)) {
+          final number = numbers.length + 1;
+          numbers[id] = number;
+          final closed = _collapsed.contains(key);
+          final label = LocaleSettings.currentLocale == AppLocale.zh
+              ? '固定每周'
+              : 'Weekly';
+          yield () => ListTile(
+            key: ValueKey(key),
+            title: Text('$label #$number · ${task.title} ($count)'),
+            trailing: Icon(closed ? LucideIcons.chevronRight : LucideIcons.chevronDown),
+            onTap: () => setState(() {
+              if (!_collapsed.remove(key)) _collapsed.add(key);
+            }),
+          );
+        }
+        if (_collapsed.contains(key)) continue;
+      }
+      final number = task.isWeekly ? numbers[id] : null;
+      yield () => ListTile(
+        leading: number == null ? const Icon(LucideIcons.check) : Text('#$number'),
+        title: Text(task.title),
+        subtitle: task.body.trim().isEmpty ? null : Text(task.body),
+      );
+    }
   }
 
   @override
@@ -123,12 +174,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                   style: context.theme.typography.titleSmall.onSurface,
                 ),
               ),
-              for (final task in group.value)
-                () => ListTile(
-                  leading: const Icon(LucideIcons.check),
-                  title: Text(task.title),
-                  subtitle: task.body.trim().isEmpty ? null : Text(task.body),
-                ),
+              ..._monthRows(group.key, group.value),
             ],
           ];
           if (tasks.isEmpty && !_weekly && selectedMonth == null && _search.text.isEmpty) {
@@ -154,10 +200,10 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                                   ),
                                   tooltip: t.todoHistoryClearSearch,
                                   icon: const Icon(LucideIcons.x),
-                                  onPressed: () => setState(_search.clear),
+                                  onPressed: () => _filter(_search.clear),
                                 ),
                         ),
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) => _filter(() {}),
                       ),
                     ),
                     PopupMenuButton<DateTime>(
@@ -165,7 +211,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                       tooltip: selectedMonth == null
                           ? t.todoHistoryAllMonths
                           : dates.formatMonthYear(selectedMonth),
-                      onSelected: (choice) => setState(
+                      onSelected: (choice) => _filter(
                         () => _month = choice == _allMonths ? null : choice,
                       ),
                       itemBuilder: (_) => [
@@ -195,7 +241,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                             ? (onlyWeekly ? '固定每周' : '全部')
                             : (onlyWeekly ? 'Weekly' : 'All')),
                         selected: _weekly == onlyWeekly,
-                        onSelected: (_) => setState(() => _weekly = onlyWeekly),
+                        onSelected: (_) => _filter(() => _weekly = onlyWeekly),
                       ),
                   ],
                 ),
