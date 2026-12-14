@@ -1239,13 +1239,15 @@ class DailyNotesStore extends ChangeNotifier {
   // Local only. The operation and item identities are independent of titles.
   String newLinkBatchId() => _id();
 
-  String _linkPrefix(String topicId) => 'link-add:${Uri.encodeComponent(topicId)}:';
+  String _linkPrefix(String topicId, bool unlink) =>
+      '${unlink ? "link-remove" : "link-add"}:${Uri.encodeComponent(topicId)}:';
 
   Future<void> recordLinkFailure(
     String topicId,
     String batchId,
     String noteId, {
     required bool conflict,
+    bool unlink = false,
   }) => _serialize(() async {
     if (!_opened) throw StateError('dailynotes_not_open');
     // The failed link transaction has rolled back. Keep one row per item.
@@ -1253,14 +1255,17 @@ class DailyNotesStore extends ChangeNotifier {
       'INSERT INTO dn_metadata (key, value) VALUES (?, ?) '
       'ON CONFLICT(key) DO UPDATE SET value = excluded.value '
       "WHERE dn_metadata.value = 'failed' AND excluded.value = 'conflict'",
-      ['${_linkPrefix(topicId)}$batchId:$noteId', conflict ? 'conflict' : 'failed'],
+      ['${_linkPrefix(topicId, unlink)}$batchId:$noteId', conflict ? 'conflict' : 'failed'],
     );
   });
 
-  Future<Map<String, Map<String, bool>>> pendingLinkBatches(String topicId) =>
+  Future<Map<String, Map<String, bool>>> pendingLinkBatches(
+    String topicId, {
+    bool unlink = false,
+  }) =>
       _serialize(() async {
         if (!_opened) throw StateError('dailynotes_not_open');
-        final prefix = _linkPrefix(topicId);
+        final prefix = _linkPrefix(topicId, unlink);
         final rows = await database.customSelect(
           "SELECT key, value FROM dn_metadata WHERE instr(key, ?) = 1 "
           "AND value IN ('failed', 'conflict') ORDER BY key DESC",
@@ -1338,10 +1343,7 @@ class DailyNotesStore extends ChangeNotifier {
       // Only a guarded retry in the original batch can resolve this failure.
       // This update and the actual link/outbox writes commit or roll back together.
       if (retryBatchId != null && expected != null && state.linkWrites.isNotEmpty) {
-        await database.customStatement(
-          "UPDATE dn_metadata SET value = 'resolved' WHERE key = ? AND value = 'failed'",
-          ['${_linkPrefix(expected.topicId)}$retryBatchId:$noteId'],
-        );
+        await _resolveLinkFailure(expected.topicId, retryBatchId, noteId, false);
       }
     });
   }
@@ -1383,8 +1385,15 @@ class DailyNotesStore extends ChangeNotifier {
   }
 
   /// Retry precisely the relation that failed, not a subsequently changed one.
-  Future<bool> retryTopicUnlink(TopicUnlinkSnapshot expected) =>
-      _commit((state, now) {
+  Future<void> _resolveLinkFailure(
+    String topicId, String batchId, String noteId, bool unlink,
+  ) => database.customStatement(
+    "UPDATE dn_metadata SET value = 'resolved' WHERE key = ? AND value = 'failed'",
+    ['${_linkPrefix(topicId, unlink)}$batchId:$noteId'],
+  );
+
+  Future<bool> retryTopicUnlink(TopicUnlinkSnapshot expected, {String? batchId}) =>
+      _commit((state, now) async {
         if (_topicUnlinkSnapshot(state, expected.noteId, expected.topicId) !=
             expected) {
           return false;
@@ -1398,6 +1407,9 @@ class DailyNotesStore extends ChangeNotifier {
           link.revision + 1,
         );
         state.linkWrites.add(link.id);
+        if (batchId != null) {
+          await _resolveLinkFailure(expected.topicId, batchId, expected.noteId, true);
+        }
         return true;
       });
 

@@ -3141,19 +3141,22 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        await tester.pumpWidget(
-          TranslationProvider(
-            child: MaterialApp(
-              theme: buildMuiTheme(brightness: Brightness.light),
-              localizationsDelegates: const [
-                ...GlobalMaterialLocalizations.delegates,
-                GlobalMuiLocalizations.delegate,
-              ],
-              home: DailyNotesNotesPage(store: store),
+        Future<void> mountTopic(DailyNotesStore current) async {
+          await tester.pumpWidget(
+            TranslationProvider(
+              child: MaterialApp(
+                theme: buildMuiTheme(brightness: Brightness.light),
+                localizationsDelegates: const [
+                  ...GlobalMaterialLocalizations.delegates,
+                  GlobalMuiLocalizations.delegate,
+                ],
+                home: DailyNotesNotesPage(store: current),
+              ),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
+          );
+          await tester.pumpAndSettle();
+        }
+        await mountTopic(store);
         final text = l10n.dailynotes;
         await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
         await tester.pumpAndSettle();
@@ -3348,6 +3351,9 @@ void main() {
         expect(find.byKey(const ValueKey('topic-unlink-history')), findsNothing);
         expect(result, findsOneWidget);
         expect(store.pendingOperationCount, pending + 1);
+        final batch = (await store.pendingLinkBatches(topic.id, unlink: true)).entries.single;
+        expect(batch.value, {kept.id: false});
+        await store.recordLinkFailure(topic.id, batch.key, kept.id, conflict: false);
         await tap(inside(result, retry));
         if (stale) {
           await store.unlinkNote(kept.id, topic.id);
@@ -3368,8 +3374,45 @@ void main() {
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pumpAndSettle();
+          final reader = DailyNotesStore(database);
+          addTearDown(reader.dispose);
+          await reader.open();
+          expect(await reader.pendingLinkBatches(topic.id, unlink: true), {
+            batch.key: {kept.id: true},
+          });
+          expect(await reader.pendingLinkBatches(topic.id), {
+            batch.key: {kept.id: false},
+          });
+          await mountTopic(reader);
+          await tap(find.widgetWithText(Tab, text.knowledgeBase));
+          await tap(find.widgetWithText(ListTile, topicTitle));
+          Future<int> changes() async => (await database.customSelect(
+            'SELECT total_changes() AS n',
+          ).getSingle()).read<int>('n');
+          final before = await changes();
+          await tap(manage);
+          await tap(find.byKey(const Key('topic-unlink-pending')));
+          final dialog = find.byKey(const ValueKey('pending-links-dialog'));
+          await tap(inside(dialog, find.text('批次 1（1）')));
+          expect(inside(dialog, find.text(kept.title)), findsOneWidget);
+          expect(inside(dialog, find.textContaining('状态已变化')), findsOneWidget);
+          expect(inside(dialog, find.text(unlinked.title)), findsNothing);
+          expect(inside(dialog, retry), findsNothing);
+          final close = MaterialLocalizations.of(tester.element(dialog)).closeButtonLabel;
+          await tap(inside(dialog, find.text(close)));
+          await tap(action(selection, text.cancel));
+          expect(await changes(), before);
+          await reader.refresh();
+          expect(reader.notesForTopic(topic.id).map((n) => n.id),
+              unorderedEquals([fixed.id, kept.id]));
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
           return;
         }
+        expect(await store.pendingLinkBatches(topic.id, unlink: true), isEmpty);
+        expect(await store.pendingLinkBatches(topic.id), {
+          batch.key: {kept.id: false},
+        });
         expectCount('success', 2);
         expectCount('failure', 0);
         expect(inside(result, failureDetails), findsNothing);

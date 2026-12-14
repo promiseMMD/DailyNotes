@@ -1026,24 +1026,30 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     return {for (final note in candidates) note.id: subtitle(note)};
   }
 
-  Future<void> _showPendingLinks(BuildContext picker, String topicId) async {
+  Future<void> _showPendingLinks(BuildContext picker, String topicId, {bool unlink = false}) async {
     final store = widget.store;
     final en = LocaleSettings.currentLocale == AppLocale.en;
     final t = context.l10n.dailynotes;
-    final pending = store.pendingLinkBatches(topicId);
+    final pending = store.pendingLinkBatches(topicId, unlink: unlink);
     await showDialog<void>(
       context: picker,
       builder: (dialog) => AlertDialog(
         scrollable: true,
         key: const ValueKey('pending-links-dialog'),
-        title: Text(en ? 'Pending links' : '待处理关联'),
+        title: Text(unlink
+            ? (en ? 'Pending unlinks' : '待处理解除关联')
+            : (en ? 'Pending links' : '待处理关联')),
         content: FutureBuilder<Map<String, Map<String, bool>>>(
           future: pending,
           builder: (c, snapshot) {
             if (snapshot.hasError) return Text(t.storeOpenFailed);
             if (!snapshot.hasData) return const LinearProgressIndicator();
             final batches = snapshot.requireData.values.toList();
-            if (batches.isEmpty) return Text(en ? 'No pending links' : '暂无待处理关联');
+            if (batches.isEmpty) {
+              return Text(unlink
+                  ? (en ? 'No pending unlinks' : '暂无待处理的解除关联')
+                  : (en ? 'No pending links' : '暂无待处理关联'));
+            }
             final notes = {for (final n in store.unarchivedNotes) n.id: n};
             Widget item(String id, bool conflict) {
               final note = notes[id];
@@ -1057,6 +1063,8 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                   if (note != null) path ?? t.uncategorized,
                   if (conflict)
                     (en ? 'State changed' : '状态已变化')
+                  else if (unlink)
+                    (en ? 'Unlink not confirmed' : '解除关联未确认')
                   else
                     (en ? 'Link not saved' : '关联未保存'),
                 ].join(' · ')),
@@ -1482,6 +1490,12 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
               ),
               actions: [
                 TextButton(
+                  key: const Key('topic-unlink-pending'),
+                  onPressed: () => _showPendingLinks(dialogContext, topicId, unlink: true),
+                  child: Text(LocaleSettings.currentLocale == AppLocale.en
+                      ? 'Pending unlinks' : '待处理解除关联'),
+                ),
+                TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(),
                   child: Text(l10n.cancel),
                 ),
@@ -1563,6 +1577,19 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final failed = <({MapEntry<String, String> item, String reason})>[];
     final retrySnapshots = <String, TopicUnlinkSnapshot>{};
 
+    final store = widget.store;
+    final batchId = store.newLinkBatchId();
+    var historyWriteFailed = false;
+    Future<void> remember(String id, {bool conflict = false}) async {
+      try {
+        await store.recordLinkFailure(
+          topicId, batchId, id, conflict: conflict, unlink: true,
+        );
+      } catch (_) {
+        historyWriteFailed = true;
+      }
+    }
+
     for (final item in selectedItems) {
       if (!mounted || currentTopicId != topicId) return;
 
@@ -1571,11 +1598,13 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         linkedBefore = isStillLinked(item.key);
       } catch (_) {
         failed.add((item: item, reason: l10n.topicUnlinkReadFailed));
+        await remember(item.key);
         continue;
       }
 
       if (!linkedBefore) {
         failed.add((item: item, reason: l10n.topicUnlinkLinkUnavailable));
+        await remember(item.key, conflict: true);
         continue;
       }
 
@@ -1585,6 +1614,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       } catch (_) {
         if (snapshot != null) retrySnapshots[item.key] = snapshot;
         failed.add((item: item, reason: l10n.topicUnlinkWriteFailed));
+        await remember(item.key);
         continue;
       }
 
@@ -1595,11 +1625,13 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         linkedAfter = isStillLinked(item.key);
       } catch (_) {
         failed.add((item: item, reason: l10n.topicUnlinkReadFailed));
+        await remember(item.key);
         continue;
       }
 
       if (linkedAfter) {
         failed.add((item: item, reason: l10n.topicUnlinkStillLinked));
+        await remember(item.key);
       } else {
         succeeded.add(item);
       }
@@ -1652,6 +1684,8 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (historyWriteFailed)
+                Text(english ? 'Could not save pending history.' : '待处理记录未能完整保存。'),
               if (retried.isNotEmpty)
                 Wrap(
                   spacing: 8,
@@ -1745,6 +1779,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         final expected = retrySnapshots[item.key];
         if (expected != null && !stillMatches(expected)) {
           retrySnapshots.remove(item.key);
+          await remember(item.key, conflict: true);
           failed[i] = (item: item, reason: l10n.topicUnlinkLinkUnavailable);
         }
       }
@@ -1752,6 +1787,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         for (final entry in failed)
           if (retrySnapshots.containsKey(entry.item.key)) entry.item,
       ];
+      if (!mounted || currentTopicId != topicId) return;
       if (items.isEmpty) continue;
       final chosen = {for (final item in items) item.key};
       var retrySubmitted = false;
@@ -1810,13 +1846,14 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         final expected = retrySnapshots[item.key]!;
         retried.add(item.key);
         try {
-          final result = await widget.store.retryTopicUnlink(expected);
+          final result = await store.retryTopicUnlink(expected, batchId: batchId);
           retrySnapshots.remove(item.key);
           if (result) {
             failed.removeWhere((entry) => entry.item.key == item.key);
             succeeded.add(item);
           } else {
             skipped.add(item.key);
+            await remember(item.key, conflict: true);
             final i = failed.indexWhere((entry) => entry.item.key == item.key);
             failed[i] = (item: item, reason: l10n.topicUnlinkLinkUnavailable);
           }
