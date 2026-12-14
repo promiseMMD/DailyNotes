@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 
 import '../../home/long_record_identity.dart';
+import '../todos/fixed_weekly.dart';
 import 'rich_document_guard.dart';
 
 const _noteArchivePrefix = 'archive:note:';
@@ -231,6 +232,7 @@ class DailyTask {
   final bool completed;
   final TaskReminder? reminder;
   final TaskRecurrence? recurrence;
+  final String? weeklySeriesId;
   final DateTime createdAt, updatedAt;
   final DateTime? dueAt, deletedAt, completedAt;
   const DailyTask({
@@ -244,6 +246,7 @@ class DailyTask {
     this.dueAt,
     this.reminder,
     this.recurrence,
+    this.weeklySeriesId,
     this.deletedAt,
     this.completedAt,
   });
@@ -259,6 +262,8 @@ class DailyTask {
     dueAt: _optionalDate(value, 'dueAt'),
     reminder: _readReminder(value),
     recurrence: _recurrence(value['recurrence']),
+    weeklySeriesId: value['weeklySeriesId'] is String
+        ? value['weeklySeriesId'] as String : null,
     deletedAt: _optionalDate(value, 'deletedAt'),
     completedAt: _optionalDate(value, 'completedAt'),
   );
@@ -269,6 +274,7 @@ class DailyTask {
     'listName': listName,
     'completed': completed,
     if (recurrence != null) 'recurrence': recurrence!.name,
+    if (weeklySeriesId != null) 'weeklySeriesId': weeklySeriesId,
     if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
@@ -1589,6 +1595,8 @@ class DailyNotesStore extends ChangeNotifier {
       body: body,
       dueAt: dueAt,
       recurrence: recurrence ?? _recurrence(old?['recurrence']),
+      weeklySeriesId: old?['weeklySeriesId'] is String
+          ? old!['weeklySeriesId'] as String : null,
       reminder: clearReminder
           ? null
           : reminder ?? (old == null ? null : _readReminder(old)),
@@ -1609,6 +1617,58 @@ class DailyNotesStore extends ChangeNotifier {
     }
     state.putTask(payload);
     return task;
+  });
+
+  /// Only explicitly weekly, date-only instances without carry-over choices.
+  Future<bool> completeFixedWeekly(
+    String id, {
+    required String seriesId,
+    required int expectedRevision,
+    required String operationId,
+  }) => _commit((state, now) async {
+    if (seriesId.trim().isEmpty || operationId.trim().isEmpty) {
+      throw ArgumentError('missing_weekly_identity');
+    }
+    final raw = state.require(id, 'task');
+    if (raw['weeklySeriesId'] != seriesId ||
+        raw['recurrence'] != TaskRecurrence.fixedCalendar.name) {
+      throw StateError('not_fixed_weekly');
+    }
+    final prior = await database.customSelect(
+      'SELECT 1 FROM dn_task_completions WHERE task_id = ? OR operation_id = ? LIMIT 1',
+      variables: [Variable.withString(id), Variable.withString(operationId)],
+    ).getSingleOrNull();
+    if (prior != null || raw['completed'] == true) return false;
+    final source = DailyTask.fromJson(raw);
+    final due = source.dueAt;
+    final fields = source.toJson();
+    final local = now.toLocal();
+    final today = DateTime(local.year, local.month, local.day);
+    if (state.records[id]!.revision != expectedRevision ||
+        source.id != id || source.body.isNotEmpty || raw['reminder'] != null ||
+        source.title.trim().isEmpty || source.listName.trim().isEmpty ||
+        source.completedAt != null || due == null || due.isUtc ||
+        due != DateTime(due.year, due.month, due.day) || due.isAfter(today) ||
+        raw['dueAt'] != fields['dueAt'] || raw.keys.any((key) => !fields.containsKey(key))) {
+      throw StateError('unsupported_weekly_instance');
+    }
+    if (state.records.values.any((r) => r.kind == 'task' &&
+        r.value['weeklySeriesId'] == seriesId && r.value['id'] != id &&
+        r.value['deletedAt'] == null && r.value['completed'] != true)) {
+      throw StateError('weekly_series_conflict');
+    }
+    final next = due == today
+        ? DateTime(due.year, due.month, due.day + 7)
+        : nextWeeklyAfterCatchUp(due, today);
+    final nextId = _id();
+    if (state.records.containsKey(nextId)) throw StateError('weekly_id_conflict');
+    _setTaskCompleted(state, raw, true, now, operationId: operationId);
+    state.putTask(DailyTask(
+      id: nextId, title: source.title, listName: source.listName,
+      dueAt: next, createdAt: now, updatedAt: now,
+      recurrence: TaskRecurrence.fixedCalendar, weeklySeriesId: seriesId,
+    ).toJson());
+    return true;
   });
 
   /// A caller retrying a completion must reuse its original operation id.

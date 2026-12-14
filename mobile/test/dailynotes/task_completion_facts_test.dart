@@ -21,6 +21,68 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
+  for (final day in [4, 5]) {
+    test('DN-056 atomic weekly rollover on January $day', () async {
+      final dir = Directory.systemTemp.createTempSync('dn-weekly-');
+      final file = File('${dir.path}/weekly.sqlite');
+      final now = DateTime(2027, 1, day, 12);
+      var db = MoodiaryDatabase.forTesting(NativeDatabase(file));
+      var store = DailyNotesStore(db, clock: () => now);
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+        dir.deleteSync(recursive: true);
+      });
+      await store.open();
+      final source = DailyTask(
+        id: 'first', title: 'Weekly', listName: 'Work',
+        createdAt: DateTime.utc(2026), updatedAt: DateTime.utc(2026),
+        dueAt: day == 4 ? DateTime(2027, 1, 4) : DateTime(2026, 12, 14),
+        recurrence: TaskRecurrence.fixedCalendar, weeklySeriesId: 'series',
+      );
+      await db.customStatement('INSERT INTO dn_records VALUES (?, ?, ?, ?)', [
+        source.id, 'task', 1, jsonEncode(source.toJson()),
+      ]);
+      await store.refresh();
+      Future<bool> finish({int revision = 1, String op = 'complete'}) =>
+          store.completeFixedWeekly(source.id, seriesId: 'series',
+              expectedRevision: revision, operationId: op);
+      await expectLater(finish(revision: 2), throwsStateError);
+      await db.customStatement(
+        "CREATE TEMP TRIGGER reject_next BEFORE INSERT ON dn_records "
+        "WHEN NEW.id != 'first' BEGIN SELECT RAISE(ABORT, 'reject'); END",
+      );
+      await expectLater(finish(), throwsA(predicate((e) => e.toString().contains('reject'))));
+      await db.customStatement('DROP TRIGGER reject_next');
+      await store.refresh();
+      expect(store.tasks.single.completed, isFalse);
+      expect(await store.taskCompletions(), isEmpty);
+      expect(store.pendingOperationCount, 0);
+      expect(await Future.wait([finish(), finish()]), [true, false]);
+      store.dispose();
+      await db.close();
+      db = MoodiaryDatabase.forTesting(NativeDatabase(file));
+      store = DailyNotesStore(db, clock: () => now);
+      await store.open();
+      expect(await finish(), isFalse);
+      expect(await finish(op: 'different'), isFalse);
+      expect(store.tasks, hasLength(2));
+      final next = store.tasks.singleWhere((t) => !t.completed);
+      expect(next.id, isNot(source.id));
+      expect(next.weeklySeriesId, 'series');
+      expect(next.dueAt, DateTime(2027, 1, 11));
+      expect(next.body, isEmpty);
+      expect(next.listName, source.listName);
+      final fact = (await store.taskCompletions()).single;
+      expect(fact.operationId, 'complete');
+      expect(fact.snapshot.id, source.id);
+      expect(fact.snapshot.weeklySeriesId, 'series');
+      expect(fact.snapshot.completedAt, now.toUtc());
+      expect(fact.snapshot.dueAt, source.dueAt);
+      expect(store.pendingOperationCount, 2);
+    });
+  }
+
   test('DN-056 declared types survive reopen and freeze at completion', () async {
     final dir = Directory.systemTemp.createTempSync('dn-types-');
     final file = File('${dir.path}/tasks.sqlite');
