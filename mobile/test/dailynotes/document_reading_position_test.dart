@@ -659,10 +659,45 @@ void main() {
         block: block,
       ),
     );
+    final identity = jsonEncode([topic.id, block.blockId]);
+    final key = 'dailynotes.longCursor.v1.$identity';
+    final reading = 'dailynotes.reading.v1.${base64Url.encode(utf8.encode('long:$identity'))}';
+    final anchor = storage.data[reading];
+    expect(anchor, isNotNull);
+    final canvas = tester.widget<DailyNotesDocumentCanvas>(find.byType(DailyNotesDocumentCanvas));
+    tester.testTextInput.log.clear();
+    await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+    await tester.pumpAndSettle();
+    expect(canvas.focusNode.hasFocus, isFalse);
+    expect(canvas.editor.selection, isNull);
+    expect(tester.testTextInput.log.map((e) => e.method), isNot(contains('TextInput.show')));
+    expect(storage.data[key], isNull);
+    Future<void> locate(int index) async {
+      await tester.tap(find.textContaining('正文 $index', findRichText: true).hitTestable().first);
+      await tester.pumpAndSettle();
+      expect(canvas.editor.selection!.start.path, [index]);
+    }
+    await locate(26);
+    final raw = storage.data[key] as String;
+    final cursor = jsonDecode(raw) as Map;
+    expect(cursor['revision'], block.revisionId);
+    expect(cursor['index'], 26);
+    expect(cursor['offset'], canvas.editor.selection!.start.offset);
+    expect(raw, isNot(contains('正文')));
+    expect(storage.data[reading], anchor);
     final blocks = (await repository.load(topic.id, '2026-11')).blocks;
     expect(blocks, hasLength(1));
     expect(blocks.single.revisionId, block.revisionId);
     expect(blocks.single.tiptapJson, body);
+    // Identical bytes under a newer head must invalidate the old editor.
+    await repository.commit(ModMonthMutation(
+      operationId: 'reading-operation-2', revisionId: 'reading-revision-2',
+      blockId: block.blockId, topicId: topic.id, monthKey: block.monthKey,
+      kind: 'entry', parentRevisionId: block.revisionId,
+      dayKey: block.dayKey, occurredAtMs: block.occurredAtMs, tiptapJson: body,
+    ));
+    await locate(27);
+    expect(storage.data[key], raw);
   });
 
   testWidgets('long-record reading position waits for an acknowledged commit', (

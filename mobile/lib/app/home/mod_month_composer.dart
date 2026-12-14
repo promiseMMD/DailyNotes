@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
+import 'package:moodiary_di/moodiary_di.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_editor/moodiary_editor.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
@@ -16,6 +19,7 @@ import '../dailynotes/editor/document_history_actions.dart';
 import '../dailynotes/editor/document_metadata_save_controller.dart';
 import '../dailynotes/editor/document_outline_navigation.dart';
 import '../dailynotes/editor/document_recovery_view.dart';
+import '../dailynotes/editor/document_text_safety.dart';
 import '../dailynotes/notes/document_bookmarks.dart';
 import '../dailynotes/notes/rich_note_outline.dart';
 import '../dailynotes/recovery/emergency_document_exporter.dart';
@@ -331,6 +335,59 @@ class _ModMonthComposerState extends State<ModMonthComposer>
   bool get _editing => widget.action == 'edit';
   bool get _locked => _busy || _leaving || _attempt != null;
   bool get _documentEditable => _editing && _documentUnlocked && !_locked;
+  ({int pointer, Offset origin, af.Selection? before})? _cursorTap;
+  int _gesture = 0;
+
+  bool get _canRecordCursor =>
+      _documentEditable && _readingPositionSaved && !_summary &&
+      !_conflict && _error == null && _attempt == null &&
+      widget.initialDraft == null && _day == _baselineDay &&
+      _event.millisecondsSinceEpoch == _baselineEventMs;
+
+  Future<void> _recordCursor(int gesture, af.Selection? before) async {
+    if (!mounted || !_canRecordCursor) return;
+    final editor = _documentEditor;
+    final block = widget.block;
+    if (editor == null || editor.isDisposed || block == null ||
+        block.deleted || block.kind != 'entry' || block.topicId.isEmpty ||
+        block.blockId.isEmpty || block.revisionId.isEmpty ||
+        block.topicId != widget.topicId || block.monthKey != widget.monthKey ||
+        block.blockId != _blockId || block.revisionId != _parentRevisionId) return;
+    final selection = editor.selection;
+    if (selection == null || selection == before || !selection.isCollapsed ||
+        selection.start.path.length != 1) return;
+    bool current() => mounted && gesture == _gesture && _canRecordCursor &&
+        identical(widget.block, block) && identical(editor, _documentEditor) &&
+        !editor.isDisposed && editor.editable && _documentFocus.hasFocus &&
+        editor.selection == selection && ModalRoute.of(context)?.isCurrent == true;
+    if (!current()) return;
+    try {
+      final storage = getIt.maybeGet<IKVStorage>();
+      if (storage == null) return;
+      final key = 'dailynotes.longCursor.v1.${jsonEncode([block.topicId, block.blockId])}';
+      final previous = storage.get<String>(key);
+      final head = await widget.repository.store.readCurrentRevision(
+        topicId: block.topicId, blockId: block.blockId, revisionId: block.revisionId,
+      );
+      if (!current() || head.deleted || head.kind != 'entry' ||
+          head.monthKey != block.monthKey || head.tiptapJson != block.tiptapJson ||
+          storage.get<String>(key) != previous) return;
+      final index = selection.start.path.first;
+      final offset = selection.start.offset;
+      final node = editor.document.root.children[index];
+      if (node.type != af.ParagraphBlockKeys.type ||
+          !isSafeDocumentTextRange(node, offset, offset) ||
+          DailyNotesDocumentEnvelope.encode(editor.document) != head.tiptapJson) return;
+      storage.set<String>(key, jsonEncode({
+        'revision': head.revisionId,
+        'digest': sha256.convert(utf8.encode(head.tiptapJson)).toString(),
+        'index': index, 'offset': offset,
+      }));
+    } catch (_) {
+      // Failed or stale head reads leave the last confirmed cursor untouched.
+    }
+  }
+
   bool get _readingPositionSaved {
     if (widget.block == null || _snapshotUncertain) return false;
     if (_attempt == null) return _body == widget.block!.tiptapJson;
@@ -1263,7 +1320,26 @@ class _ModMonthComposerState extends State<ModMonthComposer>
                             )
                           : AbsorbPointer(
                               absorbing: _locked,
-                              child: DailyNotesDocumentCanvas(
+                              child: Listener(
+                                onPointerDown: (e) {
+                                  _gesture++;
+                                  _cursorTap = _canRecordCursor
+                                      ? (pointer: e.pointer, origin: e.position,
+                                          before: _documentEditor!.selection)
+                                      : null;
+                                },
+                                onPointerCancel: (_) => _cursorTap = null,
+                                onPointerUp: (e) {
+                                  final tap = _cursorTap;
+                                  _cursorTap = null;
+                                  if (tap == null || tap.pointer != e.pointer ||
+                                      (tap.origin - e.position).distance > 12) return;
+                                  final gesture = _gesture;
+                                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                                    unawaited(_recordCursor(gesture, tap.before));
+                                  });
+                                },
+                                child: DailyNotesDocumentCanvas(
                                 backController: _editorBack,
                                 outlineNavigation: _outlineNavigation,
                                 editor: _documentEditor!,
@@ -1321,6 +1397,7 @@ class _ModMonthComposerState extends State<ModMonthComposer>
                                         ],
                                       ),
                                   ],
+                                ),
                                 ),
                               ),
                             )
