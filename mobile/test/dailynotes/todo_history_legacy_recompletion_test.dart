@@ -17,6 +17,73 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
+  testWidgets('DN-315 weekly history uses frozen occurrences and combines filters', (tester) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var now = DateTime(2027, 1, 25, 12);
+    final store = DailyNotesStore(db, clock: () => now);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    await store.saveTask(title: 'Review', createWeekly: true, dueAt: DateTime(2027, 1, 25));
+    Future<DailyTask> finish() async {
+      final task = store.tasks.singleWhere((t) => !t.completed);
+      expect(await store.completeFixedWeekly(task.id,
+          seriesId: task.weeklySeriesId!, expectedRevision: task.storageRevision!,
+          operationId: task.id), isTrue);
+      return task;
+    }
+    final first = await finish();
+    await store.deleteTask(first.id);
+    now = DateTime(2027, 2, 1, 12);
+    final second = await finish();
+    expect(second.weeklySeriesId, first.weeklySeriesId);
+    await store.saveTask(id: second.id, title: 'Edited', dueAt: second.dueAt,
+        preserveExistingCompletion: true);
+    await store.saveTask(title: 'Review', body: 'Ordinary', completed: true);
+    Future<int> changes() async => (await db.customSelect(
+      'SELECT total_changes() AS n',
+    ).getSingle()).read<int>('n');
+    final before = await changes();
+    await tester.pumpWidget(TranslationProvider(
+      child: MaterialApp(
+        theme: buildMuiTheme(brightness: Brightness.light),
+        localizationsDelegates: const [
+          ...GlobalMaterialLocalizations.delegates,
+          GlobalMuiLocalizations.delegate,
+        ],
+        home: DailyNotesTodosPage(store: store),
+      ),
+    ));
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    await tap(find.byTooltip(t.todoHistory));
+    expect(find.text('Review'), findsNWidgets(3));
+    expect(find.text('Edited'), findsNothing);
+    await tap(find.widgetWithText(ChoiceChip, '固定每周'));
+    expect(find.text('Review'), findsNWidgets(2));
+    expect(find.text('Ordinary'), findsNothing);
+    final field = find.byType(TextField);
+    final feb = MaterialLocalizations.of(tester.element(field)).formatMonthYear(DateTime(2027, 2));
+    await tap(find.byTooltip(t.todoHistoryAllMonths));
+    await tap(find.widgetWithText(CheckedPopupMenuItem<DateTime>, feb));
+    await tester.enterText(field, 'rev');
+    await tester.pumpAndSettle();
+    expect(find.text('Review'), findsOneWidget);
+    await tester.enterText(field, 'ordinary');
+    await tester.pumpAndSettle();
+    expect(find.text(t.todoHistoryNoMatches), findsOneWidget);
+    await tap(find.widgetWithText(ChoiceChip, '全部'));
+    expect(find.text('Ordinary'), findsOneWidget);
+    expect(await changes(), before);
+  });
+
   testWidgets(
     'ordinary task completed Dec 20, undone, and recompleted Jan 3 updates reopened history across stages',
     (tester) async {

@@ -16,9 +16,33 @@ class TodoCompletionHistoryPage extends StatefulWidget {
 class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
   final _search = TextEditingController();
   DateTime? _month;
+  bool _weekly = false;
+  late Future<List<DailyTaskCompletion>> _facts;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_reload);
+    _facts = widget.store.taskCompletions();
+  }
+
+  @override
+  void didUpdateWidget(TodoCompletionHistoryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_reload);
+      widget.store.addListener(_reload);
+      _facts = widget.store.taskCompletions();
+    }
+  }
+
+  void _reload() => setState(() {
+    _facts = widget.store.taskCompletions();
+  });
 
   @override
   void dispose() {
+    widget.store.removeListener(_reload);
     _search.dispose();
     super.dispose();
   }
@@ -34,12 +58,33 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
     final dates = MaterialLocalizations.of(context);
     return Scaffold(
       appBar: AppBar(title: Text(t.todoHistory)),
-      body: ListenableBuilder(
-        listenable: widget.store,
-        builder: (context, _) {
-          final tasks =
-              widget.store.tasks.where((task) => task.completed).toList()
-                ..sort((a, b) {
+      body: FutureBuilder<List<DailyTaskCompletion>>(
+        future: _facts,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const LinearProgressIndicator();
+          }
+          if (snapshot.hasError) {
+            return Center(child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(t.storeOpenFailed),
+                TextButton(onPressed: _reload, child: Text(context.l10n.common.retry)),
+              ],
+            ));
+          }
+          final weekly = [
+            for (final fact in snapshot.requireData)
+              if (fact.snapshot.isWeekly && fact.snapshot.completed)
+                fact.snapshot,
+          ];
+          final frozenIds = weekly.map((task) => task.id).toSet();
+          final tasks = [
+            ...weekly,
+            for (final task in widget.store.tasks)
+              if (task.completed && !task.isWeekly && !frozenIds.contains(task.id))
+                task,
+          ]..sort((a, b) {
                   final first = a.completedAt;
                   final second = b.completedAt;
                   if (first == null && second != null) return 1;
@@ -58,6 +103,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
           final query = _search.text.trim().toLowerCase();
           final groups = <DateTime?, List<DailyTask>>{};
           for (final task in tasks) {
+            if (_weekly && !task.isWeekly) continue;
             final month = _completionMonth(task);
             if (selectedMonth != null && month != selectedMonth) continue;
             if (!task.title.toLowerCase().contains(query) &&
@@ -85,7 +131,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                 ),
             ],
           ];
-          if (tasks.isEmpty && selectedMonth == null && _search.text.isEmpty) {
+          if (tasks.isEmpty && !_weekly && selectedMonth == null && _search.text.isEmpty) {
             return Center(child: Text(t.todoHistoryEmpty));
           }
           return Column(
@@ -139,6 +185,20 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                   ],
                 ),
               ),
+              if (weekly.isNotEmpty || _weekly)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final onlyWeekly in [false, true])
+                      ChoiceChip(
+                        label: Text(LocaleSettings.currentLocale == AppLocale.zh
+                            ? (onlyWeekly ? '固定每周' : '全部')
+                            : (onlyWeekly ? 'Weekly' : 'All')),
+                        selected: _weekly == onlyWeekly,
+                        onSelected: (_) => setState(() => _weekly = onlyWeekly),
+                      ),
+                  ],
+                ),
               Expanded(
                 child: rows.isEmpty
                     ? Center(child: Text(t.todoHistoryNoMatches))
