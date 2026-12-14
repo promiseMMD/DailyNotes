@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_i18n/moodiary_i18n.dart' show l10n;
 import 'package:moodiary_mobile/app/home/mod_day_home_index.dart';
 import 'package:moodiary_mobile/app/home/mod_day_home_panel.dart';
 import 'package:moodiary_mobile/app/home/mod_month_store.dart';
@@ -76,6 +77,50 @@ void main() {
     await tester.tap(find.byTooltip('在首页显示'));
     await tester.pumpAndSettle();
     expect((await ModDayMap(db).readTopic(topic)).single.visibleLocal,true);
+  });
+
+  testWidgets('failed hide survives reload until explicit retry', (tester) async {
+    var reads = 0;
+    index = ModDailyHomeIndex(
+      store: store,
+      dayMap: ModDayMap(db),
+      topicTitle: (id) async {
+        reads++;
+        return '学习主题';
+      },
+    );
+    await db.customStatement(
+      'CREATE TEMP TRIGGER reject_hide BEFORE UPDATE OF visible_local '
+      'ON mod_day_pages WHEN NEW.visible_local = 0 '
+      "BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END",
+    );
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final hide = find.byTooltip('从首页隐藏');
+    await tester.tap(hide);
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(hide, findsOneWidget);
+    expect((await ModDayMap(db).readTopic(topic)).single.visibleLocal, isTrue);
+    expect(find.text(l10n.dailynotes.saveFailed), findsOneWidget);
+
+    await db.customStatement('DROP TRIGGER reject_hide');
+    await db.customStatement('CREATE TEMP TABLE changes_log (day TEXT)');
+    await db.customStatement(
+      'CREATE TEMP TRIGGER count_hide AFTER UPDATE OF visible_local '
+      'ON mod_day_pages BEGIN INSERT INTO changes_log VALUES (NEW.day_key); END',
+    );
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.dailynotes.saveFailed), findsOneWidget);
+    expect(hide, findsOneWidget);
+    await tester.tap(hide);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('显示已隐藏'), findsOneWidget);
+    expect((await ModDayMap(db).readTopic(topic)).single.visibleLocal, isFalse);
+    expect(find.text(l10n.dailynotes.saveFailed), findsNothing);
+    final row = await db.customSelect('SELECT day FROM changes_log').getSingle();
+    expect(row.read<String>('day'), day);
   });
 
   testWidgets('bad snapshot disables cards rather than opening stale content', (tester) async {

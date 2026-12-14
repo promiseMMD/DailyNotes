@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
+import 'package:moodiary_i18n/moodiary_i18n.dart' show l10n;
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
@@ -42,6 +43,7 @@ class _ModDayHomePanelState extends State<ModDayHomePanel>
   bool _loading = false;
   bool _saving = false;
   bool _failed = false;
+  bool _visibilityWriteFailed = false;
   int _generation = 0;
 
   @override
@@ -110,13 +112,16 @@ class _ModDayHomePanelState extends State<ModDayHomePanel>
 
   Future<void> _toggle(ModHomeDay day) async {
     if (_saving || _loading || _failed) return;
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _visibilityWriteFailed = false;
+    });
     try {
       await _repository.setVisible(day, !day.visibleLocal);
       if (mounted) await _reload();
     } catch (_) {
       if (mounted) {
-        setState(() => _failed = true);
+        setState(() => _visibilityWriteFailed = true);
         await _reload();
       }
     } finally {
@@ -178,7 +183,9 @@ class _ModDayHomePanelState extends State<ModDayHomePanel>
           (day) => widget.archiveStore?.isLongRecordArchived(day.topicId) != true,
         )
         .toList();
-    if (days.isEmpty) return const SizedBox.shrink();
+    if (days.isEmpty && !_visibilityWriteFailed) {
+      return const SizedBox.shrink();
+    }
 
     final shown = days.where((d) => _showHidden || d.visibleLocal).toList();
     final hidden = days.where((d) => !d.visibleLocal).length;
@@ -187,6 +194,17 @@ class _ModDayHomePanelState extends State<ModDayHomePanel>
     final more = shown.length > limit;
 
     return Column(mainAxisSize: MainAxisSize.min, children: [
+      if (_visibilityWriteFailed)
+        Semantics(
+          liveRegion: true,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+            child: Text(
+              l10n.dailynotes.saveFailed,
+              style: context.theme.typography.bodySmall.error,
+            ),
+          ),
+        ),
       Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 10, 4),
         child: Row(children: [
@@ -207,7 +225,7 @@ class _ModDayHomePanelState extends State<ModDayHomePanel>
             ),
         ]),
       ),
-      if (shown.isEmpty)
+      if (shown.isEmpty && days.isNotEmpty)
         const Padding(
           padding: EdgeInsets.all(12),
           child: Text('这些每日记录已从首页隐藏；可以打开“显示隐藏”恢复。'),

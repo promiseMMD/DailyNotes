@@ -57,11 +57,11 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     );
   }
 
-  Future<void> _toggle(DailyTask task) async {
+  Future<void> _setCompleted(DailyTask task, bool completed) async {
     if (!_mutating.add(task.id)) return;
     setState(() {});
     try {
-      await widget.store.toggleTask(task.id);
+      await widget.store.setTaskCompleted(task.id, completed);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -350,7 +350,11 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
         if (canToggle)
           Checkbox(
             value: task.completed,
-            onChanged: _mutating.contains(task.id) ? null : (_) => _toggle(task),
+            onChanged: _mutating.contains(task.id)
+                ? null
+                : (value) {
+                    if (value != null) _setCompleted(task, value);
+                  },
             semanticLabel: task.completed
                 ? '${task.title}, ${context.l10n.dailynotes.markIncomplete}'
                 : '${task.title}, ${context.l10n.dailynotes.markComplete}',

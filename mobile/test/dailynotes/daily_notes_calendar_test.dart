@@ -24,6 +24,20 @@ import 'package:moodiary_storage/testing.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
 import 'package:mui/mui.dart';
 
+class _PartialRead extends DiaryRepository {
+  _PartialRead(MoodiaryDatabase db) : super(db);
+  String? failOnce;
+
+  @override
+  Future<Diary?> getDiaryByBusinessId(String id) async {
+    if (id == failOnce) {
+      failOnce = null;
+      throw StateError('synthetic read failure');
+    }
+    return super.getDiaryByBusinessId(id);
+  }
+}
+
 class _RetryDiaries extends Fake implements DiaryRepository {
   final reads = <String>[];
   final retry = Completer<Diary?>();
@@ -62,16 +76,14 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
-  testWidgets('calendar round trips preserve original diary, task and date', (
-    tester,
-  ) async {
+  Future<void> roundTrip(WidgetTester tester, {bool partial = false}) async {
     tester.view.physicalSize = const Size(320, 1040);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     final store = DailyNotesStore(db);
-    final repo = DiaryRepository(db);
+    final repo = partial ? _PartialRead(db) : DiaryRepository(db);
     getIt.registerSingleton<DiaryRepository>(repo);
     getIt.registerSingleton<OpenDiaryRegistry>(OpenDiaryRegistry());
     getIt.registerSingleton<CategoryRepository>(CategoryRepository(db));
@@ -96,10 +108,16 @@ void main() {
       contentText: 'Source diary body',
       time: date,
     );
+    final second = Diary.create(
+      title: 'Recovered sibling', content: diary.content, contentText: 'Source diary body',
+      imageName: [], audioName: [], videoName: [], tags: [], type: DiaryType.tiptap,
+    ).copyWith(time: date);
+    if (repo is _PartialRead) repo.failOnce = second.id;
+    final records = [diary, if (partial) second];
     document.dispose();
     final pair = (await tester.runAsync(() async {
       await store.open();
-      await repo.insertDiaries([diary], index: .skip);
+      await repo.insertDiaries(records, index: .skip);
       final original = await store.saveTask(title: title, dueAt: date);
       final decoy = await store.saveTask(title: title, dueAt: adjacent);
       return (original, decoy);
@@ -123,7 +141,7 @@ void main() {
       overrides: [
         dashboardControllerProvider.overrideWith(() => _CalendarDashboard({
           date: DayWriting(
-            count: 1, words: 3, level: 1, ids: [diary.id],
+            count: records.length, words: 3, level: 1, ids: records.map((d) => d.id).toList(),
             coverName: null, coverIsVideo: false, categoryId: null, title: title,
           ),
         })),
@@ -197,6 +215,13 @@ void main() {
     final diaryTile = find.byWidgetPredicate(
       (widget) => widget is DiaryEntryTile && widget.diary.id == diary.id,
     );
+    final failure = find.text(l10n.dailynotesNavigation.calendarDiaryReadFailed);
+    if (partial) {
+      await waitFor(failure);
+      expect(diaryTile, findsOneWidget);
+      expect(find.text(l10n.diary.calendarEmptyDay), findsNothing);
+      expect(find.text(second.title), findsNothing);
+    }
     await waitFor(diaryTile);
     final diaryTitle = find.descendant(of: diaryTile, matching: find.text(title));
     await tester.ensureVisible(diaryTitle);
@@ -211,12 +236,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(taskRow, findsOneWidget);
     expect(decoy, findsNothing);
+    if (partial) {
+      final retry = find.widgetWithText(TextButton, l10n.common.retry);
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await waitFor(find.text(second.title));
+      expect(failure, findsNothing);
+      expect(diaryTile, findsOneWidget);
+      expect(taskRow, findsOneWidget);
+    }
     await expectTaskAndReturn(taskRow);
     expect(decoy, findsNothing);
     expect(store.pendingOperationCount, before);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
-  });
+  }
+
+  testWidgets('calendar round trips preserve original diary, task and date',
+      (tester) => roundTrip(tester));
+  testWidgets('calendar keeps a readable sibling during partial failure',
+      (tester) => roundTrip(tester, partial: true));
 
   testWidgets('drawer calendar retries only the failed day and keeps tasks', (
     tester,

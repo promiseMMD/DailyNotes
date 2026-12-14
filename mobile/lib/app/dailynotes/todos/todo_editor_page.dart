@@ -227,6 +227,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
         clearReminder: widget.task?.reminder != null && _reminder == null,
         listName: selected ?? context.l10n.dailynotes.defaultTaskList,
         preserveExistingCompletion: widget.task != null,
+        expectedEditable: widget.task,
       );
       if (!mounted) return;
       setState(() => _allowPop = true);
@@ -237,6 +238,14 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) Navigator.of(context).pop();
       });
+    } on DailyTaskEditConflict {
+      if (mounted) {
+        setState(() {
+          _error = LocaleSettings.currentLocale == AppLocale.zh
+              ? '待办已在别处修改，本次编辑未保存。请复制草稿后重新打开。'
+              : 'Task changed elsewhere. Edits not saved. Copy your draft before reopening.';
+        });
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _error = context.l10n.dailynotes.saveFailed);

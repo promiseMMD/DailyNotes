@@ -98,7 +98,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   late DateTime _month = _monthOf(_current);
   late int _year = _current.year;
 
-  Future<List<Diary>>? _dayEntries;
+  Future<_DayResult>? _dayEntries;
+  Map<String, Diary?> _resolved = {};
   String _dayKey = '';
 
   static DateTime _today() {
@@ -254,10 +255,24 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     final key = '${TimeFormat.isoDate(_current)}|${ids.join(',')}';
     if (key == _dayKey) return;
     _dayKey = key;
-    _dayEntries = ids.isEmpty
-        ? Future.value(const <Diary>[])
-        : Future.wait(ids.map(getIt<DiaryRepository>().getDiaryByBusinessId))
-              .then((list) => list.whereType<Diary>().toList());
+    _resolved = {};
+    _dayEntries = _readDay(ids, _resolved);
+  }
+
+  Future<_DayResult> _readDay(List<String> ids, Map<String, Diary?> resolved) async {
+    final key = _dayKey;
+    if (ids.isEmpty) return (key: key, items: const <Diary>[], failed: false);
+    final repo = getIt<DiaryRepository>();
+    var failed = false;
+    await Future.wait(ids.map((id) async {
+      if (resolved.containsKey(id)) return;
+      try {
+        resolved[id] = await repo.getDiaryByBusinessId(id);
+      } catch (_) {
+        failed = true;
+      }
+    }));
+    return (key: key, items: ids.map((id) => resolved[id]).whereType<Diary>().toList(), failed: failed);
   }
 
   @override
@@ -362,6 +377,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                   final day = _current;
                   final request = _dayEntries;
                   final entries = _DayEntries(
+                    dayKey: _dayKey,
                     day: _current,
                     entries: byDay == null ? null : request,
                     onRetry: () {
@@ -369,8 +385,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                         return;
                       }
                       setState(() {
-                        _dayKey = '';
-                        _syncDayEntries(byDay[day]);
+                        _dayEntries = _readDay(byDay[day]!.ids, _resolved);
                       });
                     },
                     indexFailed: byDay == null && dashboard.hasError,
@@ -1095,9 +1110,12 @@ class _TextCell extends StatelessWidget {
   }
 }
 
+typedef _DayResult = ({String key, List<Diary> items, bool failed});
+
 class _DayEntries extends StatelessWidget {
   final DateTime day;
-  final Future<List<Diary>>? entries;
+  final Future<_DayResult>? entries;
+  final String dayKey;
 
   final Widget? supplement;
   final Widget? scrollingCalendar;
@@ -1105,6 +1123,7 @@ class _DayEntries extends StatelessWidget {
   final VoidCallback onRetry;
 
   const _DayEntries({
+    required this.dayKey,
     required this.day,
     required this.entries,
     this.supplement,
@@ -1114,14 +1133,16 @@ class _DayEntries extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<List<Diary>>(
+  Widget build(BuildContext context) => FutureBuilder<_DayResult>(
     future: entries,
     builder: (context, snapshot) {
       // FutureBuilder retains data while the next date loads.
       final loaded = snapshot.connectionState == ConnectionState.done
           ? snapshot.data
           : null;
-      final list = loaded ?? const <Diary>[];
+      final list = entries != null && snapshot.data?.key == dayKey
+          ? snapshot.data!.items
+          : const <Diary>[];
       final extra = supplement;
       final count = list.length + (extra == null ? 0 : 1);
       final padding = EdgeInsets.fromLTRB(
@@ -1142,9 +1163,9 @@ class _DayEntries extends StatelessWidget {
             Expanded(
               child: _summary(
                 context,
-                loaded?.length,
+                loaded?.items.length,
                 snapshot.connectionState == ConnectionState.done &&
-                    snapshot.hasError,
+                    (snapshot.hasError || loaded?.failed == true),
               ),
             ),
           ],

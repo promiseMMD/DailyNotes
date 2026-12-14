@@ -233,11 +233,24 @@ class _RichDiaryPageState extends State<RichDiaryPage>
     await _save();
     if (!mounted) return;
     if (_revision != _savedRevision) {
+      var copying = false;
+      var copyFailed = false;
       final discard = await showDialog<bool>(
         context: context,
-        builder: (dialog) => AlertDialog(
+        builder: (_) => StatefulBuilder(builder: (dialog, update) => AlertDialog(
           title: Text(context.l10n.dailynotes.unsavedExitTitle),
-          content: Text(context.l10n.dailynotes.unsavedExitHint),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(context.l10n.dailynotes.unsavedExitHint),
+              if (copyFailed)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(context.l10n.dailynotes.editorClipboardFailed),
+                ),
+            ],
+          ),
           actions: [
             TextButton(
               onPressed: _emergencyExport,
@@ -246,7 +259,9 @@ class _RichDiaryPageState extends State<RichDiaryPage>
             TextButton(
               onPressed: () async {
                 final editor = _editor;
-                if (editor != null) {
+                if (editor == null || copying) return;
+                copying = true;
+                try {
                   await Clipboard.setData(
                     ClipboardData(
                       text: jsonEncode({
@@ -255,7 +270,13 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                       }),
                     ),
                   );
+                } catch (_) {
+                  if (dialog.mounted) update(() => copyFailed = true);
+                  return;
+                } finally {
+                  copying = false;
                 }
+                if (dialog.mounted && copyFailed) update(() => copyFailed = false);
               },
               child: Text(context.l10n.dailynotes.copyRichJson),
             ),
@@ -302,7 +323,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
               child: Text(context.l10n.dailynotes.discardUnsavedAction),
             ),
           ],
-        ),
+        )),
       );
       if (discard != true || !mounted) {
         if (mounted) setState(() => _leaving = false);

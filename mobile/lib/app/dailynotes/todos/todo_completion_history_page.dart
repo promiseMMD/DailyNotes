@@ -53,7 +53,8 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
               .map(_completionMonth)
               .whereType<DateTime>()
               .toSet();
-          final selectedMonth = months.contains(_month) ? _month : null;
+          final selectedMonth = _month;
+          if (selectedMonth != null) months.add(selectedMonth);
           final query = _search.text.trim().toLowerCase();
           final groups = <DateTime?, List<DailyTask>>{};
           for (final task in tasks) {
@@ -84,7 +85,9 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                 ),
             ],
           ];
-          if (tasks.isEmpty) return Center(child: Text(t.todoHistoryEmpty));
+          if (tasks.isEmpty && selectedMonth == null && _search.text.isEmpty) {
+            return Center(child: Text(t.todoHistoryEmpty));
+          }
           return Column(
             children: [
               Padding(

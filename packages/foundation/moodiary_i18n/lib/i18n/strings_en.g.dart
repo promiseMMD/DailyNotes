@@ -986,6 +986,10 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get recycleRestoring => 'Restoring…';
 	@override String get recycleRestoreResult => 'Batch restore results';
 	@override String recycleRestoreCounts({required Object restored, required Object failed}) => 'Restored: ${restored}. Incomplete: ${failed}.';
+	@override String recycleRestoreSelectedNote({required Object position, required Object title}) => 'Selected note #${position}: ${title}';
+	@override String recycleRestoreTrashedTopicLinks({required Object names}) => 'Links are hidden while these topics are in the recycle bin: ${names}';
+	@override String recycleRestoreMissingTopicLinks({required Object count}) => 'Topics not found: ${count}. Their links were not restored.';
+	@override String get recycleRestoreTopicListSeparator => ', ';
 	@override String get recycleRevisionConflict => 'The record changed. Review it before selecting it again.';
 	@override String get recycleFolderConflict => 'The original folder is unavailable. Recheck it before restoring the note individually.';
 	@override String get longRecycleRestoreDay => 'Restore this day';
@@ -1002,6 +1006,7 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get originalReview => 'Existing diary insights & management';
 	@override String get restoreFailed => 'Restore failed; content retained';
 	@override String get recycleTopicRestoredToRoot => 'Restored to the knowledge base root. The parent topic was not restored.';
+	@override String recycleTopicPendingNotes({required Object count}) => 'Linked notes still in the recycle bin: ${count}. They were not restored automatically. Restore them to see their links again.';
 	@override String get restoreCheckAfterFailure => 'Check the item in the recycle bin and its original location before trying again.';
 	@override String get untitled => 'Untitled';
 	@override String get restore => 'Restore';

@@ -33,6 +33,7 @@ class RichEditorToolbar extends StatefulWidget {
     this.enableSimpleTablePreview = false,
     this.enableClipboardPreview = false,
     this.enableSelectionPaste = false,
+    this.preserveAaLinkKeyboard = false,
   });
 
   final af.EditorState editor;
@@ -45,6 +46,7 @@ class RichEditorToolbar extends StatefulWidget {
   final bool enableSimpleTablePreview;
   final bool enableClipboardPreview;
   final bool enableSelectionPaste;
+  final bool preserveAaLinkKeyboard;
   final Widget child;
 
   /// Loads usable user-imported font families for the formatting picker.
@@ -1960,6 +1962,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         initialText: initialText,
         allowTextEditing: session.selection.isSingle,
         asSheet: true,
+        autofocusAddress: !widget.preserveAaLinkKeyboard,
       ),
     );
     _formatChildRoute = child;
@@ -2020,6 +2023,16 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       return;
     }
 
+    // No field was focused. Leave the editor's existing input connection alone.
+    if (widget.preserveAaLinkKeyboard &&
+        result == null &&
+        selectionUnchanged &&
+        _focusRevision == initialFocusRevision &&
+        focus.hasFocus &&
+        _sessionValid(session)) {
+      setState(() => _formatChildRoute = null);
+      return;
+    }
     if (selectionClearedByFocus) {
       unawaited(
         editor.updateSelectionWithReason(
@@ -3205,12 +3218,14 @@ class _LinkDialog extends StatefulWidget {
     required this.initialText,
     required this.allowTextEditing,
     this.asSheet = false,
+    this.autofocusAddress = true,
   });
   final String? existing;
   final bool hasLink;
   final String initialText;
   final bool allowTextEditing;
   final bool asSheet;
+  final bool autofocusAddress;
 
   @override
   State<_LinkDialog> createState() => _LinkDialogState();
@@ -3280,7 +3295,7 @@ class _LinkDialogState extends State<_LinkDialog> {
     final field = TextField(
       key: const ValueKey('rich-link-address'),
       controller: _controller,
-      autofocus: true,
+      autofocus: widget.autofocusAddress,
       keyboardType: TextInputType.url,
       decoration: InputDecoration(
         labelText: context.l10n.dailynotes.editorLinkAddress,

@@ -2769,6 +2769,18 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '已恢复 {restored} 项，未完成 {failed} 项。'
 	String recycleRestoreCounts({required Object restored, required Object failed}) => '已恢复 ${restored} 项，未完成 ${failed} 项。';
 
+	/// zh: '所选笔记第 {position} 篇：{title}'
+	String recycleRestoreSelectedNote({required Object position, required Object title}) => '所选笔记第 ${position} 篇：${title}';
+
+	/// zh: '以下主题仍在回收站，关联暂不显示：{names}'
+	String recycleRestoreTrashedTopicLinks({required Object names}) => '以下主题仍在回收站，关联暂不显示：${names}';
+
+	/// zh: '{count} 个主题未找到，对应关联未恢复。'
+	String recycleRestoreMissingTopicLinks({required Object count}) => '${count} 个主题未找到，对应关联未恢复。';
+
+	/// zh: '、'
+	String get recycleRestoreTopicListSeparator => '、';
+
 	/// zh: '记录状态已变化，请核对后重新选择。'
 	String get recycleRevisionConflict => '记录状态已变化，请核对后重新选择。';
 
@@ -2816,6 +2828,9 @@ class Translations$dailynotesNavigation$zh {
 
 	/// zh: '已恢复到知识库首页，原父级未一起恢复。'
 	String get recycleTopicRestoredToRoot => '已恢复到知识库首页，原父级未一起恢复。';
+
+	/// zh: '仍有 {count} 篇关联笔记在回收站，未自动恢复。手动恢复原笔记后，关联会重新显示。'
+	String recycleTopicPendingNotes({required Object count}) => '仍有 ${count} 篇关联笔记在回收站，未自动恢复。手动恢复原笔记后，关联会重新显示。';
 
 	/// zh: '请核对回收站及原位置，再尝试恢复。'
 	String get restoreCheckAfterFailure => '请核对回收站及原位置，再尝试恢复。';

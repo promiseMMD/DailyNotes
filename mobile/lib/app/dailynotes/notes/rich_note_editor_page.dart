@@ -244,11 +244,25 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     await _save();
     if (!mounted) return;
     if (_revision != _savedRevision) {
+      var copyFailed = false;
+      var copying = false;
       final discard = await showDialog<bool>(
         context: context,
-        builder: (dialog) => AlertDialog(
+        builder: (_) => StatefulBuilder(
+          builder: (dialog, updateDialog) => AlertDialog(
           title: Text(context.l10n.dailynotes.unsavedExitTitle),
-          content: Text(context.l10n.dailynotes.unsavedExitHint),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(context.l10n.dailynotes.unsavedExitHint),
+              if (copyFailed)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(context.l10n.dailynotes.editorClipboardFailed),
+                ),
+            ],
+          ),
           actions: [
             TextButton(
               onPressed: _emergencyExport,
@@ -257,18 +271,27 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
             TextButton(
               onPressed: () async {
                 final editor = _editor;
-                if (editor == null) return;
-                await Clipboard.setData(
-                  ClipboardData(
-                    text: jsonEncode({
-                      'format': 'dailynotes-appflowy-document',
-                      'version': 1,
-                      'title': _title.text,
-                      'document': editor.document.toJson(),
-                    }),
-                  ),
-                );
-                if (mounted) {
+                if (editor == null || copying) return;
+                copying = true;
+                try {
+                  await Clipboard.setData(
+                    ClipboardData(
+                      text: jsonEncode({
+                        'format': 'dailynotes-appflowy-document',
+                        'version': 1,
+                        'title': _title.text,
+                        'document': editor.document.toJson(),
+                      }),
+                    ),
+                  );
+                } catch (_) {
+                  if (dialog.mounted) updateDialog(() => copyFailed = true);
+                  return;
+                } finally {
+                  copying = false;
+                }
+                if (mounted && dialog.mounted) {
+                  if (copyFailed) updateDialog(() => copyFailed = false);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text(context.l10n.dailynotes.copied)),
                   );
@@ -319,6 +342,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
               child: Text(context.l10n.dailynotes.discardUnsavedAction),
             ),
           ],
+          ),
         ),
       );
       if (discard != true || !mounted) {
@@ -1086,6 +1110,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                         readingPositionIsSaved: _readingPositionSaved,
                         readingPositionCanStore: () => _readingPositionSaved,
                         editable: _editing,
+                        preserveAaLinkKeyboard: true,
                         enableSelectionPaste: _editing && actionsEnabled,
                         showHistoryActionsInToolbar: false,
                         autoFocus: widget.note == null,

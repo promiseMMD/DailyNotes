@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/services.dart' show SystemChannels;
+import 'package:flutter/services.dart' show PlatformException, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
@@ -24,6 +24,108 @@ void main() {
     await LocaleSettings.setLocale(AppLocale.zh);
   });
   tearDownAll(() => getIt.reset());
+
+  for (final visible in [true, false]) {
+    testWidgets('note Aa link preserves keyboard on cancel (visible=$visible)', (
+      tester,
+    ) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      await store.open();
+      final editor = EditorState(
+        document: Document(
+          root: pageNode(children: [paragraphNode(text: 'alpha beta')]),
+        ),
+      );
+      tester.view.physicalSize = const Size(430, 900);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = visible
+          ? const FakeViewPadding(bottom: 300)
+          : FakeViewPadding.zero;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      Widget app(Widget home) => TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            AppFlowyEditorLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          builder: (context, child) =>
+              // The application still uses this bridge during migration.
+              // ignore: deprecated_member_use
+              MaterialUiCompatibilityBridge(child: child!),
+          home: home,
+        ),
+      );
+      await tester.pumpWidget(
+        app(RichNoteEditorPage(store: store, testEditor: editor)),
+      );
+      await tester.pumpAndSettle();
+      final selection = Selection.single(path: [0], startOffset: 0, endOffset: 5);
+      editor.selection = selection;
+      await tester.pumpAndSettle();
+      final original = jsonEncode(editor.document.toJson());
+      final canvas = find.byType(AppFlowyEditor);
+      final element = tester.element(canvas);
+      final aa = visible ? 'rich-toolbar-format' : 'rich-floating-format';
+      await tester.tap(find.byKey(ValueKey(aa)));
+      await tester.pumpAndSettle();
+      final link = find.byKey(const ValueKey('rich-format-link'));
+      final address = find.byKey(const ValueKey('rich-link-address'));
+      await tester.ensureVisible(link);
+      await tester.pumpAndSettle();
+      tester.testTextInput.log.clear();
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(address, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.log.map((c) => c.method), isNot(anyOf(
+        contains('TextInput.show'), contains('TextInput.hide'),
+        contains('TextInput.clearClient'),
+      )));
+      expect(address, findsNothing);
+      expect(find.byKey(const ValueKey('rich-format-panel')), findsOneWidget);
+      expect(tester.element(canvas), same(element));
+      expect(tester.widget<AppFlowyEditor>(canvas).editorState, same(editor));
+      expect(editor.selection, selection);
+      expect(jsonEncode(editor.document.toJson()), original);
+      expect(store.pendingOperationCount, 0);
+
+      Future<void> typeUrl() async {
+        await tester.ensureVisible(link);
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+        await tester.tap(address);
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.isVisible, isTrue);
+        tester.testTextInput.enterText('example.com');
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(address).controller!.text, 'example.com');
+      }
+
+      await typeUrl();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(editor.selection, selection);
+      expect(jsonEncode(editor.document.toJson()), original);
+      expect(store.pendingOperationCount, 0);
+      await typeUrl();
+      await tester.tap(find.byKey(const ValueKey('rich-link-save')));
+      await tester.pumpAndSettle();
+      expect(tester.element(canvas), same(element));
+      expect(editor.selection, selection);
+      expect(jsonEncode(editor.document.toJson()), contains('"href":"https://example.com"'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+  }
 
   testWidgets(
     'toolbar formatting is saved as rich content and reopens read-only',
@@ -476,11 +578,48 @@ void main() {
     expect(find.textContaining('保存失败'), findsOneWidget);
     expect(find.textContaining('本机已保存'), findsNothing);
     expect(editor.document.toJson().toString(), contains('未保存'));
+    final draft = jsonEncode(editor.document.toJson());
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var attempts = 0;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method != 'Clipboard.setData') return null;
+      if (++attempts == 1) throw PlatformException(code: 'clipboard_denied');
+      copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
     await tester.tap(find.byIcon(LucideIcons.arrowLeft));
     await tester.pumpAndSettle();
     expect(find.text('复制文档 JSON'), findsOneWidget);
     expect(find.text('应急导出 ZIP'), findsOneWidget);
     expect(find.text('重试'), findsWidgets);
+    final labels = l10n.dailynotes;
+    final copy = find.text(labels.copyRichJson);
+    expect(attempts, 0);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(attempts, 1);
+    expect(copied, isNull);
+    expect(find.text(labels.copied), findsNothing);
+    expect(find.text(labels.editorClipboardFailed).hitTestable(), findsOneWidget);
+    expect(jsonEncode(editor.document.toJson()), draft);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(jsonDecode(copied!), {
+      'format': 'dailynotes-appflowy-document',
+      'version': 1,
+      'title': '',
+      'document': jsonDecode(draft),
+    });
+    expect(find.text(labels.editorClipboardFailed), findsNothing);
+    expect(find.text(labels.unsavedExitTitle), findsOneWidget);
+    expect(store.notes, isEmpty);
+    expect(store.pendingOperationCount, 0);
     await tester.tap(find.text('放弃未保存内容'));
     await tester.pumpAndSettle();
     expect(find.text('确认丢失未保存内容？'), findsOneWidget);

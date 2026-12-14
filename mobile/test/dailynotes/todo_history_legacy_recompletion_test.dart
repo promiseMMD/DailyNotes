@@ -133,6 +133,72 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+  testWidgets('history keeps the selected month when its last task leaves', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var now = DateTime(2026, 10, 15, 12);
+    final store = DailyNotesStore(db, clock: () => now);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final older = await store.saveTask(title: 'October item', completed: true);
+    now = DateTime(2026, 11, 15, 12);
+    final newer = await store.saveTask(title: 'November item', completed: true);
+    final pending = store.pendingOperationCount;
+    await tester.pumpWidget(TranslationProvider(
+      child: MaterialApp(
+        theme: buildMuiTheme(brightness: Brightness.light),
+        localizationsDelegates: const [
+          ...GlobalMaterialLocalizations.delegates,
+          GlobalMuiLocalizations.delegate,
+        ],
+        home: DailyNotesTodosPage(store: store),
+      ),
+    ));
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    await tap(find.byTooltip(t.todoHistory));
+    final field = find.byType(TextField);
+    final october = MaterialLocalizations.of(tester.element(field))
+        .formatMonthYear(DateTime(2026, 10));
+    await tap(find.byTooltip(t.todoHistoryAllMonths));
+    final choice = find.widgetWithText(CheckedPopupMenuItem<DateTime>, october);
+    await tap(choice);
+    await tester.enterText(field, 'item');
+    await tester.pumpAndSettle();
+    expect(find.text(older.title), findsOneWidget);
+    expect(find.text(newer.title), findsNothing);
+
+    await store.toggleTask(older.id);
+    await tester.pumpAndSettle();
+    expect(find.text(t.todoHistoryNoMatches), findsOneWidget);
+    expect(find.text(newer.title), findsNothing);
+    expect(tester.widget<TextField>(field).controller!.text, 'item');
+    await tap(find.byTooltip(october));
+    expect(tester.widget<CheckedPopupMenuItem<DateTime>>(choice).checked, isTrue);
+    await tap(find.widgetWithText(CheckedPopupMenuItem<DateTime>, t.todoHistoryAllMonths));
+    expect(choice, findsNothing);
+    expect(find.text(newer.title), findsOneWidget);
+    expect(find.text(older.title), findsNothing);
+    expect(tester.widget<TextField>(field).controller!.text, 'item');
+
+    await store.toggleTask(newer.id);
+    await tester.pumpAndSettle();
+    expect(find.text(t.todoHistoryNoMatches), findsOneWidget);
+    expect(find.byTooltip(t.todoHistoryAllMonths), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, 'item');
+    expect(store.pendingOperationCount, pending + 2);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('large completed history keeps month and keyword filters read-only', (
     tester,
   ) async {

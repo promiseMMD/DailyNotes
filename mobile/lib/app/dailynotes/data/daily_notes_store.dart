@@ -75,10 +75,16 @@ class DailyNote {
   };
 }
 
+class DailyTaskEditConflict implements Exception {
+  const DailyTaskEditConflict();
+}
+
 /// The note changed after this editor obtained its snapshot.
 class DailyNoteRevisionConflict implements Exception {
   const DailyNoteRevisionConflict();
 }
+
+typedef NoteRestoreNotice = ({String title, List<String> trashed, int missing});
 
 class DailyNoteRestoreFolderConflict implements Exception {
   const DailyNoteRestoreFolderConflict();
@@ -267,6 +273,15 @@ class DailyTask {
 /// A local completion fact, identified by (task id, source revision).
 /// The snapshot carries the completion time; legacy tasks have no recurrence discriminator.
 typedef DailyTaskCompletion = ({int sourceRevision, String? operationId, DailyTask snapshot});
+
+typedef TopicUnlinkSnapshot = ({
+  String noteId,
+  String topicId,
+  String linkId,
+  int noteRevision,
+  int topicRevision,
+  int linkRevision,
+});
 
 class _Stored {
   final String kind;
@@ -1224,6 +1239,61 @@ class DailyNotesStore extends ChangeNotifier {
     });
   }
 
+  TopicUnlinkSnapshot? topicUnlinkSnapshot(String noteId, String topicId) =>
+      _topicUnlinkSnapshot(_state, noteId, topicId);
+
+  TopicUnlinkSnapshot? _topicUnlinkSnapshot(
+    _State state,
+    String noteId,
+    String topicId,
+  ) {
+    final note = state.records[noteId];
+    final topic = state.records[topicId];
+    if (note == null ||
+        note.kind != 'note' ||
+        note.value['deletedAt'] != null ||
+        state.archivedNoteIds.contains(noteId) ||
+        topic == null ||
+        topic.kind != 'topic' ||
+        topic.value['deletedAt'] != null) {
+      return null;
+    }
+    final active = state.links.values
+        .where((l) => l.noteId == noteId && l.topicId == topicId &&
+            l.deletedAt == null)
+        .take(2)
+        .toList();
+    if (active.length != 1) return null;
+    final link = active.single;
+    return (
+      noteId: noteId,
+      topicId: topicId,
+      linkId: link.id,
+      noteRevision: note.revision,
+      topicRevision: topic.revision,
+      linkRevision: link.revision,
+    );
+  }
+
+  /// Retry precisely the relation that failed, not a subsequently changed one.
+  Future<bool> retryTopicUnlink(TopicUnlinkSnapshot expected) =>
+      _commit((state, now) {
+        if (_topicUnlinkSnapshot(state, expected.noteId, expected.topicId) !=
+            expected) {
+          return false;
+        }
+        final link = state.links[expected.linkId]!;
+        state.links[link.id] = _Link(
+          link.id,
+          link.noteId,
+          link.topicId,
+          now,
+          link.revision + 1,
+        );
+        state.linkWrites.add(link.id);
+        return true;
+      });
+
   Future<void> unlinkNote(String noteId, String topicId) => _commit((
     state,
     now,
@@ -1277,9 +1347,23 @@ class DailyNotesStore extends ChangeNotifier {
     bool completed = false,
     // Metadata-only edits must not replay the editor's stale completion state.
     bool preserveExistingCompletion = false,
+    DailyTask? expectedEditable,
   }) => _commit((state, now) {
     if (title.trim().isEmpty) throw StateError('empty_task_title');
     final old = id == null ? null : state.require(id, 'task');
+    if (expectedEditable != null) {
+      if (old == null || id != expectedEditable.id) {
+        throw const DailyTaskEditConflict();
+      }
+      final current = DailyTask.fromJson(old);
+      if (current.title != expectedEditable.title ||
+          current.body != expectedEditable.body ||
+          current.dueAt != expectedEditable.dueAt ||
+          current.listName != expectedEditable.listName ||
+          current.reminder != expectedEditable.reminder) {
+        throw const DailyTaskEditConflict();
+      }
+    }
     final isCompleted = preserveExistingCompletion && old != null
         ? old['completed'] == true
         : completed;
@@ -1319,6 +1403,13 @@ class DailyNotesStore extends ChangeNotifier {
         _setTaskCompleted(state, task, true, now, operationId: operationId);
       });
 
+  Future<void> setTaskCompleted(String id, bool completed) =>
+      _commit((state, now) {
+        final task = state.require(id, 'task');
+        if (task['completed'] == completed) return;
+        _setTaskCompleted(state, task, completed, now);
+      });
+
   Future<void> toggleTask(String id) => _commit((state, now) {
     final task = state.require(id, 'task');
     _setTaskCompleted(state, task, !(task['completed'] as bool), now);
@@ -1345,7 +1436,7 @@ class DailyNotesStore extends ChangeNotifier {
       _trash(id, 'note', expectedRevision: expectedRevision);
   Future<void> deleteTask(String id) => _trash(id, 'task');
   /// A selected revision must still be in the bin with a valid folder.
-  Future<void> restoreNote(String id, {int? expectedRevision}) =>
+  Future<NoteRestoreNotice?> restoreNote(String id, {int? expectedRevision}) =>
       _restore(id, 'note', expectedRevision: expectedRevision);
   Future<void> restoreTask(String id) => _restore(id, 'task');
 
@@ -1364,7 +1455,11 @@ class DailyNotesStore extends ChangeNotifier {
         state.put(kind, value);
       });
 
-  Future<void> _restore(String id, String kind, {int? expectedRevision}) =>
+  Future<NoteRestoreNotice?> _restore(
+    String id,
+    String kind, {
+    int? expectedRevision,
+  }) =>
       _commit((state, now) {
         final record = state.records[id];
         if (expectedRevision != null &&
@@ -1374,7 +1469,7 @@ class DailyNotesStore extends ChangeNotifier {
           throw const DailyNoteRevisionConflict();
         }
         final value = {...state.require(id, kind, deleted: true)};
-        if (value['deletedAt'] == null) return;
+        if (value['deletedAt'] == null) return null;
         if (kind == 'note' && value['folderId'] != null) {
           final folder = state.records[value['folderId']];
           if (folder == null || folder.value['deletedAt'] != null) {
@@ -1387,6 +1482,24 @@ class DailyNotesStore extends ChangeNotifier {
         value['deletedAt'] = null;
         value['updatedAt'] = now.toIso8601String();
         state.put(kind, value);
+        if (kind != 'note') return null;
+        final trashed = <String>[];
+        var missing = 0;
+        for (final link in state.links.values) {
+          if (link.noteId != id || link.deletedAt != null) continue;
+          final topic = state.records[link.topicId];
+          if (topic == null || topic.kind != 'topic') {
+            missing++;
+          } else if (topic.value['deletedAt'] != null) {
+            trashed.add(topic.value['title'] as String? ?? '');
+          }
+        }
+        if (trashed.isEmpty && missing == 0) return null;
+        return (
+          title: value['title'] as String? ?? '',
+          trashed: List<String>.unmodifiable(trashed),
+          missing: missing,
+        );
       });
 
   Future<void> deleteTopic(String id, {bool includeChildren = true}) =>
@@ -1432,9 +1545,16 @@ class DailyNotesStore extends ChangeNotifier {
       });
 
   /// True only when this restore moved the requested topic to the root.
-  Future<bool> restoreTopic(String id) => _commit((state, now) {
+  Future<bool> restoreTopic(String id) async =>
+      (await restoreTopicWithResult(id)).movedToRoot;
+
+  Future<({bool movedToRoot, int pendingNotes})> restoreTopicWithResult(
+    String id,
+  ) => _commit((state, now) {
     final root = state.require(id, 'topic', deleted: true);
-    if (root['deletedAt'] == null) return false;
+    if (root['deletedAt'] == null) {
+      return (movedToRoot: false, pendingNotes: 0);
+    }
     var movedToRoot = false;
     final group = root['deletionGroup'];
     final restoreIds = <String>{id};
@@ -1482,6 +1602,14 @@ class DailyNotesStore extends ChangeNotifier {
         });
       }
     }
-    return movedToRoot;
+    final pending = <String>{};
+    for (final link in state.links.values) {
+      if (link.deletedAt != null || !restoreIds.contains(link.topicId)) continue;
+      final note = state.records[link.noteId];
+      if (note != null && note.kind == 'note' && note.value['deletedAt'] != null) {
+        pending.add(link.noteId);
+      }
+    }
+    return (movedToRoot: movedToRoot, pendingNotes: pending.length);
   });
 }

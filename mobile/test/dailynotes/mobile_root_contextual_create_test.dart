@@ -28,6 +28,23 @@ import 'package:moodiary_storage/testing.dart';
 import 'package:moodiary_sync/moodiary_sync.dart';
 import 'package:mui/mui.dart';
 
+class _HistoryReads extends ChatRepository {
+  _HistoryReads(this.db) : super(db);
+  final MoodiaryDatabase db;
+  bool failNext = true;
+  int reads = 0;
+
+  @override
+  Future<List<ChatSession>> getAllSessions() async {
+    reads++;
+    if (failNext) {
+      failNext = false;
+      await db.customSelect('SELECT * FROM missing_history_fixture').get();
+    }
+    return super.getAllSessions();
+  }
+}
+
 class _OfflineAssistantProbe implements AssistantService {
   int calls = 0;
 
@@ -35,6 +52,37 @@ class _OfflineAssistantProbe implements AssistantService {
   Stream<AssistantStreamEvent> chat(AssistantChatRequest request) {
     calls++;
     return const Stream<AssistantStreamEvent>.empty();
+  }
+}
+
+class _RejectFirstSend extends ChatRepository {
+  _RejectFirstSend(MoodiaryDatabase db, this.failSession) : super(db);
+  final bool failSession;
+  final release = Completer<void>();
+  bool armed = true;
+
+  Future<void> reject() async {
+    armed = false;
+    await release.future;
+    throw StateError('synthetic write refusal');
+  }
+
+  @override
+  Future<void> upsertSession(ChatSession session) =>
+      armed && failSession ? reject() : super.upsertSession(session);
+
+  @override
+  Future<void> addMessage(ChatMessage message) =>
+      armed && !failSession ? reject() : super.addMessage(message);
+}
+
+class _LocalReply implements AssistantService {
+  final requests = <AssistantChatRequest>[];
+
+  @override
+  Stream<AssistantStreamEvent> chat(AssistantChatRequest request) {
+    requests.add(request);
+    return Stream.value(const AssistantStreamEvent.text('Synthetic reply'));
   }
 }
 
@@ -76,6 +124,19 @@ class _FailOneDiaryDeletion extends DiaryRepository {
       }
     }
     await super.setVisibility(diary, show: show);
+  }
+}
+
+class _PausedHistoryDelete extends ChatRepository {
+  _PausedHistoryDelete(MoodiaryDatabase db) : super(db);
+  final release = Completer<void>();
+  final attempts = <String>[];
+
+  @override
+  Future<void> deleteSession(String id) async {
+    attempts.add(id);
+    await release.future;
+    await super.deleteSession(id);
   }
 }
 
@@ -727,6 +788,84 @@ void main() {
     },
   );
 
+  for (final completionOnly in [false, true]) {
+    testWidgets('grouped todo concurrent edit completionOnly=$completionOnly', (
+      tester,
+    ) async {
+      final writer = DailyNotesStore(database);
+      addTearDown(writer.dispose);
+      await writer.open();
+      final day = taskCalendarDay(DateTime.now());
+      final next = DateTime(day.year, day.month, day.day + 1);
+      final task = await writer.saveTask(
+        title: 'Concurrent task',
+        body: 'Original body',
+        dueAt: day,
+        listName: 'Office',
+        reminder: (day: day, hour: 9, minute: 15),
+      );
+      await mount(tester);
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.todosTitle, 1);
+      await tester.tap(find.widgetWithText(Tab, t.groupedTodos));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(task.body).hitTestable());
+      await tester.pumpAndSettle();
+      final page = find.byType(DailyNotesTodoEditorPage);
+      expect(tester.widget<DailyNotesTodoEditorPage>(page).task!.id, task.id);
+      if (completionOnly) {
+        await writer.toggleTask(task.id);
+      } else {
+        await writer.saveTask(
+          id: task.id,
+          title: task.title,
+          body: task.body,
+          listName: task.listName,
+          dueAt: next,
+        );
+      }
+      final pending = writer.pendingOperationCount;
+      final before = writer.tasks.single;
+      final history = await writer.taskCompletions(task.id);
+      final body = find.descendant(of: page, matching: find.byType(TextField)).last;
+      await tester.enterText(body, 'Local draft');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, t.save).hitTestable());
+      await tester.pumpAndSettle();
+      if (completionOnly) {
+        expect(page, findsNothing);
+        expect(find.text(t.savedLocally), findsOneWidget);
+      } else {
+        expect(page, findsOneWidget);
+        expect(find.textContaining('待办已在别处修改'), findsOneWidget);
+        expect(find.text(t.savedLocally), findsNothing);
+        expect(tester.widget<TextField>(body).controller!.text, 'Local draft');
+      }
+      final fresh = DailyNotesStore(database);
+      addTearDown(fresh.dispose);
+      await fresh.open();
+      final saved = fresh.tasks.single;
+      expect(saved.id, task.id);
+      expect(saved.body, completionOnly ? 'Local draft' : task.body);
+      expect(saved.dueAt, completionOnly ? day : next);
+      expect(saved.reminder, task.reminder);
+      expect(saved.listName, task.listName);
+      expect(saved.completed, completionOnly);
+      expect(saved.completedAt, before.completedAt);
+      expect(fresh.pendingOperationCount, pending + (completionOnly ? 1 : 0));
+      final facts = await fresh.taskCompletions(task.id);
+      if (completionOnly) {
+        expect(facts.single.sourceRevision, history.single.sourceRevision);
+        expect(facts.single.snapshot.toJson(), history.single.snapshot.toJson());
+      } else {
+        expect(facts, isEmpty);
+        expect(saved.toJson(), before.toJson());
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
+
   testWidgets('grouped todo discard then rename its same-title sibling', (
     tester,
   ) async {
@@ -886,6 +1025,77 @@ void main() {
     expect(store.tasks.single.dueAt, due);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final target in [true, false]) {
+    testWidgets('grouped checkbox honors stale target=$target', (tester) async {
+      final writer = DailyNotesStore(database);
+      addTearDown(writer.dispose);
+      await writer.open();
+      final task = await writer.saveTask(title: 'Return map', body: 'Shelf A');
+      if (!target) await writer.toggleTask(task.id);
+      await mount(tester);
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.todosTitle, 1);
+      await tester.tap(find.widgetWithText(Tab, t.groupedTodos));
+      await tester.pumpAndSettle();
+      final box = find.byType(Checkbox).hitTestable();
+      Future<void> reveal(bool completed) async {
+        if (completed && box.evaluate().isEmpty) {
+          await tester.tap(find.text('${t.completed} · 1').hitTestable());
+          await tester.pumpAndSettle();
+        }
+        expect(tester.widget<Checkbox>(box).value, completed);
+      }
+
+      await reveal(!target);
+      await writer.toggleTask(task.id);
+      final current = writer.tasks.single;
+      final pending = writer.pendingOperationCount;
+      final fact = (await writer.taskCompletions(task.id)).single;
+      expect(current.completed, target);
+      expect(tester.widget<Checkbox>(box).value, !target);
+      await tester.tap(box);
+      await tester.pumpAndSettle();
+
+      Future<void> unchanged() async {
+        await writer.refresh();
+        expect(writer.tasks.single.toJson(), current.toJson());
+        expect(writer.pendingOperationCount, pending);
+        final saved = (await writer.taskCompletions(task.id)).single;
+        expect(saved.sourceRevision, fact.sourceRevision);
+        expect(saved.snapshot.toJson(), fact.snapshot.toJson());
+      }
+
+      await unchanged();
+      await reveal(target);
+      await database.customStatement(
+        'CREATE TEMP TRIGGER reject_completion BEFORE UPDATE ON dn_records '
+        "WHEN OLD.kind = 'task' BEGIN SELECT RAISE(ABORT, 'test'); END",
+      );
+      await tester.tap(box);
+      await tester.pumpAndSettle();
+      expect(find.text(t.saveFailed), findsOneWidget);
+      await unchanged();
+      expect(tester.widget<Checkbox>(box).value, target);
+      await database.customStatement('DROP TRIGGER reject_completion');
+      await tester.tap(box);
+      await tester.pumpAndSettle();
+      await writer.refresh();
+      final saved = writer.tasks.single;
+      expect(saved.id, task.id);
+      expect(saved.body, task.body);
+      expect(saved.completed, !target);
+      expect(saved.completedAt, target ? isNull : isNotNull);
+      expect(writer.pendingOperationCount, pending + 1);
+      final facts = await writer.taskCompletions(task.id);
+      expect(facts, hasLength(target ? 1 : 2));
+      expect(facts.first.snapshot.toJson(), fact.snapshot.toJson());
+      if (!target) expect(facts.last.snapshot.toJson(), saved.toJson());
+      await reveal(!target);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('grouped todo saves once through commit and route exit', (
     tester,
@@ -2637,186 +2847,249 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets(
-    'topic management safely unlinks selected relations with partial results',
-    (tester) async {
-      const topicTitle = 'Selected topic';
-      var armed = false;
-      var attempted = 0;
-      final store = DailyNotesStore(
-        database,
-        beforeOutboxWrite: () async {
-          if (armed && ++attempted == 2) {
-            throw StateError('synthetic second-transaction failure');
-          }
-        },
-      );
-      addTearDown(store.dispose);
-      await store.open();
-      final topic = await store.createTopic(topicTitle);
-      final other = await store.createTopic('Other topic');
-      final first = await store.saveNote(title: 'Chosen alpha', body: 'A');
-      final second = await store.saveNote(title: 'Chosen beta', body: 'B');
-      final fixed = await store.saveNote(title: 'Untouched gamma', body: 'C');
-      final originals = {first.id: 'A', second.id: 'B', fixed.id: 'C'};
-      for (final note in [first, second, fixed]) {
-        await store.linkNote(note.id, topic.id);
-        await store.linkNote(note.id, other.id);
-      }
-
-      tester.view.physicalSize = const Size(320, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(
-        TranslationProvider(
-          child: MaterialApp(
-            theme: buildMuiTheme(brightness: Brightness.light),
-            localizationsDelegates: const [
-              ...GlobalMaterialLocalizations.delegates,
-              GlobalMuiLocalizations.delegate,
-            ],
-            home: DailyNotesNotesPage(store: store),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final text = l10n.dailynotes;
-      await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ListTile, topicTitle));
-      await tester.pumpAndSettle();
-
-      final manage = find.byKey(const ValueKey('topic-links-manage'));
-      final selection = find.byKey(const ValueKey('topic-links-select'));
-      final confirmation = find.byKey(const ValueKey('topic-links-confirm'));
-      final result = find.byKey(const ValueKey('topic-links-result'));
-      Finder inside(Finder parent, Finder matching) =>
-          find.descendant(of: parent, matching: matching);
-      Finder action(Finder parent, String label) => inside(
-        parent,
-        find.ancestor(
-          of: find.text(label),
-          matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
-        ),
-      );
-      Future<void> tap(Finder target) async {
-        expect(target.hitTestable(), findsOneWidget);
-        await tester.tap(target);
-        await tester.pumpAndSettle();
-      }
-
-      Future<void> select(List<DailyNote> notes) async {
-        await tap(manage);
-        expect(selection, findsOneWidget);
-        for (final note in notes) {
-          await tap(
-            inside(
-              selection,
-              find.widgetWithText(CheckboxListTile, note.title),
-            ),
-          );
-        }
-        await tap(action(selection, text.unlink));
-        expect(confirmation, findsOneWidget);
-        for (final note in notes) {
-          expect(
-            inside(confirmation, find.textContaining(note.title)),
-            findsWidgets,
-          );
-        }
-      }
-
-      Set<String> idsFor(String topicId) =>
-          store.notesForTopic(topicId).map((note) => note.id).toSet();
-      final allIds = originals.keys.toSet();
-      final pending = store.pendingOperationCount;
-      await select([first, second]);
-      expect(idsFor(topic.id), allIds);
-      await tap(action(confirmation, text.cancel));
-      expect(result, findsNothing);
-      expect(idsFor(topic.id), allIds);
-      expect(store.pendingOperationCount, pending);
-
-      await select([first, second]);
-      armed = true;
-      await tap(action(confirmation, text.confirm));
-      armed = false;
-      expect(attempted, 2);
-      expect(result, findsOneWidget);
-      final kept = [
-        first,
-        second,
-      ].singleWhere((n) => idsFor(topic.id).contains(n.id));
-      final unlinked = [first, second].singleWhere((n) => n.id != kept.id);
-      void expectCount(String tag, int count) {
-        final f = inside(result, find.byKey(ValueKey('topic-links-$tag')));
-        expect(f, findsOneWidget);
-        final caption = tester.widget<Text>(f).data!;
-        expect(
-          RegExp(r'[0-9]+').allMatches(caption).map((m) => m.group(0)),
-          contains('$count'),
+  for (final scenario in ['normal', 'stale', 'pick']) {
+    final stale = scenario == 'stale';
+    final pick = scenario == 'pick';
+    testWidgets(
+      'topic management safely unlinks selected relations with partial results: $scenario',
+      (tester) async {
+        const topicTitle = 'Selected topic';
+        var armed = false;
+        var attempted = 0;
+        final store = DailyNotesStore(
+          database,
+          beforeOutboxWrite: () async {
+            if (armed && (++attempted == 2 || (pick && attempted == 3))) {
+              throw StateError('synthetic second-transaction failure');
+            }
+          },
         );
-      }
+        addTearDown(store.dispose);
+        await store.open();
+        final topic = await store.createTopic(topicTitle);
+        final other = await store.createTopic('Other topic');
+        final first = await store.saveNote(title: 'Chosen alpha', body: 'A');
+        final second = await store.saveNote(title: 'Chosen beta', body: 'B');
+        final fixed = await store.saveNote(title: 'Untouched gamma', body: 'C');
+        final originals = {first.id: 'A', second.id: 'B', fixed.id: 'C'};
+        for (final note in [first, second, fixed]) {
+          await store.linkNote(note.id, topic.id);
+          await store.linkNote(note.id, other.id);
+        }
 
-      expectCount('success', 1);
-      expectCount('failure', 1);
-      expect(inside(result, find.textContaining(unlinked.title)), findsWidgets);
-      final failureDetails = find.byKey(
-        const ValueKey('topic-links-failure-details'),
-      );
-      expect(inside(result, failureDetails), findsOneWidget);
-      expect(inside(result, find.textContaining(kept.title)), findsNothing);
-      final realWriteFailure = find.byWidgetPredicate(
-        (w) => w is SelectableText && w.data == '本机关联写入失败，未确认解除。',
-      );
-      expect(inside(result, realWriteFailure), findsNothing);
-      await tap(inside(failureDetails, find.text('查看失败详情')));
-      expect(
-        inside(failureDetails, find.textContaining(kept.title)),
-        findsWidgets,
-      );
-      expect(inside(failureDetails, realWriteFailure), findsOneWidget);
-      expect(
-        inside(failureDetails, find.textContaining(unlinked.title)),
-        findsNothing,
-      );
-      expect(
-        inside(
-          result,
-          find.textContaining('synthetic second-transaction failure'),
-        ),
-        findsNothing,
-      );
-      await tap(inside(failureDetails, find.text('查看失败详情')));
-      expect(inside(result, find.textContaining(kept.title)), findsNothing);
-      expect(idsFor(topic.id), {fixed.id, kept.id});
-      expect(idsFor(other.id), allIds);
-      expect({for (final n in store.notes) n.id: n.body}, originals);
-      expect(store.pendingOperationCount, pending + 1);
-      await tap(
-        inside(result, find.byWidgetPredicate((w) => w is ButtonStyleButton)),
-      );
-      expect(find.widgetWithText(AppBar, topicTitle), findsOneWidget);
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          TranslationProvider(
+            child: MaterialApp(
+              theme: buildMuiTheme(brightness: Brightness.light),
+              localizationsDelegates: const [
+                ...GlobalMaterialLocalizations.delegates,
+                GlobalMuiLocalizations.delegate,
+              ],
+              home: DailyNotesNotesPage(store: store),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final text = l10n.dailynotes;
+        await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ListTile, topicTitle));
+        await tester.pumpAndSettle();
 
-      await select([kept]);
-      await tap(action(confirmation, text.confirm));
-      expectCount('success', 1);
-      expectCount('failure', 0);
-      expect(inside(result, failureDetails), findsNothing);
-      expect(idsFor(topic.id), {fixed.id});
-      expect(idsFor(other.id), allIds);
-      expect({for (final n in store.notes) n.id: n.body}, originals);
-      expect(store.pendingOperationCount, pending + 2);
-      await tap(
-        inside(result, find.byWidgetPredicate((w) => w is ButtonStyleButton)),
-      );
-      expect(find.widgetWithText(AppBar, topicTitle), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpAndSettle();
-    },
-  );
+        final manage = find.byKey(const ValueKey('topic-links-manage'));
+        final selection = find.byKey(const ValueKey('topic-links-select'));
+        final confirmation = find.byKey(const ValueKey('topic-links-confirm'));
+        final result = find.byKey(const ValueKey('topic-links-result'));
+        Finder inside(Finder parent, Finder matching) =>
+            find.descendant(of: parent, matching: matching);
+        Finder action(Finder parent, String label) => inside(
+          parent,
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+          ),
+        );
+        Future<void> tap(Finder target) async {
+          expect(target.hitTestable(), findsOneWidget);
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> select(List<DailyNote> notes) async {
+          await tap(manage);
+          expect(selection, findsOneWidget);
+          for (final note in notes) {
+            await tap(
+              inside(
+                selection,
+                find.widgetWithText(CheckboxListTile, note.title),
+              ),
+            );
+          }
+          await tap(action(selection, text.unlink));
+          expect(confirmation, findsOneWidget);
+          for (final note in notes) {
+            expect(
+              inside(confirmation, find.textContaining(note.title)),
+              findsWidgets,
+            );
+          }
+        }
+
+        Set<String> idsFor(String topicId) =>
+            store.notesForTopic(topicId).map((note) => note.id).toSet();
+        final allIds = originals.keys.toSet();
+        final pending = store.pendingOperationCount;
+        await select([first, second]);
+        expect(idsFor(topic.id), allIds);
+        await tap(action(confirmation, text.cancel));
+        expect(result, findsNothing);
+        expect(idsFor(topic.id), allIds);
+        expect(store.pendingOperationCount, pending);
+
+        await select([first, second, if (pick) fixed]);
+        armed = true;
+        await tap(action(confirmation, text.confirm));
+        armed = false;
+        expect(attempted, pick ? 3 : 2);
+        if (pick) {
+          final failedNotes = [first, second, fixed]
+              .where((n) => idsFor(topic.id).contains(n.id)).toList();
+          final success = [first, second, fixed]
+              .singleWhere((n) => !idsFor(topic.id).contains(n.id));
+          expect(failedNotes, hasLength(2));
+          final retry = find.byKey(const ValueKey('topic-links-retry'));
+          final retryConfirm =
+              find.byKey(const ValueKey('topic-links-retry-confirm'));
+          Finder choice(DailyNote note) => inside(
+            retryConfirm,
+            find.byKey(ValueKey('topic-links-retry-item-${note.id}')),
+          );
+          await tap(inside(result, retry));
+          expect(choice(success), findsNothing);
+          expect(choice(failedNotes.first), findsOneWidget);
+          await tap(choice(failedNotes.first));
+          await tap(choice(failedNotes.last));
+          final confirm = action(retryConfirm, text.confirm);
+          expect(tester.widget<TextButton>(confirm).onPressed, isNull);
+          await tap(choice(failedNotes.last));
+          await tap(confirm);
+          expect(idsFor(topic.id), {failedNotes.first.id});
+          expect(idsFor(other.id), allIds);
+          expect(store.pendingOperationCount, pending + 2);
+          await tap(inside(result, retry));
+          expect(choice(failedNotes.last), findsNothing);
+          await tap(action(retryConfirm, text.confirm));
+          expect(idsFor(topic.id), isEmpty);
+          expect(idsFor(other.id), allIds);
+          expect({for (final n in store.notes) n.id: n.body}, originals);
+          expect(store.pendingOperationCount, pending + 3);
+          expect(inside(result, retry), findsNothing);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+          return;
+        }
+        expect(result, findsOneWidget);
+        final kept = [
+          first,
+          second,
+        ].singleWhere((n) => idsFor(topic.id).contains(n.id));
+        final unlinked = [first, second].singleWhere((n) => n.id != kept.id);
+        void expectCount(String tag, int count) {
+          final f = inside(result, find.byKey(ValueKey('topic-links-$tag')));
+          expect(f, findsOneWidget);
+          final caption = tester.widget<Text>(f).data!;
+          expect(
+            RegExp(r'[0-9]+').allMatches(caption).map((m) => m.group(0)),
+            contains('$count'),
+          );
+        }
+
+        expectCount('success', 1);
+        expectCount('failure', 1);
+        expect(inside(result, find.textContaining(unlinked.title)), findsWidgets);
+        final failureDetails = find.byKey(
+          const ValueKey('topic-links-failure-details'),
+        );
+        expect(inside(result, failureDetails), findsOneWidget);
+        expect(inside(result, find.textContaining(kept.title)), findsNothing);
+        final realWriteFailure = find.byWidgetPredicate(
+          (w) => w is SelectableText && w.data == '本机关联写入失败，未确认解除。',
+        );
+        expect(inside(result, realWriteFailure), findsNothing);
+        await tap(inside(failureDetails, find.text('查看失败详情')));
+        expect(
+          inside(failureDetails, find.textContaining(kept.title)),
+          findsWidgets,
+        );
+        expect(inside(failureDetails, realWriteFailure), findsOneWidget);
+        expect(
+          inside(failureDetails, find.textContaining(unlinked.title)),
+          findsNothing,
+        );
+        expect(
+          inside(
+            result,
+            find.textContaining('synthetic second-transaction failure'),
+          ),
+          findsNothing,
+        );
+        await tap(inside(failureDetails, find.text('查看失败详情')));
+        expect(inside(result, find.textContaining(kept.title)), findsNothing);
+        expect(idsFor(topic.id), {fixed.id, kept.id});
+        expect(idsFor(other.id), allIds);
+        expect({for (final n in store.notes) n.id: n.body}, originals);
+        expect(store.pendingOperationCount, pending + 1);
+        final retry = find.byKey(const ValueKey('topic-links-retry'));
+        await tap(inside(result, retry));
+        final retryConfirm = find.byKey(const ValueKey('topic-links-retry-confirm'));
+        expect(inside(retryConfirm, find.text(kept.title)), findsOneWidget);
+        expect(inside(retryConfirm, find.text(unlinked.title)), findsNothing);
+        await tap(action(retryConfirm, text.cancel));
+        expect(result, findsOneWidget);
+        expect(store.pendingOperationCount, pending + 1);
+        await tap(inside(result, retry));
+        if (stale) {
+          await store.unlinkNote(kept.id, topic.id);
+          await store.linkNote(kept.id, topic.id);
+        }
+        await tap(action(retryConfirm, text.confirm));
+        if (stale) {
+          expectCount('success', 1);
+          expectCount('failure', 1);
+          expect(inside(result, retry), findsNothing);
+          expect(idsFor(topic.id), {fixed.id, kept.id});
+          expect(idsFor(other.id), allIds);
+          expect(store.pendingOperationCount, pending + 3);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+          return;
+        }
+        expectCount('success', 2);
+        expectCount('failure', 0);
+        expect(inside(result, failureDetails), findsNothing);
+        expect(inside(result, retry), findsNothing);
+        expect(idsFor(topic.id), {fixed.id});
+        expect(idsFor(other.id), allIds);
+        expect({for (final n in store.notes) n.id: n.body}, originals);
+        expect(store.pendingOperationCount, pending + 2);
+        await tap(
+          inside(result, find.byWidgetPredicate((w) => w is ButtonStyleButton)),
+        );
+        expect(find.widgetWithText(AppBar, topicTitle), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+
+  }
 
   testWidgets('repeated confirm taps submit a pending unlink batch once', (
     tester,
@@ -2882,6 +3155,78 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });
+
+  for (final route in ['list', 'search', 'topic']) {
+    testWidgets('note card rechecks visibility before opening: $route', (
+      tester,
+    ) async {
+      final seed = DailyNotesStore(database);
+      await seed.open();
+      final topic = await seed.createTopic('Routes');
+      final b = await seed.saveNote(title: 'Twin', body: 'Still visible');
+      final a = await seed.saveNote(title: 'Twin', body: 'Old card');
+      await seed.linkNote(a.id, topic.id);
+      await seed.linkNote(b.id, topic.id);
+      seed.dispose();
+
+      await mount(tester, size: const Size(392, 900));
+      final labels = l10n.dailynotes;
+      await tapTab(tester, labels.notesTitle, 2);
+      final page = tester.widget<DailyNotesNotesPage>(find.byType(DailyNotesNotesPage));
+      final store = page.store;
+      if (route == 'topic') {
+        await tester.tap(find.widgetWithText(Tab, labels.knowledgeBase));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ListTile, topic.title));
+        await tester.pumpAndSettle();
+      } else if (route == 'search') {
+        await tester.tap(find.byTooltip(labels.searchNotes));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), a.title);
+        await tester.pumpAndSettle();
+      }
+      final old = find.text(a.body);
+      await tester.ensureVisible(old);
+      await tester.pumpAndSettle();
+      expect(old.hitTestable(), findsOneWidget);
+      if (route == 'topic') {
+        await store.unlinkNote(a.id, topic.id);
+        expect(store.unarchivedNotes.map((n) => n.id), contains(a.id));
+      } else if (route == 'search') {
+        await store.setNoteArchived(a.id, archived: true);
+      } else {
+        await store.deleteNote(a.id);
+      }
+      final pending = store.pendingOperationCount;
+      // Tap the still-painted card before the store notification rebuilds it.
+      await tester.tap(old);
+      await tester.pumpAndSettle();
+      expect(find.byType(RichNoteEditorPage), findsNothing);
+      expect(old, findsNothing);
+      expect(store.pendingOperationCount, pending);
+
+      await tester.ensureVisible(find.text(b.body));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(b.body));
+      await tester.pumpAndSettle();
+      final editor = tester.widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage));
+      expect(editor.note!.id, b.id);
+      expect(editor.note!.body, b.body);
+      expect(find.byTooltip(labels.unlockEditing), findsOneWidget);
+      await tester.tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text(b.body), findsOneWidget);
+      if (route == 'search') {
+        expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, a.title);
+      }
+      if (route == 'topic') {
+        expect(tester.state<DailyNotesNotesPageState>(find.byType(DailyNotesNotesPage)).currentTopicId, topic.id);
+      }
+      expect(store.pendingOperationCount, pending);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('topic cards show paths for cross-folder title matches', (
     tester,
@@ -3005,10 +3350,19 @@ void main() {
       await tester.tap(find.text(labels.assistantKnowledgeOrganize));
       await tester.pumpAndSettle();
       expect(find.text('Child'), findsNothing);
-      for (final name in ['Parent', 'Child']) {
-        await tester.tap(find.widgetWithText(ListTile, name));
-        await tester.pumpAndSettle();
-      }
+      await tester.tap(find.widgetWithText(ListTile, 'Parent'));
+      await tester.pumpAndSettle();
+      expect(find.text(labels.subtopics), findsOneWidget);
+      expect(find.text(labels.linkedNotes), findsOneWidget);
+      expect(find.text(labels.noTopics), findsNothing);
+      expect(find.text(labels.noLinkedNotes), findsOneWidget);
+      await tester.tap(find.widgetWithText(ListTile, 'Child'));
+      await tester.pumpAndSettle();
+      expect(find.text(labels.subtopics), findsOneWidget);
+      expect(find.text(labels.linkedNotes), findsOneWidget);
+      expect(find.text(labels.noTopics), findsOneWidget);
+      expect(find.text(labels.noLinkedNotes), findsNothing);
+      expect(tester.takeException(), isNull);
     } else {
       await tester.tap(find.text(labels.assistantKnowledgeSearch));
       await tester.pumpAndSettle();
@@ -3025,7 +3379,7 @@ void main() {
       findsNothing,
     );
     final scrollable = find.descendant(
-      of: find.byType(ListView),
+      of: organize ? find.byType(CustomScrollView) : find.byType(ListView),
       matching: find.byType(Scrollable),
     );
     for (final entry in originals.entries.toList().reversed) {
@@ -3145,6 +3499,58 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('assistant history retries local reads and retains prior rows', (
+    tester,
+  ) async {
+    final chats = _HistoryReads(database);
+    getIt.registerSingleton<ChatRepository>(chats);
+    final now = DateTime.now();
+    final session = ChatSession(
+      id: 'local-history-1',
+      title: 'Initial session',
+      providerId: 'offline',
+      model: 'synthetic',
+      createdAt: now,
+      updatedAt: now,
+    );
+    await chats.upsertSession(session);
+    await mount(tester);
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    final labels = l10n.dailynotes;
+    await tester.tap(find.byTooltip(labels.assistantHistory));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.takeException(), isNull);
+    final failure = find.text(labels.storeOpenFailed);
+    final retry = find.widgetWithText(TextButton, labels.retry);
+    expect(failure, findsOneWidget);
+    expect(find.text(l10n.assistant.historyEmpty), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(chats.reads, 1);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(failure, findsNothing);
+    expect(find.text(session.title), findsOneWidget);
+    expect(find.byKey(ValueKey(session.id)), findsOneWidget);
+
+    chats.failNext = true;
+    await chats.upsertSession(session.copyWith(title: 'Updated session'));
+    await tester.pumpAndSettle();
+    expect(chats.reads, 3);
+    expect(failure, findsOneWidget);
+    expect(find.text(session.title), findsOneWidget);
+    expect(find.text('Updated session'), findsNothing);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(chats.reads, 4);
+    expect(failure, findsNothing);
+    expect(find.text(session.title), findsNothing);
+    expect(find.text('Updated session'), findsOneWidget);
+    expect(find.byKey(ValueKey(session.id)), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('no assistant provider preserves draft without a model request', (
     tester,
   ) async {
@@ -3177,6 +3583,78 @@ void main() {
     expect(sessions, isEmpty);
     await backToTab(tester, 3, labels.newChat);
   });
+
+  for (final scenario in ['session', 'message', 'new input']) {
+    testWidgets('assistant local send retry: $scenario', (
+      tester,
+    ) async {
+      final failSession = scenario == 'session';
+      final chats = _RejectFirstSend(database, failSession);
+      final service = _LocalReply();
+      addTearDown(() {
+        if (!chats.release.isCompleted) chats.release.complete();
+      });
+      getIt.registerSingleton<ChatRepository>(chats);
+      getIt.registerSingleton<AssistantService>(service);
+      final providers = getIt<LlmProviderRepository>();
+      await tester.runAsync(() async {
+        await providers.upsertProvider(LlmProvider(
+          id: 'offline', name: 'Synthetic',
+          type: AssistantProviderType.openaiCompletions.id,
+          baseUrl: 'https://provider.invalid', defaultModel: 'dummy',
+          createdAt: DateTime.utc(2026), sortOrder: 0,
+        ));
+        await providers.setKey('offline', 'synthetic-only');
+      });
+      await mount(tester);
+      await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+      await tapAction(tester, l10n.assistant.newChat);
+      final input = find.byType(EditableText);
+      final composer = tester.widget<EditableText>(input).controller;
+      final send = find.byTooltip(l10n.assistant.send);
+      const draft = '  Synthetic draft  ';
+      await tester.enterText(input, draft);
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      for (var i = 0; chats.armed && i < 50; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(chats.armed, isFalse);
+      await tester.pump(const Duration(milliseconds: 100));
+      if (scenario == 'new input') composer.text = 'New draft';
+      chats.release.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final expected = scenario == 'new input' ? 'New draft' : draft;
+      expect(composer.text, expected);
+      expect(find.text(l10n.dailynotes.saveFailed), findsOneWidget);
+      expect(service.requests, isEmpty);
+      final before = (await tester.runAsync(chats.getAllSessions))!;
+      expect(before, hasLength(failSession ? 0 : 1));
+      if (!failSession) {
+        expect(await tester.runAsync(() => chats.getMessages(before.single.id)), isEmpty);
+      }
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      for (var i = 0; service.requests.length < 2 && i < 70; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+      final session = (await tester.runAsync(chats.getAllSessions))!.single;
+      if (!failSession) expect(session.id, before.single.id);
+      final messages = (await tester.runAsync(() => chats.getMessages(session.id)))!;
+      expect(messages.map((m) => m.content), [expected.trim(), 'Synthetic reply']);
+      expect(session.title, 'Synthetic reply');
+      expect(service.requests, hasLength(2));
+      expect(composer.text, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('assistant provider without a key preserves draft without a model request', (
     tester,
@@ -3224,6 +3702,84 @@ void main() {
     final sessions = await tester.runAsync(chats.getAllSessions);
     expect(sessions, isEmpty);
     await backToTab(tester, 3, labels.newChat);
+  });
+
+  testWidgets('history delete waits for commit and permits manual retry', (
+    tester,
+  ) async {
+    final chats = _PausedHistoryDelete(database);
+    getIt.registerSingleton<ChatRepository>(chats);
+    final now = DateTime.now();
+    for (final id in ['target', 'sibling']) {
+      await chats.upsertSession(ChatSession(
+        id: id,
+        title: 'Shared title',
+        providerId: 'offline',
+        model: 'synthetic',
+        createdAt: now,
+        updatedAt: now,
+      ));
+      await chats.addMessage(ChatMessage(
+        id: 'message-$id',
+        sessionId: id,
+        role: 'user',
+        content: 'Body $id',
+        createdAt: now,
+      ));
+    }
+    await database.customStatement(
+      'CREATE TEMP TRIGGER reject_history BEFORE DELETE ON chat_sessions '
+      "BEGIN SELECT RAISE(ABORT, 'synthetic refusal'); END",
+    );
+    await mount(tester);
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    await tester.tap(find.byTooltip(l10n.dailynotes.assistantHistory));
+    await tester.pumpAndSettle();
+    final target = find.byKey(const ValueKey('target'));
+    final sibling = find.byKey(const ValueKey('sibling'));
+    final start = tester.getCenter(target);
+    final swipe = Offset(-tester.getSize(target).width * .8, 0);
+    Future<void> drag() async {
+      await tester.dragFrom(start, swipe);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> confirm() async {
+      await drag();
+      await tester.tap(find.text(l10n.common.delete).hitTestable().last);
+      await tester.pumpAndSettle();
+    }
+
+    await drag();
+    final cancel = tester.element(find.text(l10n.common.delete).last).muiL10n.cancel;
+    await tester.tap(find.text(cancel).hitTestable());
+    await tester.pumpAndSettle();
+    expect(chats.attempts, isEmpty);
+    await confirm();
+    expect(chats.attempts, ['target']);
+    expect(target, findsOneWidget);
+    expect(sibling, findsOneWidget);
+    await drag();
+    expect(find.text(l10n.common.delete), findsNothing);
+    expect(chats.attempts, ['target']);
+    expect(await chats.getSession('target'), isNotNull);
+    chats.release.complete();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('删除会话失败'), findsOneWidget);
+    expect(find.text('Shared title'), findsNWidgets(2));
+    for (final id in ['target', 'sibling']) {
+      expect((await chats.getMessages(id)).single.content, 'Body $id');
+    }
+    await database.customStatement('DROP TRIGGER reject_history');
+    await confirm();
+    expect(chats.attempts, ['target', 'target']);
+    expect(target, findsNothing);
+    expect(sibling, findsOneWidget);
+    expect(await chats.getSession('target'), isNull);
+    expect((await chats.getMessages('sibling')).single.content, 'Body sibling');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 
   testWidgets('bottom assistant action opens the real new conversation route', (

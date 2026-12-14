@@ -165,10 +165,15 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
   }
 
   void _openHistory(Diary topic) {
+    if (_loading || (widget.store?.isLongRecordArchived(topic.id) ?? false)) {
+      return;
+    }
+    final current = _records.where((record) => record.id == topic.id).firstOrNull;
+    if (current == null) return;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => LongRecordHistoryPage(
-          topic: topic,
+          topic: current,
           repository: ModNativeMonthRepository(
             store: ModMonthStore(getIt<MoodiaryDatabase>()),
             diaries: ModDiary.repo,

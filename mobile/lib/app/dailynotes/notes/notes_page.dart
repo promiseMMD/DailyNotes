@@ -80,6 +80,15 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     }
   }
 
+  void _openCard(String id, {String? topicId}) {
+    if (topicId != null && currentTopicId != topicId) return;
+    final candidates = topicId == null
+        ? widget.store.unarchivedNotes
+        : widget.store.unarchivedNotesForTopic(topicId);
+    final current = candidates.where((note) => note.id == id).firstOrNull;
+    if (current != null) _openNote(current);
+  }
+
   Future<void> _openNote([DailyNote? note]) => Navigator.of(context).push<void>(
     MaterialPageRoute(
       builder: (_) => RichNoteEditorPage(
@@ -685,7 +694,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           padding: const EdgeInsets.only(bottom: 8),
           child: DailyNoteCard(
             note: note,
-            onTap: () => _openNote(note),
+            onTap: () => _openCard(note.id),
             folderPath: repeated.contains(titleOf(note))
                 ? searchPaths[note.folderId] ?? l10n.dailynotes.uncategorized
                 : null,
@@ -697,13 +706,14 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
 
   Widget _knowledge(BuildContext context) {
     final l10n = context.l10n;
+    final topicId = currentTopicId;
     final topics = widget.store.topics
-        .where((t) => t.parentId == currentTopicId)
+        .where((t) => t.parentId == topicId)
         .toList();
-    final notes = currentTopicId == null
+    final notes = topicId == null
         ? <DailyNote>[]
-        : widget.store.unarchivedNotesForTopic(currentTopicId!);
-    if (currentTopicId == null) {
+        : widget.store.unarchivedNotesForTopic(topicId);
+    if (topicId == null) {
       return ListView(
         padding: EdgeInsets.fromLTRB(
           16,
@@ -932,7 +942,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                           child: DailyNoteCard(
                             note: note,
                             folderPath: linkedPath(note),
-                            onTap: () => _openNote(note),
+                            onTap: () => _openCard(note.id, topicId: topicId),
                             trailing: IconButton(
                               onPressed: () => _unlink(note),
                               tooltip: l10n.dailynotes.unlink,
@@ -1268,20 +1278,22 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         .toList(growable: false);
     if (selectedItems.isEmpty) return;
 
-    final confirmed = await showDialog<bool>(
+    Future<bool?> confirmLinks(
+      List<MapEntry<String, String>> items,
+    ) => showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          key: const Key('topic-links-confirm'),
+          key: const ValueKey('topic-links-confirm'),
           scrollable: true,
-          title: Text('${l10n.unlink} (${selectedItems.length})'),
+          title: Text('${l10n.unlink} (${items.length})'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('${l10n.linkedNotes}: ${selectedItems.length}'),
+              Text('${l10n.linkedNotes}: ${items.length}'),
               const SizedBox(height: 8),
-              for (final item in selectedItems)
+              for (final item in items)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Column(
@@ -1308,7 +1320,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       },
     );
 
-    if (confirmed != true) return;
+    if (await confirmLinks(selectedItems) != true) return;
     if (!mounted || currentTopicId != topicId) return;
 
     bool isStillLinked(String noteId) {
@@ -1319,6 +1331,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
 
     final succeeded = <MapEntry<String, String>>[];
     final failed = <({MapEntry<String, String> item, String reason})>[];
+    final retrySnapshots = <String, TopicUnlinkSnapshot>{};
 
     for (final item in selectedItems) {
       if (!mounted || currentTopicId != topicId) return;
@@ -1336,9 +1349,11 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         continue;
       }
 
+      final snapshot = widget.store.topicUnlinkSnapshot(item.key, topicId);
       try {
         await widget.store.unlinkNote(item.key, topicId);
       } catch (_) {
+        if (snapshot != null) retrySnapshots[item.key] = snapshot;
         failed.add((item: item, reason: l10n.topicUnlinkWriteFailed));
         continue;
       }
@@ -1363,7 +1378,13 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     if (!mounted || currentTopicId != topicId) return;
     setState(() {});
 
-    await showDialog<void>(
+    final retryLabel = context.l10n.common.retry;
+    bool stillMatches(TopicUnlinkSnapshot snapshot) =>
+        widget.store.topicUnlinkSnapshot(snapshot.noteId, snapshot.topicId) ==
+        snapshot;
+
+    while (mounted && currentTopicId == topicId) {
+      final wantsRetry = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
@@ -1415,6 +1436,12 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             ],
           ),
           actions: [
+            if (retrySnapshots.isNotEmpty)
+              TextButton(
+                key: const ValueKey('topic-links-retry'),
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(retryLabel),
+              ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
               child: Text(
@@ -1424,7 +1451,91 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           ],
         );
       },
-    );
+      );
+      if (wantsRetry != true || !mounted || currentTopicId != topicId) return;
+
+      for (var i = 0; i < failed.length; i++) {
+        final item = failed[i].item;
+        final expected = retrySnapshots[item.key];
+        if (expected != null && !stillMatches(expected)) {
+          retrySnapshots.remove(item.key);
+          failed[i] = (item: item, reason: l10n.topicUnlinkLinkUnavailable);
+        }
+      }
+      final items = [
+        for (final entry in failed)
+          if (retrySnapshots.containsKey(entry.item.key)) entry.item,
+      ];
+      if (items.isEmpty) continue;
+      final chosen = {for (final item in items) item.key};
+      var retrySubmitted = false;
+      final retryIds = await showDialog<Set<String>>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, updateDialog) => AlertDialog(
+            key: const ValueKey('topic-links-retry-confirm'),
+            scrollable: true,
+            title: Text(retryLabel),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final item in items)
+                  CheckboxListTile(
+                    key: ValueKey('topic-links-retry-item-${item.key}'),
+                    value: chosen.contains(item.key),
+                    title: Text(item.value),
+                    subtitle: subtitles[item.key],
+                    controlAffinity: ListTileControlAffinity.leading,
+                    onChanged: (checked) => updateDialog(() {
+                      if (checked == true) {
+                        chosen.add(item.key);
+                      } else {
+                        chosen.remove(item.key);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: Text(l10n.cancel),
+              ),
+              TextButton(
+                onPressed: chosen.isEmpty
+                    ? null
+                    : () {
+                        if (retrySubmitted) return;
+                        retrySubmitted = true;
+                        Navigator.of(dialogContext).pop(Set<String>.of(chosen));
+                      },
+                child: Text(l10n.confirm),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (retryIds == null || retryIds.isEmpty) continue;
+      for (final item in items) {
+        if (!mounted || currentTopicId != topicId) return;
+        if (!retryIds.contains(item.key)) continue;
+        final expected = retrySnapshots[item.key]!;
+        try {
+          final result = await widget.store.retryTopicUnlink(expected);
+          retrySnapshots.remove(item.key);
+          if (result) {
+            failed.removeWhere((entry) => entry.item.key == item.key);
+            succeeded.add(item);
+          } else {
+            final i = failed.indexWhere((entry) => entry.item.key == item.key);
+            failed[i] = (item: item, reason: l10n.topicUnlinkLinkUnavailable);
+          }
+        } catch (_) {
+          // The transaction rolled back. Keep the failed item for explicit retry.
+        }
+      }
+      if (mounted && currentTopicId == topicId) setState(() {});
+    }
   }
 
   Future<void> _unlink(DailyNote note) async {

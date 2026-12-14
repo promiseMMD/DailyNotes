@@ -301,14 +301,66 @@ class _TopicNotesPage extends StatelessWidget {
             .toList(growable: false);
         final notes = store.unarchivedNotesForTopic(topicId);
         final rows = _NoteRows(context, store, notes, crossFolderOnly: true);
-        return children.isEmpty && notes.isEmpty
-            ? Center(child: Text(context.l10n.dailynotes.noLinkedNotes))
-            : ListView.builder(
-                itemCount: children.length + notes.length,
-                itemBuilder: (_, i) => i < children.length
-                    ? _TopicResult(store: store, topic: children[i])
-                    : rows.build(notes[i - children.length], topicId: topicId),
-              );
+        final labels = context.l10n.dailynotes;
+        final scheme = context.theme.colors;
+        Widget group(
+          String title,
+          String empty,
+          int count,
+          Widget Function(int) row,
+        ) {
+          return DecoratedSliver(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.6),
+              ),
+            ),
+            sliver: SliverList.builder(
+              itemCount: count == 0 ? 2 : count + 1,
+              itemBuilder: (context, index) {
+                if (index > 0 && count > 0) return row(index - 1);
+                return Padding(
+                  padding: EdgeInsets.fromLTRB(16, 12, 16, index == 0 ? 4 : 16),
+                  child: index == 0
+                      ? Semantics(
+                          header: true,
+                          child: Text(
+                            title,
+                            style:
+                                context.theme.typography.titleMedium.onSurface,
+                          ),
+                        )
+                      : Text(empty),
+                );
+              },
+            ),
+          );
+        }
+
+        return CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.all(12),
+              sliver: group(
+                labels.subtopics,
+                labels.noTopics,
+                children.length,
+                (i) => _TopicResult(store: store, topic: children[i]),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+              sliver: group(
+                labels.linkedNotes,
+                labels.noLinkedNotes,
+                notes.length,
+                (i) => rows.build(notes[i], topicId: topicId),
+              ),
+            ),
+          ],
+        );
       },
     ),
   );

@@ -28,6 +28,24 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
   final _selectedNotes = <String, DailyNote>{};
   final _singleRestores = <(String, String)>{};
 
+  String _notice(NoteRestoreNotice report, {int? position}) {
+    final text = context.l10n.dailynotesNavigation;
+    final title = report.title.isEmpty ? text.untitled : report.title;
+    final names = report.trashed
+        .map((name) => name.isEmpty ? text.untitled : name)
+        .join(text.recycleRestoreTopicListSeparator);
+    return [
+      if (position == null)
+        title
+      else
+        text.recycleRestoreSelectedNote(position: position, title: title),
+      if (report.trashed.isNotEmpty)
+        text.recycleRestoreTrashedTopicLinks(names: names),
+      if (report.missing > 0)
+        text.recycleRestoreMissingTopicLinks(count: report.missing),
+    ].join('\n');
+  }
+
   Future<void> _restoreSelected(List<DailyNote> visibleNotes) async {
     final selected = [
       for (final note in visibleNotes) ?_selectedNotes[note.id],
@@ -36,12 +54,16 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
     setState(() => _restoring = true);
     final text = context.l10n.dailynotesNavigation;
     final failures = <(String, String)>[];
-    for (final note in selected) {
+    final notices = <String>[];
+    for (final (index, note) in selected.indexed) {
       try {
-        await widget.store.restoreNote(
+        final report = await widget.store.restoreNote(
           note.id,
           expectedRevision: note.storageRevision!,
         );
+        if (report != null) {
+          notices.add(_notice(report, position: index + 1));
+        }
       } on DailyNoteRevisionConflict {
         failures.add((note.title, text.recycleRevisionConflict));
       } on DailyNoteRestoreFolderConflict {
@@ -70,6 +92,11 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                   failed: failures.length,
                 ),
               ),
+              for (final notice in notices)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(notice),
+                ),
               for (final (title, reason) in failures)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -327,7 +354,25 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                     ('note', note.id),
                     note.title,
                     text.archiveNotes,
-                    () => store.restoreNote(note.id),
+                    () async {
+                      final report = await store.restoreNote(note.id);
+                      if (!context.mounted || report == null) return;
+                      await showDialog<void>(
+                        context: context,
+                        builder: (dialogContext) => AlertDialog(
+                          title: Text(text.recycleRestoreResult),
+                          content: SingleChildScrollView(
+                            child: Text(_notice(report)),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(dialogContext),
+                              child: Text(text.recycleDone),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
               for (final task in tasks)
                 deleted(
@@ -347,9 +392,14 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                   topic.title,
                   text.topics,
                   () async {
-                    final moved = await store.restoreTopic(topic.id);
-                    if (!context.mounted || !moved) return;
-                    final message = text.recycleTopicRestoredToRoot;
+                    final result = await store.restoreTopicWithResult(topic.id);
+                    if (!context.mounted) return;
+                    final message = [
+                      if (result.movedToRoot) text.recycleTopicRestoredToRoot,
+                      if (result.pendingNotes > 0)
+                        text.recycleTopicPendingNotes(count: result.pendingNotes),
+                    ].join('\n');
+                    if (message.isEmpty) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text(message)),
                     );

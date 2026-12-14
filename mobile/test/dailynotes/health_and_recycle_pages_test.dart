@@ -241,6 +241,95 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  for (final batch in [false, true]) {
+    testWidgets('restore reports only suspended topic links batch=$batch', (
+      tester,
+    ) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(db.close);
+      addTearDown(store.dispose);
+      late DailyNote note, sibling;
+      late KnowledgeTopic active, paused;
+      await tester.runAsync(() async {
+        await store.open();
+        active = await store.createTopic('Active');
+        paused = await store.createTopic('Paused');
+        note = await store.saveNote(title: 'Twin', body: 'A', tags: ['tag']);
+        sibling = await store.saveNote(title: 'Twin', body: 'B');
+        await store.linkNoteToTopics(note.id, [active.id, paused.id]);
+        await store.linkNoteToTopics(sibling.id, [active.id]);
+        await store.deleteNote(note.id);
+        if (batch) {
+          await store.deleteNote(sibling.id);
+          final refused = await store.saveNote(title: 'Refused', body: 'C');
+          await store.linkNoteToTopics(refused.id, [paused.id]);
+          await store.deleteNote(refused.id);
+          await db.customStatement(
+            'CREATE TEMP TRIGGER reject_one BEFORE UPDATE ON dn_records '
+            "WHEN OLD.payload LIKE '%Refused%' "
+            "BEGIN SELECT RAISE(ABORT, 'test'); END",
+          );
+        }
+        await store.deleteTopic(paused.id);
+      });
+      final pending = store.pendingOperationCount;
+      final position =
+          store.deletedNotes.indexWhere((n) => n.id == note.id) + 1;
+      await showPage(tester, DailyNotesRecyclePage(store: store));
+      final t = l10n.dailynotesNavigation;
+      await tester.tap(find.widgetWithText(ChoiceChip, t.archiveNotes));
+      await tester.pumpAndSettle();
+      if (batch) {
+        await tester.tap(find.text(t.recycleManage));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(t.recycleSelectAll));
+        await tester.pumpAndSettle();
+      }
+      await tester.runAsync(() async {
+        await tester.tap(
+          find.text(batch ? t.recycleRestoreSelected(count: 3) : t.restore),
+        );
+        for (var i = 0; i < (batch ? 3 : 1); i++) {
+          await store.open();
+        }
+      });
+      await tester.pumpAndSettle();
+      final warning = find.textContaining('关联暂不显示');
+      expect(warning, findsOneWidget);
+      final message = tester.widget<Text>(warning).data!;
+      expect(message, contains(batch ? '第 $position 篇：Twin' : 'Twin'));
+      expect(message, contains('Paused'));
+      expect(message, isNot(contains('Active')));
+      if (batch) {
+        expect(
+          find.text(t.recycleRestoreCounts(restored: 2, failed: 1)),
+          findsOneWidget,
+        );
+        expect(store.deletedNotes.single.title, 'Refused');
+      }
+      expect(store.pendingOperationCount, pending + (batch ? 2 : 1));
+      await tester.runAsync(() async {
+        final fresh = DailyNotesStore(db);
+        addTearDown(fresh.dispose);
+        await fresh.open();
+        expect(fresh.topicsForNote(note.id).single.id, active.id);
+        expect(fresh.notesForTopic(paused.id), isEmpty);
+        await fresh.restoreTopic(paused.id);
+        final reopened = DailyNotesStore(db);
+        addTearDown(reopened.dispose);
+        await reopened.open();
+        expect(reopened.notes, hasLength(2));
+        final original = reopened.notesForTopic(paused.id).single;
+        expect(original.id, note.id);
+        expect(original.body, note.body);
+        expect(original.tags, note.tags);
+        expect(reopened.notes.singleWhere((n) => n.id == sibling.id).body, 'B');
+        expect(reopened.topicsForNote(sibling.id).single.id, active.id);
+      });
+    });
+  }
+
   testWidgets('batch restore is scoped and keeps individual failed notes', (
     tester,
   ) async {

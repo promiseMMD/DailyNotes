@@ -216,6 +216,72 @@ void main() {
     await db.close();
   });
 
+  testWidgets('unsaved diary retries a rejected rich JSON copy in place', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final repository = _FailingDiaryRepository(db);
+    final t = l10n.dailynotes;
+    await tester.pumpWidget(app(RichDiaryPage(repository: repository)));
+    await tester.pumpAndSettle();
+    final page = find.byType(RichDiaryPage);
+    final state = tester.state(page);
+    final editor = tester.widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor)).editorState;
+    await tester.enterText(find.descendant(
+      of: find.byKey(const ValueKey('diary-document-header')),
+      matching: find.byType(TextField),
+    ), 'Synthetic diary');
+    await editor.apply(editor.transaction
+      ..insertNode([0], af.headingNode(level: 1, text: 'Draft heading')));
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    expect(find.text(t.saveFailed), findsOneWidget);
+    final draft = jsonEncode(editor.document.toJson());
+    var attempts = 0;
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method != 'Clipboard.setData') return null;
+      if (++attempts == 1) throw PlatformException(code: 'denied');
+      copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.byTooltip(l10n.common.close));
+    await tester.pumpAndSettle();
+    final copy = find.text(t.copyRichJson);
+    final dialog = tester.element(find.byType(AlertDialog));
+    expect(attempts, 0);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(attempts, 1);
+    expect(copied, isNull);
+    expect(find.text(t.copied), findsNothing);
+    expect(find.text(t.editorClipboardFailed).hitTestable(), findsOneWidget);
+    expect(jsonEncode(editor.document.toJson()), draft);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(jsonDecode(copied!), {
+      'title': 'Synthetic diary',
+      'document': jsonDecode(draft),
+    });
+    expect(tester.element(find.byType(AlertDialog)), same(dialog));
+    expect(find.text(t.editorClipboardFailed), findsNothing);
+    await tester.tap(find.text(t.keepEditing));
+    await tester.pumpAndSettle();
+    expect(tester.state(page), same(state));
+    expect(jsonEncode(editor.document.toJson()), draft);
+    expect(await repository.getAllDiaries(), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('diary outline preserves failed unsaved edits and retry', (
     tester,
   ) async {

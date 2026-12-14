@@ -6,6 +6,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_archive_page.dart';
 import 'package:moodiary_mobile/app/home/diary_long_records.dart';
+import 'package:moodiary_mobile/app/home/long_record_history_page.dart';
 import 'package:moodiary_mobile/app/home/mod_continuous.dart';
 import 'package:moodiary_mobile/app/home/mod_month_page.dart';
 import 'package:moodiary_models/moodiary_models.dart';
@@ -23,6 +24,81 @@ Future<void> _waitFor(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  testWidgets('stale history menu cannot open an archived long record', (
+    tester,
+  ) async {
+    await LocaleSettings.setLocale(AppLocale.zh);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final diaries = DiaryRepository(db);
+    final store = DailyNotesStore(db);
+    getIt.registerSingleton<MoodiaryDatabase>(db);
+    getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
+    getIt.registerSingleton<DiaryRepository>(diaries);
+    addTearDown(getIt.reset);
+    addTearDown(db.close);
+    addTearDown(store.dispose);
+    Diary topic() => Diary.empty(type: DiaryType.tiptap)
+        .copyWith(title: 'Shared title', tags: [ModDiary.topicTag]);
+    final a = topic();
+    final b = topic();
+    expect(a.id, isNot(b.id));
+    Finder row(Diary d) => find.byKey(ValueKey('long-record-${d.id}-all'));
+    final history = find.byType(LongRecordHistoryPage);
+    final action = find.text(l10n.month.revisionHistory);
+    Future<void> menu(Diary d) async {
+      await tester.tap(find.descendant(
+        of: row(d),
+        matching: find.byTooltip(l10n.common.more),
+      ));
+      await tester.pumpAndSettle();
+      expect(action.hitTestable(), findsOneWidget);
+    }
+
+    await tester.runAsync(() async {
+      await store.open();
+      await diaries.insertDiaries([a, b], index: .skip);
+      await tester.pumpWidget(TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: Scaffold(
+            body: DiaryLongRecords(
+              showAll: true,
+              selecting: false,
+              home: const SizedBox.shrink(),
+              store: store,
+            ),
+          ),
+        ),
+      ));
+      await _waitFor(tester, row(a));
+      await menu(a);
+      await store.setLongRecordArchived(a.id, archived: true);
+      expect(store.isLongRecordArchived(a.id), isTrue);
+      final pending = store.pendingOperationCount;
+      // Tap the already rendered menu before the next list frame.
+      await tester.tap(action.hitTestable());
+      await tester.pumpAndSettle();
+      expect(history, findsNothing);
+      expect(row(a), findsNothing);
+      expect(row(b), findsOneWidget);
+
+      await menu(b);
+      await tester.tap(action.hitTestable());
+      await _waitFor(tester, history);
+      expect(tester.widget<LongRecordHistoryPage>(history).topic.id, b.id);
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(row(b), findsOneWidget);
+      expect(store.pendingOperationCount, pending);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   testWidgets('archive and unarchive the same long record from its two lists', (
     tester,
   ) async {

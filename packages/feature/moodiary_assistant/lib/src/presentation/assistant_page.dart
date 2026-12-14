@@ -681,7 +681,9 @@ class _AssistantPageState extends State<AssistantPage> {
     _listKey.currentState?.pinToBottom();
   }
 
-  Future<ChatSession?> _ensureSession(String firstUserText) async {
+  String? _untitledSessionId;
+
+  Future<ChatSession?> _ensureSession() async {
     final existing = _session;
     if (existing != null) return existing;
     final provider = _provider;
@@ -694,7 +696,7 @@ class _AssistantPageState extends State<AssistantPage> {
     await getIt<ChatRepository>().upsertSession(session);
     _chat.sessionId = session.id;
     if (mounted) setState(() => _session = session);
-    unawaited(_generateTitle(session, firstUserText));
+    _untitledSessionId = session.id;
     return session;
   }
 
@@ -836,6 +838,7 @@ class _AssistantPageState extends State<AssistantPage> {
       imageName: imageName ?? '',
       createdAt: base,
     );
+    final draft = _inputController.value;
     _chat.add(userMsg);
     _inputController.clear();
     setState(() {
@@ -847,6 +850,11 @@ class _AssistantPageState extends State<AssistantPage> {
     await _generate(
       gen: gen,
       sessionSeedText: text.isEmpty ? imageLabel : text,
+      restoreDraft: () {
+        if (_inputController.text.isEmpty) _inputController.value = draft;
+        _pendingImageName ??= imageName;
+        _citedDiaryId ??= cited;
+      },
       userMessage: userMsg,
       placeholderAt: base.add(const Duration(milliseconds: 1)),
     );
@@ -917,6 +925,7 @@ class _AssistantPageState extends State<AssistantPage> {
     required String sessionSeedText,
     required AssistantTurn userMessage,
     required DateTime placeholderAt,
+    VoidCallback? restoreDraft,
   }) async {
     _listKey.currentState?.pinToBottom();
     final l10n = context.l10n;
@@ -975,11 +984,28 @@ class _AssistantPageState extends State<AssistantPage> {
       return;
     }
 
-    final session = await _ensureSession(sessionSeedText);
-    if (!mounted || gen != _generation) return;
-    if (session != null) {
-      await _chat.persist(userMessage);
+    final ChatSession? session;
+    try {
+      session = await _ensureSession();
       if (!mounted || gen != _generation) return;
+      if (session != null) await _chat.persist(userMessage);
+    } catch (_) {
+      if (!mounted || gen != _generation) return;
+      if (restoreDraft != null) {
+        _chat.remove(userMessage);
+        restoreDraft();
+      }
+      _finalizeStreaming(persist: false);
+      setState(() => _sending = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.dailynotes.saveFailed)),
+      );
+      return;
+    }
+    if (!mounted || gen != _generation) return;
+    if (session != null && _untitledSessionId == session.id) {
+      _untitledSessionId = null;
+      unawaited(_generateTitle(session, sessionSeedText));
     }
 
     final needApiKeyText = l10n.assistant.needApiKey;
@@ -2796,7 +2822,7 @@ class _HistoryRow extends _HistoryEntry {
 class _SessionListView extends StatefulWidget {
   final void Function(ChatSession session) onSelect;
 
-  final void Function(ChatSession session) onDelete;
+  final Future<void> Function(ChatSession session) onDelete;
 
   final EdgeInsetsGeometry padding;
 
@@ -2812,6 +2838,9 @@ class _SessionListView extends StatefulWidget {
 
 class _SessionListViewState extends State<_SessionListView> {
   List<ChatSession>? _sessions;
+  int _generation = 0;
+  bool _failed = false;
+  bool _retrying = false;
   StreamSubscription<void>? _sub;
 
   @override
@@ -2828,8 +2857,45 @@ class _SessionListViewState extends State<_SessionListView> {
   }
 
   Future<void> _load() async {
-    final sessions = await getIt<ChatRepository>().getAllSessions();
-    if (mounted) setState(() => _sessions = sessions);
+    final repository = getIt<ChatRepository>();
+    final ticket = ++_generation;
+    if (_failed && mounted) setState(() => _retrying = true);
+    final List<ChatSession> sessions;
+    try {
+      sessions = await repository.getAllSessions();
+    } catch (_) {
+      if (!mounted || ticket != _generation) return;
+      setState(() {
+        _failed = true;
+        _retrying = false;
+      });
+      return;
+    }
+    if (!mounted || ticket != _generation) return;
+    setState(() {
+      _sessions = sessions;
+      _failed = false;
+      _retrying = false;
+    });
+  }
+
+  final _deleting = <String>{};
+
+  Future<void> _delete(ChatSession session) async {
+    if (!mounted || !_deleting.add(session.id)) return;
+    try {
+      await widget.onDelete(session);
+    } catch (_) {
+      if (!mounted) return;
+      final zh = LocaleSettings.currentLocale == AppLocale.zh;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(zh ? '删除会话失败，请重新滑动重试。' : 'Could not delete chat. Swipe to retry.'),
+        ),
+      );
+    } finally {
+      _deleting.remove(session.id);
+    }
   }
 
   List<_HistoryEntry> _entries(List<ChatSession> sessions) {
@@ -2848,6 +2914,28 @@ class _SessionListViewState extends State<_SessionListView> {
   @override
   Widget build(BuildContext context) {
     final sessions = _sessions;
+    if (!_failed) return _content(sessions);
+    final labels = context.l10n.dailynotes;
+    return Column(
+      children: [
+        ListTile(
+          title: Text(labels.storeOpenFailed),
+          trailing: TextButton(
+            onPressed: _retrying ? null : _load,
+            child: Text(labels.retry),
+          ),
+        ),
+        if (sessions != null && sessions.isNotEmpty)
+          Expanded(
+            child: ExcludeFocus(
+              child: IgnorePointer(child: _content(sessions)),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _content(List<ChatSession>? sessions) {
     return switch (sessions) {
       null => const Center(child: CircularProgressIndicator()),
       [] => const _EmptySessions(),
@@ -2863,7 +2951,7 @@ class _SessionListViewState extends State<_SessionListView> {
                 session: session,
                 bucket: bucket,
                 onTap: () => widget.onSelect(session),
-                onDelete: () => widget.onDelete(session),
+                onDelete: () => _delete(session),
               ),
             },
           );
@@ -2926,7 +3014,7 @@ class _SessionTile extends StatelessWidget {
   final ChatSession session;
   final SessionHistoryBucket bucket;
   final VoidCallback onTap;
-  final VoidCallback onDelete;
+  final Future<void> Function() onDelete;
 
   const _SessionTile({
     required this.session,
@@ -2960,8 +3048,13 @@ class _SessionTile extends StatelessWidget {
     return Dismissible(
       key: ValueKey(session.id),
       direction: .endToStart,
-      confirmDismiss: (_) => _confirmDelete(context),
-      onDismissed: (_) => onDelete(),
+      confirmDismiss: (_) async {
+        if (await _confirmDelete(context) && context.mounted) {
+          await onDelete();
+        }
+        // Only the repository's post-commit refresh removes the row.
+        return false;
+      },
       background: ColoredBox(
         color: scheme.errorContainer,
         child: Align(
