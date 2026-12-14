@@ -169,6 +169,72 @@ void main() {
     expect(store.notes.single.documentJson, json);
   });
 
+  testWidgets('DN-226 note cursor is local and never applied on unlock', (tester) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    await store.open();
+    final doc = _document();
+    final json = jsonEncode(doc.toJson());
+    doc.dispose();
+    Future<DailyNote> seed() => store.saveRichNote(
+      title: '笔记', plainText: '正文', documentJson: json, documentVersion: 1,
+    );
+    final note = await seed();
+    final other = await seed();
+    final pending = store.pendingOperationCount;
+    await tester.binding.setSurfaceSize(const Size(430, 700));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+      await tester.binding.setSurfaceSize(null);
+    });
+    Future<DailyNotesDocumentCanvas> open() async {
+      await tester.pumpWidget(_app(RichNoteEditorPage(store: store, note: note)));
+      await tester.pumpAndSettle();
+      return tester.widget<DailyNotesDocumentCanvas>(find.byType(DailyNotesDocumentCanvas));
+    }
+    Future<void> unlock() async {
+      tester.testTextInput.log.clear();
+      await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.log.map((e) => e.method), isNot(contains('TextInput.show')));
+    }
+    final first = await open();
+    await _moveAndSave(tester);
+    final reading = 'dailynotes.reading.v1.${base64Url.encode(utf8.encode('note:${note.id}'))}';
+    final anchor = storage.data[reading];
+    expect(anchor, isNotNull);
+    await unlock();
+    expect(readNoteCursor(note, first.editor.document), isNull);
+    final line = find.textContaining('正文 26', findRichText: true).hitTestable();
+    await tester.tap(line.first);
+    await tester.pumpAndSettle();
+    final point = first.editor.selection!.start;
+    expect(point.path, [26]);
+    final key = 'dailynotes.noteCursor.v1.${note.id}';
+    final raw = storage.data[key] as String;
+    expect(raw, isNot(contains('正文')));
+    expect(storage.data[reading], anchor);
+    await tester.pumpWidget(const SizedBox());
+    final second = await open();
+    expect(second.editable, isFalse);
+    expect(_position(tester, 25), closeTo(0.2, 0.03));
+    final current = second.editor.document;
+    final saved = readNoteCursor(note, current)!;
+    expect(saved.path, point.path);
+    expect(saved.offset, point.offset);
+    expect(readNoteCursor(other, current), isNull);
+    final changed = _document('不同正文');
+    expect(readNoteCursor(note, changed), isNull);
+    changed.dispose();
+    await unlock();
+    expect(second.focusNode.hasFocus, isFalse);
+    expect(second.editor.selection, isNull);
+    expect(storage.data[key], raw);
+    expect(store.pendingOperationCount, pending);
+  });
+
   testWidgets('a reopened note follows its reading block after a saved edit', (
     tester,
   ) async {
@@ -657,8 +723,10 @@ void main() {
     await tester.pumpWidget(_app(RichNoteEditorPage(store: store, note: note)));
     await tester.pumpAndSettle();
     await _moveAndSave(tester);
-    final saved = Map<String, Object>.of(storage.data);
-    expect(saved, isNotEmpty);
+    final readingKey =
+        'dailynotes.reading.v1.${base64Url.encode(utf8.encode('note:${note.id}'))}';
+    final saved = storage.data[readingKey];
+    expect(saved, isNotNull);
     await tester.pumpWidget(const SizedBox());
     final changed = _document('已变化');
     final revised = await store.saveRichNote(
@@ -679,7 +747,7 @@ void main() {
           .any((item) => item.index == 0 && item.itemTrailingEdge > 0),
       isTrue,
     );
-    expect(storage.data, saved);
+    expect(storage.data[readingKey], saved);
   });
 
   testWidgets('failed position writes preserve the last stored position', (
@@ -872,9 +940,11 @@ void main() {
     _scroll(tester).itemScrollController.jumpTo(index: 25, alignment: 0.2);
     await tester.pump();
     final before = _position(tester, 25);
-    expect(storage.data, isEmpty);
+    final readingKey =
+        'dailynotes.reading.v1.${base64Url.encode(utf8.encode('note:${note.id}'))}';
+    expect(storage.data[readingKey], isNull);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    expect(storage.data, isNotEmpty);
+    expect(storage.data[readingKey], isNotNull);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(_app(RichNoteEditorPage(store: store, note: note)));

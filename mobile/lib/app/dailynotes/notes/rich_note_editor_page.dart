@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/gestures.dart' show PointerUpEvent;
+import 'package:moodiary_di/moodiary_di.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
@@ -10,6 +14,7 @@ import 'package:mui/mui.dart';
 import '../data/daily_notes_store.dart';
 import '../data/rich_document_guard.dart';
 import '../editor/document_canvas.dart';
+import '../editor/document_text_safety.dart';
 import '../editor/document_editor_back_controller.dart';
 import '../editor/document_history_actions.dart';
 import '../editor/document_outline_navigation.dart';
@@ -19,6 +24,37 @@ import '../recovery/emergency_document_exporter.dart';
 import '../recovery/emergency_note_export.dart';
 import 'document_bookmarks.dart';
 import 'rich_note_outline.dart';
+
+String _cursorKey(String id) => 'dailynotes.noteCursor.v1.$id';
+
+String _cursorDigest(String json) => sha256.convert(utf8.encode(json)).toString();
+
+bool _validCursor(Document doc, int index, int offset) {
+  if (index < 0 || index >= doc.root.children.length) return false;
+  final node = doc.root.children[index];
+  return node.type == ParagraphBlockKeys.type &&
+      isSafeDocumentTextRange(node, offset, offset);
+}
+
+// Read-only. Opening or unlocking a note never applies this position.
+Position? readNoteCursor(DailyNote note, Document doc) {
+  try {
+    final json = note.documentJson;
+    if (json == null || note.documentVersion != 1 || note.storageRevision == null ||
+        jsonEncode(doc.toJson()) != json) return null;
+    final raw = getIt.maybeGet<IKVStorage>()?.get<String>(_cursorKey(note.id));
+    if (raw == null) return null;
+    final data = jsonDecode(raw) as Map;
+    if (data['id'] != note.id || data['revision'] != note.storageRevision ||
+        data['digest'] != _cursorDigest(json)) return null;
+    final index = data['index'] as int;
+    final offset = data['offset'] as int;
+    if (!_validCursor(doc, index, offset)) return null;
+    return Position(path: [index], offset: offset);
+  } catch (_) {
+    return null;
+  }
+}
 
 /// AppFlowy document is the source of truth; text is only a list preview.
 class RichNoteEditorPage extends StatefulWidget {
@@ -133,6 +169,47 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       // Never write back a document we cannot decode safely.
       _editor = null;
     }
+  }
+
+  ({int pointer, Offset origin, Selection? before})? _cursorTap;
+
+  void _finishCursorTap(PointerUpEvent event) {
+    final tap = _cursorTap;
+    _cursorTap = null;
+    if (tap == null || tap.pointer != event.pointer ||
+        (event.position - tap.origin).distance > 12) return;
+    final editor = _editor;
+    if (editor == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(editor, _editor) || editor.isDisposed ||
+          !_editing || !_editorFocus.hasFocus || !_readingPositionSaved ||
+          ModalRoute.of(context)?.isCurrent != true) return;
+      final selection = editor.selection;
+      if (selection == null || !selection.isCollapsed || selection == tap.before ||
+          selection.start.path.length != 1) return;
+      final index = selection.start.path.first;
+      final offset = selection.start.offset;
+      try {
+        final note = widget.store.notes.firstWhere((n) => n.id == _id);
+        final json = note.documentJson;
+        if (note.storageRevision == null || note.storageRevision != _storageRevision ||
+            note.documentVersion != 1 || json == null ||
+            !_validCursor(editor.document, index, offset) ||
+            jsonEncode(editor.document.toJson()) != json) return;
+        final storage = getIt.maybeGet<IKVStorage>();
+        if (storage == null) return;
+        final key = _cursorKey(note.id);
+        final previous = storage.get<String>(key);
+        if (previous != null &&
+            (jsonDecode(previous)['revision'] as int) > note.storageRevision!) return;
+        storage.set<String>(key, jsonEncode({
+          'id': note.id, 'revision': note.storageRevision,
+          'digest': _cursorDigest(json), 'index': index, 'offset': offset,
+        }));
+      } catch (_) {
+        // Optional local metadata must not affect document saving.
+      }
+    });
   }
 
   void _changed() {
@@ -1098,7 +1175,13 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                         ),
                       ),
                     Expanded(
-                      child: DailyNotesDocumentCanvas(
+                      child: Listener(
+                        onPointerDown: (e) => _cursorTap = _editing
+                            ? (pointer: e.pointer, origin: e.position, before: editor.selection)
+                            : null,
+                        onPointerCancel: (_) => _cursorTap = null,
+                        onPointerUp: _finishCursorTap,
+                        child: DailyNotesDocumentCanvas(
                         backController: _editorBack,
                         outlineNavigation: _outlineNavigation,
                         editor: editor,
@@ -1139,6 +1222,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                               ),
                             ),
                           ],
+                        ),
                         ),
                       ),
                     ),
