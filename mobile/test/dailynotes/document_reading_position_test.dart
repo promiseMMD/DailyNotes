@@ -472,6 +472,82 @@ void main() {
     expect((await repository.getDiaryByBusinessId(diary.id))!.content, body);
   });
 
+  testWidgets('DN-226 saved diary cursor stays separate from reading', (tester) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final repository = DiaryRepository(db);
+    final document = _document();
+    final body = DailyNotesDocumentEnvelope.encode(document);
+    document.dispose();
+    final diary = Diary.create(
+      title: '日记',
+      content: body,
+      contentText: '正文',
+      imageName: [],
+      audioName: [],
+      videoName: [],
+      tags: [],
+      type: DiaryType.tiptap,
+    );
+    await repository.insertADiary(diary);
+    final initial = (await repository.getDiaryByBusinessId(diary.id))!;
+    await tester.binding.setSurfaceSize(const Size(430, 700));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await db.close();
+      await tester.binding.setSurfaceSize(null);
+    });
+    Future<DailyNotesDocumentCanvas> open() async {
+      tester.testTextInput.log.clear();
+      await tester.pumpWidget(_app(RichDiaryPage(repository: repository, diary: initial)));
+      await tester.pumpAndSettle();
+      final canvas = tester.widget<DailyNotesDocumentCanvas>(find.byType(DailyNotesDocumentCanvas));
+      expect(canvas.editable, isFalse);
+      expect(canvas.focusNode.hasFocus, isFalse);
+      expect(canvas.editor.selection, isNull);
+      expect(tester.testTextInput.log.map((e) => e.method), isNot(contains('TextInput.show')));
+      return canvas;
+    }
+    Future<void> unlock(DailyNotesDocumentCanvas canvas) async {
+      await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+      await tester.pumpAndSettle();
+      expect(canvas.focusNode.hasFocus, isFalse);
+      expect(canvas.editor.selection, isNull);
+      expect(tester.testTextInput.log.map((e) => e.method), isNot(contains('TextInput.show')));
+    }
+    final first = await open();
+    await _moveAndSave(tester);
+    final reading = 'dailynotes.reading.v1.${base64Url.encode(utf8.encode('diary:${initial.id}'))}';
+    final anchor = storage.data[reading];
+    expect(anchor, isNotNull);
+    final key = 'dailynotes.diaryCursor.v1.${initial.id}';
+    await unlock(first);
+    expect(storage.data[key], isNull);
+    await tester.tap(find.textContaining('正文 26', findRichText: true).hitTestable().first);
+    await tester.pumpAndSettle();
+    final point = first.editor.selection!.start;
+    expect(point.path, [26]);
+    final raw = storage.data[key] as String;
+    expect(raw, isNot(contains('正文')));
+    expect(storage.data[reading], anchor);
+    expect(storage.data['dailynotes.noteCursor.v1.${initial.id}'], isNull);
+    await tester.pumpWidget(const SizedBox());
+    final second = await open();
+    expect(_position(tester, 25), closeTo(0.2, 0.03));
+    final doc = second.editor.document;
+    final saved = readDiaryCursor(initial, doc)!;
+    expect(saved.path, point.path);
+    expect(saved.offset, point.offset);
+    expect(readDiaryCursor(initial.copyWith(id: 'other'), doc), isNull);
+    final changed = _document('不同正文');
+    expect(readDiaryCursor(initial.copyWith(
+      content: DailyNotesDocumentEnvelope.encode(changed),
+    ), changed), isNull);
+    changed.dispose();
+    await unlock(second);
+    expect(storage.data[key], raw);
+    expect(await repository.getDiaryByBusinessId(initial.id), initial);
+  });
+
   testWidgets('a saved diary edit carries its live reading position', (
     tester,
   ) async {

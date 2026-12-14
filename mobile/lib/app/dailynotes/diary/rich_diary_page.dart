@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
+import 'package:moodiary_di/moodiary_di.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
@@ -14,11 +17,42 @@ import '../editor/document_envelope.dart';
 import '../editor/document_history_actions.dart';
 import '../editor/document_outline_navigation.dart';
 import '../editor/document_recovery_view.dart';
+import '../editor/document_text_safety.dart';
 import '../notes/document_bookmarks.dart';
 import '../notes/rich_note_outline.dart';
 import '../recovery/emergency_document_exporter.dart';
 import '../recovery/emergency_note_export.dart';
 import 'diary_archive_action.dart';
+
+String _cursorKey(Diary diary) => 'dailynotes.diaryCursor.v1.${diary.id}';
+
+String _digest(Diary diary) => sha256.convert(utf8.encode(diary.content)).toString();
+
+bool _matches(Diary diary, af.Document doc, int index, int offset) {
+  if (!diary.show || diary.type != DiaryType.tiptap.value ||
+      index < 0 || index >= doc.root.children.length) return false;
+  final node = doc.root.children[index];
+  return node.type == af.ParagraphBlockKeys.type &&
+      isSafeDocumentTextRange(node, offset, offset) &&
+      DailyNotesDocumentEnvelope.encode(doc) == diary.content;
+}
+
+af.Position? readDiaryCursor(Diary diary, af.Document doc) {
+  try {
+    final raw = getIt.maybeGet<IKVStorage>()?.get<String>(_cursorKey(diary));
+    if (raw == null) return null;
+    final data = jsonDecode(raw) as Map;
+    if (data['id'] != diary.id ||
+        data['modified'] != diary.lastModified.microsecondsSinceEpoch ||
+        data['digest'] != _digest(diary)) return null;
+    final index = data['index'] as int;
+    final offset = data['offset'] as int;
+    if (!_matches(diary, doc, index, offset)) return null;
+    return af.Position(path: [index], offset: offset);
+  } catch (_) {
+    return null;
+  }
+}
 
 /// A diary's AppFlowy document autosaves as the actual diary, not as a draft.
 class RichDiaryPage extends StatefulWidget {
@@ -74,6 +108,45 @@ class _RichDiaryPageState extends State<RichDiaryPage>
       !_failed &&
       _pending == null &&
       _unconfirmed == null;
+
+  ({int pointer, Offset origin, af.Selection? before})? _tap;
+  int _gesture = 0;
+
+  Future<void> _rememberCursor(int gesture, af.Selection? before) async {
+    final editor = _editor;
+    final diary = _saved;
+    if (!mounted || editor == null || editor.isDisposed || diary == null ||
+        widget.diary?.id != diary.id) return;
+    final selection = editor.selection;
+    if (selection == null || selection == before || !selection.isCollapsed ||
+        selection.start.path.length != 1) return;
+    bool current() => mounted && gesture == _gesture && _editing &&
+        _readingPositionSaved && identical(diary, _saved) &&
+        identical(editor, _editor) && !editor.isDisposed && editor.editable &&
+        _focus.hasFocus && editor.selection == selection &&
+        ModalRoute.of(context)?.isCurrent == true;
+    if (!current()) return;
+    try {
+      final storage = getIt.maybeGet<IKVStorage>();
+      if (storage == null) return;
+      final key = _cursorKey(diary);
+      final previous = storage.get<String>(key);
+      final modified = diary.lastModified.microsecondsSinceEpoch;
+      if (previous != null &&
+          (jsonDecode(previous)['modified'] as int) > modified) return;
+      final stored = await widget.repository.getDiaryByBusinessId(diary.id);
+      final index = selection.start.path.first;
+      final offset = selection.start.offset;
+      if (!current() || stored != diary || storage.get<String>(key) != previous ||
+          !_matches(diary, editor.document, index, offset)) return;
+      storage.set<String>(key, jsonEncode({
+        'id': diary.id, 'modified': modified, 'digest': _digest(diary),
+        'index': index, 'offset': offset,
+      }));
+    } catch (_) {
+      // Unverified positions must not replace a saved cursor.
+    }
+  }
 
   @override
   void initState() {
@@ -641,7 +714,25 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                         ),
                       ),
                     Expanded(
-                      child: DailyNotesDocumentCanvas(
+                      child: Listener(
+                        onPointerDown: (e) {
+                          _gesture++;
+                          _tap = _editing && _readingPositionSaved
+                              ? (pointer: e.pointer, origin: e.position, before: editor.selection)
+                              : null;
+                        },
+                        onPointerCancel: (_) => _tap = null,
+                        onPointerUp: (e) {
+                          final tap = _tap;
+                          _tap = null;
+                          if (tap == null || tap.pointer != e.pointer ||
+                              (tap.origin - e.position).distance > 12) return;
+                          final gesture = _gesture;
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            unawaited(_rememberCursor(gesture, tap.before));
+                          });
+                        },
+                        child: DailyNotesDocumentCanvas(
                         backController: _editorBack,
                         outlineNavigation: _outlineNavigation,
                         editor: editor,
@@ -684,6 +775,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                               ),
                             ),
                           ],
+                        ),
                         ),
                       ),
                     ),
