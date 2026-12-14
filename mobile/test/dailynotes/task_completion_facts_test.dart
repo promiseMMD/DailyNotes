@@ -21,6 +21,56 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
+  test('DN-056 declared types survive reopen and freeze at completion', () async {
+    final dir = Directory.systemTemp.createTempSync('dn-types-');
+    final file = File('${dir.path}/tasks.sqlite');
+    var db = MoodiaryDatabase.forTesting(NativeDatabase(file));
+    var store = DailyNotesStore(db);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+      dir.deleteSync(recursive: true);
+    });
+    await store.open();
+    final plain = await store.saveTask(title: 'Same');
+    expect(plain.toJson(), isNot(contains('recurrence')));
+    final unknown = {...plain.toJson(), 'id': 'unknown', 'recurrence': 'future'};
+    await db.customStatement('INSERT INTO dn_records VALUES (?, ?, ?, ?)', [
+      'unknown', 'task', 1, jsonEncode(unknown),
+    ]);
+    await store.refresh();
+    await store.saveTask(id: 'unknown', title: 'Edited');
+    await store.setTaskCompleted('unknown', true);
+    final ids = <TaskRecurrence, String>{};
+    for (final type in TaskRecurrence.values) {
+      final task = await store.saveTask(title: 'Same', recurrence: type);
+      ids[type] = task.id;
+      await store.saveTask(id: task.id, title: 'Before');
+      await store.setTaskCompleted(task.id, true);
+    }
+    store.dispose();
+    await db.close();
+    db = MoodiaryDatabase.forTesting(NativeDatabase(file));
+    store = DailyNotesStore(db);
+    await store.open();
+    DailyTask current(String id) => store.tasks.singleWhere((t) => t.id == id);
+    expect(current(plain.id).recurrence, isNull);
+    expect(current('unknown').recurrence, isNull);
+    expect((await store.taskCompletions('unknown')).single.snapshot.recurrence, isNull);
+    for (final entry in ids.entries) {
+      final id = entry.value;
+      expect(current(id).recurrence, entry.key);
+      final other = TaskRecurrence.values.singleWhere((v) => v != entry.key);
+      await store.saveTask(id: id, title: 'After', recurrence: other,
+          preserveExistingCompletion: true);
+      expect(current(id).recurrence, other);
+      final frozen = (await store.taskCompletions(id)).single.snapshot;
+      expect(frozen.id, id);
+      expect(frozen.title, 'Before');
+      expect(frozen.recurrence, entry.key);
+    }
+  });
+
   test(
     'cross-task read preserves separate revisions and frozen snapshots',
     () async {

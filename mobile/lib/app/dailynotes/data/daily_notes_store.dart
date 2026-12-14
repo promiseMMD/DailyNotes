@@ -217,11 +217,20 @@ TaskReminder? _readReminder(Map<String, dynamic> value) {
   return (day: day, hour: hour, minute: minute);
 }
 
+enum TaskRecurrence { fixedCalendar, afterCompletion }
+
+TaskRecurrence? _recurrence(Object? value) => switch (value) {
+  'fixedCalendar' => TaskRecurrence.fixedCalendar,
+  'afterCompletion' => TaskRecurrence.afterCompletion,
+  _ => null,
+};
+
 @immutable
 class DailyTask {
   final String id, title, body, listName;
   final bool completed;
   final TaskReminder? reminder;
+  final TaskRecurrence? recurrence;
   final DateTime createdAt, updatedAt;
   final DateTime? dueAt, deletedAt, completedAt;
   const DailyTask({
@@ -234,6 +243,7 @@ class DailyTask {
     required this.updatedAt,
     this.dueAt,
     this.reminder,
+    this.recurrence,
     this.deletedAt,
     this.completedAt,
   });
@@ -248,6 +258,7 @@ class DailyTask {
     updatedAt: _date(value, 'updatedAt'),
     dueAt: _optionalDate(value, 'dueAt'),
     reminder: _readReminder(value),
+    recurrence: _recurrence(value['recurrence']),
     deletedAt: _optionalDate(value, 'deletedAt'),
     completedAt: _optionalDate(value, 'completedAt'),
   );
@@ -257,6 +268,7 @@ class DailyTask {
     'body': body,
     'listName': listName,
     'completed': completed,
+    if (recurrence != null) 'recurrence': recurrence!.name,
     if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
@@ -1545,6 +1557,7 @@ class DailyNotesStore extends ChangeNotifier {
     String body = '',
     DateTime? dueAt,
     TaskReminder? reminder,
+    TaskRecurrence? recurrence,
     bool clearReminder = false,
     String listName = '默认清单',
     bool completed = false,
@@ -1575,6 +1588,7 @@ class DailyNotesStore extends ChangeNotifier {
       title: title.trim(),
       body: body,
       dueAt: dueAt,
+      recurrence: recurrence ?? _recurrence(old?['recurrence']),
       reminder: clearReminder
           ? null
           : reminder ?? (old == null ? null : _readReminder(old)),
@@ -1588,7 +1602,12 @@ class DailyNotesStore extends ChangeNotifier {
       createdAt: old == null ? now : _date(old, 'createdAt'),
       updatedAt: now,
     );
-    state.putTask(task.toJson());
+    final payload = task.toJson();
+    // Preserve opaque values from newer clients on unrelated edits.
+    if (task.recurrence == null && old != null && old.containsKey('recurrence')) {
+      payload['recurrence'] = old['recurrence'];
+    }
+    state.putTask(payload);
     return task;
   });
 
