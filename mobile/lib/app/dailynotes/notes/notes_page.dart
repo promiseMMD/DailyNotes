@@ -1226,6 +1226,13 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     }
 
     await attempt(selected);
+    if (!historyWriteFailed && failedIds.isNotEmpty) {
+      try {
+        await store.registerLinkBatch(topicId, batchId, failedIds);
+      } catch (_) {
+        historyWriteFailed = true;
+      }
+    }
     if (!mounted) return;
     final t = context.l10n.dailynotes;
 
@@ -1637,6 +1644,15 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       }
     }
 
+    if (!historyWriteFailed && failed.isNotEmpty) {
+      try {
+        await store.registerLinkBatch(
+          topicId, batchId, failed.map((e) => e.item.key), unlink: true,
+        );
+      } catch (_) {
+        historyWriteFailed = true;
+      }
+    }
     if (!mounted || currentTopicId != topicId) return;
     setState(() {});
 

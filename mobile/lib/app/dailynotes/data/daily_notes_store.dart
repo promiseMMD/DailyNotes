@@ -1343,7 +1343,7 @@ class DailyNotesStore extends ChangeNotifier {
       // Only a guarded retry in the original batch can resolve this failure.
       // This update and the actual link/outbox writes commit or roll back together.
       if (retryBatchId != null && expected != null && state.linkWrites.isNotEmpty) {
-        await _resolveLinkFailure(expected.topicId, retryBatchId, noteId, false);
+        await _resolveLinkFailure(expected.topicId, retryBatchId, noteId, false, now);
       }
     });
   }
@@ -1384,14 +1384,67 @@ class DailyNotesStore extends ChangeNotifier {
     );
   }
 
-  /// Retry precisely the relation that failed, not a subsequently changed one.
-  Future<void> _resolveLinkFailure(
-    String topicId, String batchId, String noteId, bool unlink,
-  ) => database.customStatement(
-    "UPDATE dn_metadata SET value = 'resolved' WHERE key = ? AND value = 'failed'",
-    ['${_linkPrefix(topicId, unlink)}$batchId:$noteId'],
-  );
+  Future<Map<String, String>> _batchItems(String prefix) async {
+    final rows = await database.customSelect(
+      'SELECT key, value FROM dn_metadata WHERE instr(key, ?) = 1 ORDER BY key',
+      variables: [Variable.withString(prefix)],
+    ).get();
+    return {
+      for (final row in rows)
+        row.read<String>('key').substring(prefix.length): row.read<String>('value'),
+    };
+  }
 
+  // Only called after the entire initial pass and all failure writes succeeded.
+  Future<void> registerLinkBatch(
+    String topicId, String batchId, Iterable<String> failures, {
+    bool unlink = false,
+  }) => _serialize(() async {
+    if (!_opened) throw StateError('dailynotes_not_open');
+    final prefix = '${_linkPrefix(topicId, unlink)}$batchId:';
+    final ids = failures.toSet();
+    if (ids.isEmpty) return;
+    await database.transaction(() async {
+      final items = await _batchItems(prefix);
+      if (items.length != ids.length || !ids.containsAll(items.keys)) {
+        throw StateError('incomplete_link_batch');
+      }
+      // Conflict or unknown status cannot qualify this batch for expiry.
+      if (items.values.any((v) => v != 'failed')) return;
+      await database.customStatement(
+        'INSERT INTO dn_metadata (key, value) VALUES (?, ?)',
+        ['registered:$prefix', jsonEncode(items.keys.toList())],
+      );
+    });
+  });
+
+  Future<void> _resolveLinkFailure(
+    String topicId, String batchId, String noteId, bool unlink, DateTime now,
+  ) async {
+    final prefix = '${_linkPrefix(topicId, unlink)}$batchId:';
+    final changed = await database.customUpdate(
+      "UPDATE dn_metadata SET value = 'resolved' WHERE key = ? AND value = 'failed'",
+      variables: [Variable.withString('$prefix$noteId')],
+    );
+    if (changed != 1) return;
+    final registration = await database.customSelect(
+      'SELECT value FROM dn_metadata WHERE key = ?',
+      variables: [Variable.withString('registered:$prefix')],
+    ).getSingleOrNull();
+    if (registration == null) return;
+    final items = await _batchItems(prefix);
+    if (!items.containsKey(noteId) ||
+        items.values.any((v) => v != 'resolved') ||
+        registration.read<String>('value') != jsonEncode(items.keys.toList())) {
+      return;
+    }
+    await database.customStatement(
+      'INSERT INTO dn_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING',
+      ['settled:$prefix', now.toUtc().toIso8601String()],
+    );
+  }
+
+  /// Retry precisely the relation that failed, not a subsequently changed one.
   Future<bool> retryTopicUnlink(TopicUnlinkSnapshot expected, {String? batchId}) =>
       _commit((state, now) async {
         if (_topicUnlinkSnapshot(state, expected.noteId, expected.topicId) !=
@@ -1408,7 +1461,7 @@ class DailyNotesStore extends ChangeNotifier {
         );
         state.linkWrites.add(link.id);
         if (batchId != null) {
-          await _resolveLinkFailure(expected.topicId, batchId, expected.noteId, true);
+          await _resolveLinkFailure(expected.topicId, batchId, expected.noteId, true, now);
         }
         return true;
       });

@@ -24,6 +24,72 @@ void main() {
     await db.close();
   });
 
+  test('DN-109 only final guarded retry starts the UTC clock', () async {
+    final topic = await store.createTopic('T');
+    final a = await store.saveNote(title: 'A', body: 'a');
+    final b = await store.saveNote(title: 'B', body: 'b');
+    final snapshots = store.linkCandidates(topic.id, [a, b]);
+    Future<void> retry(String id) => store.linkNoteToTopics(
+      id, [topic.id], expected: snapshots[id]!, retryBatchId: 'batch',
+    );
+    Future<Map<String, String>> times() async => {
+      for (final row in await db.customSelect(
+        "SELECT key, value FROM dn_metadata WHERE key LIKE 'settled:%'",
+      ).get()) row.read<String>('key'): row.read<String>('value'),
+    };
+    for (final id in [a.id, b.id]) {
+      await store.recordLinkFailure(topic.id, 'batch', id, conflict: false);
+    }
+    await store.registerLinkBatch(topic.id, 'batch', [a.id, b.id]);
+    await retry(a.id);
+    expect(await times(), isEmpty);
+    final rejecting = DailyNotesStore(db, beforeOutboxWrite: () async {
+      throw StateError('reject');
+    });
+    addTearDown(rejecting.dispose);
+    await rejecting.open();
+    await expectLater(rejecting.linkNoteToTopics(
+      b.id, [topic.id], expected: snapshots[b.id]!, retryBatchId: 'batch',
+    ), throwsStateError);
+    expect(await times(), isEmpty);
+    expect((await store.pendingLinkBatches(topic.id))['batch'], {b.id: false});
+    await retry(b.id);
+    final saved = await times();
+    expect(saved, {'settled:link-add:${topic.id}:batch:': '2026-11-15T00:00:00.000Z'});
+    await expectLater(retry(b.id), throwsA(isA<NoteLinkConflict>()));
+    expect(await times(), saved);
+
+    await store.recordLinkFailure(topic.id, 'batch', b.id, conflict: false, unlink: true);
+    await store.registerLinkBatch(topic.id, 'batch', [b.id], unlink: true);
+    final original = store.topicUnlinkSnapshot(b.id, topic.id)!;
+    expect(await store.retryTopicUnlink(original, batchId: 'batch'), isTrue);
+    expect(await times(), {
+      ...saved,
+      'settled:link-remove:${topic.id}:batch:': '2026-11-15T00:00:00.000Z',
+    });
+  });
+
+  test('DN-109 legacy, incomplete and conflicting batches stay undated', () async {
+    final topic = await store.createTopic('T');
+    for (final batch in ['legacy', 'incomplete', 'conflict']) {
+      final n = await store.saveNote(title: batch, body: 'x');
+      await store.recordLinkFailure(topic.id, batch, n.id, conflict: false);
+      if (batch == 'incomplete') {
+        await expectLater(store.registerLinkBatch(topic.id, batch, [n.id, 'missing']),
+            throwsStateError);
+      } else if (batch == 'conflict') {
+        await store.recordLinkFailure(topic.id, batch, 'other', conflict: false);
+        await store.registerLinkBatch(topic.id, batch, [n.id, 'other']);
+        await store.recordLinkFailure(topic.id, batch, 'other', conflict: true);
+      }
+      await store.linkNoteToTopics(n.id, [topic.id],
+          expected: store.linkCandidates(topic.id, [n])[n.id]!, retryBatchId: batch);
+    }
+    expect(await db.customSelect(
+      "SELECT key FROM dn_metadata WHERE key LIKE 'settled:%'",
+    ).get(), isEmpty);
+  });
+
   test('R142 additive topic selection rejects a stale choice atomically', () async {
     final note = await store.saveNote(title: 'Original', body: 'original');
     final parent = await store.createTopic('Parent');
