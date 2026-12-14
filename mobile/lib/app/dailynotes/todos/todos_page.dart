@@ -247,7 +247,12 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
           ),
         if (undated.isNotEmpty)
           _section(context.l10n.dailynotes.noDate, undated),
-        if (onDay.isEmpty && undated.isEmpty && completed.isEmpty) _empty(),
+        if (onDay.isEmpty &&
+            undated.isEmpty &&
+            completed.isEmpty &&
+            upcomingCount == 0 &&
+            (_selectedDay != today || overdueCount == 0))
+          _empty(),
         if (completed.isNotEmpty) _completedSection(completed),
       ],
     );

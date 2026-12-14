@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
@@ -51,6 +52,62 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('long Chinese tags keep +2 visible and searchable at 320dp 2x', (
+    tester,
+  ) async {
+    const tags = [
+      '这是一个很长的中文标签用于记录每一次跨城市旅行的沿途见闻',
+      '这是另一个很长的中文标签用于整理每一季度的阅读计划和心得',
+      '山间星空',
+      '潮汐观测',
+    ];
+    final note = (await tester.runAsync(() async {
+      await store.saveNote(title: '对照', body: '其他内容');
+      return store.saveNote(title: '手记', body: '正文', tags: tags);
+    }))!;
+    Future<int?> writes() => tester.runAsync(() async => (await db.customSelect(
+      'SELECT total_changes() AS n',
+    ).getSingle()).read<int>('n'));
+    final before = (await writes())!;
+    await mountNotes(tester);
+    tester.view.physicalSize = const Size(320, 800);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+
+    final card = find.widgetWithText(DailyNoteCard, note.title);
+    Finder inside(Finder f) => find.descendant(of: card, matching: f);
+    final labels = inside(find.text('#${tags[0]}  #${tags[1]}'));
+    final counter = inside(find.text('+2'));
+    await tester.ensureVisible(counter);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final rect = tester.getRect(counter);
+    expect(rect.left, greaterThanOrEqualTo(tester.getRect(labels).right));
+    expect(rect.right, lessThanOrEqualTo(tester.getRect(card).right));
+    expect(rect.intersect(const Rect.fromLTWH(0, 0, 320, 800)), rect);
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: counter, matching: find.byType(RichText)),
+    );
+    expect(rect.width, greaterThan(0));
+    expect(rect.height, greaterThan(0));
+    expect(paragraph.getMaxIntrinsicWidth(double.infinity), lessThanOrEqualTo(rect.width + 0.01));
+    for (final tag in tags.skip(2)) {
+      expect(inside(find.textContaining(tag)), findsNothing);
+    }
+
+    await tester.tap(find.byTooltip(l10n.dailynotes.searchNotes));
+    await tester.pumpAndSettle();
+    for (final tag in tags.skip(2)) {
+      await tester.enterText(find.byType(TextField), '#$tag');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.widget<DailyNoteCard>(find.byType(DailyNoteCard)).note.id, note.id);
+      expect(inside(find.textContaining(tag)), findsNothing);
+    }
+    expect(await writes(), before);
+  });
 
   testWidgets('opening and closing note search announce distinct actions', (
     tester,

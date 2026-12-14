@@ -23,7 +23,100 @@ Future<void> _waitFor(WidgetTester tester, Finder finder) async {
   expect(finder, findsOneWidget);
 }
 
+class _FailOneRefresh extends DiaryRepository {
+  _FailOneRefresh(MoodiaryDatabase db) : super(db);
+
+  bool failNext = false;
+
+  @override
+  Future<List<Diary>> getAllDiaries() async {
+    if (failNext) {
+      failNext = false;
+      throw StateError('synthetic read failure');
+    }
+    return super.getAllDiaries();
+  }
+}
+
 void main() {
+  testWidgets('failed refresh keeps pinned record disabled until retry', (
+    tester,
+  ) async {
+    await LocaleSettings.setLocale(AppLocale.zh);
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final diaries = _FailOneRefresh(db);
+    getIt.registerSingleton<MoodiaryDatabase>(db);
+    getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
+    getIt.registerSingleton<DiaryRepository>(diaries);
+    addTearDown(getIt.reset);
+    addTearDown(db.close);
+    final topic = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: '旧标题',
+      tags: [ModDiary.topicTag, ModDiary.pinTag],
+    );
+    final row = find.byKey(ValueKey('long-record-${topic.id}-home'));
+    IconButton append() => tester.widget<IconButton>(find.descendant(
+      of: row,
+      matching: find.byWidgetPredicate(
+        (w) => w is IconButton && w.tooltip == l10n.month.append,
+      ),
+    ));
+    Future<int> writes() async => (await db.customSelect(
+      'SELECT total_changes() AS n',
+    ).getSingle()).read<int>('n');
+    var taps = 0;
+    await tester.runAsync(() async {
+      await diaries.insertDiaries([topic], index: .skip);
+      await tester.pumpWidget(TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: Scaffold(
+            body: DiaryLongRecords(
+              showAll: false,
+              selecting: false,
+              home: TextButton(onPressed: () => taps++, child: const Text('日记')),
+            ),
+          ),
+        ),
+      ));
+      await _waitFor(tester, row);
+      expect(append().onPressed, isNotNull);
+      diaries.failNext = true;
+      await diaries.updateADiary(
+        newDiary: topic.copyWith(title: '新标题'),
+        index: .skip,
+      );
+      final before = await writes();
+      final failure = find.text(l10n.dailynotes.diaryLongRecordsLoadFailed);
+      await _waitFor(tester, failure);
+      expect(find.text('旧标题'), findsOneWidget);
+      expect(tester.widget<ListTile>(row).onTap, isNull);
+      expect(append().onPressed, isNull);
+      await tester.tap(find.text('日记'));
+      await tester.pump();
+      expect(taps, 1);
+      await tester.tap(find.widgetWithText(TextButton, l10n.dailynotes.retry));
+      await _waitFor(tester, find.text('新标题'));
+      expect(failure, findsNothing);
+      expect(find.text('旧标题'), findsNothing);
+      expect(tester.widget<ListTile>(row).onTap, isNotNull);
+      expect(append().onPressed, isNotNull);
+      expect(await writes(), before);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   testWidgets('stale history menu cannot open an archived long record', (
     tester,
   ) async {

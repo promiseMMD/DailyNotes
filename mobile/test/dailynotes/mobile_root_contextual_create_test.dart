@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_assistant/moodiary_assistant.dart';
@@ -184,6 +185,7 @@ void main() {
   Future<GoRouter> mount(
     WidgetTester tester, {
     Size size = const Size(430, 900),
+    bool initDialogs = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -207,7 +209,11 @@ void main() {
             builder: (context, child) =>
                 // Match the application's current Material wrapper.
                 // ignore: deprecated_member_use
-                MaterialUiCompatibilityBridge(child: child!),
+                MaterialUiCompatibilityBridge(
+                  child: initDialogs
+                      ? FlutterSmartDialog.init()(context, child!)
+                      : child!,
+                ),
           ),
         ),
       ),
@@ -378,6 +384,89 @@ void main() {
     await backToTab(tester, 1, action, useToolbar: true);
     expect(page.store.tasks, isEmpty);
   });
+
+  testWidgets('bottom todo saves one visible task on the selected day', (
+    tester,
+  ) async {
+    await mount(tester);
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.todosTitle, 1);
+
+    final today = DateTime.now();
+    final day = today.day == 15 ? 14 : 15;
+    final chosenDay = DateTime(today.year, today.month, day);
+    final chooser = find.byTooltip(text.chooseDate);
+    Future<void> selectChosenDay() async {
+      await tester.tap(chooser);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(CalendarDatePicker),
+          matching: find.text(day.toString()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(chooser);
+      await tester.pumpAndSettle();
+    }
+
+    await selectChosenDay();
+
+    await tapAction(tester, text.addTask);
+    final editor = find.byType(DailyNotesTodoEditorPage);
+    expect(editor, findsOneWidget);
+    final page = tester.widget<DailyNotesTodoEditorPage>(editor);
+    expect(page.task, isNull);
+    expect(page.initialDueDate, taskCalendarDay(chosenDay));
+    expect(page.store.tasks, isEmpty);
+
+    const title = 'R11 synthetic alternate-day todo';
+    await tester.enterText(
+      find.descendant(of: editor, matching: find.byType(TextField)).first,
+      title,
+    );
+    final editorAppBar = find.descendant(
+      of: editor,
+      matching: find.byType(AppBar),
+    );
+    final save = find.descendant(
+      of: editorAppBar,
+      matching: find.widgetWithText(TextButton, text.save),
+    );
+    expect(save, findsOneWidget);
+    await tester.tap(save);
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(editor, findsNothing);
+    expect(find.byType(MobileRootShell), findsOneWidget);
+    expect(tester.widget<MNavBar>(find.byType(MNavBar)).selectedIndex, 1);
+    expect(navItem(find.byTooltip(text.addTask)), findsOneWidget);
+    final chosenDateLabel = MaterialLocalizations.of(tester.element(chooser))
+        .formatFullDate(chosenDay);
+    expect(find.text(chosenDateLabel), findsOneWidget);
+    final savedTask = find.text(title).hitTestable();
+    expect(savedTask, findsOneWidget);
+    expect(page.store.tasks, hasLength(1));
+    final task = page.store.tasks.single;
+    expect(task.title, title);
+    expect(taskCalendarDay(task.dueAt!), taskCalendarDay(chosenDay));
+    expect(page.store.pendingOperationCount, 1);
+
+    // The Today tab may show an overdue shortcut, but never the task tile
+    // for this non-today date. Revisiting the date shows the same task.
+    final id = task.id;
+    await tester.tap(find.widgetWithText(TextButton, text.today));
+    await tester.pumpAndSettle();
+    expect(find.text(title), findsNothing);
+    await selectChosenDay();
+    expect(find.text(chosenDateLabel), findsOneWidget);
+    expect(savedTask, findsOneWidget);
+    expect(page.store.tasks.single.id, id);
+    expect(page.store.pendingOperationCount, 1);
+    await expectTabAndUnmount(tester, 1, text.addTask);
+  });
+
 
   testWidgets('ordinary note search distinguishes matching titles by path', (
     tester,
@@ -2754,6 +2843,134 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('topic link retry writes only confirmed unchanged failures', (
+    tester,
+  ) async {
+    final other = DailyNotesStore(database);
+    addTearDown(other.dispose);
+    await other.open();
+    final topic = await other.createTopic('Retry target');
+    final notes = [
+      for (final name in ['First', 'Safe', 'Removed', 'Later', 'Changed'])
+        await other.saveNote(title: name, body: 'Original $name'),
+    ];
+    final initial = other.pendingOperationCount;
+    await mount(tester, size: const Size(430, 1100));
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.notesTitle, 2);
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    Finder button(String label) => find.widgetWithText(TextButton, label);
+    Finder check(int i) => find.widgetWithText(CheckboxListTile, notes[i].title);
+    Future<void> verify(int writes, List<int> indices) async {
+      await other.refresh();
+      expect(other.pendingOperationCount, writes);
+      expect(
+        other.notesForTopic(topic.id).map((n) => n.id),
+        unorderedEquals(indices.map((i) => notes[i].id)),
+      );
+      expect(
+        {for (final n in other.notes) n.id: n.body},
+        {for (final n in notes) n.id: n.body},
+      );
+    }
+
+    await tap(find.widgetWithText(Tab, t.knowledgeBase));
+    await tap(find.widgetWithText(ListTile, topic.title));
+    await tap(button(t.linkNotes));
+    for (var i = 0; i < notes.length; i++) {
+      await tap(check(i));
+    }
+    await database.customStatement('''
+      CREATE TEMP TRIGGER reject_links BEFORE INSERT ON dn_links
+      WHEN NEW.note_id != '${notes.first.id}'
+      BEGIN SELECT RAISE(ABORT, 'synthetic refusal'); END
+    ''');
+    await tap(button(t.confirm));
+    await database.customStatement('DROP TRIGGER reject_links');
+    await verify(initial + 1, [0]);
+    expect(find.text(t.batchLinkResult(linked: 1, failed: 4)), findsOneWidget);
+    final retry = button(t.batchMoveRetrySelected);
+    expect(retry, findsOneWidget);
+    expect(tester.widget<TextButton>(retry).onPressed, isNull);
+
+    Future<void> select(List<int> indices) async {
+      await tap(find.text(t.topicUnlinkFailureDetails));
+      expect(check(0), findsNothing);
+      for (final i in indices) {
+        await tap(check(i));
+      }
+      await tap(retry);
+    }
+
+    await select([1]);
+    await tap(button(t.cancel));
+    await verify(initial + 1, [0]);
+    expect(find.text(t.batchLinkResult(linked: 1, failed: 4)), findsOneWidget);
+    expect(find.text('本次重试'), findsNothing);
+    final history = find.text('重试记录');
+    expect(history, findsNothing);
+    await select([2, 1]);
+    await other.linkNote(notes[2].id, topic.id);
+    await other.unlinkNote(notes[2].id, topic.id);
+    final before = other.pendingOperationCount;
+    await tap(button(t.confirm));
+    await verify(before + 1, [0, 1]);
+    final overall = find.text(t.batchLinkResult(linked: 2, failed: 3));
+    expect(overall, findsOneWidget);
+    await tap(find.text('本次重试'));
+    expect(overall, findsNothing);
+    expect(find.text(t.batchLinkResult(linked: 1, failed: 0)), findsOneWidget);
+    expect(find.text('跳过 (1)'), findsOneWidget);
+    expect(retry, findsNothing);
+    await tap(find.text('累计结果'));
+    expect(overall, findsOneWidget);
+    await verify(before + 1, [0, 1]);
+
+    await tap(find.text(t.topicUnlinkFailureDetails));
+    expect(find.text(l10n.dailynotesNavigation.recycleRevisionConflict), findsOneWidget);
+    expect(check(1), findsNothing);
+    expect(check(2), findsNothing);
+    await tap(check(3));
+    await tap(retry);
+    await tap(button(t.confirm));
+    await verify(before + 2, [0, 1, 3]);
+    final first = find.text('第 1 次重试');
+    final second = find.text('第 2 次重试');
+    expect(history, findsOneWidget);
+    expect(first, findsNothing);
+    await tap(history);
+    expect(second, findsOneWidget);
+    expect(find.text('第 3 次重试'), findsNothing);
+    final summary = find.text(t.batchLinkResult(linked: 1, failed: 0));
+    expect(summary, findsNothing);
+    await tap(first);
+    expect(summary, findsOneWidget);
+    expect(find.text('跳过 (1)'), findsOneWidget);
+    await tap(first);
+    await tap(second);
+    expect(summary, findsOneWidget);
+    expect(find.text('跳过 (0)'), findsOneWidget);
+    await tap(history);
+    await verify(before + 2, [0, 1, 3]);
+    await select([4]);
+    await other.deleteTopic(topic.id);
+    await other.restoreTopic(topic.id);
+    final changed = other.pendingOperationCount;
+    await tap(button(t.confirm));
+    await verify(changed, [0, 1, 3]);
+    expect(find.text(t.batchLinkResult(linked: 3, failed: 2)), findsOneWidget);
+    expect(retry, findsNothing);
+    await tap(button(t.confirm));
+    await expectTabAndUnmount(tester, 2, t.create);
+  });
+
   testWidgets('topic links show truthful partial result after a failed write', (
     tester,
   ) async {
@@ -2981,6 +3198,20 @@ void main() {
           expect(idsFor(topic.id), {failedNotes.first.id});
           expect(idsFor(other.id), allIds);
           expect(store.pendingOperationCount, pending + 2);
+          void counts(int success, int failure) {
+            expect(inside(result, find.text('${text.unlink}: $success')), findsOneWidget);
+            expect(inside(result, find.text('${text.saveFailed}: $failure')), findsOneWidget);
+          }
+          counts(2, 1);
+          expect(inside(result, find.text('重试记录 (1)')), findsOneWidget);
+          await tap(inside(result, find.text('本次重试')));
+          counts(1, 0);
+          expect(inside(result, find.text('跳过: 0')), findsOneWidget);
+          await tap(inside(result, find.text('累计结果')));
+          counts(2, 1);
+          expect(idsFor(topic.id), {failedNotes.first.id});
+          expect(idsFor(other.id), allIds);
+          expect(store.pendingOperationCount, pending + 2);
           await tap(inside(result, retry));
           expect(choice(failedNotes.last), findsNothing);
           await tap(action(retryConfirm, text.confirm));
@@ -2989,6 +3220,25 @@ void main() {
           expect({for (final n in store.notes) n.id: n.body}, originals);
           expect(store.pendingOperationCount, pending + 3);
           expect(inside(result, retry), findsNothing);
+          final history = inside(result, find.text('重试记录 (2)'));
+          final firstRetry = inside(result, find.text('第 1 次重试'));
+          final secondRetry = inside(result, find.text('第 2 次重试'));
+          expect(firstRetry, findsNothing);
+          await tester.ensureVisible(history);
+          await tester.pumpAndSettle();
+          await tap(history);
+          final summary = inside(result, find.text('成功 1，失败 0，跳过 0'));
+          expect(summary, findsNothing);
+          for (final entry in [firstRetry, secondRetry]) {
+            await tester.ensureVisible(entry);
+            await tester.pumpAndSettle();
+            await tap(entry);
+            expect(summary, findsOneWidget);
+            await tap(entry);
+          }
+          expect(idsFor(topic.id), isEmpty);
+          expect(idsFor(other.id), allIds);
+          expect(store.pendingOperationCount, pending + 3);
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pumpAndSettle();
@@ -3051,6 +3301,8 @@ void main() {
         expect(inside(retryConfirm, find.text(kept.title)), findsOneWidget);
         expect(inside(retryConfirm, find.text(unlinked.title)), findsNothing);
         await tap(action(retryConfirm, text.cancel));
+        expect(inside(result, find.text('本次重试')), findsNothing);
+        expect(find.byKey(const ValueKey('topic-unlink-history')), findsNothing);
         expect(result, findsOneWidget);
         expect(store.pendingOperationCount, pending + 1);
         await tap(inside(result, retry));
@@ -3062,6 +3314,10 @@ void main() {
         if (stale) {
           expectCount('success', 1);
           expectCount('failure', 1);
+          await tap(inside(result, find.text('本次重试')));
+          expectCount('success', 0);
+          expectCount('failure', 0);
+          expect(inside(result, find.text('跳过: 1')), findsOneWidget);
           expect(inside(result, retry), findsNothing);
           expect(idsFor(topic.id), {fixed.id, kept.id});
           expect(idsFor(other.id), allIds);
@@ -3702,6 +3958,76 @@ void main() {
     final sessions = await tester.runAsync(chats.getAllSessions);
     expect(sessions, isEmpty);
     await backToTab(tester, 3, labels.newChat);
+  });
+
+  testWidgets('assistant reply copy recovers from denied clipboard', (
+    tester,
+  ) async {
+    final chats = ChatRepository(database);
+    final assistant = _OfflineAssistantProbe();
+    getIt.registerSingleton<ChatRepository>(chats);
+    getIt.registerSingleton<AssistantService>(assistant);
+    final timestamp = DateTime.now();
+    const reply = '离线答复。\n\n**检查晶圆位置**';
+    const id = 'synthetic-copy-session';
+    await chats.upsertSession(ChatSession(
+      id: id,
+      title: 'Synthetic copy session',
+      providerId: 'offline',
+      model: 'synthetic',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    ));
+    await chats.addMessage(ChatMessage(
+      id: 'synthetic-reply',
+      sessionId: id,
+      role: 'assistant',
+      content: reply,
+      createdAt: timestamp,
+    ));
+    final attempts = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method != 'Clipboard.setData') return null;
+      attempts.add((call.arguments as Map)['text'] as String);
+      if (attempts.length == 1) {
+        throw PlatformException(code: 'clipboard_denied');
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await mount(tester, size: const Size(320, 850), initDialogs: true);
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    await tester.tap(find.byTooltip(l10n.dailynotes.assistantHistory));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey(id)));
+    await tester.pumpAndSettle();
+    final copy = find.text(l10n.assistant.copyTooltip).hitTestable();
+    expect(copy, findsOneWidget);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text(l10n.dailynotes.editorClipboardFailed), findsOneWidget);
+    expect(find.text(l10n.assistant.copied), findsNothing);
+    expect(attempts, [reply]);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(attempts, [reply, reply]);
+    expect(find.text(l10n.assistant.copied), findsOneWidget);
+    final restored = (await tester.runAsync(() => chats.getMessages(id)))!;
+    expect(restored.single.content, reply);
+    expect(assistant.calls, 0);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 
   testWidgets('history delete waits for commit and permits manual retry', (

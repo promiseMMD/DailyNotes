@@ -2581,8 +2581,19 @@ class _AssistantBubble extends StatelessWidget {
                 icon: LucideIcons.copy,
                 label: l10n.assistant.copyTooltip,
                 onTap: () async {
-                  await Clipboard.setData(ClipboardData(text: text));
-                  toast.success(message: l10n.assistant.copied);
+                  try {
+                    await Clipboard.setData(ClipboardData(text: text));
+                  } catch (_) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                        SnackBar(content: Text(l10n.dailynotes.editorClipboardFailed)),
+                      );
+                    }
+                    return;
+                  }
+                  if (context.mounted) {
+                    toast.success(message: l10n.assistant.copied);
+                  }
                 },
               ),
               if (onRegenerate != null)

@@ -1030,6 +1030,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final store = widget.store;
     final existing = store.notesForTopic(topicId).map((n) => n.id).toSet();
     final candidates = store.unarchivedNotes;
+    final snapshots = store.linkCandidates(topicId, candidates);
+    final target = store.topics.where((topic) => topic.id == topicId).firstOrNull;
+    if (target == null) return;
     final subtitles = _linkSubtitles(
       candidates,
       (note) => _cardTitle(note, context.l10n.dailynotes.untitledNote),
@@ -1095,7 +1098,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       ),
     );
     if (confirmed != true || selected.isEmpty || !mounted) return;
-    final titleSnapshot = {for (final note in store.notes) note.id: note.title};
+    final titleSnapshot = {for (final note in candidates) note.id: note.title};
     final labels = context.l10n.dailynotes;
     final picked = candidates.where((note) => selected.contains(note.id));
     final titleCounts = <String, int>{};
@@ -1116,14 +1119,28 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     }
     final linkedIds = <String>[];
     final failedIds = <String>[];
-    for (final id in selected) {
-      try {
-        await store.linkNoteToTopics(id, [topicId], requireUnarchived: true);
-        linkedIds.add(id);
-      } catch (_) {
-        failedIds.add(id);
+    final conflicts = <String>{};
+    Future<void> attempt(Iterable<String> ids) async {
+      for (final id in ids) {
+        try {
+          final snapshot = snapshots[id];
+          if (snapshot == null) throw const NoteLinkConflict();
+          await store.linkNoteToTopics(
+            id,
+            [topicId],
+            requireUnarchived: true,
+            expected: snapshot,
+          );
+          linkedIds.add(id);
+          failedIds.remove(id);
+        } catch (error) {
+          if (error is NoteLinkConflict) conflicts.add(id);
+          if (!failedIds.contains(id)) failedIds.add(id);
+        }
       }
     }
+
+    await attempt(selected);
     if (!mounted) return;
     final t = context.l10n.dailynotes;
 
@@ -1132,68 +1149,202 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       return title.isEmpty ? t.untitledNote : title;
     }
 
-    Widget details({
-      required String key,
-      required String label,
-      required List<String> ids,
+    Widget details(
+      String key,
+      String label,
+      Iterable<String> ids, {
+      void Function(String, bool)? select,
+      Set<String> checked = const {},
     }) => ExpansionTile(
       key: ValueKey(key),
       title: Text(label),
       children: [
         for (final id in ids)
-          ListTile(
-            dense: true,
-            title: Text(titleFor(id)),
-            subtitle: switch (resultPaths[id]) {
-              final String path =>
-                Text(path, maxLines: 2, overflow: TextOverflow.ellipsis),
-              null => null,
-            },
-          ),
+          if (select != null && !conflicts.contains(id))
+            CheckboxListTile(
+              dense: true,
+              title: Text(titleFor(id)),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (resultPaths[id] case final path?) Text(path),
+                  Text(t.saveFailed),
+                ],
+              ),
+              value: checked.contains(id),
+              onChanged: (value) => select(id, value == true),
+            )
+          else
+            ListTile(
+              dense: true,
+              title: Text(titleFor(id)),
+              subtitle: conflicts.contains(id)
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (resultPaths[id] case final path?) Text(path),
+                        Text(context.l10n.dailynotesNavigation.recycleRevisionConflict),
+                      ],
+                    )
+                  : switch (resultPaths[id]) {
+                      final String path =>
+                        Text(path, maxLines: 2, overflow: TextOverflow.ellipsis),
+                      null => null,
+                    },
+            ),
       ],
     );
 
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        key: const ValueKey('topic-link-result'),
-        scrollable: true,
-        title: Text(
-          failedIds.isEmpty
-              ? '${t.linked} (${linkedIds.length})'
-              : t.batchLinkResult(
-                  linked: linkedIds.length,
-                  failed: failedIds.length,
-                ),
-        ),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (linkedIds.isNotEmpty)
-                details(
-                  key: 'topic-link-result-details',
-                  label: t.linkedNotes,
-                  ids: linkedIds,
-                ),
-              if (failedIds.isNotEmpty)
-                details(
-                  key: 'topic-link-result-failed-details',
-                  label: t.topicUnlinkFailureDetails,
-                  ids: failedIds,
+    final english = LocaleSettings.currentLocale == AppLocale.en;
+    final last = <String>{};
+    final history = <({int linked, int failed, int skipped})>[];
+
+    Widget retryEntry(int index) {
+      final counts = history[index];
+      final number = index + 1;
+      return ExpansionTile(
+        key: ValueKey('topic-link-attempt-$number'),
+        title: Text(english ? 'Retry $number' : '第 $number 次重试'),
+        children: [
+          Text(t.batchLinkResult(linked: counts.linked, failed: counts.failed)),
+          Text(english ? 'Skipped (${counts.skipped})' : '跳过 (${counts.skipped})'),
+        ],
+      );
+    }
+
+    while (mounted) {
+      var latest = false;
+      final succeeded = linkedIds.where(last.contains).toList();
+      final skipped = conflicts.where(last.contains).toList();
+      final failed = failedIds.where(
+        (id) => last.contains(id) && !conflicts.contains(id),
+      ).toList();
+      final checked = <String>{};
+      final retry = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+          builder: (c, update) => AlertDialog(
+            key: const ValueKey('topic-link-result'),
+            scrollable: true,
+            title: Text(
+              latest
+                  ? t.batchLinkResult(linked: succeeded.length, failed: failed.length)
+                  : failedIds.isEmpty
+                  ? '${t.linked} (${linkedIds.length})'
+                  : t.batchLinkResult(
+                      linked: linkedIds.length,
+                      failed: failedIds.length,
+                    ),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (last.isNotEmpty)
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: Text(english ? 'Overall' : '累计结果'),
+                        selected: !latest,
+                        onSelected: (_) => update(() => latest = false),
+                      ),
+                      ChoiceChip(
+                        label: Text(english ? 'Latest retry' : '本次重试'),
+                        selected: latest,
+                        onSelected: (_) => update(() => latest = true),
+                      ),
+                    ],
+                  ),
+                if (latest) ...[
+                  if (skipped.isEmpty)
+                    Text(english ? 'Skipped (0)' : '跳过 (0)')
+                  else
+                    details(
+                      'topic-link-skipped',
+                      english ? 'Skipped (${skipped.length})' : '跳过 (${skipped.length})',
+                      skipped,
+                    ),
+                  if (succeeded.isNotEmpty)
+                    details('topic-link-latest-ok', t.linkedNotes, succeeded),
+                  if (failed.isNotEmpty)
+                    details('topic-link-latest-failed', t.topicUnlinkFailureDetails, failed),
+                ],
+                if (!latest && linkedIds.isNotEmpty)
+                  details('topic-link-result-details', t.linkedNotes, linkedIds),
+                if (!latest && failedIds.isNotEmpty)
+                  details(
+                    'topic-link-result-failed-details',
+                    t.topicUnlinkFailureDetails,
+                    failedIds,
+                    checked: checked,
+                    select: (id, value) => update(() {
+                      if (value) {
+                        checked.add(id);
+                      } else {
+                        checked.remove(id);
+                      }
+                    }),
+                  ),
+                if (history.isNotEmpty)
+                  ExpansionTile(
+                    key: const ValueKey('topic-link-history'),
+                    title: Text(english ? 'Retry history' : '重试记录'),
+                    children: [
+                      for (var i = 0; i < history.length; i++) retryEntry(i),
+                    ],
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: Text(t.confirm),
+              ),
+              if (!latest && failedIds.length > conflicts.length)
+                TextButton(
+                  onPressed: checked.isEmpty
+                      ? null
+                      : () => Navigator.pop(dialog, true),
+                  child: Text(t.batchMoveRetrySelected),
                 ),
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(t.confirm),
-          ),
-        ],
-      ),
-    );
+      );
+      if (retry != true || checked.isEmpty || !mounted) return;
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          scrollable: true,
+          title: Text('${t.batchMoveRetrySelected} (${checked.length})'),
+          content: details('topic-link-retry-details', target.title, checked),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: Text(t.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(t.confirm),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (proceed == true) {
+        await attempt(checked);
+        final linked = linkedIds.where(checked.contains).length;
+        final skipped = checked.where(conflicts.contains).length;
+        history.add((
+          linked: linked,
+          failed: checked.length - linked - skipped,
+          skipped: skipped,
+        ));
+        last
+          ..clear()
+          ..addAll(checked);
+      }
+    }
   }
 
   Future<void> _manageTopicLinks() async {
@@ -1383,10 +1534,37 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         widget.store.topicUnlinkSnapshot(snapshot.noteId, snapshot.topicId) ==
         snapshot;
 
+    final english = LocaleSettings.currentLocale == AppLocale.en;
+    final retried = <String>{};
+    final skipped = <String>{};
+    final history = <({int ok, int failed, int skipped})>[];
+
+    Widget attemptDetails(int index) {
+      final counts = history[index];
+      final number = index + 1;
+      return ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: Text(english ? 'Retry $number' : '第 $number 次重试'),
+        children: [
+          Text(english
+              ? 'Succeeded: ${counts.ok}, failed: ${counts.failed}, skipped: ${counts.skipped}'
+              : '成功 ${counts.ok}，失败 ${counts.failed}，跳过 ${counts.skipped}'),
+        ],
+      );
+    }
+
     while (mounted && currentTopicId == topicId) {
+      var latest = false;
       final wantsRetry = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) {
+      builder: (_) => StatefulBuilder(builder: (dialogContext, update) {
+        final shownSuccess = latest
+            ? succeeded.where((item) => retried.contains(item.key)).toList()
+            : succeeded;
+        final shownFailure = latest
+            ? failed.where((entry) => retried.contains(entry.item.key) &&
+                !skipped.contains(entry.item.key)).toList()
+            : failed;
         return AlertDialog(
           key: const Key('topic-links-result'),
           scrollable: true,
@@ -1395,23 +1573,41 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (retried.isNotEmpty)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: Text(english ? 'Overall' : '累计结果'),
+                      selected: !latest,
+                      onSelected: (_) => update(() => latest = false),
+                    ),
+                    ChoiceChip(
+                      label: Text(english ? 'Latest retry' : '本次重试'),
+                      selected: latest,
+                      onSelected: (_) => update(() => latest = true),
+                    ),
+                  ],
+                ),
+              if (latest)
+                Text(english ? 'Skipped: ${skipped.length}' : '跳过: ${skipped.length}'),
               Text(
-                '${l10n.unlink}: ${succeeded.length}',
+                '${l10n.unlink}: ${shownSuccess.length}',
                 key: const Key('topic-links-success'),
                 style: Theme.of(dialogContext).textTheme.titleSmall,
               ),
-              for (final item in succeeded)
+              for (final item in shownSuccess)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(item.value),
                 ),
               const SizedBox(height: 12),
               Text(
-                '${l10n.saveFailed}: ${failed.length}',
+                '${l10n.saveFailed}: ${shownFailure.length}',
                 key: const Key('topic-links-failure'),
                 style: Theme.of(dialogContext).textTheme.titleSmall,
               ),
-              if (failed.isNotEmpty)
+              if (shownFailure.isNotEmpty)
                 ExpansionTile(
                   key: const Key('topic-links-failure-details'),
                   initiallyExpanded: false,
@@ -1420,7 +1616,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                   expandedCrossAxisAlignment: CrossAxisAlignment.start,
                   title: Text(l10n.topicUnlinkFailureDetails),
                   children: [
-                    for (final entry in failed)
+                    for (final entry in shownFailure)
                       Padding(
                         padding: const EdgeInsets.only(top: 4, bottom: 4),
                         child: Column(
@@ -1433,10 +1629,21 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                       ),
                   ],
                 ),
+              if (history.isNotEmpty)
+                ExpansionTile(
+                  key: const ValueKey('topic-unlink-history'),
+                  tilePadding: EdgeInsets.zero,
+                  title: Text(english
+                      ? 'Retry history (${history.length})'
+                      : '重试记录 (${history.length})'),
+                  children: [
+                    for (var i = 0; i < history.length; i++) attemptDetails(i),
+                  ],
+                ),
             ],
           ),
           actions: [
-            if (retrySnapshots.isNotEmpty)
+            if (!latest && retrySnapshots.isNotEmpty)
               TextButton(
                 key: const ValueKey('topic-links-retry'),
                 onPressed: () => Navigator.of(dialogContext).pop(true),
@@ -1450,7 +1657,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             ),
           ],
         );
-      },
+      }),
       );
       if (wantsRetry != true || !mounted || currentTopicId != topicId) return;
 
@@ -1516,10 +1723,13 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         ),
       );
       if (retryIds == null || retryIds.isEmpty) continue;
+      retried.clear();
+      skipped.clear();
       for (final item in items) {
         if (!mounted || currentTopicId != topicId) return;
         if (!retryIds.contains(item.key)) continue;
         final expected = retrySnapshots[item.key]!;
+        retried.add(item.key);
         try {
           final result = await widget.store.retryTopicUnlink(expected);
           retrySnapshots.remove(item.key);
@@ -1527,12 +1737,21 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             failed.removeWhere((entry) => entry.item.key == item.key);
             succeeded.add(item);
           } else {
+            skipped.add(item.key);
             final i = failed.indexWhere((entry) => entry.item.key == item.key);
             failed[i] = (item: item, reason: l10n.topicUnlinkLinkUnavailable);
           }
         } catch (_) {
           // The transaction rolled back. Keep the failed item for explicit retry.
         }
+      }
+      if (retried.isNotEmpty) {
+        final ok = succeeded.where((item) => retried.contains(item.key)).length;
+        history.add((
+          ok: ok,
+          failed: retried.length - ok - skipped.length,
+          skipped: skipped.length,
+        ));
       }
       if (mounted && currentTopicId == topicId) setState(() {});
     }

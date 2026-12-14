@@ -17,6 +17,57 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
+  for (final offset in [-1, 1]) {
+    testWidgets('shortcut prevents false empty state: $offset', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final database = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final now = DateTime.now();
+      final store = DailyNotesStore(database, clock: () => now);
+      addTearDown(() async {
+        store.dispose();
+        await database.close();
+      });
+      await tester.runAsync(() async {
+        await store.open();
+        await store.saveTask(
+          title: 'Existing task',
+          dueAt: DateTime(now.year, now.month, now.day + offset),
+        );
+      });
+      final pending = store.pendingOperationCount;
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            home: DailyNotesTodosPage(store: store),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final shortcut = find.byKey(
+        ValueKey(
+          offset < 0 ? 'todo-overdue-shortcut' : 'todo-upcoming-shortcut',
+        ),
+      );
+      expect(shortcut.hitTestable(), findsOneWidget);
+      expect(find.text(l10n.dailynotes.noTodos), findsNothing);
+      expect(find.text(l10n.dailynotes.noTodosHint), findsNothing);
+      await tester.tap(shortcut);
+      await tester.pumpAndSettle();
+      expect(find.text('Existing task'), findsOneWidget);
+      expect(store.pendingOperationCount, pending);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('completed-only todo pages do not claim there are no tasks', (
     tester,
   ) async {

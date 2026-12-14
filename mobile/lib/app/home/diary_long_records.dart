@@ -58,6 +58,7 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
   var _order = _LongRecordOrder.creation;
   var _loading = true;
   var _failed = false;
+  bool get _unavailable => _loading || _failed;
   var _opening = false;
   var _request = 0;
   final _archiving = <String>{};
@@ -109,7 +110,6 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     } catch (_) {
       if (!mounted || request != _request) return;
       setState(() {
-        _records = [];
         _loading = false;
         _failed = true;
       });
@@ -146,7 +146,7 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
   }
 
   Future<void> _open(Diary topic, {required bool append}) async {
-    if (_opening || _loading || !_records.any((d) => d.id == topic.id)) return;
+    if (_opening || _unavailable || !_records.any((d) => d.id == topic.id)) return;
     _opening = true;
     try {
       if (append) {
@@ -165,7 +165,7 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
   }
 
   void _openHistory(Diary topic) {
-    if (_loading || (widget.store?.isLongRecordArchived(topic.id) ?? false)) {
+    if (_unavailable || (widget.store?.isLongRecordArchived(topic.id) ?? false)) {
       return;
     }
     final current = _records.where((record) => record.id == topic.id).firstOrNull;
@@ -185,7 +185,7 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
 
   Future<void> _archive(Diary topic, {required bool archived}) async {
     final store = widget.store;
-    if (store == null || _loading || _archiving.contains(topic.id)) return;
+    if (store == null || _unavailable || _archiving.contains(topic.id)) return;
     setState(() => _archiving.add(topic.id));
     try {
       await commitLongRecordArchive(
@@ -203,6 +203,7 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     final l10n = context.l10n;
     final colors = context.theme.colors;
     final archived = widget.archivedOnly;
+    final request = _request;
     return ListTile(
       key: ValueKey('long-record-${topic.id}-${showMore ? 'all' : 'home'}'),
       leading: Container(
@@ -219,7 +220,7 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
         overflow: TextOverflow.ellipsis,
       ),
       subtitle: Text(l10n.dailynotes.diaryLongRecords),
-      onTap: _loading ? null : () => _open(topic, append: false),
+      onTap: _unavailable ? null : () => _open(topic, append: false),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -227,13 +228,13 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
             IconButton(
               tooltip: l10n.month.append,
               icon: const Icon(LucideIcons.plus),
-              onPressed: _loading ? null : () => _open(topic, append: true),
+              onPressed: _unavailable ? null : () => _open(topic, append: true),
             ),
           if (showMore && !archived)
             IconButton(
               tooltip: l10n.month.impactTitle,
               icon: const Icon(LucideIcons.shieldAlert),
-              onPressed: _loading
+              onPressed: _unavailable
                   ? null
                   : () => Navigator.of(context).push<void>(
                       MaterialPageRoute(
@@ -249,9 +250,11 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
             ),
           if (showMore)
             PopupMenuButton<_LongRecordAction>(
+              key: ValueKey(request),
               tooltip: l10n.common.more,
-              enabled: !_loading && !_archiving.contains(topic.id),
+              enabled: !_unavailable && !_archiving.contains(topic.id),
               onSelected: (action) {
+                if (!mounted || _unavailable || request != _request) return;
                 switch (action) {
                   case .history:
                     _openHistory(topic);

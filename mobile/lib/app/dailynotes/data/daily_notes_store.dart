@@ -310,6 +310,18 @@ class _Link {
   };
 }
 
+typedef NoteLinkSnapshot = ({
+  String noteId,
+  int noteRevision,
+  String topicId,
+  int? topicRevision,
+  (String, int)? removedLink,
+});
+
+class NoteLinkConflict implements Exception {
+  const NoteLinkConflict();
+}
+
 class _State {
   final Map<String, _Stored> records;
   final Map<String, _Link> links;
@@ -1199,6 +1211,31 @@ class DailyNotesStore extends ChangeNotifier {
         return topic;
       });
 
+  // Capture once when the picker opens. A removed link is distinct from
+  // no link, even though both are selectable.
+  Map<String, NoteLinkSnapshot> linkCandidates(
+    String topicId,
+    Iterable<DailyNote> candidates,
+  ) {
+    final links = {
+      for (final link in _state.links.values)
+        if (link.topicId == topicId) link.noteId: link,
+    };
+    final result = <String, NoteLinkSnapshot>{};
+    for (final note in candidates) {
+      final link = links[note.id];
+      if (note.storageRevision == null || (link != null && link.deletedAt == null)) continue;
+      result[note.id] = (
+        noteId: note.id,
+        noteRevision: note.storageRevision!,
+        topicId: topicId,
+        topicRevision: _state.records[topicId]?.revision,
+        removedLink: link == null ? null : (link.id, link.revision),
+      );
+    }
+    return result;
+  }
+
   Future<void> linkNote(String noteId, String topicId) =>
       linkNoteToTopics(noteId, [topicId]);
 
@@ -1208,10 +1245,34 @@ class DailyNotesStore extends ChangeNotifier {
     String noteId,
     Iterable<String> topicIds, {
     bool requireUnarchived = false,
+    NoteLinkSnapshot? expected,
   }) {
     final targets = topicIds.toSet();
     if (targets.isEmpty) return Future.value();
     return _commit((state, now) {
+      final existingByTopic = {
+        for (final link in state.links.values)
+          if (link.noteId == noteId) link.topicId: link,
+      };
+      if (expected != null) {
+        final link = existingByTopic[expected.topicId];
+        final note = state.records[noteId];
+        final topic = state.records[expected.topicId];
+        if (expected.noteId != noteId ||
+            targets.length != 1 ||
+            targets.single != expected.topicId ||
+            note == null || note.kind != 'note' ||
+            note.value['deletedAt'] != null ||
+            note.revision != expected.noteRevision ||
+            state.archivedNoteIds.contains(noteId) ||
+            topic == null || topic.kind != 'topic' ||
+            topic.value['deletedAt'] != null ||
+            topic.revision != expected.topicRevision ||
+            (link != null && link.deletedAt == null) ||
+            (link == null ? null : (link.id, link.revision)) != expected.removedLink) {
+          throw const NoteLinkConflict();
+        }
+      }
       state.require(noteId, 'note');
       if (requireUnarchived && state.archivedNoteIds.contains(noteId)) {
         throw StateError('note_archived');
@@ -1219,10 +1280,6 @@ class DailyNotesStore extends ChangeNotifier {
       for (final topicId in targets) {
         state.require(topicId, 'topic');
       }
-      final existingByTopic = {
-        for (final link in state.links.values)
-          if (link.noteId == noteId) link.topicId: link,
-      };
       for (final topicId in targets) {
         final existing = existingByTopic[topicId];
         if (existing != null && existing.deletedAt == null) continue;
