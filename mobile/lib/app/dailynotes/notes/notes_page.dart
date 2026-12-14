@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
@@ -1030,7 +1032,10 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final store = widget.store;
     final en = LocaleSettings.currentLocale == AppLocale.en;
     final t = context.l10n.dailynotes;
-    final pending = store.pendingLinkBatches(topicId, unlink: unlink);
+    final history = (
+      store.pendingLinkBatches(topicId, unlink: unlink),
+      store.settledLinkBatches(topicId, unlink: unlink),
+    ).wait;
     await showDialog<void>(
       context: picker,
       builder: (dialog) => AlertDialog(
@@ -1039,19 +1044,20 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         title: Text(unlink
             ? (en ? 'Pending unlinks' : '待处理解除关联')
             : (en ? 'Pending links' : '待处理关联')),
-        content: FutureBuilder<Map<String, Map<String, bool>>>(
-          future: pending,
+        content: FutureBuilder<(Map<String, Map<String, bool>>, List<({String date, List<String> ids})>)>(
+          future: history,
           builder: (c, snapshot) {
             if (snapshot.hasError) return Text(t.storeOpenFailed);
             if (!snapshot.hasData) return const LinearProgressIndicator();
-            final batches = snapshot.requireData.values.toList();
-            if (batches.isEmpty) {
+            final (pending, settled) = snapshot.requireData;
+            final batches = pending.values.toList();
+            if (batches.isEmpty && settled.isEmpty) {
               return Text(unlink
                   ? (en ? 'No pending unlinks' : '暂无待处理的解除关联')
                   : (en ? 'No pending links' : '暂无待处理关联'));
             }
             final notes = {for (final n in store.unarchivedNotes) n.id: n};
-            Widget item(String id, bool conflict) {
+            Widget item(String id, bool conflict, {bool resolved = false}) {
               final note = notes[id];
               final path = note == null ? null : store.folderPathSnapshot(note.folderId)?.path;
               return ListTile(
@@ -1061,7 +1067,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                     : _cardTitle(note, t.untitledNote)),
                 subtitle: Text([
                   if (note != null) path ?? t.uncategorized,
-                  if (conflict)
+                  if (resolved)
+                    (en ? 'Resolved' : '已解决')
+                  else if (conflict)
                     (en ? 'State changed' : '状态已变化')
                   else if (unlink)
                     (en ? 'Unlink not confirmed' : '解除关联未确认')
@@ -1079,6 +1087,17 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                     title: Text(en ? 'Batch ${i + 1} (${batch.length})' : '批次 ${i + 1}（${batch.length}）'),
                     children: [
                       for (final e in batch.entries) item(e.key, e.value),
+                    ],
+                  ),
+                for (final batch in settled)
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(en
+                        ? 'Settled · ${batch.ids.length} failures resolved'
+                        : '已结清 · 已解决 ${batch.ids.length} 个失败项'),
+                    subtitle: Text('${batch.date} UTC'),
+                    children: [
+                      for (final id in batch.ids) item(id, false, resolved: true),
                     ],
                   ),
               ],

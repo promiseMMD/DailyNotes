@@ -3105,6 +3105,55 @@ void main() {
     expect(reopened.pendingOperationCount, pending + 1);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+
+    Future<void> settle(String target, DailyNote note) async {
+      await reopened.recordLinkFailure(target, 'same', note.id, conflict: false);
+      await reopened.registerLinkBatch(target, 'same', [note.id]);
+      await reopened.linkNoteToTopics(note.id, [target],
+          expected: reopened.linkCandidates(target, [note])[note.id]!,
+          retryBatchId: 'same');
+    }
+    await settle(topic.id, b);
+    await settle(unrelated.id, c);
+    await reopened.recordLinkFailure(topic.id, 'same', a.id,
+        conflict: false, unlink: true);
+    await reopened.registerLinkBatch(topic.id, 'same', [a.id], unlink: true);
+    expect(await reopened.retryTopicUnlink(
+      reopened.topicUnlinkSnapshot(a.id, topic.id)!, batchId: 'same',
+    ), isTrue);
+    await database.customStatement(
+      "INSERT INTO dn_metadata (key,value) VALUES (?,?)",
+      ['settled:link-add:${topic.id}:legacy:', '2026-01-01T00:00:00.000Z'],
+    );
+    final reader = DailyNotesStore(database);
+    addTearDown(reader.dispose);
+    await reader.open();
+    await mountPicker(reader);
+    await tap(find.widgetWithText(Tab, t.knowledgeBase));
+    await tap(find.widgetWithText(ListTile, topic.title));
+    final start = await changes();
+    for (final unlink in [false, true]) {
+      await tap(unlink ? find.byKey(const Key('topic-links-manage'))
+          : find.widgetWithText(TextButton, t.linkNotes));
+      await tap(find.byKey(Key(unlink ? 'topic-unlink-pending' : 'topic-link-pending')));
+      final summary = detail(dialog, '已结清 · 已解决 1 个失败项');
+      expect(summary, findsOneWidget);
+      expect(detail(dialog, '批次 1（1）'), unlink ? findsNothing : findsOneWidget);
+      expect(detail(dialog, a.title), findsNothing);
+      await tap(summary);
+      expect(detail(dialog, a.title), findsOneWidget);
+      expect(detail(dialog, c.title), findsNothing);
+      expect(find.descendant(of: dialog, matching: find.textContaining(
+        unlink ? scanner.name : track.name,
+      )), findsOneWidget);
+      await tap(summary);
+      expect(detail(dialog, a.title), findsNothing);
+      await tap(detail(dialog, close));
+      await tap(find.widgetWithText(TextButton, t.cancel));
+    }
+    expect(await changes(), start);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 
   for (final scenario in ['normal', 'stale', 'pick']) {

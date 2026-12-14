@@ -1384,6 +1384,37 @@ class DailyNotesStore extends ChangeNotifier {
     );
   }
 
+  Future<List<({String date, List<String> ids})>> settledLinkBatches(
+    String topicId, {required bool unlink}
+  ) => _serialize(() async {
+    if (!_opened) throw StateError('dailynotes_not_open');
+    final scope = 'settled:${_linkPrefix(topicId, unlink)}';
+    return database.transaction(() async {
+      final rows = await database.customSelect(
+        "SELECT s.key AS k, s.value AS stamp, r.value AS manifest "
+        "FROM dn_metadata s JOIN dn_metadata r "
+        "ON r.key = 'registered:' || substr(s.key, 9) "
+        "WHERE instr(s.key, ?) = 1 ORDER BY s.value DESC, s.key",
+        variables: [Variable.withString(scope)],
+      ).get();
+      final results = <({String date, List<String> ids})>[];
+      for (final row in rows) {
+        final key = row.read<String>('k');
+        final stamp = row.read<String>('stamp');
+        final utc = DateTime.tryParse(stamp);
+        if (!RegExp(r'^[^:]+:$').hasMatch(key.substring(scope.length)) ||
+            utc == null || !utc.isUtc || utc.toIso8601String() != stamp) continue;
+        final items = await _batchItems(key.substring('settled:'.length));
+        final ids = items.keys.toList();
+        if (ids.isEmpty || ids.contains('') ||
+            items.values.any((v) => v != 'resolved') ||
+            jsonEncode(ids) != row.read<String>('manifest')) continue;
+        results.add((date: stamp.split('T').first, ids: ids));
+      }
+      return results;
+    });
+  });
+
   Future<Map<String, String>> _batchItems(String prefix) async {
     final rows = await database.customSelect(
       'SELECT key, value FROM dn_metadata WHERE instr(key, ?) = 1 ORDER BY key',
