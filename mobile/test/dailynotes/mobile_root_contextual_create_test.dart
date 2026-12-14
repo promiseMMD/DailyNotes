@@ -2968,6 +2968,11 @@ void main() {
     expect(find.text(t.batchLinkResult(linked: 3, failed: 2)), findsOneWidget);
     expect(retry, findsNothing);
     await tap(button(t.confirm));
+    // Only these two changed independently. Neither successful retry remains pending.
+    expect((await other.pendingLinkBatches(topic.id)).values.single, {
+      notes[2].id: true,
+      notes[4].id: true,
+    });
     await expectTabAndUnmount(tester, 2, t.create);
   });
 
@@ -2985,6 +2990,7 @@ void main() {
     addTearDown(store.dispose);
     await store.open();
     final topic = await store.createTopic('Partial link topic');
+    final unrelated = await store.createTopic('Another target');
     final scanner = await store.createFolder('Scanner folder');
     final track = await store.createFolder('Track folder');
     final a = await store.saveNote(
@@ -2999,19 +3005,22 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(
-      TranslationProvider(
-        child: MaterialApp(
-          theme: buildMuiTheme(brightness: Brightness.light),
-          localizationsDelegates: const [
-            ...GlobalMaterialLocalizations.delegates,
-            GlobalMuiLocalizations.delegate,
-          ],
-          home: DailyNotesNotesPage(store: store),
+    Future<void> mountPicker(DailyNotesStore source) async {
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            home: DailyNotesNotesPage(store: source),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
+    }
+    await mountPicker(store);
     final t = l10n.dailynotes;
     Future<void> tap(Finder target) async {
       await tester.tap(target);
@@ -3060,6 +3069,40 @@ void main() {
       {for (final note in store.notes) note.id: note.body},
       {a.id: 'Body A', b.id: 'Body B', c.id: 'Body C'},
     );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+
+    final reopened = DailyNotesStore(database);
+    addTearDown(reopened.dispose);
+    await reopened.open();
+    expect(await reopened.pendingLinkBatches(unrelated.id), isEmpty);
+    expect((await reopened.pendingLinkBatches(topic.id)).values.single, {b.id: false});
+    final metadata = await database.customSelect(
+      "SELECT key, value FROM dn_metadata WHERE key LIKE 'link-add:%'",
+    ).getSingle();
+    expect(metadata.read<String>('key'), endsWith(':${b.id}'));
+    expect(metadata.read<String>('value'), 'failed');
+    Future<int> changes() async => (await database.customSelect(
+      'SELECT total_changes() AS n',
+    ).getSingle()).read<int>('n');
+    final before = await changes();
+    await mountPicker(reopened);
+    await tap(find.widgetWithText(Tab, t.knowledgeBase));
+    await tap(find.widgetWithText(ListTile, topic.title));
+    await tap(find.widgetWithText(TextButton, t.linkNotes));
+    await tap(find.byKey(const ValueKey('topic-link-pending')));
+    final dialog = find.byKey(const ValueKey('pending-links-dialog'));
+    await tap(detail(dialog, '批次 1（1）'));
+    expect(detail(dialog, b.title), findsOneWidget);
+    expect(find.descendant(of: dialog, matching: find.textContaining(track.name)), findsOneWidget);
+    expect(find.descendant(of: dialog, matching: find.textContaining(scanner.name)), findsNothing);
+    expect(detail(dialog, b.body), findsNothing);
+    final close = MaterialLocalizations.of(tester.element(dialog)).closeButtonLabel;
+    await tap(detail(dialog, close));
+    await tap(find.widgetWithText(TextButton, t.cancel));
+    expect(await changes(), before);
+    expect(reopened.notesForTopic(topic.id).single.id, a.id);
+    expect(reopened.pendingOperationCount, pending + 1);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });

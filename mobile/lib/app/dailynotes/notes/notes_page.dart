@@ -1026,6 +1026,67 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     return {for (final note in candidates) note.id: subtitle(note)};
   }
 
+  Future<void> _showPendingLinks(BuildContext picker, String topicId) async {
+    final store = widget.store;
+    final en = LocaleSettings.currentLocale == AppLocale.en;
+    final t = context.l10n.dailynotes;
+    final pending = store.pendingLinkBatches(topicId);
+    await showDialog<void>(
+      context: picker,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        key: const ValueKey('pending-links-dialog'),
+        title: Text(en ? 'Pending links' : '待处理关联'),
+        content: FutureBuilder<Map<String, Map<String, bool>>>(
+          future: pending,
+          builder: (c, snapshot) {
+            if (snapshot.hasError) return Text(t.storeOpenFailed);
+            if (!snapshot.hasData) return const LinearProgressIndicator();
+            final batches = snapshot.requireData.values.toList();
+            if (batches.isEmpty) return Text(en ? 'No pending links' : '暂无待处理关联');
+            final notes = {for (final n in store.unarchivedNotes) n.id: n};
+            Widget item(String id, bool conflict) {
+              final note = notes[id];
+              final path = note == null ? null : store.folderPathSnapshot(note.folderId)?.path;
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(note == null
+                    ? (en ? 'Note unavailable' : '笔记暂不可用')
+                    : _cardTitle(note, t.untitledNote)),
+                subtitle: Text([
+                  if (note != null) path ?? t.uncategorized,
+                  if (conflict)
+                    (en ? 'State changed' : '状态已变化')
+                  else
+                    (en ? 'Link not saved' : '关联未保存'),
+                ].join(' · ')),
+              );
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (i, batch) in batches.indexed)
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(en ? 'Batch ${i + 1} (${batch.length})' : '批次 ${i + 1}（${batch.length}）'),
+                    children: [
+                      for (final e in batch.entries) item(e.key, e.value),
+                    ],
+                  ),
+              ],
+            );
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(MaterialLocalizations.of(dialog).closeButtonLabel),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _runLinkNotes(String topicId) async {
     final store = widget.store;
     final existing = store.notesForTopic(topicId).map((n) => n.id).toSet();
@@ -1080,6 +1141,12 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           ),
           actions: [
             TextButton(
+              key: const ValueKey('topic-link-pending'),
+              onPressed: () => _showPendingLinks(c, topicId),
+              child: Text(LocaleSettings.currentLocale == AppLocale.en
+                  ? 'Pending links' : '待处理关联'),
+            ),
+            TextButton(
               onPressed: () => Navigator.pop(c, false),
               child: Text(context.l10n.dailynotes.cancel),
             ),
@@ -1117,6 +1184,8 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       resultPaths[note.id] =
           path == null || path.isEmpty ? labels.uncategorized : path;
     }
+    final batchId = store.newLinkBatchId();
+    var historyWriteFailed = false;
     final linkedIds = <String>[];
     final failedIds = <String>[];
     final conflicts = <String>{};
@@ -1130,12 +1199,20 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             [topicId],
             requireUnarchived: true,
             expected: snapshot,
+            retryBatchId: failedIds.contains(id) ? batchId : null,
           );
           linkedIds.add(id);
           failedIds.remove(id);
         } catch (error) {
           if (error is NoteLinkConflict) conflicts.add(id);
           if (!failedIds.contains(id)) failedIds.add(id);
+          try {
+            await store.recordLinkFailure(
+              topicId, batchId, id, conflict: error is NoteLinkConflict,
+            );
+          } catch (_) {
+            historyWriteFailed = true;
+          }
         }
       }
     }
@@ -1239,6 +1316,8 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (historyWriteFailed)
+                  Text(english ? 'Could not save pending history.' : '待处理记录未能完整保存。'),
                 if (last.isNotEmpty)
                   Wrap(
                     spacing: 8,
