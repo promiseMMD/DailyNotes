@@ -1,0 +1,43 @@
+name: R384 public baseline widgets
+'on':
+  push:
+    branches: ['test/widgets-r384']
+permissions:
+  contents: read
+jobs:
+  baseline:
+    if: github.repository == 'promiseMMD/DailyNotes' && github.event.created && github.ref == 'refs/heads/test/widgets-r384'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bdf5332d6c6656d4d9300f0781209e83e530bcdf
+          persist-credentials: false
+      - run: |
+          test "$(git rev-parse HEAD^{tree})" = 3a71524f2947c13f1281d440f9fd890879ff83b4
+          test "$(jq -r .flutter .fvmrc)" = 3.47.8
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.8'
+          channel: stable
+          cache: false
+      - run: flutter pub get --enforce-lockfile
+      - working-directory: packages/foundation/moodiary_i18n
+        run: dart run slang
+      - name: Run only public baseline suites
+        working-directory: mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for suite in document_reading_position diary_document_navigation; do
+            rc=0
+            flutter test --no-pub --dart-define=DAILYNOTES_PREVIEW=true --reporter=json "test/dailynotes/${suite}_test.dart" >"$log" 2>&1 || rc=$?
+            echo "$suite exit=$rc"
+            jq -Rn '[inputs | fromjson? | objects | select(.type=="testDone" and .hidden!=true)] | {passed:map(select(.result=="success" and .skipped!=true))|length, skipped:map(select(.skipped==true))|length, failed:map(select(.result!="success"))|length}' <"$log"
+            if (( rc != 0 )); then failed=1; fi
+          done
+          exit "$failed"
