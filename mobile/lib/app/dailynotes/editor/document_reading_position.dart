@@ -141,6 +141,10 @@ class DocumentReadingPosition with WidgetsBindingObserver {
     }
   }
 
+  // An explicit edit jump must not become a new reading anchor.
+  static const cursorJump = 'dailynotes.cursorJump';
+  Object? _dragAfterJump;
+
   void _positionChanged() {
     if (!_active ||
         _disposed ||
@@ -150,6 +154,8 @@ class DocumentReadingPosition with WidgetsBindingObserver {
         (_editPending && !_acceptPendingViewport)) {
       return;
     }
+    final jump = editor.selectionExtraInfo?[cursorJump];
+    if (jump != null && !identical(jump, _dragAfterJump)) return;
     final positions =
         scroll.itemPositionsListener.itemPositions.value
             .where(
@@ -266,7 +272,10 @@ class DocumentReadingPosition with WidgetsBindingObserver {
   /// new viewport; after invalidation, require an explicit drag first.
   void scrollStarted({required bool userDrag}) {
     if (_waitForUserScroll && !userDrag) return;
-    if (userDrag) _waitForUserScroll = false;
+    if (userDrag) {
+      _dragAfterJump = editor.selectionExtraInfo?[cursorJump];
+      _waitForUserScroll = false;
+    }
     _waitForScroll = false;
     if (_editPending) _acceptPendingViewport = true;
   }

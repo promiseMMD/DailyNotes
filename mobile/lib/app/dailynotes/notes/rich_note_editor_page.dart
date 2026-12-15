@@ -18,6 +18,7 @@ import '../editor/document_text_safety.dart';
 import '../editor/document_editor_back_controller.dart';
 import '../editor/document_history_actions.dart';
 import '../editor/document_outline_navigation.dart';
+import '../editor/document_reading_position.dart';
 import '../editor/document_recovery_view.dart';
 import '../navigation/recent_visits.dart';
 import '../recovery/emergency_document_exporter.dart';
@@ -79,6 +80,7 @@ class RichNoteEditorPage extends StatefulWidget {
 }
 
 enum _NoteDocumentAction {
+  cursor,
   outline,
   bookmarks,
   folder,
@@ -463,6 +465,38 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     }
   }
 
+  Position? _savedCursor(EditorState editor) {
+    if (!_editing || !_readingPositionSaved || _deleting || _archiving ||
+        _editorFocus.hasFocus || editor.isDisposed || !editor.editable ||
+        widget.note == null || widget.note!.id != _id) return null;
+    final note = widget.store.notes.where((n) => n.id == _id).firstOrNull;
+    if (note == null || note.storageRevision != _storageRevision) return null;
+    return readNoteCursor(note, editor.document);
+  }
+
+  void _returnToCursor(EditorState editor) {
+    final point = _savedCursor(editor);
+    final scroll = _scrollController;
+    if (point == null || scroll == null ||
+        !scroll.itemScrollController.isAttached) return;
+    // The editor header occupies item zero. Selection updates synchronously.
+    final index = point.path.single + 1;
+    unawaited(editor.updateSelectionWithReason(
+      Selection.collapsed(point),
+      extraInfo: {
+        selectionExtraInfoDoNotAttachTextService: true,
+        selectionExtraInfoDisableFloatingToolbar: true,
+        DocumentReadingPosition.cursorJump: Object(),
+      },
+    ));
+    if (!scroll.itemPositionsListener.itemPositions.value.any(
+      (item) => item.index == index && item.itemLeadingEdge >= 0 &&
+          item.itemTrailingEdge <= 1,
+    )) {
+      scroll.itemScrollController.jumpTo(index: index, alignment: 0.2);
+    }
+  }
+
   Future<void> _showDocumentActions(EditorState editor) async {
     final action = await showDialog<_NoteDocumentAction>(
       context: context,
@@ -472,6 +506,14 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         builder: (dialog, _) => SimpleDialog(
           title: Text(context.l10n.dailynotes.documentActions),
           children: [
+            if (_savedCursor(editor) != null)
+              SimpleDialogOption(
+                key: const ValueKey('note-return-to-cursor'),
+                onPressed: () => Navigator.pop(dialog, _NoteDocumentAction.cursor),
+                child: Text(LocaleSettings.currentLocale == AppLocale.zh
+                    ? '返回上次编辑位置'
+                    : 'Return to last edit position'),
+              ),
             SimpleDialogOption(
               key: const ValueKey('note-document-outline'),
               onPressed: () =>
@@ -545,6 +587,8 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       return;
     }
     switch (action) {
+      case _NoteDocumentAction.cursor:
+        _returnToCursor(editor);
       case _NoteDocumentAction.outline:
         await _openOutline(editor);
       case _NoteDocumentAction.bookmarks:

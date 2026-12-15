@@ -228,11 +228,54 @@ void main() {
     final changed = _document('不同正文');
     expect(readNoteCursor(note, changed), isNull);
     changed.dispose();
+    final action = find.byKey(const ValueKey('note-return-to-cursor'));
+    Future<void> menu() async {
+      await tester.tap(find.byKey(const ValueKey('note-document-more')));
+      await tester.pumpAndSettle();
+    }
+    Future<void> absent() async {
+      await menu();
+      expect(action, findsNothing);
+      Navigator.pop(tester.element(find.byType(SimpleDialog)));
+      await tester.pumpAndSettle();
+    }
+    await absent();
     await unlock();
     expect(second.focusNode.hasFocus, isFalse);
     expect(second.editor.selection, isNull);
     expect(storage.data[key], raw);
     expect(store.pendingOperationCount, pending);
+    _scroll(tester).itemScrollController.jumpTo(index: 1);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    final before = storage.data[reading];
+    await menu();
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('正文 26', findRichText: true).hitTestable(),
+        findsWidgets);
+    expect(second.editor.selection!.isCollapsed, isTrue);
+    expect(second.editor.selection!.start.path, point.path);
+    expect(second.editor.selection!.start.offset, point.offset);
+    expect(second.focusNode.hasFocus, isFalse);
+    expect(tester.testTextInput.log.map((e) => e.method),
+        isNot(contains('TextInput.show')));
+    expect(storage.data[reading], before);
+    expect(storage.data[key], raw);
+    expect(store.pendingOperationCount, pending);
+
+    storage.data[key] = jsonEncode({...(jsonDecode(raw) as Map), 'revision': -1});
+    await absent();
+    storage.data[key] = raw;
+    await second.editor.apply(second.editor.transaction
+      ..insertNode([0], af.paragraphNode(text: '修改')));
+    await absent();
+    expect(storage.data[key], raw);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(_app(RichNoteEditorPage(store: store)));
+    await tester.pumpAndSettle();
+    await absent();
   });
 
   testWidgets('a reopened note follows its reading block after a saved edit', (
