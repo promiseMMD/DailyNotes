@@ -935,7 +935,8 @@ function matchesConfirmed(){
 const composingNotice='正在组字，确认后再保存';
 const conflictNotice='编辑冲突：自动保存已暂停。当前电脑输入仍保留，请复制草稿或重新打开；不会覆盖手机内容。';
 let editorReadOnly=false, draftSerial=0, bindingSerial=0, openSerial=0, autoSaveTimer=null;
-const editorZone=q('editZone'), editTitle=q('editTitle'),editText=q('editText'),editStatus=q('editStatus');
+const editorZone=q('editZone'),editStatus=q('editStatus');
+let editTitle=q('editTitle'),editText=q('editText');
 function updateEditor(text){editStatus.textContent=text}
 // Match ModLanWriteSafety: Dart String.length for titles, UTF-8 bytes for text.
 const utf8=new TextEncoder();
@@ -1017,14 +1018,31 @@ function markOpenDiary(){
   break;
  }
 }
+// Reassigning an identical value can leave the previous diary's native undo
+// history attached. Only replace controls when starting a different document.
+function freshField(previous,value){
+ const focused=document.activeElement===previous;
+ const field=previous.cloneNode(false);
+ field.value=value;
+ listenToField(field);
+ previous.replaceWith(field);
+ if(focused)field.focus({preventScroll:true});
+ return field;
+}
 function bindDiary(d){
+  const switching=openedId!==d.id;
   ++bindingSerial;
   openedId=d.id;openedRevision=d.revision;loaded=true;dirty=false;revisionConflict=false;
   confirmed=d.editable?{id:d.id,revision:d.revision,title:d.title,text:d.text}:null;
   markOpenDiary();
-  editTitle.value=d.title;editText.value=d.text;
   q('editHeading').textContent='编辑普通日记';
   setReadOnly(!d.editable);
+  if(switching){
+   editTitle=freshField(editTitle,d.title);
+   editText=freshField(editText,d.text);
+  }else{
+   editTitle.value=d.title;editText.value=d.text;
+  }
   updateEditor(d.editable?'已载入 · 可安全编辑文字':'此日记包含富文本/图片等复杂内容，W4 为保护原始格式禁止编辑');
 }
 function pauseForConflict(){
@@ -1136,8 +1154,11 @@ function newEntry(){
  confirmed=null;
  openedId=null;openedRevision=null;pendingCreateId=null;loaded=true;dirty=false;revisionConflict=false;
  markOpenDiary();
- editTitle.value='';editText.value='';q('editHeading').textContent='新建普通日记';
- setReadOnly(false);updateEditor('请输入内容，然后保存到手机');
+ q('editHeading').textContent='新建普通日记';
+ setReadOnly(false);
+ editTitle=freshField(editTitle,'');
+ editText=freshField(editText,'');
+ updateEditor('请输入内容，然后保存到手机');
 }
 async function saveEntry(){
  if(composition || writeBusy || !loaded || editorReadOnly)return;
@@ -1228,7 +1249,7 @@ function markChanged(){
  updateEditor('未保存的修改');
  if(valid)queueAutoSave();else clearTimeout(autoSaveTimer);
 }
-for(const field of [editTitle,editText]){
+function listenToField(field){
  field.addEventListener('compositionstart',()=>{
   if(editorReadOnly)return;
   composition={field,value:field.value,dirty,status:editStatus.textContent};

@@ -1487,3 +1487,71 @@ for (const field of ['title','text']) {
     assert.equal(writes.length,2)
   })
 }
+
+for (const field of ['title','text']) {
+  test('DN-187: native undo stays within the selected diary - '+field, async t => {
+    const entries = [
+      {id:'a',title:'甲标题',text:'甲正文',revision:'a'.repeat(64),editable:true},
+      {id:'b',title:'乙标题',text:'乙正文',revision:'b'.repeat(64),editable:true},
+    ]
+    const writes = []
+    const page = await fixture(t, {
+      diaries:entries.map(d => ({id:d.id,title:d.title,preview:d.text,date:'2027-01-01'})),
+      async handle(route, req, path) {
+        const diary = entries.find(d => path === '/api/diaries/'+d.id)
+        if (!diary) return false
+        if (req.method() === 'GET') await route.fulfill({json:diary})
+        else if (req.method() === 'PUT') {
+          writes.push([diary.id,req.postDataJSON()])
+          await route.fulfill({json:{id:diary.id,revision:'c'.repeat(64)}})
+        } else return false
+        return true
+      },
+    })
+    const input = page.locator(field === 'title' ? '#editTitle' : '#editText')
+    const b = entries[1]
+    await page.locator('[data-diary-id=a]').click()
+    await page.locator('[data-diary-id=a][aria-current=true]').waitFor()
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    // A's discarded edit happens to equal B. Setting .value alone may be a no-op.
+    await input.press('Control+a')
+    await page.keyboard.insertText(b[field])
+    assert.equal(await input.inputValue(),b[field])
+    page.once('dialog', d => d.dismiss())
+    await page.locator('[data-diary-id=b]').click()
+    assert.equal(await page.locator('[aria-current=true]').getAttribute('data-diary-id'),'a')
+    assert.equal(await input.inputValue(),b[field])
+    await input.press('Control+z')
+    assert.equal(await input.inputValue(),entries[0][field])
+    await input.press('Control+Shift+z')
+    assert.equal(await input.inputValue(),b[field])
+    page.once('dialog', d => d.accept())
+    await page.locator('[data-diary-id=b]').click()
+    await page.locator('[data-diary-id=b][aria-current=true]').waitFor()
+    assert.ok(await page.locator('[data-diary-id=b]').evaluate(row => document.activeElement === row))
+    await input.press('Control+z')
+    assert.equal(await input.inputValue(),b[field])
+    await page.clock.runFor(2400)
+    assert.deepEqual(writes,[])
+    await input.press('End')
+    await page.keyboard.type('X')
+    await input.press('Control+z')
+    assert.equal(await input.inputValue(),b[field])
+    await input.press('Control+Shift+z')
+    assert.equal(await input.inputValue(),b[field]+'X')
+    await page.clock.runFor(2400)
+    await page.locator('#editStatus').filter({hasText:'已保存至手机'}).waitFor()
+    assert.deepEqual(writes,[['b',{title:b.title,text:b.text,revision:b.revision,[field]:b[field]+'X'}]])
+
+    await input.press('Control+a')
+    await input.press('Backspace')
+    page.once('dialog', d => d.accept())
+    await page.locator('#newEntry').click()
+    await input.press('Control+z')
+    assert.equal(await input.inputValue(),'')
+    assert.equal(await page.locator('[aria-current=true]').count(),0)
+    await page.clock.runFor(2400)
+    assert.equal(writes.length,1)
+  })
+}
