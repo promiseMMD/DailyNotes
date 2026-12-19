@@ -3543,6 +3543,70 @@ async function checkSameDayAppends(t,rejectSecond) {
   for (const key of ['blockId','revisionId']) assert.equal(new Set(blocks.map(b => b[key])).size,3)
 }
 
+test('DN-187: a missing long record topic keeps the draft and never selects its namesake on refresh', async t => {
+  const monthKey = '2025-09', dayKey = monthKey+'-12'
+  const topics = ['2','3'].map(end => ({id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e'+end,
+    title:'同名主题',months:[monthKey],legacyCount:0}))
+  const [sibling,target] = topics
+  const path = id => '/api/v3/months/'+id+'/'+monthKey
+  const writes = [], reads = []
+  const page = await workbench(t,{
+    topics,
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && [path(sibling.id),path(target.id)].includes(url)) {
+        reads.push(url)
+        const topic = topics.find(item => path(item.id) === url)
+        if (topic) {
+          await route.fulfill({json:{schemaVersion:1,topicId:topic.id,monthKey,syncState:'local_only',blocks:[]}})
+          return true
+        }
+      } else if (req.method() === 'POST' && url === path(target.id)+'/revisions') {
+        writes.push(req.postDataJSON())
+      } else return false
+      await route.fulfill({status:404,json:{error:'topic_not_found'}})
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  const choices = page.locator('.topic-list .note')
+  await page.clock.install({time:new Date(dayKey+'T12:00:00Z')})
+  await button('长期记录').click()
+  await page.locator('.month-empty').waitFor()
+  const selected = page.waitForResponse(r => new URL(r.url()).pathname === path(target.id))
+  await choices.nth(1).click()
+  await selected
+  await button('＋ 追加记录').click()
+  const dialog = page.getByRole('dialog',{name:'追加记录'})
+  const body = dialog.locator('.ProseMirror')
+  await body.click()
+  await page.keyboard.insertText('仅属于第二个主题')
+  // The month API reports an unavailable topic, not a specific archive state.
+  topics.pop()
+  await button('保存到手机').click()
+  await dialog.getByRole('status').filter({hasText:'不可访问'}).waitFor()
+  page.once('dialog',prompt => prompt.dismiss())
+  await dialog.getByRole('button',{name:'关闭'}).click()
+  await page.clock.fastForward(5000)
+  assert.equal(await body.innerText(),'仅属于第二个主题')
+  assert.equal(await dialog.getByLabel('事件日期').inputValue(),dayKey)
+  assert.ok(await choices.first().isDisabled())
+  assert.ok(await choices.nth(1).evaluate(el => el.classList.contains('selected')))
+  assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+  assert.equal(writes.length,1)
+  assert.deepEqual(writes[0].document,richDocument('仅属于第二个主题'))
+
+  page.once('dialog',prompt => prompt.accept())
+  await dialog.getByRole('button',{name:'关闭'}).click()
+  await button('刷新主题与记录').click()
+  await choices.nth(1).waitFor({state:'detached'})
+  await page.locator('.month-main .save-state').filter({hasText:'不可访问'}).waitFor()
+  assert.equal(await choices.count(),1)
+  assert.equal(await page.locator('.topic-list .selected').count(),0)
+  assert.ok(await button('＋ 追加记录').isDisabled())
+  assert.deepEqual(reads,[path(sibling.id),path(target.id),path(target.id)])
+  assert.equal(writes.length,1)
+})
+
 test('DN-187: cancelling browser reload keeps a long record append on its selected topic and date', async t => {
   const monthKey = '2025-09', dayKey = monthKey+'-12'
   const topics = ['2','3'].map(end => ({id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e'+end,
