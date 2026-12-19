@@ -3135,6 +3135,63 @@ for (const scenario of ['outside the latest 200 with valid detail','confirmed ab
   })
 }
 
+test('DN-024/DN-186: phone batch restore keeps every namesake after a delayed partial list', async t => {
+  const diaries = ['a','b','c','d'].map((id,i) => ({
+    id,title:'同名',preview:'原文'+id,date:'2027-01-0'+(i+1),
+  }))
+  const reads = []
+  let socket, release, lists = 0
+  const gate = new Promise(resolve => { release = resolve })
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async diaries(route) {
+      const n = ++lists
+      const items = diaries.slice(0,n === 1 ? 1 : n === 2 ? 2 : 4).reverse()
+      if (n === 2) await gate
+      await route.fulfill({json:{items}})
+    },
+    async handle(route,req,path) {
+      const entry = diaries.find(d => path === '/api/diaries/'+d.id)
+      if (!entry || req.method() !== 'GET') return false
+      const {id,title,preview} = entry
+      reads.push(id)
+      await route.fulfill({json:{id,title,text:preview,revision:id.repeat(64),editable:true}})
+      return true
+    },
+  })
+  const rows = page.locator('#records button.entry')
+  const current = page.locator('#records [aria-current=true]')
+  const body = page.locator('#editText')
+  await rows.first().click()
+  await page.locator('[data-diary-id=a][aria-current=true]').waitFor()
+  // Each successful restore emits an update. Hold the first partial snapshot.
+  const notify = (id,sequence) => socket.send(JSON.stringify({
+    type:'invalidate',epoch:'fixture',sequence,id,kind:'updated',
+  }))
+  const pending = page.waitForRequest('**/api/diaries')
+  notify('b',1)
+  const partial = await pending
+  const finished = page.waitForEvent('requestfinished', r => r === partial)
+  notify('c',2)
+  notify('d',3)
+  await page.locator('[data-diary-id=d]').waitFor()
+  release()
+  await finished
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(n => n.dataset.diaryId)),['d','c','b','a'])
+  assert.equal(await current.getAttribute('data-diary-id'),'a')
+  assert.equal(await body.inputValue(),'原文a')
+  assert.deepEqual(reads,['a'])
+  for (const [index,id] of ['d','c','b'].entries()) {
+    const row = rows.nth(index)
+    assert.ok((await row.innerText()).includes('原文'+id))
+    await row.click()
+    await page.locator('[data-diary-id='+id+'][aria-current=true]').waitFor()
+    assert.equal(await body.inputValue(),'原文'+id)
+  }
+  assert.deepEqual(reads,['a','d','c','b'])
+})
+
 test('DN-186/DN-187: phone trash and restore require a confirmed reread before replacing the diary draft', async t => {
   const original = {id:'a',title:'同名',text:'手机正文',revision:'a'.repeat(64),editable:true}
   const restored = {...original,revision:'c'.repeat(64)}
