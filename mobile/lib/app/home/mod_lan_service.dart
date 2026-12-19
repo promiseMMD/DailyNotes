@@ -909,7 +909,9 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <p class="notice">仅在可信私人局域网使用。HTTP 无传输加密，不能防止同网段流量窃听或篡改。</p></main>
 <script src="/app.js" defer></script></body></html>''';
 
-const _css = '''*{box-sizing:border-box}body{margin:0;background:#f6f7f8;color:#1b2734;font:16px system-ui,-apple-system,sans-serif}main{max-width:1000px;margin:4vh auto;padding:24px}header{display:flex;gap:24px;align-items:center;justify-content:space-between}h1{margin:0}section{background:white;border:1px solid #e2e7eb;border-radius:16px;padding:22px;margin:18px 0}button{border:1px solid #ccd5db;background:white;border-radius:10px;padding:12px 18px;font:inherit;cursor:pointer;margin:4px}button:hover{background:#edf5ff}.notice,small{color:#63727d;font-size:13px}.entry{padding:16px;border-bottom:1px solid #eee}.entry strong{display:block;margin-bottom:5px}.entry p{white-space:pre-wrap;word-break:break-word;color:#3c4b58}.entry time{color:#7a8893;font-size:12px}nav{margin:10px 0}#pairState{white-space:pre-wrap}label{display:block;margin:10px 0}input,textarea{display:block;width:100%;padding:10px;margin-top:5px;border:1px solid #ccd5db;border-radius:8px;font:inherit}#editZone[hidden]{display:none}button:disabled{opacity:.5;cursor:not-allowed}''';
+const _css = '''*{box-sizing:border-box}body{margin:0;background:#f6f7f8;color:#1b2734;font:16px system-ui,-apple-system,sans-serif}main{max-width:1000px;margin:4vh auto;padding:24px}header{display:flex;gap:24px;align-items:center;justify-content:space-between}h1{margin:0}section{background:white;border:1px solid #e2e7eb;border-radius:16px;padding:22px;margin:18px 0}button{border:1px solid #ccd5db;background:white;border-radius:10px;padding:12px 18px;font:inherit;cursor:pointer;margin:4px}button:hover{background:#edf5ff}.notice,small{color:#63727d;font-size:13px}.entry{padding:16px;border-bottom:1px solid #eee}.entry strong{display:block;margin-bottom:5px}.entry p{white-space:pre-wrap;word-break:break-word;color:#3c4b58}.entry time{color:#7a8893;font-size:12px}nav{margin:10px 0}#pairState{white-space:pre-wrap}label{display:block;margin:10px 0}input,textarea{display:block;width:100%;padding:10px;margin-top:5px;border:1px solid #ccd5db;border-radius:8px;font:inherit}#editZone[hidden]{display:none}button:disabled{opacity:.5;cursor:not-allowed}
+button.entry{display:block;width:100%;margin:0;border-width:0 0 1px;border-radius:0;text-align:start;color:inherit;overflow-wrap:anywhere}
+button.entry span{display:block;white-space:pre-wrap;margin:1em 0;color:#3c4b58}''';
 
 const _script = r'''(() => {
 const q = id => document.getElementById(id);
@@ -1234,9 +1236,26 @@ async function show(which){
   if(which==='months' && (!Array.isArray(data?.topics) || !data.topics.every(validTopic))){
    throw Error('长期记录列表不完整');
   }
+  const focusedId=records.contains(document.activeElement)?document.activeElement.dataset.diaryId:null;
   clear(records);
   if(which==='diaries'){
-   for(const d of data.items){const div=document.createElement('article');div.className='entry';paragraph(d.title||'无标题',div,'strong');paragraph(d.preview||'',div);paragraph(d.date||'',div,'time');div.style.cursor='pointer';div.addEventListener('click',()=>{if(writeBusy){updateEditor('正在保存，请先完成保存后再切换');return}if(dirty&&!confirm('有未保存的编辑，确定放弃吗？'))return;clearTimeout(autoSaveTimer);openEntry(d.id,dirty)});records.append(div)}
+   for(const d of data.items){
+    const row=document.createElement('button');
+    row.type='button';
+    row.className='entry';
+    row.dataset.diaryId=d.id;
+    paragraph(d.title||'无标题',row,'strong');
+    paragraph(d.preview||'',row,'span');
+    paragraph(d.date||'',row,'time');
+    row.addEventListener('click',()=>{
+     if(writeBusy){updateEditor('正在保存，请先完成保存后再切换');return}
+     if(dirty&&!confirm('有未保存的编辑，确定放弃吗？'))return;
+     clearTimeout(autoSaveTimer);
+     openEntry(d.id,dirty);
+    });
+    records.append(row);
+    if(d.id===focusedId)row.focus();
+   }
   }else{
    for(const t of data.topics){
     const top=document.createElement('section');
