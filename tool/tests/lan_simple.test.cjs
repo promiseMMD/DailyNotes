@@ -729,22 +729,36 @@ test('DN-016: live refresh keeps the open quarter and keyboard target by topic a
   assert.equal(reads, 3)
 })
 
-test('DN-191/DN-187: pairing_required during save returns to approval without resending the draft', async t => {
+async function reapproveDiary(t,phoneChanged) {
   const original = {id:'a',title:'原日记',text:'手机正文',revision:'a'.repeat(64),editable:true}
-  const writes = []
+  const updated = {...original,text:'手机新正文',revision:'c'.repeat(64)}
+  const writes = [], reads = []
+  let phone = original
   let approved = false, requests = 0, release
   const gate = new Promise(resolve => { release = resolve })
   const page = await fixture(t, {
     session: () => ({authorized:true,csrf:approved ? 'renewed' : 'initial'}),
-    diaries:[{id:'a',title:original.title,preview:original.text,date:'2027-01-01'}],
+    onSocket(ws) {
+      if (!approved || !phoneChanged) return
+      ws.send(JSON.stringify({type:'welcome',epoch:'fixture',sequence:1}))
+      ws.send(JSON.stringify({type:'reset',epoch:'fixture',sequence:1,reason:'new_or_unknown_cursor'}))
+    },
+    diaries(route) {
+      const items = [{id:'a',title:original.title,preview:phone.text,date:'2027-01-01'}]
+      if (phone !== original) items.unshift({id:'b',title:original.title,preview:'同名另一篇',date:'2027-01-02'})
+      return route.fulfill({json:{items}})
+    },
     async handle(route,req,path) {
       if (path === '/api/diaries/a' && req.method() === 'GET') {
-        await route.fulfill({json:original})
+        reads.push(phone.revision)
+        await route.fulfill({json:phone})
       } else if (path === '/api/diaries/a' && req.method() === 'PUT') {
         writes.push([req.headers()['x-moodiary-csrf'],req.postDataJSON()])
         if (writes.length === 1) {
           await gate
           await route.fulfill({status:401,json:{error:'pairing_required'}})
+        } else if (req.postDataJSON().revision !== phone.revision) {
+          await route.fulfill({status:409,json:{error:'stale_revision'}})
         } else await route.fulfill({json:{id:'a',revision:'b'.repeat(64)}})
       } else if (path === '/api/pair/request' && req.method() === 'POST') {
         requests++
@@ -774,15 +788,52 @@ test('DN-191/DN-187: pairing_required during save returns to approval without re
   assert.deepEqual([requests,writes.length],[0,1])
   await page.locator('#pairButton').click()
   await page.locator('#pairState').filter({hasText:'123456'}).waitFor()
+  if (phoneChanged) phone = updated
   await page.clock.runFor(2100)
   await page.locator('[data-diary-id=a][aria-current=true]').waitFor()
   await page.clock.runFor(5000)
   assert.equal(await body.inputValue(),'等待时的新输入')
   assert.deepEqual([requests,writes.length],[1,1])
+  return {page,body,save,original,updated,writes,reads}
+}
+
+test('DN-191/DN-187: pairing_required during save returns to approval without resending the draft', async t => {
+  const {page,body,save,original,writes} = await reapproveDiary(t,false)
   await save.click()
   await page.locator('#editStatus').filter({hasText:'已保存至手机'}).waitFor()
   const base = {title:original.title,revision:original.revision}
   assert.deepEqual(writes,[['initial',{...base,text:'第一次输入'}],['renewed',{...base,text:'等待时的新输入'}]])
+})
+
+test('DN-191/DN-187: reapproval detects a newer phone revision without rebinding the draft to a namesake', async t => {
+  const {page,body,save,original,updated,writes,reads} = await reapproveDiary(t,true)
+  const status = page.locator('#editStatus')
+  await status.filter({hasText:'编辑冲突'}).waitFor()
+  const current = page.locator('[data-diary-id=a][aria-current=true]')
+  assert.equal(await page.locator('#records button.entry').first().getAttribute('data-diary-id'),'b')
+  assert.ok((await current.innerText()).includes(updated.text))
+  assert.equal(await body.inputValue(),'等待时的新输入')
+  await body.fill('继续整理草稿')
+  await page.clock.runFor(5000)
+  assert.equal(writes.length,1)
+  assert.match(await status.innerText(),/自动保存已暂停/)
+  page.once('dialog',dialog => dialog.dismiss())
+  await current.click()
+  assert.equal(await body.inputValue(),'继续整理草稿')
+  assert.deepEqual(reads,[original.revision,updated.revision])
+  page.once('dialog',dialog => dialog.accept())
+  await current.click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  assert.equal(await body.inputValue(),updated.text)
+  assert.deepEqual(reads,[original.revision,updated.revision,updated.revision])
+  assert.equal(writes.length,1)
+  await body.fill('基于手机新版编辑')
+  await save.click()
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  assert.deepEqual(writes,[
+    ['initial',{title:original.title,text:'第一次输入',revision:original.revision}],
+    ['renewed',{title:updated.title,text:'基于手机新版编辑',revision:updated.revision}],
+  ])
 })
 
 test('DN-191: retire a consumed pairing code when approval yields no session, then retry manually', async t => {
