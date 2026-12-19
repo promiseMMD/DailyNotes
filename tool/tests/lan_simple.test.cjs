@@ -824,3 +824,52 @@ for (const source of ['month', 'quarter', 'day']) {
     assert.equal(reads, 2)
   })
 }
+
+test('DN-184: open a distant diary into view and return without stealing focus on late reads', async t => {
+  const diaries = Array.from({length:200}, (_, i) => ({
+    id:'entry-'+i, title:'同名', preview:'相同摘要', date:'2027-01-01',
+  }))
+  const reads = []
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const page = await fixture(t, {
+    diaries,
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || !path.startsWith('/api/diaries/')) return false
+      const id = path.split('/').pop()
+      reads.push(id)
+      if (id === 'entry-198') await gate
+      await route.fulfill({json:{id,title:'同名',text:'正文 '+id,revision:'a'.repeat(64),editable:id !== 'entry-197'}})
+      return true
+    },
+  })
+  const rows = page.locator('#records button.entry')
+  const body = page.locator('#editText')
+  const status = page.locator('#editStatus')
+  await rows.nth(197).focus()
+  assert.ok((await body.boundingBox()).y < 0)
+  await page.keyboard.press('Enter')
+  await status.filter({hasText:'禁止编辑'}).waitFor()
+  assert.equal(await body.inputValue(), '正文 entry-197')
+  const box = await body.boundingBox()
+  assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height)
+  assert.equal(await body.isEditable(), false)
+  await page.keyboard.press('Tab')
+  assert.equal(await page.locator(':focus').getAttribute('id'), 'locateDiary')
+  await page.keyboard.press('Enter')
+  assert.ok(await rows.nth(197).evaluate(el => el === document.activeElement))
+  const pending = page.waitForRequest('**/api/diaries/entry-198')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await pending
+  await page.keyboard.press('Tab')
+  release()
+  await status.filter({hasText:'已载入'}).waitFor()
+  assert.ok(await rows.nth(199).evaluate(el => el === document.activeElement))
+  assert.ok((await body.boundingBox()).y < 0)
+  await rows.nth(199).click()
+  await page.waitForFunction(() => document.querySelector('#editText').value === '正文 entry-199')
+  assert.ok((await body.boundingBox()).y >= 0)
+  assert.ok(await body.isEditable())
+  assert.deepEqual(reads, ['entry-197','entry-198','entry-199'])
+})

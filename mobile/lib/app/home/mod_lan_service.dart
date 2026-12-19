@@ -1048,7 +1048,7 @@ function makeUuid(){
  // This is an idempotency identifier, never an authentication token.
  return pieces.replace(/[xy]/g,c=>{const r=random();return(c==='x'?r:((r&3)|8)).toString(16)});
 }
-async function openEntry(id,discardConfirmed=false){
+async function openEntry(id,discardConfirmed=false,source=null){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再切换日记');return}
  const load=++openSerial, draftAtOpen=draftSerial;
  try{
@@ -1064,6 +1064,13 @@ async function openEntry(id,discardConfirmed=false){
     return;
   }
   bindDiary(d);
+  // Only follow an explicit list activation while the user is still on that row.
+  if(source===document.activeElement && editorZone.getBoundingClientRect().bottom<=0){
+    const heading=q('editHeading');
+    heading.tabIndex=-1;
+    heading.focus({preventScroll:true});
+    heading.scrollIntoView({block:'start'});
+  }
  }catch(e){
   if(load!==openSerial)return;
   if(id===openedId && missingDiary(e))stopUnavailableEntry('手机端原日记不可用');
@@ -1412,7 +1419,7 @@ async function show(which){
      if(writeBusy){updateEditor('正在保存，请先完成保存后再切换');return}
      if(dirty&&!confirm('有未保存的编辑，确定放弃吗？'))return;
      clearTimeout(autoSaveTimer);
-     openEntry(d.id,dirty);
+     openEntry(d.id,dirty,row);
     });
     records.append(row);
     if(d.id===focusedId)row.focus();
