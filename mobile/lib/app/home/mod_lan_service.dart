@@ -1181,6 +1181,14 @@ toggleAppendTime.addEventListener('click',()=>{
  for(const time of records.querySelectorAll('time'))time.hidden=!showAppendTime;
  toggleAppendTime.textContent=showAppendTime?'隐藏追加时间':'显示追加时间';
 });
+function hasPhoneDay(time,month){
+ // Dart emits local times without a suffix. UTC alone cannot prove the phone day.
+ if(!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{3}(?:\d{3})?)?$/.test(time) ||
+    time.slice(0,7)!==month)return false;
+ const day=time.slice(0,10);
+ const date=new Date(day+'T00:00:00Z');
+ return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day);
+}
 function validTopic(t){
  return typeof t?.title==='string' && Array.isArray(t.months) && t.months.every(m=>
   typeof m?.month==='string' && m.month.trim() &&
@@ -1233,7 +1241,12 @@ async function show(which){
      const row=document.createElement('article');
      row.className='entry';
      paragraph(m.month+' · '+m.days+'天 · '+m.count+'条',row,'strong');
+     const groupDays=m.preview.every(p=>hasPhoneDay(p.time,m.month));
+     let previousDay='';
      for(const p of m.preview){
+      const day=p.time.slice(0,10);
+      if(groupDays && day!==previousDay)paragraph(day,row,'h3');
+      previousDay=day;
       const line=paragraph('',row);
       const time=paragraph(p.time+' ',line,'time');
       time.hidden=!showAppendTime;
