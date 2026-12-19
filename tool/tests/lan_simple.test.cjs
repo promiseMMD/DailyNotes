@@ -2607,6 +2607,76 @@ test('DN-184: pending diary opens coalesce and failed reads retry on the same ro
   assert.deepEqual(reads, ['a','a','a','b','a'])
 })
 
+test('DN-186/DN-187: editing and saving the original diary keeps a failed switch retry on the selected ID', async t => {
+  const diaries = ['a','b','c'].map(key => ({
+    id:key.repeat(8)+'-1111-4111-8111-111111111111', title:'同名', preview:'原文', date:'2027-01-01',
+  }))
+  const [a,b] = diaries
+  const reads = [], writes = []
+  const page = await fixture(t, {
+    diaries,
+    async handle(route, req, path) {
+      const item = diaries.find(d => path === '/api/diaries/'+d.id)
+      if (!item) return false
+      if (req.method() === 'GET') {
+        reads.push(item.id)
+        if (item === b && reads.length === 2) {
+          // The HTTP server closes a failed detail read with an empty 500.
+          await route.fulfill({status:500,body:''})
+        } else {
+          await route.fulfill({json:{id:item.id,title:item.title,text:item.preview,
+            editable:true,revision:item.id[0].repeat(64)}})
+        }
+      } else if (req.method() === 'PUT') {
+        const data = req.postDataJSON()
+        writes.push({id:item.id,...data})
+        item.preview = data.text
+        // At the post-save refresh the two indistinguishable alternatives trade places.
+        diaries.splice(1,2,diaries[2],diaries[1])
+        await route.fulfill({json:{...data,id:item.id,revision:'d'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  const rows = page.locator('#records button.entry')
+  const body = page.locator('#editText'), status = page.locator('#editStatus')
+  const current = page.locator('#records [aria-current=true]')
+  const retry = rows.filter({hasText:'打开失败，点击重试'})
+  await rows.nth(0).click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await body.fill('原日记的草稿')
+  page.once('dialog', d => d.accept())
+  await rows.nth(1).click()
+  await status.filter({hasText:'打开失败'}).waitFor()
+  const failure = await status.innerText()
+  assert.doesNotMatch(failure,/已保存|已删除/)
+  assert.equal(await current.getAttribute('data-diary-id'),a.id)
+  assert.equal(await retry.getAttribute('data-diary-id'),b.id)
+  assert.equal(await body.inputValue(),'原日记的草稿')
+  assert.ok(await body.isEditable())
+  assert.deepEqual(writes,[])
+  await body.fill('原日记继续编辑')
+  const retryTargets = () => retry.evaluateAll(rows => rows.map(row=>row.dataset.diaryId))
+  const afterEdit = await retryTargets()
+  await page.keyboard.press('Control+s')
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  await page.clock.runFor(2500)
+  await page.locator('#records button.entry:last-child[data-diary-id="'+b.id+'"]').waitFor()
+  assert.deepEqual(writes,[{id:a.id,title:a.title,text:'原日记继续编辑',revision:'a'.repeat(64)}])
+  assert.equal(await current.getAttribute('data-diary-id'),a.id)
+  assert.deepEqual([afterEdit,await retryTargets()],[[b.id],[b.id]])
+  assert.match(failure,/当前内容不变|草稿仍保留/)
+  await retry.press('Enter')
+  await page.locator('#records [aria-current=true][data-diary-id="'+b.id+'"]').waitFor()
+  assert.equal(await body.inputValue(),b.preview)
+  assert.equal(await retry.count(),0)
+  assert.match(await status.innerText(),/已载入/)
+  assert.deepEqual(reads,[a.id,b.id,b.id])
+  assert.equal(writes.length,1)
+})
+
 for (const event of ['invalidate','reset','switch reset']) {
   test('DN-187: a late diary read cannot undo a newer read-only phone version on '+event, async t => {
     const diary = {id:'a',title:'原记录',preview:'旧正文',date:'2027-01-01'}

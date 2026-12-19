@@ -1052,17 +1052,20 @@ function markEntryRead(){
   break;
  }
 }
-function clearEntryRead(){
+function clearEntryRead({keepFailedSwitch=false}={}){
  if(!entryRead)return;
+ // Editing the current diary cancels pending reads, but a failed switch
+ // still identifies the row to retry, even after a post-save list reorder.
+ if(keepFailedSwitch && entryRead.failed && entryRead.id!==openedId)return;
  entryRead=null;
  markEntryRead();
 }
 function clearRecoveredRead(id){
  if(entryRead?.failed && entryRead.id===id)clearEntryRead();
 }
-function invalidateOpen(){
+function invalidateOpen(options){
  ++openSerial;
- clearEntryRead();
+ clearEntryRead(options);
 }
 function markOpenDiary(){
  const previous=records.querySelector('button[aria-current]');
@@ -1243,7 +1246,7 @@ async function openEntry(id,discardConfirmed=false,source=null){
    if(missingDiary(e))reportOpenFailure('所选日记在手机端不可用，当前内容不变');
    else{
     failed=true;
-    reportOpenFailure(e.message);
+    reportOpenFailure(e instanceof SyntaxError?'未能读取所选日记，当前内容不变':e.message);
    }
   }
  }finally{
@@ -1279,7 +1282,7 @@ async function saveEntry(manual=false){
   return;
  }
  retryPreview.hidden=true;
- invalidateOpen(); // A pending read must not replace the entry being saved.
+ invalidateOpen({keepFailedSwitch:true});
  // A lost ACK could mean the phone already advanced. Do not infer a clean
  // draft from the previous version until another validated ACK or read.
  if(confirmed)confirmed.awaitingAck=true;
@@ -1380,7 +1383,7 @@ function queueAutoSave(){
 }
 function markChanged(){
  retryPreview.hidden=true;
- dirty=true;++draftSerial;clearEntryRead();
+ dirty=true;++draftSerial;clearEntryRead({keepFailedSwitch:true});
  const valid=checkLength();
  if(revisionConflict){updateEditor(conflictNotice);return}
  // A create without an ACK may already exist on the phone, even after undo.
@@ -1399,7 +1402,7 @@ function listenToField(field){
   if(editorReadOnly)return;
   composition={field,value:field.value,dirty,status:editStatus.textContent};
   // Block late reads now, but advance the committed draft serial only on confirmation.
-  invalidateOpen();
+  invalidateOpen({keepFailedSwitch:true});
   dirty=true;
   if(!revisionConflict)updateEditor(composingNotice);
  });
