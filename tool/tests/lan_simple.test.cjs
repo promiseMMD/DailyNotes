@@ -329,6 +329,51 @@ test('DN-015: jump to an available preview day within the chosen long record', a
   assert.equal(reads, 1)
 })
 
+test('DN-015/DN-187: inconsistent monthly totals cannot replace a trusted preview or its day index', async t => {
+  const entry = day => ({time:'2027-01-'+day+'T09:00:00.000',text:'正文'+day})
+  const month = {month:'2027-01',days:2,count:2,preview:[entry('01'),entry('02')]}
+  const preview = [entry('02'),entry('03')]
+  const invalid = [
+    {...month,days:1,preview}, // two distinct confirmed phone days
+    {...month,count:1,days:1,preview:[entry('03'),{...entry('03'),text:'另一条'}]},
+    {...month,days:3,preview},
+  ]
+  const recovered = {...month,days:5,count:8,preview:[entry('03'),entry('04'),entry('05')]}
+  const replies = [month,...invalid,recovered]
+  let reads = 0
+  const page = await fixture(t, {
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      await route.fulfill({json:{topics:[{id:'a',title:'观察',months:[replies[reads++]]}]}})
+      return true
+    },
+  })
+  const refresh = page.locator('[data-view=months]')
+  const list = page.locator('#records')
+  await refresh.click()
+  await list.locator('summary').click()
+  const days = () => list.locator('[data-preview-day]').evaluateAll(nodes => nodes.map(n => n.dataset.previewDay))
+  const notice = list.locator('.notice')
+  for (let i=0;i<invalid.length;i++) {
+    const previous = i && await notice.elementHandle()
+    await refresh.click()
+    if (previous) await previous.waitForElementState('hidden')
+    await notice.waitFor()
+    assert.match(await list.innerText(),/可能已过期/)
+    assert.match(await list.innerText(),/正文01/)
+    assert.doesNotMatch(await list.innerText(),/正文03/)
+    assert.deepEqual(await days(),['2027-01-01','2027-01-02'])
+  }
+  await refresh.click()
+  await list.getByText(/正文05/).last().waitFor()
+  assert.equal(await list.locator('.notice').count(),0)
+  assert.deepEqual(await days(),['2027-01-03','2027-01-04','2027-01-05'])
+  await list.locator('summary').click()
+  await list.locator('[data-preview-day="2027-01-05"]').click()
+  assert.equal(await list.locator(':focus').getAttribute('data-day'),'2027-01-05')
+  assert.equal(reads,replies.length)
+})
+
 test('DN-015/DN-186: only a valid empty topic clears the last month and its day index', async t => {
   const month = {month:'2027-01',days:2,count:2,preview:[
     {time:'2027-01-01T09:00:00.000',text:'月初'},

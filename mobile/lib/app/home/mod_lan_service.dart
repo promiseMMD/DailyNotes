@@ -1606,10 +1606,11 @@ function validTopic(t){
  return typeof t?.title==='string' && Array.isArray(t.months) && t.months.every(m=>
   typeof m?.month==='string' && m.month.trim() &&
   Number.isInteger(m.days) && m.days>=0 && Number.isInteger(m.count) && m.count>=0 &&
-  // latestPreview always includes an entry for a nonempty month.
-  Array.isArray(m.preview) && (m.count===0 || m.preview.length>0) &&
-  m.preview.every(p=>
-   typeof p?.time==='string' && typeof p.text==='string'));
+  // The preview is a subset. Only confirmed local dates bound the day count.
+  m.days<=m.count && Array.isArray(m.preview) && m.preview.length<=m.count &&
+  (m.count===0 || (m.days>0 && m.preview.length>0)) &&
+  m.preview.every(p=>typeof p?.time==='string' && typeof p.text==='string') &&
+  new Set(m.preview.filter(p=>hasPhoneDay(p.time,m.month)).map(p=>p.time.slice(0,10))).size<=m.days);
 }
 // Preview entries have no block ID. Only follow a unique, unchanged paragraph
 // (including its phone timestamp) in the same topic and month across one redraw.
