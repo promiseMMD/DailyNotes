@@ -3252,6 +3252,51 @@ test('DN-011/DN-187: editing the 51st entry after changing search preserves its 
   assert.equal(writes.length,1)
 })
 
+test('DN-187: a same-text sibling ACK cannot confirm a long record edit or retarget its retry', async t => {
+  const writes = []
+  const {page,search,timeline,order,blocks,first,readCount} = await monthSearchFixture(t,async (route,payload) => {
+    writes.push(payload)
+    if (writes.length === 1) {
+      // Model one committed edit. Only the block ID in the first reply is wrong.
+      const {operationId,...revision} = payload
+      blocks[48] = {...original,...revision,editedAtMs:original.editedAtMs+60000}
+    }
+    const block = writes.length === 1 ? {...blocks[48],blockId:sibling.blockId} : blocks[48]
+    await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block}})
+  })
+  const original = blocks[48], sibling = blocks[49]
+  await search.fill('观察 49')
+  const target = timeline.locator('[data-block-id="'+original.blockId+'"]')
+  await target.getByRole('button',{name:'编辑记录'}).click()
+  const dialog = page.getByRole('dialog',{name:'编辑记录'})
+  const body = dialog.locator('.ProseMirror')
+  await body.click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText('复查 50')
+  await dialog.getByRole('button',{name:'保存到手机',exact:true}).click()
+  await dialog.getByRole('alert').filter({hasText:'保存结果尚未确认'}).waitFor()
+  assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+  assert.equal(await body.innerText(),'复查 50')
+  assert.equal(await target.locator('.rich-preview').innerText(),'观察 49')
+  assert.equal(readCount(),1)
+  assert.equal(writes.length,1)
+  const [sent] = writes
+  assert.ok(sent.operationId && sent.revisionId)
+  assert.equal(sent.blockId,original.blockId)
+  assert.equal(sent.parentRevisionId,original.revisionId)
+  assert.deepEqual(sent.document,sibling.document)
+
+  await dialog.getByRole('button',{name:'验证授权并重试保存'}).click()
+  await page.getByText('已保存到手机',{exact:true}).waitFor()
+  await page.getByText('本月没有匹配的记录。',{exact:true}).waitFor()
+  await search.fill('复查 50')
+  await target.waitFor()
+  assert.deepEqual(await order(),[first,original.blockId,sibling.blockId])
+  assert.deepEqual(await timeline.locator('.rich-preview').allInnerTexts(),['复查 50','复查 50'])
+  assert.equal(readCount(),2)
+  assert.deepEqual(writes,[sent,sent])
+})
+
 test('DN-014/DN-015: only the latest month and topic read can supply the workbench content', {timeout:20000}, async t => {
   const august = '2025-08', september = '2025-09'
   const topics = ['甲','乙'].map((title,i) => ({
