@@ -3523,12 +3523,15 @@ test('DN-187: typing during a confirmed rich diary reload protects the newer dra
 })
 
 test('DN-186: rich diary live updates refresh clean text but protect a newer local draft',
-  t => checkRichDiaryConflict(t, false))
+  t => checkRichDiaryConflict(t))
 
 test('DN-186: rich diary reconnect reset checks the phone revision before saving an offline draft',
-  t => checkRichDiaryConflict(t, true))
+  t => checkRichDiaryConflict(t, {reconnect:true}))
 
-async function checkRichDiaryConflict(t, reconnect) {
+test('DN-187: live read-only phone revision preserves the rich draft until confirmed reload',
+  t => checkRichDiaryConflict(t, {readOnly:true}))
+
+async function checkRichDiaryConflict(t, {reconnect = false, readOnly = false} = {}) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
   const diaries = [{id,title:'同名',date:'2026-01-02',preview:'甲'}]
   let socket, version = 0
@@ -3541,8 +3544,10 @@ async function checkRichDiaryConflict(t, reconnect) {
       if (path !== '/api/rich/diaries/'+id) return false
       if (req.method() === 'GET') {
         reads.push(version)
+        const editable = !(readOnly && version === 2)
+        const text = editable ? '手机版本'+version : '手机媒体预览'
         await route.fulfill({json:{id,title:'手机标题'+version,revision:'abc'[version].repeat(64),
-          editable:true,document:richDocument('手机版本'+version)}})
+          text,editable,document:editable ? richDocument(text) : null}})
       } else {
         writes.push({method:req.method(),payload:req.postDataJSON()})
         await route.fulfill({json:{id,revision:'d'.repeat(64)}})
@@ -3596,7 +3601,7 @@ async function checkRichDiaryConflict(t, reconnect) {
   assert.deepEqual(reads,[0,1,2])
   assert.deepEqual(writes,[])
 
-  if (reconnect) {
+  if (reconnect || readOnly) {
     page.once('dialog',dialog => dialog.dismiss())
     await page.getByRole('button',{name:'放弃草稿并读取手机版本'}).click()
     await page.clock.runFor(5000)
@@ -3607,9 +3612,21 @@ async function checkRichDiaryConflict(t, reconnect) {
   }
   page.once('dialog',dialog => dialog.accept())
   await page.getByRole('button',{name:'放弃草稿并读取手机版本'}).click()
-  await body.filter({hasText:'手机版本2'}).waitFor()
+  if (readOnly) {
+    await page.getByRole('heading',{name:'只读保护'}).waitFor()
+    assert.equal(await body.count(),0)
+    assert.equal(await title.isEditable(),false)
+    assert.equal(await page.locator('.readonly pre').textContent(),'手机媒体预览')
+    assert.ok(await page.getByRole('button',{name:'保存到手机',exact:true}).isDisabled())
+    assert.equal(await page.getByRole('button',{name:'放弃草稿并读取手机版本'}).count(),0)
+    await page.keyboard.press('Control+s')
+    await page.clock.runFor(5000)
+    assert.match(await page.locator('.save-state').innerText(),/保持只读/)
+  } else {
+    await body.filter({hasText:'手机版本2'}).waitFor()
+    assert.equal(await body.innerText(),'手机版本2')
+  }
   assert.equal(await title.inputValue(),'手机标题2')
-  assert.equal(await body.innerText(),'手机版本2')
   assert.deepEqual(reads,[0,1,2,2])
   assert.deepEqual(writes,[])
 
