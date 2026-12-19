@@ -961,6 +961,60 @@ test('DN-191/DN-187: reapproval locks the unsaved draft when the phone reports a
   assert.equal(writes.length,1)
 })
 
+test('DN-191: a stalled poll cannot keep an expired code or overwrite a manual retry', async t => {
+  let requests = 0, checks = 0, release, finished
+  const gate = new Promise(resolve => { release = resolve })
+  const late = new Promise(resolve => { finished = resolve })
+  const polls = []
+  const page = await fixture(t, {
+    session: () => ({authorized:++checks === 2, csrf:'fixture'}),
+    diaries:[{id:'a',title:'批准后可见',preview:'合成',date:'2027-01-01'}],
+    async handle(route,req,path) {
+      if (path === '/api/pair/request' && req.method() === 'POST') {
+        requests++
+        await route.fulfill({status:202,json:{id:'attempt'+requests,code:String(100000+requests)}})
+      } else if (path === '/api/pair/status' && req.method() === 'GET') {
+        const id = new URL(req.url()).searchParams.get('id')
+        polls.push(id)
+        if (id === 'attempt1') {
+          await gate
+          await route.fulfill({status:410,json:{state:'expired'}})
+          finished()
+        } else await route.fulfill({json:{state:'approved'}})
+      } else return false
+      return true
+    },
+  })
+  const button = page.locator('#pairButton'), state = page.locator('#pairState')
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await button.click()
+  await state.filter({hasText:'100001'}).waitFor()
+  const started = page.waitForRequest('**/api/pair/status?id=attempt1')
+  await page.clock.runFor(2100)
+  await started
+  assert.ok(await button.isDisabled())
+  await page.clock.runFor(60000)
+  try {
+    await state.filter({hasText:'等待手机确认超时'}).waitFor()
+    assert.ok(await button.isEnabled(),'manual retry unavailable after the phone code lifetime')
+    assert.doesNotMatch(await state.innerText(),/100001/)
+    assert.equal(requests,1)
+    await button.click()
+    await state.filter({hasText:'100002'}).waitFor()
+  } finally { release() }
+  await late
+  await page.clock.runFor(1000)
+  assert.match(await state.innerText(),/100002/)
+  assert.ok(await button.isDisabled())
+  assert.ok(await page.locator('#workspace').isHidden())
+  assert.equal(checks,1)
+  await page.clock.runFor(1100)
+  await page.getByText('批准后可见').waitFor()
+  assert.deepEqual(polls,['attempt1','attempt2'])
+  assert.deepEqual([requests,checks],[2,2])
+})
+
 test('DN-191: retire a consumed pairing code when approval yields no session, then retry manually', async t => {
   let checks = 0, requests = 0, polls = 0, reads = 0
   const page = await fixture(t, {

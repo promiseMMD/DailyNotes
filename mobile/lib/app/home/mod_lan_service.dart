@@ -1417,14 +1417,19 @@ async function status(afterApproval=false,restoring=false){
 }
 async function pair(){
  q('pairButton').disabled=true;
+ const poll=new AbortController();
+ let deadline;
  try {
   const p=await api('/api/pair/request',{method:'POST'});
   q('pairState').textContent='请在手机核对并允许：'+p.code;
+  // Bound the wait by the phone's 60-second pairing window, including stalled reads.
+  deadline=setTimeout(()=>poll.abort(),60000);
   for(let i=0;i<30;i++){
    await new Promise(r=>setTimeout(r,2000));
-   const check=await fetch('/api/pair/status?id='+encodeURIComponent(p.id),{cache:'no-store'});
+   const check=await fetch('/api/pair/status?id='+encodeURIComponent(p.id),{cache:'no-store',signal:poll.signal});
    const body=await check.json();
    if(body.state==='approved'){
+    clearTimeout(deadline);
     q('pairState').textContent='手机已允许，正在确认连接…';
     await status(true);
     return;
@@ -1432,8 +1437,9 @@ async function pair(){
    if(body.state==='rejected'||body.state==='expired')throw Error(body.state);
   }
   throw Error('timeout');
- }catch(e){q('pairState').textContent='配对未完成：'+e.message}
- finally{q('pairButton').disabled=false}
+ }catch(e){
+  q('pairState').textContent=poll.signal.aborted?'等待手机确认超时，请重新请求连接。':'配对未完成：'+e.message;
+ }finally{clearTimeout(deadline);q('pairButton').disabled=false}
 }
 function connectEvents(){
  if(!authorized||socket)return;
