@@ -384,6 +384,52 @@ test('DN-015: refresh follows the original topic and day, never its namesake', a
   assert.equal(reads, 7)
 })
 
+test('DN-015/DN-187: duplicate topic IDs cannot redirect a date jump to a namesake', async t => {
+  const topic = (id,text,month='2027-01') => ({id,title:'同名',months:[{
+    month,days:2,count:2,preview:[
+      {time:month+'-01T08:00:00',text:'首日'},
+      {time:month+'-02T08:00:00',text},
+    ],
+  }]})
+  const a = topic('a','甲')
+  const b = topic('b','乙')
+  let topics = [a,{...b,id:'a'}], reads = 0
+  const page = await fixture(t, {
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics}})
+      return true
+    },
+  })
+  const refresh = page.locator('[data-view=months]')
+  const records = page.locator('#records')
+  await refresh.click()
+  await records.getByText(/读取失败.*重复的主题标识/).waitFor()
+  assert.equal(await records.locator('section,button').count(), 0)
+  topics = [a,b]
+  await refresh.click()
+  const original = records.locator('article[data-topic=b]')
+  await original.locator('summary').click()
+  await original.getByRole('button',{name:'2027-01-02'}).click()
+  const selected = records.locator('h3[data-jumped] + p')
+  assert.match(await selected.innerText(), /乙/)
+
+  // Only the wrong topic still has the requested month under the repeated ID.
+  topics = [{...a,id:'b'},topic('b','乙','2027-02')]
+  await refresh.click()
+  await page.waitForFunction(() => document.querySelector('#records .notice, article[data-month="2027-02"]'))
+  assert.match(await selected.innerText(), /乙/)
+  assert.equal(await records.locator('article[data-topic=b]').count(), 1)
+  assert.match(await records.locator('.notice').innerText(), /可能已过期/)
+
+  topics = [topic('b','乙更新'),a]
+  await refresh.click()
+  await records.locator('.notice').waitFor({state:'detached'})
+  assert.match(await original.locator('h3:focus + p').innerText(), /乙更新/)
+  assert.equal(reads, 4)
+})
+
 for (const field of ['title', 'text']) {
   test('DN-187: preserve over-limit ' + field + ' and save only after correction', async t => {
     const writes = []

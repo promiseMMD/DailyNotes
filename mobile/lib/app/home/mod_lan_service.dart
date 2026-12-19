@@ -1637,6 +1637,15 @@ async function show(which,automatic=false){
   if(which==='months' && (!Array.isArray(data?.topics) || !data.topics.every(validTopic))){
    throw Error('长期记录列表不完整');
   }
+  if(which==='months'){
+   // Legacy previews without a usable ID are never navigation anchors.
+   const ids=new Set();
+   for(const {id} of data.topics){
+    if(typeof id!=='string' || !id.trim())continue;
+    if(ids.has(id))throw Error('长期记录列表中存在重复的主题标识');
+    ids.add(id);
+   }
+  }
   const livePreview=automatic && which==='months';
   const reading=livePreview?previewReadingPosition():null;
   const reselect=livePreview?previewSelection():null;
