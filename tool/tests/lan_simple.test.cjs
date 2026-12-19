@@ -717,3 +717,59 @@ test('DN-015: a pending month selection survives live refresh without jumping to
   assert.match(await first.locator('article:focus').innerText(), /B 2027-01/)
   assert.equal(reads, 4)
 })
+
+test('DN-187: read-only diary stays locked and keeps its viewport across phone updates and reset', async t => {
+  const diaries = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
+  const text = '正文\n'.repeat(150)
+  let socket, sequence = 0, reply = {json:{id:'a', title:'同名', text, revision:'a'.repeat(64), editable:false}}
+  const reads = []
+  const page = await fixture(t, {
+    diaries, onSocket: ws => { socket = ws },
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || !path.startsWith('/api/diaries/')) return false
+      reads.push(path)
+      await route.fulfill(reply)
+      return true
+    },
+  })
+  const body = page.locator('#editText')
+  const status = page.locator('#editStatus')
+  await page.locator('[data-diary-id=a]').click()
+  await status.filter({hasText:'禁止编辑'}).waitFor()
+  await body.focus()
+  await page.keyboard.press('Control+End')
+  await page.waitForFunction(() => document.querySelector('#editText').scrollTop > 0)
+  const offset = await body.evaluate(el => el.scrollTop)
+  async function notify(id, type='invalidate') {
+    const refreshed = page.waitForResponse('**/api/diaries')
+    socket.send(JSON.stringify({type, epoch:'fixture', sequence:++sequence, id, kind:'updated'}))
+    await refreshed
+  }
+  await notify('b')
+  assert.deepEqual(reads, ['/api/diaries/a'])
+  reply = {status:503, json:{error:'offline'}}
+  await notify('a')
+  assert.equal(await body.inputValue(), text)
+  await status.filter({hasText:/刷新失败.*旧内容/}).waitFor()
+  await page.locator('#lastSync').filter({hasText:'列表已刷新'}).waitFor()
+  reply = {json:{id:'b',title:'同名',text:'其他正文',revision:'d'.repeat(64),editable:false}}
+  await notify('a')
+  assert.equal(await body.inputValue(), text)
+  assert.match(await status.innerText(), /刷新失败.*旧内容/)
+  reply = {json:{id:'a',title:'更新',text:text+'新内容',revision:'b'.repeat(64),editable:false}}
+  await notify('a')
+  assert.equal(await body.inputValue(), text+'新内容')
+  assert.equal(await page.locator('#editTitle').inputValue(), '更新')
+  assert.equal(await body.evaluate(el => el.scrollTop), offset)
+  assert.ok(await body.evaluate(el => el.readOnly && document.activeElement === el))
+  assert.ok(await page.locator('#saveEntry').isDisabled())
+  reply = {json:{...reply.json, text:text+'再次更新', revision:'c'.repeat(64),editable:true}}
+  await notify('a','reset')
+  assert.equal(await body.inputValue(), text+'再次更新')
+  assert.ok(await body.evaluate(el => el.readOnly))
+  assert.equal(await body.evaluate(el => el.scrollTop), offset)
+  assert.match(await status.innerText(), /只读/)
+  await page.keyboard.press('Control+s')
+  assert.ok(await page.locator('#saveEntry').isDisabled())
+  assert.deepEqual(reads, Array(5).fill('/api/diaries/a'))
+})

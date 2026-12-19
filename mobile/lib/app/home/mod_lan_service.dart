@@ -995,6 +995,30 @@ function pauseForConflict(){
  updateEditor(conflictNotice);
 }
 let pendingUpdate=null, updateDuringSave=null;
+let previewRequest=0;
+async function refreshReadOnlyDiary(ws){
+ if(!openedId || editText.disabled || dirty)return;
+ const id=openedId, load=openSerial, serial=bindingSerial, request=++previewRequest;
+ const current=()=>socket===ws && request===previewRequest && load===openSerial &&
+  serial===bindingSerial && id===openedId && editorReadOnly && !editText.disabled;
+ updateEditor('正在核对手机端正文 · 只读');
+ try{
+  const d=await api('/api/diaries/'+encodeURIComponent(id));
+  if(!current())return;
+  if(!validDiary(d,id))throw Error('invalid_diary');
+  // A background read must not unlock the reader or restart the user's scroll.
+  const top=editText.scrollTop;
+  editTitle.value=d.title;
+  editText.value=d.text;
+  editText.scrollTop=top;
+  openedRevision=d.revision;
+  updateEditor('已从手机刷新正文 · 只读');
+ }catch(e){
+  if(!current())return;
+  if(missingDiary(e))stopUnavailableEntry('手机端原日记不可用');
+  else updateEditor('正文刷新失败，当前显示旧内容 · 只读，请重新打开');
+ }
+}
 async function checkBoundDiary(ws,check){
  // A list snapshot is capped at 200. Only the original ID can confirm absence.
  const id=openedId, serial=bindingSerial, load=openSerial;
@@ -1202,7 +1226,7 @@ function connectEvents(){
   if(payload.type==='welcome'){
    if(epoch!==payload.epoch){epoch=payload.epoch;cursor=Number(payload.sequence)||0;scheduleRefresh()}
   }else if(payload.type==='reset'){
-   checkBoundDiary(ws);
+   if(editorReadOnly)refreshReadOnlyDiary(ws);else checkBoundDiary(ws);
    epoch=payload.epoch;cursor=Math.max(cursor,Number(payload.sequence)||0);scheduleRefresh();
   }else if(payload.type==='invalidate'){
    if(payload.epoch!==epoch){epoch=payload.epoch;cursor=0;scheduleRefresh()}
@@ -1213,7 +1237,9 @@ function connectEvents(){
    }else if(openedId && openedId===payload.id && payload.kind==='updated' && writeBusy){
      updateDuringSave=ws;
    }else if(openedId===payload.id && !writeBusy){
-     if(!editorReadOnly && payload.kind==='updated'){
+     if(editorReadOnly){
+       refreshReadOnlyDiary(ws);
+     }else if(payload.kind==='updated'){
        checkLiveUpdate(ws);
      }else if(dirty){
        updateEditor('手机端有新的修改，当前电脑草稿保留；保存时将进行版本检查');
@@ -1482,7 +1508,8 @@ async function show(which){
     }
    }
   }
-  q('lastSync').textContent='已连接手机 · 内容已刷新 '+new Date().toLocaleTimeString();
+  const label=which==='diaries' && editorReadOnly?'列表':'内容';
+  q('lastSync').textContent='已连接手机 · '+label+'已刷新 '+new Date().toLocaleTimeString();
  }catch(e){
   if(token!==generation)return;
   if(e.accessDenied){resetListSession();return}
