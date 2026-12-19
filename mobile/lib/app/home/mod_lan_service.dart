@@ -929,12 +929,34 @@ function stopUnavailableEntry(reason){
  updateEditor(reason+'，已停止保存；当前内容仅保留在此页面');
 }
 function missingDiary(e){return e.status===404 && e.code==='diary_not_found'}
+function validDiary(d,id){
+ return typeof id==='string' && id.trim() && d?.id===id &&
+  typeof d.revision==='string' && /^[0-9a-f]{64}$/.test(d.revision) &&
+  typeof d.title==='string' && typeof d.text==='string' && typeof d.editable==='boolean';
+}
+function bindDiary(d){
+  ++bindingSerial;
+  openedId=d.id;openedRevision=d.revision;loaded=true;dirty=false;revisionConflict=false;
+  editTitle.value=d.title;editText.value=d.text;
+  q('editHeading').textContent='编辑普通日记';
+  setReadOnly(!d.editable);
+  updateEditor(d.editable?'已载入 · 可安全编辑文字':'此日记包含富文本/图片等复杂内容，W4 为保护原始格式禁止编辑');
+}
+function pauseForConflict(){
+ revisionConflict=true;
+ clearTimeout(autoSaveTimer);
+ updateEditor(conflictNotice);
+}
 async function checkAfterReset(ws){
  // A list snapshot is capped at 200. Only the original ID can confirm absence.
- const id=openedId, serial=bindingSerial;
+ const id=openedId, serial=bindingSerial, load=openSerial;
  if(!id || editorReadOnly)return;
  try{
-  await api('/api/diaries/'+encodeURIComponent(id));
+  const d=await api('/api/diaries/'+encodeURIComponent(id));
+  if(socket!==ws || editorReadOnly || serial!==bindingSerial || id!==openedId ||
+     !validDiary(d,id) || d.revision===openedRevision)return;
+  if(dirty)pauseForConflict();
+  else if(!writeBusy && load===openSerial)bindDiary(d);
  }catch(e){
   if(socket===ws && !editorReadOnly && serial===bindingSerial && id===openedId && missingDiary(e)){
    stopUnavailableEntry('手机端原日记不可用');
@@ -954,9 +976,7 @@ async function openEntry(id,discardConfirmed=false){
   const d=await api('/api/diaries/'+encodeURIComponent(id));
   // A switch cannot discard input made after the user requested it.
   if(load!==openSerial || draftAtOpen!==draftSerial)return;
-  if(!d || typeof id!=='string' || !id.trim() || d.id!==id ||
-     typeof d.revision!=='string' || !/^[0-9a-f]{64}$/.test(d.revision) ||
-     typeof d.title!=='string' || typeof d.text!=='string' || typeof d.editable!=='boolean'){
+  if(!validDiary(d,id)){
     updateEditor('打开失败：手机返回的日记与请求不符或内容不完整');
     return;
   }
@@ -964,12 +984,7 @@ async function openEntry(id,discardConfirmed=false){
     updateEditor('另一端可能已更改此日记，当前草稿仍保留，请比较后保存');
     return;
   }
-  ++bindingSerial;
-  openedId=d.id;openedRevision=d.revision;loaded=true;dirty=false;revisionConflict=false;
-  editTitle.value=d.title;editText.value=d.text;
-  q('editHeading').textContent='编辑普通日记';
-  setReadOnly(!d.editable);
-  updateEditor(d.editable?'已载入 · 可安全编辑文字':'此日记包含富文本/图片等复杂内容，W4 为保护原始格式禁止编辑');
+  bindDiary(d);
  }catch(e){
   if(load!==openSerial)return;
   if(id===openedId && missingDiary(e))stopUnavailableEntry('手机端原日记不可用');
@@ -1026,9 +1041,7 @@ async function saveEntry(){
   }
   // Input during the request may have queued a save against this stale revision.
   if(e.message==='stale_revision'){
-    revisionConflict=true;
-    clearTimeout(autoSaveTimer);
-    updateEditor(conflictNotice);
+    pauseForConflict();
   }else updateEditor('保存失败，当前内容仍在网页中：'+e.message);
  }finally{writeBusy=false;q('saveEntry').disabled=editorReadOnly}
 }
