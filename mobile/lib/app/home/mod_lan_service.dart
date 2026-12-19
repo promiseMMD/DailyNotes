@@ -1325,8 +1325,9 @@ async function status(afterApproval=false,restoring=false){
    if(restoring)q('pairState').textContent='';
    q('conn').textContent='准备建立实时连接…';
    q('lastSync').textContent='正在读取手机列表…';
-   await show(currentView);
-   if(cycle===pageCycle && !socket)connectEvents();
+   const initialList=show(currentView);
+   connectEvents();
+   await initialList;
   }
   else {++generation;clear(records);closeConnection()}
  }catch(e){if(cycle===pageCycle)q('pairState').textContent='连接失败：'+e.message}

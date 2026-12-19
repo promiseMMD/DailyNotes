@@ -1732,3 +1732,54 @@ test('DN-187: recover a failed first diary list and open the chosen ID without l
   assert.equal(sockets,1)
   assert.match(await channel.innerText(),/已连接实时同步通道/)
 })
+
+test('DN-187: a pending first list cannot block live updates after manual refresh', async t => {
+  let release, started, lists = 0, details = 0
+  const gate = new Promise(resolve => { release = resolve })
+  const requested = new Promise(resolve => { started = resolve })
+  const sockets = []
+  const page = await fixture(t, {
+    async diaries(route) {
+      const n = ++lists
+      if (n === 1) {
+        started()
+        await gate
+      }
+      const id = n === 1 ? 'old' : 'b'
+      await route.fulfill({json:{items:[{id,title:n === 3 ? '实时更新' : '同名',preview:id,date:'2027-01-01'}]}})
+    },
+    onSocket: ws => sockets.push(ws),
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/b') return false
+      const updated = ++details > 1
+      await route.fulfill({json:{id:'b',title:updated ? '实时更新' : '同名',text:updated ? '手机新正文' : '原文',
+        revision:(updated ? 'b' : 'a').repeat(64),editable:true}})
+      return true
+    },
+  })
+  const target = page.locator('[data-diary-id=b]')
+  try {
+    await requested
+    await page.locator('[data-view=diaries]').click()
+    await target.click()
+    await page.locator('#editStatus').filter({hasText:'已载入'}).waitFor()
+    assert.equal(await page.locator('#editText').inputValue(),'原文')
+    await page.locator('#conn').filter({hasText:'已连接实时同步通道'}).waitFor({timeout:1500})
+    assert.equal(sockets.length,1)
+    sockets[0].send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,kind:'updated',id:'b'}))
+    await target.filter({hasText:'实时更新'}).waitFor()
+    await page.waitForFunction(() => document.querySelector('#editText').value === '手机新正文')
+    const stale = page.waitForResponse('**/api/diaries')
+    release()
+    await (await stale).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.equal(await page.locator('[data-diary-id=old]').count(),0)
+    assert.equal(await target.getAttribute('aria-current'),'true')
+    assert.equal(await page.locator('#editText').inputValue(),'手机新正文')
+    assert.equal(sockets.length,1)
+    assert.equal(lists,3)
+    assert.equal(details,2)
+  } finally {
+    release()
+  }
+})
