@@ -2717,6 +2717,46 @@ test('DN-187: a pending first list cannot block live updates after manual refres
   }
 })
 
+test('DN-015/DN-184: reading a namesake through topic reorder keeps the paragraph and keyboard return', async t => {
+  const topics = ['a','b'].map(id => ({id,title:'同名',months:[{
+    month:'2027-01',days:1,count:1,
+    preview:[{time:'2027-01-03T11:00:00.000',text:'相同正文\n'.repeat(90)}],
+  }]}))
+  let socket, reads = 0
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics}})
+      return true
+    },
+  })
+  await page.locator('[data-view=months]').click()
+  const index = page.locator('#records > details')
+  await index.locator('summary').click()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  const heading = page.locator('#records section:has(article[data-topic=b]) h2')
+  const line = page.locator('article[data-topic=b] p')
+  assert.ok(await heading.evaluate(el => el === document.activeElement))
+  await page.mouse.wheel(0,600)
+  await page.waitForFunction(() => document.querySelector('article[data-topic=b] p').getBoundingClientRect().top < -300)
+  const before = (await line.boundingBox()).y
+  topics.reverse()
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
+  await page.locator('#records section').first().locator('article[data-topic=b]').waitFor()
+  assert.ok(Math.abs((await line.boundingBox()).y-before)<=1)
+  assert.ok(await line.evaluate(p => document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('p')===p))
+  assert.ok(await heading.evaluate(el => el === document.activeElement))
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await index.locator('button:focus').innerText(),'1. 同名')
+  await page.keyboard.press('Enter')
+  assert.ok(await heading.evaluate(el => el === document.activeElement))
+  assert.equal(reads,2)
+})
+
 test('DN-184: live reorder keeps a pending long record jump by ID until Enter', async t => {
   const topic = id => ({id, title:'观察', months:[{
     month:'2026-12', days:1, count:1, preview:[{time:'2026-12-01T08:00:00', text:id}],

@@ -1708,6 +1708,8 @@ async function show(which,automatic=false){
   }
   const livePreview=automatic && which==='months';
   const reading=livePreview?previewReadingPosition():null;
+  const focusedTopic=livePreview && records.contains(document.activeElement)
+   ?document.activeElement.dataset.topicHeading:null;
   const reselect=livePreview?previewSelection():null;
   const previous=records.querySelector('[data-jumped]');
   const jumpSource=previous?.dataset.jumped;
@@ -1760,6 +1762,7 @@ async function show(which,automatic=false){
      heading.tabIndex=-1;
      const jump=paragraph((position+1)+'. '+(t.title||'无标题'),index,'button');
      if(typeof t.id==='string' && t.id.trim()){
+      heading.dataset.topicHeading=t.id;
       identifyIndexControl(jump,indexState,JSON.stringify([t.id]));
      }
      // Return to the exact button that led here, even for identical titles.
@@ -1867,6 +1870,8 @@ async function show(which,automatic=false){
      top.append(row);
     }
     records.append(top);
+    // Restore keyboard return by validated topic ID without scrolling away from the paragraph.
+    if(focusedTopic && heading.dataset.topicHeading===focusedTopic)heading.focus({preventScroll:true});
    }
    toggleAppendTime.hidden=!records.querySelector('time');
    if(indexState.targets.length===1)indexState.targets[0].focus();
