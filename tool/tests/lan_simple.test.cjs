@@ -3122,3 +3122,64 @@ test('DN-187: cancelling a rich diary switch keeps the selection and saves only 
   assert.deepEqual(writes,[{title:'同名',document:richDocument('原文草稿'),revision}])
   assert.deepEqual(reads,['/api/rich/diaries/'+id])
 })
+
+test('DN-187: a late rich diary ACK preserves newer edits and advances only the original revision', async t => {
+  const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
+  const diaries = ['甲','乙'].map((preview,i) => ({
+    id:i ? id.slice(0,-1)+'3' : id,title:'同名',date:'2026-01-02',preview,
+  }))
+  const revision = 'a'.repeat(64), next = 'b'.repeat(64)
+  const writes = []
+  let acknowledge
+  const firstACK = new Promise(resolve => { acknowledge = resolve })
+  const page = await workbench(t, {
+    diaries,
+    async handle(route,req,path) {
+      if (path !== '/api/rich/diaries/'+id) return false
+      if (req.method() === 'GET') {
+        await route.fulfill({json:{id,title:'同名',revision,editable:true,document:richDocument('原文')}})
+      } else if (req.method() === 'PUT') {
+        const payload = req.postDataJSON()
+        writes.push(payload)
+        const first = writes.length === 1
+        if (first) await firstACK
+        await route.fulfill({json:{...payload,id,editable:true,revision:first ? next : 'c'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  await page.locator('.note').filter({hasText:'甲'}).click()
+  const title = page.getByLabel('日记标题'), body = page.locator('.ProseMirror[contenteditable=true]')
+  const status = page.locator('.save-state'), save = page.getByRole('button',{name:'保存到手机',exact:true})
+  const original = await body.elementHandle()
+  await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('初稿')
+  const sent = page.waitForRequest(req => req.method() === 'PUT')
+  await save.click()
+  await sent
+  await title.fill('新标题')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('补充')
+  await page.clock.runFor(2500)
+  const first = {title:'同名',document:richDocument('原文初稿'),revision}
+  assert.deepEqual(writes,[first])
+  acknowledge()
+  await status.filter({hasText:'期间的新输入尚待保存'}).waitFor()
+  assert.equal(await title.inputValue(),'新标题')
+  assert.ok(await body.evaluate((el,prev) => el === prev,original))
+  assert.equal(await body.innerText(),'原文初稿补充')
+  assert.ok(await save.isEnabled())
+  assert.deepEqual(writes,[first])
+
+  await page.clock.runFor(2500)
+  await status.filter({hasText:'已保存到手机'}).waitFor()
+  await page.clock.runFor(5000)
+  assert.deepEqual(writes,[first,{title:'新标题',document:richDocument('原文初稿补充'),revision:next}])
+  assert.equal(await page.locator('.note.selected small').innerText(),'甲')
+  assert.equal(await body.innerText(),'原文初稿补充')
+  assert.ok(await save.isDisabled())
+})
