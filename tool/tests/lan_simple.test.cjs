@@ -2623,3 +2623,64 @@ for (const uncertain of [false,true]) {
     assert.deepEqual(writes,uncertain ? [first,first] : [first])
   })
 }
+
+test('DN-187: a long record conflict keeps the draft until confirmed phone reload', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
+  const path = '/api/v3/months/'+topicId+'/'+monthKey
+  const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
+  const dayKey = monthKey+'-12', time = Date.parse(dayKey+'T08:00:00Z')
+  const original = {topicId,monthKey,dayKey,kind:'entry',deleted:false,blockId:'block-original',
+    revisionId:'revision-original',parentRevisionId:null,createdAtMs:time,occurredAtMs:time,
+    editedAtMs:time,document:richDocument('相同原文')}
+  const sibling = {...original,blockId:'block-sibling',revisionId:'revision-sibling'}
+  const phone = {...original,revisionId:'revision-phone',parentRevisionId:original.revisionId,
+    editedAtMs:time+60000,document:richDocument('手机新版本')}
+  const writes = []
+  let reads = 0
+  const page = await workbench(t, {
+    topics,
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
+        if (url === path) reads++
+        await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),
+          syncState:'local_only',blocks:url === path ? [sibling,writes.length ? phone : original] : []}})
+      } else if (req.method() === 'POST' && url === path+'/revisions') {
+        writes.push(req.postDataJSON())
+        await route.fulfill({status:409,json:{error:'stale_revision'}})
+      } else return false
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  await button('长期记录').click()
+  await page.locator('.month-empty').waitFor()
+  await button(monthKey).click()
+  const row = block => page.locator('[data-block-id="'+block.blockId+'"]')
+  await row(original).getByRole('button',{name:'编辑记录'}).click()
+  const dialog = page.getByRole('dialog',{name:'编辑记录'})
+  const body = dialog.locator('.ProseMirror')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('电脑草稿')
+  await button('保存到手机').click()
+  await dialog.getByRole('alert').filter({hasText:'版本冲突'}).waitFor()
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].blockId,original.blockId)
+  assert.equal(writes[0].parentRevisionId,original.revisionId)
+  assert.deepEqual(writes[0].document,richDocument('相同原文电脑草稿'))
+  const reload = button('重新读取手机版本')
+  for (const confirm of [false,true]) {
+    assert.equal(await body.innerText(),'相同原文电脑草稿')
+    assert.equal(await button('保存到手机').count(),0)
+    assert.equal(reads,1)
+    assert.equal(writes.length,1)
+    page.once('dialog',prompt => confirm ? prompt.accept() : prompt.dismiss())
+    await reload.click()
+  }
+  await dialog.waitFor({state:'detached'})
+  await row(original).getByText('手机新版本',{exact:true}).waitFor()
+  assert.equal(await row(sibling).locator('.rich-preview').innerText(),'相同原文')
+  assert.equal(await page.getByLabel('选择月份').inputValue(),monthKey)
+  assert.equal(reads,2)
+  assert.equal(writes.length,1)
+})
