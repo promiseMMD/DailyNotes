@@ -1174,6 +1174,7 @@ async function openEntry(id,discardConfirmed=false,source=null){
 function newEntry(){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再新建');return}
  invalidateOpen();clearTimeout(autoSaveTimer);
+ ++bindingSerial; // A pending phone check belongs to the previous diary.
  confirmed=null;
  openedId=null;openedRevision=null;pendingCreateId=null;loaded=true;dirty=false;revisionConflict=false;
  markOpenDiary();

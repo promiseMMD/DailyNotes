@@ -2072,3 +2072,56 @@ for (const utcFirst of [true,false]) {
     assert.equal(reads,2)
   })
 }
+
+test('DN-020: a pending phone read for the previous diary cannot stall new diary autosave', async t => {
+  const original = {id:'a',title:'旧日记',text:'原文',editable:true,revision:'a'.repeat(64)}
+  let socket, release, reads = 0
+  const gate = new Promise(resolve => { release = resolve })
+  const writes = []
+  const page = await fixture(t, {
+    diaries:[{id:'a',title:original.title,preview:original.text,date:'2027-01-01'}],
+    onSocket: ws => { socket = ws },
+    async handle(route, req, path) {
+      if (req.method() === 'GET' && path === '/api/diaries/a') {
+        if (++reads === 1) await route.fulfill({json:original})
+        else {
+          await gate
+          await route.fulfill({json:{...original,text:'旧日记手机更新',revision:'b'.repeat(64)}})
+        }
+        return true
+      }
+      if (req.method() !== 'POST' || path !== '/api/diaries') return false
+      const input = req.postDataJSON()
+      writes.push(input)
+      await route.fulfill({json:{...input,revision:'c'.repeat(64),editable:true}})
+      return true
+    },
+  })
+  const body = page.locator('#editText'), status = page.locator('#editStatus')
+  await page.locator('[data-diary-id=a]').click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  const pending = page.waitForRequest('**/api/diaries/a')
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
+  await pending
+  try {
+    await page.locator('#newEntry').click()
+    await body.fill('新日记正文')
+    await page.clock.runFor(4500)
+    await status.filter({hasText:'已保存至手机'}).waitFor({timeout:2000})
+    assert.equal(writes.length,1)
+    assert.ok(writes[0].id)
+    assert.notEqual(writes[0].id,original.id)
+    assert.equal(writes[0].text,'新日记正文')
+  } finally {
+    const late = page.waitForResponse('**/api/diaries/a')
+    release()
+    await (await late).finished()
+  }
+  await page.clock.runFor(2500)
+  assert.equal(await body.inputValue(),'新日记正文')
+  assert.match(await status.innerText(),/已保存至手机/)
+  assert.equal(writes.length,1)
+  assert.equal(reads,2)
+})
