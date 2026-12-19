@@ -1289,6 +1289,59 @@ test('DN-015: a live append keeps the visible preview paragraph at its reading o
   assert.equal(reads, 3)
 })
 
+test('DN-187: invalid first diary revision keeps the new draft until a valid retry binds the update', async t => {
+  const id = '11111111-2222-4333-8444-555555555555'
+  const revision = '0123456789abcdef'.repeat(4)
+  const writes = []
+  let reads = 0
+  const page = await fixture(t, {
+    diaries:[{id,title:'手机标题',preview:'摘要',date:'2027-01-01'}],
+    async handle(route,req,path) {
+      if (path !== '/api/diaries/'+id) return false
+      if (req.method() === 'GET') {
+        const first = ++reads === 1
+        await route.fulfill({json:{id,title:'手机标题',editable:true,
+          text:first?'不可绑定的内容':'确认正文',revision:first?'x'+revision.slice(1):revision}})
+      } else if (req.method() === 'PUT') {
+        writes.push(req.postDataJSON())
+        await route.fulfill({json:{id,revision:'b'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  const row = page.locator('[data-diary-id="'+id+'"]')
+  const status = page.locator('#editStatus')
+  const title = page.locator('#editTitle')
+  const body = page.locator('#editText')
+  await row.waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await title.fill('本地标题')
+  await body.fill('尚未提交')
+  page.once('dialog', d => d.accept())
+  await row.click()
+  await status.filter({hasText:'与请求不符'}).waitFor()
+  await page.clock.runFor(3000)
+  assert.equal(reads, 1)
+  assert.deepEqual(writes, [])
+  assert.match(await row.innerText(), /重试/)
+  assert.equal(await row.getAttribute('aria-current'), null)
+  assert.equal(await page.locator('#editHeading').innerText(), '新建普通日记')
+  assert.equal(await title.inputValue(), '本地标题')
+  assert.equal(await body.inputValue(), '尚未提交')
+
+  page.once('dialog', d => d.accept())
+  await row.click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  assert.equal(reads, 2)
+  assert.equal(await row.getAttribute('aria-current'), 'true')
+  assert.equal(await body.inputValue(), '确认正文')
+  await body.fill('确认后修改')
+  await page.locator('#saveEntry').click()
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  assert.deepEqual(writes, [{title:'手机标题',text:'确认后修改',revision}])
+})
+
 test('DN-187: failed reopen keeps the draft and conflict visible until a valid phone read', async t => {
   const original = {id:'a',title:'同名',text:'原文',editable:true,revision:'a'.repeat(64)}
   const latest = {...original,text:'手机新版本',revision:'b'.repeat(64)}
