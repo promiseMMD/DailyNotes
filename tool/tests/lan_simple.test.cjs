@@ -3556,3 +3556,86 @@ test('DN-183: unsupported rich diary stays read-only without writing its text pr
   assert.deepEqual(reads,[diaries[0].id,diaries[1].id,diaries[0].id])
   assert.deepEqual(writes,[])
 })
+
+test('DN-187: cancelling long record discard keeps the original revision and locks navigation', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', other = topicId.slice(0,-1)+'3'
+  const monthKey = '2025-09', next = '2025-10', dayKey = monthKey+'-12'
+  const topics = [topicId,other].map(id => ({id,title:'同名主题',months:[monthKey,next],legacyCount:0}))
+  const time = Date.parse(dayKey+'T08:00:00Z')
+  const original = {topicId,monthKey,dayKey,kind:'entry',deleted:false,blockId:'block-original',
+    revisionId:'revision-original',parentRevisionId:null,createdAtMs:time,occurredAtMs:time,
+    editedAtMs:time,document:richDocument('原文')}
+  const base = '/api/v3/months/', path = base+topicId+'/'+monthKey
+  const reads = [], writes = []
+  let current = original
+  const page = await workbench(t, {
+    topics,
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && url.startsWith(base)) {
+        reads.push(url)
+        const [id,month] = url.slice(base.length).split('/')
+        await route.fulfill({json:{schemaVersion:1,topicId:id,monthKey:month,
+          syncState:'local_only',blocks:url === path ? [current] : []}})
+      } else if (req.method() === 'POST' && url === path+'/revisions') {
+        const payload = req.postDataJSON()
+        writes.push(payload)
+        current = {...original,...payload,editedAtMs:time+60000}
+        await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block:current}})
+      } else return false
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  const month = page.getByLabel('选择月份'), sibling = page.locator('.topic-list button').nth(1)
+  const row = page.locator('[data-block-id="block-original"]')
+  const edit = row.getByRole('button',{name:'编辑记录'})
+  const dialog = page.getByRole('dialog',{name:'编辑记录'})
+  const body = dialog.locator('.ProseMirror'), date = dialog.getByLabel('事件日期')
+  await button('长期记录').click()
+  await page.locator('.month-empty').waitFor()
+  await button(monthKey).click()
+  await edit.click()
+  const before = reads.slice()
+  await date.fill(monthKey+'-13')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('补充')
+  async function closeDraft(discard) {
+    let message
+    page.once('dialog',prompt => {
+      message = prompt.message()
+      return discard ? prompt.accept() : prompt.dismiss()
+    })
+    await dialog.getByRole('button',{name:'关闭'}).click()
+    assert.match(message,/放弃当前未保存的草稿/)
+  }
+  await closeDraft(false)
+  assert.ok(await sibling.isDisabled())
+  assert.ok(await month.isDisabled())
+  assert.ok(await button(next).isDisabled())
+  assert.equal(await month.inputValue(),monthKey)
+  assert.equal(await date.inputValue(),monthKey+'-13')
+  assert.equal(await body.innerText(),'原文补充')
+  assert.deepEqual(reads,before)
+  assert.deepEqual(writes,[])
+
+  await button('保存到手机').click()
+  await row.locator('.rich-preview').filter({hasText:'原文补充'}).waitFor()
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].blockId,original.blockId)
+  assert.equal(writes[0].parentRevisionId,original.revisionId)
+  assert.equal(writes[0].dayKey,monthKey+'-13')
+  assert.deepEqual(writes[0].document,richDocument('原文补充'))
+
+  await edit.click()
+  await date.fill(monthKey+'-14')
+  await closeDraft(true)
+  await dialog.waitFor({state:'detached'})
+  await button(next).click()
+  await page.locator('.month-empty').waitFor()
+  await sibling.click()
+  assert.ok(await sibling.evaluate(el => el.classList.contains('selected')))
+  await page.locator('.month-empty').waitFor()
+  assert.deepEqual(reads.slice(-2),[base+topicId+'/'+next,base+other+'/'+next])
+  assert.equal(writes.length,1)
+})
