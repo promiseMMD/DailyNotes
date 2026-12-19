@@ -2829,9 +2829,9 @@ test('DN-042: an interrupted tag POST is not replayed on reconnect and needs a f
 const richDocument = text => ({type:'doc',attrs:{v:2},
   content:[{type:'paragraph',content:[{type:'text',text}]}]})
 
-async function formattingDiary(t, initial) {
+async function formattingDiary(t, initial, paragraphs = ['甲重点乙']) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', revision = 'a'.repeat(64)
-  const title = '排版练习', text = '甲重点乙'
+  const title = '排版练习', text = paragraphs.join(' ')
   let phone = {id,title,revision,editable:true,document:initial}
   const writes = []
   let reads = 0
@@ -2852,7 +2852,7 @@ async function formattingDiary(t, initial) {
   await card.click()
   const body = page.locator('.ProseMirror[contenteditable=true]')
   await body.waitFor()
-  assert.equal(await body.innerText(),text)
+  assert.deepEqual(await body.locator(':scope > p').allTextContents(),paragraphs)
   await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
   await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
   const tool = name => page.getByRole('button',{name,exact:true}).click()
@@ -2865,6 +2865,44 @@ async function formattingDiary(t, initial) {
   }
   return {page,body,card,tool,selectMiddle,title,text,revision,writes,readCount:() => reads}
 }
+
+test('DN-184: change only the middle paragraph to a heading and back across diary reloads', async t => {
+  const paragraphs = ['开头参考','重点摘要','结尾说明']
+  const href = 'https://example.invalid/source'
+  const initial = richDocument(paragraphs[0])
+  initial.content.push(...richDocument(paragraphs[1]).content,...richDocument(paragraphs[2]).content)
+  initial.content[0].content[0].marks = [{type:'link',attrs:{href}}]
+  initial.content[1].content[0].marks = [{type:'bold'}]
+  initial.content[2].content[0].marks = [{type:'italic'}]
+  const heading = structuredClone(initial)
+  Object.assign(heading.content[1],{type:'heading',attrs:{level:2}})
+  const {page,body,card,tool,title,revision,writes,readCount} = await formattingDiary(t,initial,paragraphs)
+  const expected = []
+  for (const asHeading of [true,false]) {
+    await body.locator('strong').click()
+    await tool(asHeading ? '标题' : '正文')
+    const middle = body.locator(asHeading ? 'h2 > strong' : 'p > strong')
+    await middle.waitFor()
+    await tool('保存到手机')
+    await page.locator('.save-state').filter({hasText:'已保存到手机'}).waitFor()
+    expected.push({title,revision:asHeading ? revision : 'b'.repeat(64),document:asHeading ? heading : initial})
+    assert.deepEqual(writes,expected)
+    const original = await body.elementHandle()
+    await card.click()
+    await original.waitForElementState('hidden')
+    await middle.waitFor()
+    assert.equal(readCount(),expected.length+1)
+    const blocks = body.locator(':scope > *')
+    assert.deepEqual(await blocks.allTextContents(),paragraphs)
+    assert.deepEqual(await blocks.evaluateAll(nodes => nodes.map(n => n.localName)),
+      ['p',asHeading ? 'h2' : 'p','p'])
+    assert.equal(await blocks.first().locator('a').getAttribute('href'),href)
+    assert.equal(await middle.innerText(),paragraphs[1])
+    assert.equal(await blocks.last().locator('em').innerText(),paragraphs[2])
+  }
+  await page.clock.runFor(5000)
+  assert.deepEqual(writes,expected)
+})
 
 test('DN-184: add and remove a link on bold text without changing adjacent formatting across saves', async t => {
   const initial = richDocument('甲重点乙')
