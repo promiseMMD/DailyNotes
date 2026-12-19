@@ -2462,3 +2462,89 @@ test('DN-329: long record layouts keep the selected month and visible block with
   assert.deepEqual(await position(),before)
   assert.deepEqual(requests,[])
 })
+
+test('DN-014/DN-015: only the latest month and topic read can supply the workbench content', {timeout:20000}, async t => {
+  const august = '2025-08', september = '2025-09'
+  const topics = ['甲','乙'].map((title,i) => ({
+    title,id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e'+i,months:[august,september],legacyCount:0,
+  }))
+  let pending
+  const page = await workbench(t, {
+    topics,
+    async handle(route,req,path) {
+      if (!pending || req.method() !== 'GET' || !path.startsWith('/api/v3/months/')) return false
+      pending(route)
+      pending = null
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  const empty = page.locator('.month-empty')
+  const failure = page.locator('.month-main [role=status]').filter({hasText:'未完成操作'})
+  async function open(control,topic,month) {
+    const requested = new Promise(resolve => { pending = resolve })
+    await control.click()
+    const route = await requested
+    const req = route.request()
+    const [topicId,monthKey] = new URL(req.url()).pathname.split('/').slice(-2)
+    assert.equal(topicId,topic.id)
+    if (month) assert.equal(monthKey,month)
+    return async ({text,failed} = {}) => {
+      const dayKey = monthKey+'-08', time = Date.parse(dayKey+'T08:00:00Z')
+      const blocks = text ? [{topicId,monthKey,blockId:'block-actual-01',revisionId:'revision-actual-01',
+        parentRevisionId:null,kind:'entry',dayKey,deleted:false,createdAtMs:time,occurredAtMs:time,
+        editedAtMs:time,document:richDocument(text)}] : []
+      const finished = page.waitForEvent('requestfinished',r => r === req)
+      await route.fulfill(failed ? {status:503,json:{error:'read_failed'}}
+        : {json:{schemaVersion:1,topicId,monthKey,syncState:'local_only',blocks}})
+      await finished
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    }
+  }
+  async function verify(topic,month,text) {
+    assert.equal(await page.getByLabel('选择月份').inputValue(),month)
+    assert.equal(await page.locator('.month-heading h1').innerText(),topic.title)
+    assert.equal(await page.locator('.month-heading .eyebrow').innerText(),'长期记录 · '+month)
+    assert.deepEqual(await page.locator('.month-block .rich-preview').allInnerTexts(),text ? [text] : [])
+    assert.equal(await empty.count(),0)
+  }
+
+  const [first,second] = topics
+  const initial = await open(button('长期记录'),first)
+  await initial()
+  await empty.waitFor()
+  // A -> B -> A yields two distinct requests for the same topic and month.
+  const oldA = await open(button(august),first,august)
+  const oldB = await open(button(september),first,september)
+  const latestA = await open(button(august),first,august)
+  await latestA({text:'甲八月新'})
+  await verify(first,august,'甲八月新')
+  await oldA({text:'甲八月旧'})
+  await verify(first,august,'甲八月新')
+  await oldB({text:'甲九月旧'})
+  await verify(first,august,'甲八月新')
+
+  const previousTopic = await open(button(september),first,september)
+  const currentTopic = await open(page.locator('.topic-list button').filter({hasText:second.title}),second,september)
+  await currentTopic({text:'乙九月'})
+  await previousTopic({text:'甲九月'})
+  await verify(second,september,'乙九月')
+
+  const stale = await open(button(august),second,august)
+  const latest = await open(button(september),second,september)
+  await latest({failed:true})
+  await failure.waitFor()
+  await stale({text:'乙八月旧'})
+  await verify(second,september,'乙九月')
+  assert.ok(await failure.isVisible())
+  assert.ok(await button('＋ 追加记录').isDisabled())
+
+  const uncached = await open(button(august),second,august)
+  await uncached({failed:true})
+  await verify(second,august,null)
+  assert.ok(await failure.isVisible())
+  const retry = await open(button('刷新主题与记录'),second,august)
+  await retry()
+  await empty.filter({hasText:'本月还没有记录'}).waitFor()
+  assert.equal(await failure.count(),0)
+})
