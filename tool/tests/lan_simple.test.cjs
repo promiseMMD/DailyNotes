@@ -2989,3 +2989,84 @@ test('DN-187: explicit long record draft export preserves rich edits without sav
   assert.equal(downloads.length,2)
   assert.equal(writes.length,1)
 })
+
+test('DN-187: after an explicit rejection a long record edit submits only the revised draft on demand', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
+  const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
+  const path = '/api/v3/months/'+topicId+'/'+monthKey
+  const dayKey = monthKey+'-12', time = Date.parse(dayKey+'T08:00:00Z')
+  const original = {topicId,monthKey,dayKey,kind:'entry',deleted:false,blockId:'block-original',
+    revisionId:'revision-original',parentRevisionId:null,createdAtMs:time,occurredAtMs:time,
+    editedAtMs:time,document:richDocument('原文')}
+  const writes = []
+  let saved, release
+  const gate = new Promise(resolve => { release = resolve })
+  const page = await workbench(t, {
+    topics,
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
+        await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),
+          syncState:'local_only',blocks:url === path ? [saved ?? original] : []}})
+      } else if (req.method() === 'POST' && url === path+'/revisions') {
+        const payload = req.postDataJSON()
+        writes.push(payload)
+        if (writes.length === 1) {
+          await route.fulfill({status:422,json:{error:'invalid_month_revision'}})
+        } else {
+          await gate
+          saved = {...original,revisionId:payload.revisionId,parentRevisionId:original.revisionId,
+            editedAtMs:time+60000,document:payload.document}
+          await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block:saved}})
+        }
+      } else return false
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  await button('长期记录').click()
+  await page.locator('.month-empty').waitFor()
+  await button(monthKey).click()
+  const row = page.locator('[data-block-id="'+original.blockId+'"]')
+  await row.getByRole('button',{name:'编辑记录'}).click()
+  const dialog = page.getByRole('dialog',{name:'编辑记录'})
+  const body = dialog.locator('.ProseMirror'), save = button('保存到手机')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('初稿')
+  await save.click()
+  await dialog.getByRole('status').filter({hasText:'未完成操作'}).waitFor()
+  assert.equal(await body.innerText(),'原文初稿')
+  assert.equal(await dialog.getByRole('alert').count(),0)
+  assert.ok(await body.isEditable())
+  assert.ok(await save.isEnabled())
+  assert.equal(writes.length,1)
+  assert.deepEqual(writes[0].document,richDocument('原文初稿'))
+
+  await body.click()
+  await page.clock.install()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText('修改后的定稿')
+  await dialog.getByRole('status').filter({hasText:'未保存的编辑'}).waitFor()
+  await page.clock.fastForward(5000)
+  assert.equal(writes.length,1)
+  const sent = page.waitForRequest(r => r.method() === 'POST')
+  await save.click()
+  const second = (await sent).postDataJSON()
+  assert.deepEqual(second.document,richDocument('修改后的定稿'))
+  for (const request of [writes[0],second]) {
+    assert.equal(request.blockId,original.blockId)
+    assert.equal(request.parentRevisionId,original.revisionId)
+    assert.equal(request.occurredAtMs,time)
+    assert.equal(request.deleted,false)
+  }
+  assert.notEqual(second.operationId,writes[0].operationId)
+  assert.notEqual(second.revisionId,writes[0].revisionId)
+  assert.equal(await row.locator('.rich-preview').innerText(),'原文')
+  assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+  release()
+  await page.getByText('已保存到手机',{exact:true}).waitFor()
+  assert.equal(await row.locator('.rich-preview').innerText(),'修改后的定稿')
+  await row.getByRole('button',{name:'编辑记录'}).click()
+  assert.equal(await body.innerText(),'修改后的定稿')
+  assert.equal(writes.length,2)
+})
