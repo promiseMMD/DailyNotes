@@ -2441,6 +2441,62 @@ async function workbench(t, {diaries, topics = [], handle, onSocket, epoch = () 
   return page
 }
 
+test('DN-184/DN-042: Escape waits for tag submission and returns keyboard focus to the opener', async t => {
+  const note = {id:'note-a',title:'观察',folderPath:'日常',revision:7}
+  const posts = []
+  let reads = 0, release
+  const ack = new Promise(resolve => { release = resolve })
+  const page = await workbench(t,{
+    async handle(route,req,path) {
+      if (path !== '/api/note-tags') return false
+      if (req.method() === 'GET') {
+        reads++
+        await route.fulfill({json:[note]})
+      } else if (req.method() === 'POST') {
+        posts.push(req.postDataJSON())
+        await ack
+        note.revision++
+        await route.fulfill({json:{changed:true}})
+      } else return false
+      return true
+    },
+  })
+  const opener = page.getByRole('button',{name:'给笔记加标签'})
+  const panel = page.getByRole('dialog',{name:'给笔记加标签'})
+  const picker = panel.getByLabel('选择笔记'), tag = panel.getByLabel('新增标签')
+  const status = text => panel.getByRole('status').filter({hasText:text}).waitFor()
+  await opener.press('Enter')
+  await status('请选择笔记')
+  await picker.press('ArrowDown')
+  assert.equal(await picker.inputValue(),note.id)
+  await page.keyboard.press('Tab')
+  await page.keyboard.insertText('复查')
+  await page.keyboard.press('Control+s')
+  assert.equal(posts.length,0)
+  const sent = page.waitForRequest(r => r.method() === 'POST')
+  try {
+    await page.keyboard.press('Enter')
+    await sent
+    await status('正在添加')
+    await page.keyboard.press('Escape')
+    assert.ok(await panel.isVisible())
+    assert.ok(await panel.getByRole('button',{name:'关闭'}).isDisabled())
+    assert.equal(await tag.inputValue(),'复查')
+    assert.deepEqual(posts,[{id:note.id,revision:7,tag:'复查'}])
+  } finally { release() }
+  await status('已添加，请重新读取')
+  await page.keyboard.press('Escape')
+  await panel.waitFor({state:'hidden'})
+  assert.ok(await opener.evaluate(el => el === document.activeElement))
+  await page.keyboard.press('Enter')
+  await status('请选择笔记')
+  assert.equal(await picker.inputValue(),'')
+  assert.equal(await tag.inputValue(),'')
+  assert.ok(await panel.getByRole('button',{name:'添加标签',exact:true}).isDisabled())
+  assert.equal(reads,2)
+  assert.equal(posts.length,1)
+})
+
 test('DN-042: correct multi-tag input and add two tags separately using fresh note revisions', async t => {
   const note = {id:'note-a',title:'项目记录',folderPath:'研究',revision:7}
   const posts = []
