@@ -947,21 +947,29 @@ function pauseForConflict(){
  clearTimeout(autoSaveTimer);
  updateEditor(conflictNotice);
 }
-async function checkAfterReset(ws){
+let pendingUpdate=null, updateDuringSave=null;
+async function checkBoundDiary(ws,check){
  // A list snapshot is capped at 200. Only the original ID can confirm absence.
  const id=openedId, serial=bindingSerial, load=openSerial;
  if(!id || editorReadOnly)return;
  try{
   const d=await api('/api/diaries/'+encodeURIComponent(id));
+  if(check && pendingUpdate!==check)return;
   if(socket!==ws || editorReadOnly || serial!==bindingSerial || id!==openedId ||
      !validDiary(d,id) || d.revision===openedRevision)return;
   if(dirty)pauseForConflict();
   else if(!writeBusy && load===openSerial)bindDiary(d);
  }catch(e){
-  if(socket===ws && !editorReadOnly && serial===bindingSerial && id===openedId && missingDiary(e)){
+  if((!check || pendingUpdate===check) && socket===ws && !editorReadOnly && serial===bindingSerial && id===openedId && missingDiary(e)){
    stopUnavailableEntry('手机端原日记不可用');
   }
  }
+}
+async function checkLiveUpdate(ws){
+ const check={serial:bindingSerial};
+ pendingUpdate=check;
+ try{await checkBoundDiary(ws,check)}
+ finally{if(pendingUpdate===check)pendingUpdate=null}
 }
 function makeUuid(){
  const random=()=>Math.floor(Math.random()*16);
@@ -1043,12 +1051,17 @@ async function saveEntry(){
   if(e.message==='stale_revision'){
     pauseForConflict();
   }else updateEditor('保存失败，当前内容仍在网页中：'+e.message);
- }finally{writeBusy=false;q('saveEntry').disabled=editorReadOnly}
+ }finally{
+  writeBusy=false;q('saveEntry').disabled=editorReadOnly;
+  // A live event can precede our own ACK. Compare against the acknowledged revision.
+  const ws=updateDuringSave;updateDuringSave=null;
+  if(ws && ws===socket && dirty && !editorReadOnly)checkLiveUpdate(ws);
+ }
 }
 function queueAutoSave(){
  clearTimeout(autoSaveTimer);
  if(!editorReadOnly&&loaded&&dirty){
-  autoSaveTimer=setTimeout(()=>{if(!writeBusy&&dirty)saveEntry();else if(dirty)queueAutoSave()},2000);
+  autoSaveTimer=setTimeout(()=>{if(!writeBusy&&pendingUpdate?.serial!==bindingSerial&&dirty)saveEntry();else if(dirty)queueAutoSave()},2000);
  }
 }
 function markChanged(){
@@ -1125,7 +1138,7 @@ function connectEvents(){
   if(payload.type==='welcome'){
    if(epoch!==payload.epoch){epoch=payload.epoch;cursor=Number(payload.sequence)||0;scheduleRefresh()}
   }else if(payload.type==='reset'){
-   checkAfterReset(ws);
+   checkBoundDiary(ws);
    epoch=payload.epoch;cursor=Math.max(cursor,Number(payload.sequence)||0);scheduleRefresh();
   }else if(payload.type==='invalidate'){
    if(payload.epoch!==epoch){epoch=payload.epoch;cursor=0;scheduleRefresh()}
@@ -1133,8 +1146,12 @@ function connectEvents(){
    scheduleRefresh();
    if(openedId && openedId===payload.id && payload.kind==='deleted'){
      stopUnavailableEntry('此日记已在手机端删除');
+   }else if(openedId && openedId===payload.id && payload.kind==='updated' && writeBusy){
+     updateDuringSave=ws;
    }else if(openedId===payload.id && !writeBusy){
-     if(dirty){
+     if(!editorReadOnly && payload.kind==='updated'){
+       checkLiveUpdate(ws);
+     }else if(dirty){
        updateEditor('手机端有新的修改，当前电脑草稿保留；保存时将进行版本检查');
      }else{
        openEntry(openedId);
