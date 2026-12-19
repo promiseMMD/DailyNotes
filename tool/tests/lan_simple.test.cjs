@@ -560,7 +560,7 @@ test('DN-013: hiding times keeps confirmed dates in a mixed long record preview'
   const preview = [
     {time:'2028-02-27T08:10:00.000', text:'甲'},
     {time:'2028-02-28T09:00:00.000Z', text:'乙'},
-    {time:'2028-02-29T10:20:00.123456', text:'丙'},
+    {time:'2028-02-29T10:20:43.123456', text:'丙'},
   ]
   let reads = 0
   const page = await fixture(t, {
@@ -3154,7 +3154,7 @@ async function monthSearchFixture(t,onEdit) {
   const first = monthKey+'-08', next = monthKey+'-09'
   const blocks = Array.from({length:52},(_,i) => {
     const dayKey = i < 51 ? first : next
-    const time = Date.parse(dayKey+'T08:00:00Z')+i*60000
+    const time = Date.parse(dayKey+'T08:00:43.789Z')+i*60000
     const text = i >= 49 ? '复查 '+(i+1) : '观察 '+(i+1)
     return {topicId,monthKey,blockId:'entry-block-'+i,revisionId:'entry-revision-'+i,
       parentRevisionId:null,kind:'entry',dayKey,deleted:false,createdAtMs:time,
@@ -3248,7 +3248,7 @@ test('DN-011: monthly search and show more preserve one ordered day across the f
   assert.equal(readCount(),1)
 })
 
-test('DN-011/DN-187: editing the 51st entry after changing search preserves its identity and day', async t => {
+test('DN-011/DN-013/DN-187: editing the 51st entry after changing search preserves its identity, day and milliseconds', async t => {
   const writes = []
   const {page,search,timeline,more,order,blocks,first,next,readCount} = await monthSearchFixture(t,async (route,payload) => {
     writes.push(payload)
@@ -3267,6 +3267,10 @@ test('DN-011/DN-187: editing the 51st entry after changing search preserves its 
   await timeline.getByRole('button',{name:'编辑记录'}).click()
   const dialog = page.getByRole('dialog',{name:'编辑记录'})
   const editor = dialog.locator('.ProseMirror')
+  // The control displays minutes, but a body-only edit must send the exact phone timestamp.
+  assert.equal(original.occurredAtMs % 60000,43789)
+  const clock = await page.evaluate(ms => new Date(ms).toTimeString().slice(0,5),original.occurredAtMs)
+  assert.equal(await dialog.getByLabel('事件时间').inputValue(),clock)
   await editor.getByText('复查 51',{exact:true}).waitFor()
   await editor.click()
   await page.keyboard.press('Control+a')
