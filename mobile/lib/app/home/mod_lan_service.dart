@@ -1063,6 +1063,7 @@ async function saveEntry(){
   }
   ++bindingSerial;
   openedId=result.id;openedRevision=result.revision;pendingCreateId=null;
+  if(!existing)q('editHeading').textContent='编辑普通日记';
   markOpenDiary();
   const newerInput=draftSerial!==savingSerial;
   dirty=newerInput;loaded=true;revisionConflict=false;
