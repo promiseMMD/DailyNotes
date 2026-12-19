@@ -3063,8 +3063,20 @@ test('DN-187: after an explicit rejection a long record edit submits only the re
   assert.notEqual(second.revisionId,writes[0].revisionId)
   assert.equal(await row.locator('.rich-preview').innerText(),'原文')
   assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+  // Hold the post-ACK topic refresh before the month can be read back.
+  let releaseTopics
+  const topicsGate = new Promise(resolve => { releaseTopics = resolve })
+  await page.route('**/api/v3/topics',async route => {
+    await topicsGate
+    await route.fallback()
+  },{times:1})
+  const refreshing = page.waitForRequest(r => new URL(r.url()).pathname === '/api/v3/topics')
   release()
+  await refreshing
   await page.getByText('已保存到手机',{exact:true}).waitFor()
+  assert.ok(await row.getByRole('button',{name:'编辑记录'}).isDisabled())
+  releaseTopics()
+  await row.locator('.rich-preview').filter({hasText:'修改后的定稿'}).waitFor()
   assert.equal(await row.locator('.rich-preview').innerText(),'修改后的定稿')
   await row.getByRole('button',{name:'编辑记录'}).click()
   assert.equal(await body.innerText(),'修改后的定稿')
