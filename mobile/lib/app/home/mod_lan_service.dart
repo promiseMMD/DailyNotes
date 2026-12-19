@@ -927,10 +927,16 @@ const conflictNotice='编辑冲突：自动保存已暂停。当前电脑输入�
 let editorReadOnly=false, draftSerial=0, bindingSerial=0, openSerial=0, autoSaveTimer=null;
 const editorZone=q('editZone'), editTitle=q('editTitle'),editText=q('editText'),editStatus=q('editStatus');
 function updateEditor(text){editStatus.textContent=text}
-function setReadOnly(lock){editorReadOnly=lock;editTitle.disabled=lock;editText.disabled=lock;q('saveEntry').disabled=lock||writeBusy}
+function setReadOnly(lock,unavailable=false){
+ editorReadOnly=lock;
+ editTitle.disabled=lock;
+ editText.readOnly=lock;
+ editText.disabled=unavailable;
+ q('saveEntry').disabled=lock||writeBusy;
+}
 function stopUnavailableEntry(reason){
  ++openSerial;clearTimeout(autoSaveTimer);
- setReadOnly(true);
+ setReadOnly(true,true);
  updateEditor(reason+'，已停止保存；当前内容仅保留在此页面');
 }
 function missingDiary(e){return e.status===404 && e.code==='diary_not_found'}
