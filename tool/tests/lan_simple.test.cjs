@@ -1157,6 +1157,55 @@ for (const editable of [false,true]) {
   })
 }
 
+test('DN-184/DN-187: retry the original read-only preview outside the latest 200 without opening a namesake', async t => {
+  const original = {id:'a',title:'同名',text:'原预览',revision:'a'.repeat(64),editable:false}
+  const items = Array.from({length:200},(_,i) => ({
+    id:'d'+i,title:'同名',preview:'摘要',date:'2027-01-02',
+  }))
+  const replies = [{json:original},{status:503,json:{error:'offline'}},
+    {json:{...original,id:'d0',text:'另一篇',editable:true}},
+    {json:{...original,text:'恢复后的预览',revision:'b'.repeat(64)}}]
+  let socket, capped = false
+  const reads = []
+  const page = await fixture(t, {
+    diaries:route => route.fulfill({json:{items:capped ? items :
+      [...items.slice(1),{...items[0],id:'a',date:'2027-01-01'}]}}),
+    onSocket:ws => { socket = ws },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/a') return false
+      reads.push(path)
+      await route.fulfill(replies.shift())
+      return true
+    },
+  })
+  const body = page.locator('#editText'), status = page.locator('#editStatus')
+  const retry = page.getByRole('button',{name:'重试读取当前日记'})
+  await page.locator('[data-diary-id=a]').click()
+  await status.filter({hasText:'禁止编辑'}).waitFor()
+  capped = true
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
+  await page.locator('[data-diary-id=d0]').waitFor()
+  await status.filter({hasText:/刷新失败.*旧内容/}).waitFor()
+  assert.equal(await page.locator('[data-diary-id=a]').count(),0)
+  assert.equal(await page.locator('#records button.entry').count(),200)
+  assert.equal(await body.inputValue(),original.text)
+  assert.ok(await retry.isVisible())
+  const wrong = page.waitForResponse('**/api/diaries/a')
+  await retry.press('Enter')
+  await (await wrong).finished()
+  await status.filter({hasText:/刷新失败.*旧内容/}).waitFor()
+  assert.equal(await body.inputValue(),original.text)
+  assert.ok(!await body.isEditable())
+  await retry.click()
+  await status.filter({hasText:/已从手机刷新正文.*只读/}).waitFor()
+  assert.equal(await body.inputValue(),'恢复后的预览')
+  assert.ok(!await body.isEditable())
+  assert.ok(await page.locator('#saveEntry').isDisabled())
+  assert.ok(await retry.isHidden())
+  assert.equal(await page.locator('#records [aria-current=true]').count(),0)
+  assert.deepEqual(reads,Array(4).fill('/api/diaries/a'))
+})
+
 test('DN-184/DN-187: manual recovery of a read-only diary keeps the unchanged reading passage', async t => {
   const original = {id:'a',title:'同名',text:'前文\n'.repeat(120)+'阅读位置',revision:'a'.repeat(64),editable:false}
   const appended = {...original,text:original.text+'\n手机补充'.repeat(40),revision:'b'.repeat(64)}

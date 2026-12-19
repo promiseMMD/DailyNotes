@@ -906,6 +906,7 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <label>正文（本阶段仅支持无格式文本）<textarea id="editText" rows="9" aria-describedby="lengthWarning"></textarea></label>
 <div id="lengthWarning" role="alert"></div>
 <div><button id="newEntry">新建</button><button id="saveEntry">保存到手机</button>
+<button type="button" id="retryPreview" hidden>重试读取当前日记</button>
 <span id="editStatus" class="notice" role="status">新建或选择普通日记编辑</span></div></section>
 <div id="records"></div><p class="notice">W4：简单无格式文本可安全新建和编辑；含图片、格式或其它节点的旧日记保持只读。完整 Tiptap 与图片上传尚未开放。</p></section>
 <p class="notice">仅在可信私人局域网使用。HTTP 无传输加密，不能防止同网段流量窃听或篡改。</p></main>
@@ -970,7 +971,13 @@ function checkLength(focusInvalid=false){
  }
  return !issues.length;
 }
+const retryPreview=q('retryPreview');
+retryPreview.addEventListener('click',()=>{
+ if(authorized && currentView==='diaries' && editorReadOnly && !retryPreview.hidden &&
+    (!entryRead || entryRead.failed))refreshReadOnlyDiary(socket);
+});
 function setReadOnly(lock,unavailable=false,keepDraft=false){
+ retryPreview.hidden=true;
  composition=null;
  q('lengthWarning').textContent='';
  editorReadOnly=lock;
@@ -1106,6 +1113,7 @@ async function refreshReadOnlyDiary(ws){
  unverifiedBinding=serial;
  const current=()=>socket===ws && request===previewRequest && load===openSerial &&
   serial===bindingSerial && id===openedId && editorReadOnly && !editText.disabled;
+ retryPreview.disabled=true;
  updateEditor('正在核对手机端正文 · 只读');
  try{
   const d=await api('/api/diaries/'+encodeURIComponent(id));
@@ -1116,11 +1124,17 @@ async function refreshReadOnlyDiary(ws){
   refreshPreviewFields(d);
   clearRecoveredRead(id);
   openedRevision=d.revision;
+  retryPreview.hidden=true;
   updateEditor('已从手机刷新正文 · 只读');
  }catch(e){
   if(!current())return;
   if(missingDiary(e))stopUnavailableEntry('手机端原日记不可用');
-  else updateEditor('正文刷新失败，当前显示旧内容 · 只读，请重新打开');
+  else{
+   retryPreview.hidden=false;
+   updateEditor('正文刷新失败，当前显示旧内容 · 只读，可重试');
+  }
+ }finally{
+  if(request===previewRequest)retryPreview.disabled=false;
  }
 }
 async function checkBoundDiary(ws,check){
