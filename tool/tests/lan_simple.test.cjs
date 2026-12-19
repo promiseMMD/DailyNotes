@@ -41,7 +41,10 @@ async function fixture(t, {diaries = [], handle, onSocket = () => {}, session} =
         if (path === '/api/session') {
           return route.fulfill({json: session ? await session() : {authorized:true, csrf:'fixture'}})
         }
-        if (path === '/api/diaries') return route.fulfill({json:{items:diaries}})
+        if (path === '/api/diaries') {
+          if (typeof diaries === 'function') return diaries(route)
+          return route.fulfill({json:{items:diaries}})
+        }
       }
       if (handle && await handle(route, req, path)) return
     }
@@ -1680,3 +1683,52 @@ for (const mode of ['initial','remaining input','unknown ACK']) {
     if (mode === 'initial') assert.equal(message,initial)
   })
 }
+
+test('DN-187: recover a failed first diary list and open the chosen ID without losing a draft', async t => {
+  const items = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
+  let lists = 0, sockets = 0
+  const details = []
+  const page = await fixture(t, {
+    diaries: route => ++lists === 1 ? route.abort('internetdisconnected') : route.fulfill({json:{items}}),
+    onSocket: () => { sockets++ },
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || !path.startsWith('/api/diaries/')) return false
+      const id = path.split('/').pop()
+      details.push(id)
+      await route.fulfill({json:{id,title:'同名',text:'原文 '+id,revision:'a'.repeat(64),editable:true}})
+      return true
+    },
+  })
+  const list = page.locator('#records'), channel = page.locator('#conn')
+  await list.filter({hasText:'读取失败'}).waitFor()
+  assert.match(await page.locator('#lastSync').innerText(),/列表刷新失败/)
+  assert.doesNotMatch(await list.innerText(),/暂无|上次读取/)
+  assert.equal(await list.locator('button').count(),0)
+  await channel.filter({hasText:'已连接实时同步通道'}).waitFor()
+  assert.equal(lists,1)
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  const body = page.locator('#editText')
+  await body.fill('尚未提交')
+  await page.locator('[data-view=diaries]').click()
+  const target = list.locator('[data-diary-id=b]')
+  await target.waitFor()
+  assert.equal(await list.locator('button.entry').count(),2)
+  assert.doesNotMatch(await list.innerText(),/读取失败/)
+  assert.match(await page.locator('#lastSync').innerText(),/列表已刷新/)
+  assert.equal(await body.inputValue(),'尚未提交')
+  page.once('dialog', d => d.dismiss())
+  await target.click()
+  assert.deepEqual(details,[])
+  assert.equal(await body.inputValue(),'尚未提交')
+  page.once('dialog', d => d.accept())
+  await target.press('Enter')
+  await page.locator('#editStatus').filter({hasText:'已载入'}).waitFor()
+  await page.clock.runFor(2500)
+  assert.equal(await body.inputValue(),'原文 b')
+  assert.equal(await target.getAttribute('aria-current'),'true')
+  assert.deepEqual(details,['b'])
+  assert.equal(lists,2)
+  assert.equal(sockets,1)
+  assert.match(await channel.innerText(),/已连接实时同步通道/)
+})
