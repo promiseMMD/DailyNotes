@@ -3338,6 +3338,81 @@ test('DN-014/DN-015: only the latest month and topic read can supply the workben
   assert.equal(await failure.count(),0)
 })
 
+test('DN-011/DN-187: two confirmed same-day appends keep separate identities and event times', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
+  const path = '/api/v3/months/'+topicId+'/'+monthKey, dayKey = monthKey+'-08'
+  const clocks = ['08:00','09:15','11:30'], texts = ['原记录','第一次追加','第二次追加']
+  const writes = [], blocks = []
+  let gate, reads = 0
+  const page = await workbench(t,{
+    topics:[{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}],
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && url === path) {
+        reads++
+        await route.fulfill({json:{schemaVersion:1,topicId,monthKey,syncState:'local_only',
+          blocks:[...blocks].reverse()}})
+      } else if (req.method() === 'POST' && url === path+'/revisions') {
+        const payload = req.postDataJSON()
+        writes.push(payload)
+        await gate
+        const {operationId,...revision} = payload
+        const block = {...revision,topicId,monthKey,createdAtMs:payload.occurredAtMs,
+          editedAtMs:payload.occurredAtMs}
+        blocks.push(block)
+        await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block}})
+      } else return false
+      return true
+    },
+  })
+  const times = await page.evaluate(([day,values]) =>
+    values.map(clock => Date.parse(day+'T'+clock+':00')),[dayKey,clocks])
+  blocks.push({topicId,monthKey,dayKey,kind:'entry',deleted:false,blockId:'original-block',
+    revisionId:'original-revision',parentRevisionId:null,createdAtMs:times[0],
+    occurredAtMs:times[0],editedAtMs:times[0],document:richDocument(texts[0])})
+  const button = name => page.getByRole('button',{name,exact:true})
+  const timeline = page.locator('.month-timeline'), rows = timeline.locator('.month-block')
+  await page.clock.setFixedTime(new Date(times[0]))
+  await button('长期记录').click()
+  await rows.waitFor()
+  for (let i = 1; i <= 2; i++) {
+    await page.clock.setFixedTime(new Date(times[i]))
+    await button('＋ 追加记录').click()
+    const dialog = page.getByRole('dialog',{name:'追加记录'})
+    const body = dialog.locator('.ProseMirror')
+    await body.click()
+    await page.keyboard.insertText(texts[i])
+    let release
+    gate = new Promise(resolve => {release = resolve})
+    const before = reads
+    const post = page.waitForRequest(req => req.method() === 'POST')
+    await button('保存到手机').click()
+    await post
+    try {
+      assert.equal(await body.innerText(),texts[i])
+      assert.equal(await rows.count(),i)
+    } finally { release() }
+    await dialog.waitFor({state:'detached'})
+    await rows.nth(i).waitFor()
+    assert.ok(reads > before)
+    assert.equal(writes.length,i)
+    const saved = writes[i-1]
+    assert.ok(saved.operationId && saved.blockId && saved.revisionId)
+    assert.equal(saved.parentRevisionId,null)
+    assert.equal(saved.kind,'entry')
+    assert.equal(saved.deleted,false)
+    assert.equal(saved.dayKey,dayKey)
+    assert.equal(saved.occurredAtMs,times[i])
+    assert.deepEqual(saved.document,richDocument(texts[i]))
+    assert.deepEqual(await timeline.locator('.day-heading').allInnerTexts(),[dayKey])
+    assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(node => node.dataset.blockId)),
+      blocks.map(block => block.blockId))
+    assert.deepEqual(await rows.locator('time').allInnerTexts(),clocks.slice(0,i+1))
+    assert.deepEqual(await rows.locator('.rich-preview').allInnerTexts(),texts.slice(0,i+1))
+  }
+  assert.notEqual(writes[0].operationId,writes[1].operationId)
+  for (const key of ['blockId','revisionId']) assert.equal(new Set(blocks.map(b => b[key])).size,3)
+})
+
 for (const uncertain of [false,true]) {
   test('DN-187: delayed long record append double-click with '+(uncertain?'missing ACK and explicit retry':'phone ACK'), async t => {
     const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
