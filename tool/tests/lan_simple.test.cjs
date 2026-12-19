@@ -1558,6 +1558,59 @@ test('DN-184: open a distant diary into view and return without stealing focus o
   assert.deepEqual(reads, ['entry-197','entry-198','entry-199','entry-0'])
 })
 
+test('DN-184: a keyboard return survives reorder and offers refresh when its row leaves the latest 200', async t => {
+  const diaries = Array.from({length:200}, (_,i) => ({
+    id:'entry-'+i,title:'同名',preview:'相同摘要',date:'2027-01-01',
+  }))
+  const target = diaries[199]
+  let socket, reads = 0
+  const page = await fixture(t, {
+    diaries, onSocket:ws => { socket = ws },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/'+target.id) return false
+      reads++
+      await route.fulfill({json:{id:target.id,title:target.title,text:'目标正文',revision:'a'.repeat(64),editable:false}})
+      return true
+    },
+  })
+  const row = page.locator('[data-diary-id=entry-199]')
+  const body = page.locator('#editText'), locate = page.locator('#locateDiary')
+  const refresh = page.locator('[data-view=diaries]')
+  const notify = sequence => socket.send(JSON.stringify({
+    type:'invalidate',epoch:'fixture',sequence,id:'entry-0',kind:'updated',
+  }))
+  await row.focus()
+  await page.keyboard.press('Enter')
+  await page.locator('#editStatus').filter({hasText:'禁止编辑'}).waitFor()
+  await body.focus()
+  diaries.splice(150,0,diaries.pop())
+  notify(1)
+  await page.waitForFunction(() => document.querySelectorAll('#records button.entry')[150]?.dataset.diaryId === 'entry-199')
+  await page.keyboard.press('Shift+Tab')
+  assert.ok(await locate.evaluate(el => document.activeElement === el))
+  await page.keyboard.press('Enter')
+  assert.ok(await row.evaluate(el => document.activeElement === el))
+
+  diaries[150] = {...target,id:'replacement'}
+  notify(2)
+  await page.locator('[data-diary-id=replacement]').waitFor()
+  assert.ok(await refresh.evaluate(el => document.activeElement === el))
+  assert.ok(await locate.isHidden())
+  assert.match(await page.locator('#lastSync').innerText(),/不在当前列表/)
+  assert.equal(await body.inputValue(),'目标正文')
+  assert.ok(!await body.isEditable())
+  diaries[150] = target
+  await page.keyboard.press('Enter')
+  await row.waitFor()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  assert.ok(await locate.evaluate(el => document.activeElement === el))
+  await page.keyboard.press('Enter')
+  assert.ok(await row.evaluate(el => document.activeElement === el))
+  assert.equal(await row.getAttribute('aria-current'),'true')
+  assert.equal(reads,1)
+})
+
 test('DN-184: follow the activated diary across a live list rebuild during keyboard opening', async t => {
   const diaries = Array.from({length:60}, (_, i) => ({
     id:'entry-'+i, title:'同名', preview:'相同摘要', date:'2027-01-01',

@@ -1706,6 +1706,10 @@ function previewSelection(){
   else selection.setBaseAndExtent(a.lastChild,startOffset,b.lastChild,endOffset);
  };
 }
+function focusDiaryRefresh(){
+ document.querySelector('[data-view=diaries]').focus({preventScroll:true});
+ q('lastSync').scrollIntoView({block:'center'});
+}
 async function show(which,automatic=false){
  if(!authorized)return;
  if(which!==currentView){
@@ -1753,6 +1757,7 @@ async function show(which,automatic=false){
    (document.activeElement===previous && bounds.bottom>0 && bounds.top<innerHeight));
   const anchor=restore?previous.closest('article').dataset:null;
   const focusedId=records.contains(document.activeElement)?document.activeElement.dataset.diaryId:null;
+  const navigationId=document.activeElement===q('locateDiary')?openedId:focusedId;
   const indexState=which==='months'?previewIndexState():null;
   const selections=which==='months'?pendingMonths():null;
   previous?.removeAttribute('data-jumped');
@@ -1781,6 +1786,11 @@ async function show(which,automatic=false){
    // GET /api/diaries uses take(200) without a total or continuation flag.
    if(data.items.length===200){
     paragraph('此列表最多显示最近 200 篇普通日记。如需核对更早的记录，请在手机上查看。',records,'small');
+   }
+   if(navigationId && !data.items.some(d=>d.id===navigationId)){
+    q('lastSync').textContent='普通日记列表已刷新，原定位的日记不在当前列表中。可点「普通日记」刷新。';
+    focusDiaryRefresh();
+    return;
    }
   }else{
    const matches=[];
@@ -1940,10 +1950,7 @@ async function show(which,automatic=false){
     const focused=document.activeElement;
     const losingFocus=focused===q('locateDiary') || (records.contains(focused) && focused.matches('button.entry'));
     for(const row of records.querySelectorAll('.entry'))row.inert=true;
-    if(losingFocus){
-     document.querySelector('[data-view=diaries]').focus({preventScroll:true});
-     q('lastSync').scrollIntoView({block:'center'});
-    }
+    if(losingFocus)focusDiaryRefresh();
    }
    return;
   }
