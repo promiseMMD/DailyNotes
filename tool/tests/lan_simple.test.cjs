@@ -1885,3 +1885,40 @@ for (const mode of ['newer phone edit','own update','newer phone edit with draft
     }
   })
 }
+
+for (const field of ['title','text']) {
+  test('DN-187: editing '+field+' preserves phone line breaks in the untouched field on retry', async t => {
+    const diary = {id:'a',title:'甲\r\n乙',text:'一\r\n二\r三',revision:'a'.repeat(64),editable:true}
+    const writes = []
+    const page = await fixture(t, {
+      diaries:[{id:diary.id,title:diary.title,preview:'一',date:'2027-01-01'}],
+      async handle(route, req, path) {
+        if (path !== '/api/diaries/a') return false
+        if (req.method() === 'GET') {
+          await route.fulfill({json:diary})
+          return true
+        }
+        if (req.method() !== 'PUT') return false
+        writes.push(req.postDataJSON())
+        await route.fulfill(writes.length === 1 ? {status:500,json:{error:'write_failed_no_ack'}} :
+          {json:{...diary,...writes[1],revision:'b'.repeat(64)}})
+        return true
+      },
+    })
+    const status = page.locator('#editStatus')
+    await page.locator('[data-diary-id=a]').click()
+    await status.filter({hasText:'已载入'}).waitFor()
+    const input = page.locator(field === 'title' ? '#editTitle' : '#editText')
+    await input.fill('手动修改')
+    await page.locator('#saveEntry').click()
+    await status.filter({hasText:'保存失败'}).waitFor()
+    assert.equal(await input.inputValue(),'手动修改')
+    await page.keyboard.press('Control+s')
+    await status.filter({hasText:'已保存至手机'}).waitFor()
+    const expected = {title:diary.title,text:diary.text,revision:diary.revision,[field]:'手动修改'}
+    assert.deepEqual(writes,[expected,expected])
+    await input.fill('再次修改')
+    await input.fill('手动修改')
+    assert.match(await status.innerText(),/无待保存修改/)
+  })
+}

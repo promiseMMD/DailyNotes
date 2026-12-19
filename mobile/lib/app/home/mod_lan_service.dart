@@ -927,10 +927,22 @@ let csrf='', openedId=null, openedRevision=null, pendingCreateId=null, loaded=fa
 let revisionConflict=false, composition=null;
 // One in-memory comparison point for the bound diary, never an undo stack.
 let confirmed=null;
-function matchesConfirmed(){
+// Single-line inputs strip line breaks and textareas normalize CRLF/CR.
+// Round-trip the phone value while its visible representation is unchanged.
+function draftValues(){
  const value=field=>composition?.field===field?composition.value:field.value;
- return confirmed && confirmed.id===openedId && confirmed.revision===openedRevision &&
-  confirmed.title===value(editTitle) && confirmed.text===value(editText);
+ const title=value(editTitle),text=value(editText);
+ if(!confirmed || confirmed.id!==openedId || confirmed.revision!==openedRevision)return {title,text};
+ return {
+  title:title===confirmed.title.replace(/[\r\n]/g,'')?confirmed.title:title,
+  text:text===confirmed.text.replace(/\r\n?/g,'\n')?confirmed.text:text
+ };
+}
+function matchesConfirmed(){
+ if(!confirmed || confirmed.awaitingAck)return false;
+ const {title,text}=draftValues();
+ return confirmed.id===openedId && confirmed.revision===openedRevision &&
+  confirmed.title===title && confirmed.text===text;
 }
 const newEntryNotice='请输入内容，然后保存到手机';
 const composingNotice='正在组字，确认后再保存';
@@ -942,8 +954,9 @@ function updateEditor(text){editStatus.textContent=text}
 // Match ModLanWriteSafety: Dart String.length for titles, UTF-8 bytes for text.
 const utf8=new TextEncoder();
 function checkLength(){
- const title=editTitle.value.length;
- const bytes=utf8.encode(editText.value).length;
+ const draft=draftValues();
+ const title=draft.title.length;
+ const bytes=utf8.encode(draft.text).length;
  const issues=[];
  if(title>200)issues.push('标题 '+title+'/200 个 UTF-16 代码单元');
  if(bytes>200000)issues.push('正文 '+bytes+'/200000 字节（UTF-8）');
@@ -1181,10 +1194,10 @@ async function saveEntry(){
  invalidateOpen(); // A pending read must not replace the entry being saved.
  // A lost ACK could mean the phone already advanced. Do not infer a clean
  // draft from the previous version until another validated ACK or read.
- confirmed=null;
+ if(confirmed)confirmed.awaitingAck=true;
  writeBusy=true;q('saveEntry').disabled=true;
  const existing=!!openedId;const id=openedId||(pendingCreateId||(pendingCreateId=makeUuid()));
- const input={title:editTitle.value,text:editText.value};
+ const input=draftValues();
  if(existing)input.revision=openedRevision;else input.id=id;
  updateEditor('正在保存到手机…');
  try{
