@@ -977,6 +977,11 @@ async function saveEntry(){
   scheduleRefresh();
  }catch(e){
   dirty=true; // Unacknowledged edits remain unsaved.
+  if(e instanceof TypeError || e instanceof SyntaxError ||
+     e.name==='TimeoutError' || e.name==='AbortError'){
+    updateEditor('仅本浏览器未提交草稿 · 手机保存结果未确认，请勿刷新或关闭页面');
+    return;
+  }
   updateEditor(e.message==='stale_revision'?
     '编辑冲突：手机已修改这篇日记。当前电脑输入仍保留，请复制草稿或重新打开；不会覆盖手机内容。':
     '保存失败，当前内容仍在网页中：'+e.message);
