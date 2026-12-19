@@ -2866,6 +2866,61 @@ async function formattingDiary(t, initial, paragraphs = ['甲重点乙']) {
   return {page,body,card,tool,selectMiddle,title,text,revision,writes,readCount:() => reads}
 }
 
+test('DN-184: Shift+Enter keeps a line break inside a paragraph while Enter splits it on diary reload', async t => {
+  const first = {type:'text',text:'甲',marks:[{type:'bold'}]}
+  const middle = {type:'text',text:'重点'}
+  const last = {type:'text',text:'乙',marks:[{type:'italic'}]}
+  const initial = richDocument('甲重点乙')
+  initial.content[0].content = [first,middle,last]
+  const {page,body,card,tool,title,revision,writes,readCount} = await formattingDiary(t,initial)
+  const paragraphs = body.locator(':scope > p')
+  // Let the editor observe the browser's selectionchange before handling Enter.
+  async function moveCaret(key, text, offset) {
+    await page.evaluate(([text,offset]) => {
+      window.caretMoved = false
+      document.addEventListener('selectionchange',function check() {
+        const selection = getSelection()
+        if (!selection.isCollapsed || selection.anchorNode?.textContent !== text ||
+            selection.anchorOffset !== offset) return
+        document.removeEventListener('selectionchange',check)
+        window.caretMoved = true
+      })
+    },[text,offset])
+    await page.keyboard.press(key)
+    await page.waitForFunction(() => window.caretMoved,undefined,{timeout:3000})
+  }
+  await page.clock.resume()
+  await body.click()
+  await page.keyboard.press('Home')
+  await moveCaret('ArrowRight','甲',1)
+  await page.keyboard.press('Shift+Enter')
+  assert.equal(await paragraphs.count(),1)
+  assert.equal(await paragraphs.first().innerText(),'甲\n重点乙')
+  await moveCaret('Control+End','乙',1)
+  await moveCaret('ArrowLeft','重点',2)
+  await page.keyboard.press('Enter')
+  assert.equal(await paragraphs.count(),2)
+  assert.deepEqual(writes,[])
+  await tool('保存到手机')
+  await page.locator('.save-state').filter({hasText:'已保存到手机'}).waitFor()
+  const expected = {type:'doc',attrs:{v:2},content:[
+    {type:'paragraph',content:[first,{type:'hardBreak'},middle]},
+    {type:'paragraph',content:[last]},
+  ]}
+  assert.deepEqual(writes,[{title,revision,document:expected}])
+  const original = await body.elementHandle()
+  await card.click()
+  await original.waitForElementState('hidden')
+  await paragraphs.nth(1).waitFor()
+  assert.equal(readCount(),2)
+  assert.deepEqual(await paragraphs.allInnerTexts(),['甲\n重点','乙'])
+  assert.equal(await paragraphs.first().locator('br').count(),1)
+  assert.equal(await paragraphs.first().locator('strong').innerText(),'甲')
+  assert.equal(await paragraphs.last().locator('em').innerText(),'乙')
+  await page.clock.runFor(5000)
+  assert.equal(writes.length,1)
+})
+
 test('DN-184: change only the middle paragraph to a heading and back across diary reloads', async t => {
   const paragraphs = ['开头参考','重点摘要','结尾说明']
   const href = 'https://example.invalid/source'
