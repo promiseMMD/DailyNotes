@@ -2231,7 +2231,7 @@ for (const mode of ['updated','draft','deleted','unrelated']) {
 }
 
 // Exercise the shipped workbench through the LAN landing page, without a phone.
-async function workbench(t, {diaries, topics = [], handle, onSocket}) {
+async function workbench(t, {diaries, topics = [], handle, onSocket, epoch = () => 'fixture'}) {
   const bundle = new Map([
     ['/lan-editor/',['index.html','text/html']],
     ['/lan-editor/lan.js',['lan.js','application/javascript']],
@@ -2240,7 +2240,7 @@ async function workbench(t, {diaries, topics = [], handle, onSocket}) {
   const page = await fixture(t, {
     diaries,
     onSocket: ws => {
-      ws.send(JSON.stringify({type:'welcome',epoch:'fixture',sequence:0}))
+      ws.send(JSON.stringify({type:'welcome',epoch:epoch(),sequence:0}))
       onSocket?.(ws)
     },
     async handle(route, req, path) {
@@ -3268,13 +3268,20 @@ test('DN-187: typing during a confirmed rich diary reload protects the newer dra
   assert.deepEqual(writes,[first])
 })
 
-test('DN-186: rich diary live updates refresh clean text but protect a newer local draft', async t => {
+test('DN-186: rich diary live updates refresh clean text but protect a newer local draft',
+  t => checkRichDiaryConflict(t, false))
+
+test('DN-186: rich diary reconnect reset checks the phone revision before saving an offline draft',
+  t => checkRichDiaryConflict(t, true))
+
+async function checkRichDiaryConflict(t, reconnect) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
   const diaries = [{id,title:'同名',date:'2026-01-02',preview:'甲'}]
   let socket, version = 0
   const reads = [], writes = []
   const page = await workbench(t, {
     diaries,
+    epoch: () => version === 2 ? 'new-phone-epoch' : 'fixture',
     onSocket: ws => { socket = ws },
     async handle(route,req,path) {
       if (path !== '/api/rich/diaries/'+id) return false
@@ -3283,8 +3290,8 @@ test('DN-186: rich diary live updates refresh clean text but protect a newer loc
         await route.fulfill({json:{id,title:'手机标题'+version,revision:'abc'[version].repeat(64),
           editable:true,document:richDocument('手机版本'+version)}})
       } else {
-        writes.push(req.method())
-        await route.fulfill({status:409,json:{error:'stale_revision'}})
+        writes.push({method:req.method(),payload:req.postDataJSON()})
+        await route.fulfill({json:{id,revision:'d'.repeat(64)}})
       }
       return true
     },
@@ -3303,11 +3310,30 @@ test('DN-186: rich diary live updates refresh clean text but protect a newer loc
 
   await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
   await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  const previous = socket
+  if (reconnect) {
+    await previous.close({code:1000})
+    await page.getByText('正在连接手机',{exact:true}).waitFor()
+  }
   await title.fill('本地标题')
   await body.click()
   await page.keyboard.press('Control+End')
   await page.keyboard.insertText('草稿')
-  phoneUpdate()
+  if (reconnect) {
+    // The phone changed while disconnected. No live invalidate is delivered.
+    version++
+    assert.deepEqual(reads,[0,1])
+    await page.clock.runFor(500)
+    await page.getByText('已连接手机',{exact:true}).waitFor()
+    assert.notEqual(socket,previous)
+    const cursor = new URL(socket.url()).searchParams
+    assert.equal(cursor.get('epoch'),'fixture')
+    assert.equal(cursor.get('since'),'1')
+    socket.send(JSON.stringify({type:'reset',epoch:'new-phone-epoch',sequence:0,
+      reason:'new_or_unknown_cursor'}))
+  } else {
+    phoneUpdate()
+  }
   await page.locator('.save-state').filter({hasText:'本地草稿已保留，需先处理版本冲突'}).waitFor()
   await page.clock.runFor(5000)
   assert.equal(await title.inputValue(),'本地标题')
@@ -3316,6 +3342,15 @@ test('DN-186: rich diary live updates refresh clean text but protect a newer loc
   assert.deepEqual(reads,[0,1,2])
   assert.deepEqual(writes,[])
 
+  if (reconnect) {
+    page.once('dialog',dialog => dialog.dismiss())
+    await page.getByRole('button',{name:'放弃草稿并读取手机版本'}).click()
+    await page.clock.runFor(5000)
+    assert.equal(await body.innerText(),'手机版本1草稿')
+    assert.equal(await title.inputValue(),'本地标题')
+    assert.deepEqual(reads,[0,1,2])
+    assert.deepEqual(writes,[])
+  }
   page.once('dialog',dialog => dialog.accept())
   await page.getByRole('button',{name:'放弃草稿并读取手机版本'}).click()
   await body.filter({hasText:'手机版本2'}).waitFor()
@@ -3323,4 +3358,13 @@ test('DN-186: rich diary live updates refresh clean text but protect a newer loc
   assert.equal(await body.innerText(),'手机版本2')
   assert.deepEqual(reads,[0,1,2,2])
   assert.deepEqual(writes,[])
-})
+
+  if (reconnect) {
+    await title.fill('重读后编辑')
+    await page.getByRole('button',{name:'保存到手机',exact:true}).click()
+    await page.locator('.save-state').filter({hasText:'已保存到手机'}).waitFor()
+    assert.deepEqual(writes,[{method:'PUT',payload:{
+      title:'重读后编辑',document:richDocument('手机版本2'),revision:'c'.repeat(64),
+    }}])
+  }
+}
