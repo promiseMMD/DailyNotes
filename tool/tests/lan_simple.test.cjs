@@ -724,7 +724,7 @@ test('DN-015: a pending month selection survives live refresh without jumping to
 
 test('DN-187: read-only diary stays locked and keeps its viewport across phone updates and reset', async t => {
   const diaries = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
-  const text = '正文\n'.repeat(150)
+  const text = '正文\n'.repeat(150)+'选中原文'
   let socket, sequence = 0, reply = {json:{id:'a', title:'同名', text, revision:'a'.repeat(64), editable:false}}
   const reads = []
   const page = await fixture(t, {
@@ -742,7 +742,28 @@ test('DN-187: read-only diary stays locked and keeps its viewport across phone u
   await status.filter({hasText:'禁止编辑'}).waitFor()
   await body.focus()
   await page.keyboard.press('Control+End')
-  await page.waitForFunction(() => document.querySelector('#editText').scrollTop > 0)
+  await body.scrollIntoViewIfNeeded()
+  await page.waitForFunction(() => {
+    const el = document.querySelector('#editText')
+    return el.scrollHeight-el.clientHeight-el.scrollTop <= 1
+  })
+  // Drag backwards across the last visible line of the read-only textarea.
+  const point = await body.evaluate(el => {
+    const rect = el.getBoundingClientRect()
+    const style = getComputedStyle(el)
+    return {x:rect.left+el.clientLeft+parseFloat(style.paddingLeft),
+      y:rect.top+el.clientTop+el.clientHeight-parseFloat(style.paddingBottom)-parseFloat(style.fontSize)/2}
+  })
+  await page.mouse.move(point.x+120,point.y)
+  await page.mouse.down()
+  await page.mouse.move(point.x+1,point.y,{steps:10})
+  await page.mouse.up()
+  const selection = () => body.evaluate(el => [
+    el.selectionStart,el.selectionEnd,el.selectionDirection,
+    el.value.slice(el.selectionStart,el.selectionEnd),
+  ])
+  const selected = [text.length-4,text.length,'backward','选中原文']
+  assert.deepEqual(await selection(),selected)
   const offset = await body.evaluate(el => el.scrollTop)
   async function notify(id, type='invalidate') {
     const refreshed = page.waitForResponse('**/api/diaries')
@@ -760,8 +781,14 @@ test('DN-187: read-only diary stays locked and keeps its viewport across phone u
   await notify('a')
   assert.equal(await body.inputValue(), text)
   assert.match(await status.innerText(), /刷新失败.*旧内容/)
+  assert.deepEqual(await selection(),selected)
+  reply = {json:{...reply.json,id:'a',title:'只改标题',text,revision:'e'.repeat(64)}}
+  await notify('a')
+  assert.equal(await page.locator('#editTitle').inputValue(),'只改标题')
+  assert.deepEqual(await selection(),selected)
   reply = {json:{id:'a',title:'更新',text:text+'新内容',revision:'b'.repeat(64),editable:false}}
   await notify('a')
+  assert.deepEqual(await selection(),selected)
   assert.equal(await body.inputValue(), text+'新内容')
   assert.equal(await page.locator('#editTitle').inputValue(), '更新')
   assert.equal(await body.evaluate(el => el.scrollTop), offset)
@@ -773,9 +800,18 @@ test('DN-187: read-only diary stays locked and keeps its viewport across phone u
   assert.ok(await body.evaluate(el => el.readOnly))
   assert.equal(await body.evaluate(el => el.scrollTop), offset)
   assert.match(await status.innerText(), /只读/)
+  assert.deepEqual(await selection(),selected)
+  // A later occurrence is not a safe replacement for the selected text.
+  const changed = text.slice(0,-4)+'修改原文，选中原文'
+  reply = {json:{...reply.json,text:changed,revision:'f'.repeat(64)}}
+  await notify('a')
+  assert.equal(await body.inputValue(),changed)
+  assert.equal((await selection())[3],'')
+  assert.ok(await body.evaluate(el => el.readOnly && document.activeElement === el))
+  assert.equal(await body.evaluate(el => el.scrollTop),offset)
   await page.keyboard.press('Control+s')
   assert.ok(await page.locator('#saveEntry').isDisabled())
-  assert.deepEqual(reads, Array(5).fill('/api/diaries/a'))
+  assert.deepEqual(reads, Array(7).fill('/api/diaries/a'))
 })
 
 for (const source of ['month', 'quarter', 'day']) {

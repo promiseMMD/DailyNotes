@@ -1063,10 +1063,17 @@ async function refreshReadOnlyDiary(ws){
   if(!current())return;
   if(!validDiary(d,id))throw Error('invalid_diary');
   // A background read must not unlock the reader or restart the user's scroll.
-  const top=editText.scrollTop;
+  const {scrollTop,selectionStart:start,selectionEnd:end,selectionDirection}=editText;
+  const previous=editText.value;
   editTitle.value=d.title;
-  editText.value=d.text;
-  editText.scrollTop=top;
+  if(previous!==d.text){
+   editText.value=d.text;
+   // Textarea offsets are safe only while the prefix through the selection is unchanged.
+   if(start<end && editText.value.startsWith(previous.slice(0,end))){
+    editText.setSelectionRange(start,end,selectionDirection);
+   }
+  }
+  editText.scrollTop=scrollTop;
   openedRevision=d.revision;
   updateEditor('已从手机刷新正文 · 只读');
  }catch(e){
