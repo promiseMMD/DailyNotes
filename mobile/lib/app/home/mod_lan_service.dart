@@ -906,7 +906,7 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <label>正文（本阶段仅支持无格式文本）<textarea id="editText" rows="9" aria-describedby="lengthWarning"></textarea></label>
 <div id="lengthWarning" role="alert"></div>
 <div><button id="newEntry">新建</button><button id="saveEntry">保存到手机</button>
-<span id="editStatus" class="notice">新建或选择普通日记编辑</span></div></section>
+<span id="editStatus" class="notice" role="status">新建或选择普通日记编辑</span></div></section>
 <div id="records"></div><p class="notice">W4：简单无格式文本可安全新建和编辑；含图片、格式或其它节点的旧日记保持只读。完整 Tiptap 与图片上传尚未开放。</p></section>
 <p class="notice">仅在可信私人局域网使用。HTTP 无传输加密，不能防止同网段流量窃听或篡改。</p></main>
 <script src="/app.js" defer></script></body></html>''';
@@ -951,18 +951,23 @@ const conflictNotice='编辑冲突：自动保存已暂停。当前电脑输入�
 let editorReadOnly=false, draftSerial=0, bindingSerial=0, openSerial=0, autoSaveTimer=null;
 const editorZone=q('editZone'),editStatus=q('editStatus');
 let editTitle=q('editTitle'),editText=q('editText');
-function updateEditor(text){editStatus.textContent=text}
+function updateEditor(text){if(editStatus.textContent!==text)editStatus.textContent=text}
 // Match ModLanWriteSafety: Dart String.length for titles, UTF-8 bytes for text.
 const utf8=new TextEncoder();
-function checkLength(){
+function checkLength(focusInvalid=false){
  const draft=draftValues();
  const title=draft.title.length;
  const bytes=utf8.encode(draft.text).length;
+ const titleOver=title>200, textOver=bytes>200000;
  const issues=[];
- if(title>200)issues.push('标题 '+title+'/200 个 UTF-16 代码单元');
- if(bytes>200000)issues.push('正文 '+bytes+'/200000 字节（UTF-8）');
+ if(titleOver)issues.push('标题 '+title+'/200 个 UTF-16 代码单元');
+ if(textOver)issues.push('正文 '+bytes+'/200000 字节（UTF-8）');
  q('lengthWarning').textContent=issues.length?
   issues.join('，')+'，超出手机保存上限。草稿已保留在本页，请缩短后保存。':'';
+ if(focusInvalid && issues.length){
+  if(textOver && (!titleOver || document.activeElement===editText))editText.focus();
+  else editTitle.focus();
+ }
  return !issues.length;
 }
 function setReadOnly(lock,unavailable=false,keepDraft=false){
@@ -1206,10 +1211,10 @@ function newEntry(focusTitle=false){
  updateEditor(newEntryNotice);
  if(focusTitle)editTitle.focus();
 }
-async function saveEntry(){
+async function saveEntry(manual=false){
  if(!authorized || composition || writeBusy || !loaded || editorReadOnly)return;
  clearTimeout(autoSaveTimer);
- if(!checkLength())return;
+ if(!checkLength(manual))return;
  // Only create rejects blank diaries. Dart trim also treats U+0085 as whitespace.
  const blank=/^[\s\u0085]*$/;
  if(!openedId && blank.test(editTitle.value) && blank.test(editText.value)){
@@ -1334,10 +1339,10 @@ function listenToField(field){
  });
 }
 q('newEntry').addEventListener('click',()=>{if(dirty&&!confirm('有未保存的修改，确定放弃吗？'))return;newEntry(true)});
-q('saveEntry').addEventListener('click',saveEntry);
+q('saveEntry').addEventListener('click',()=>saveEntry(true));
 window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){
  e.preventDefault();
- if(authorized && currentView==='diaries' && !q('saveEntry').disabled)saveEntry();
+ if(authorized && currentView==='diaries' && !q('saveEntry').disabled)saveEntry(true);
 }});
 
 function clear(node){while(node.firstChild)node.removeChild(node.firstChild)}

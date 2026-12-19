@@ -249,9 +249,14 @@ for (const mode of ['normal','delayed','timeout-before','timeout-after','reject'
       await page.waitForTimeout(2200)
       assert.equal(posts.length,1);assert.ok(await save.isDisabled())
       assert.doesNotMatch(await status.innerText(),/已保存/);release()
-    }else await save.click()
+    }else if(mode==='timeout-before')await page.keyboard.press('Control+s')
+    else await save.click()
     if(mode.startsWith('timeout')||mode==='changed'){
       await wait(/未确认/)
+      if(mode==='timeout-before'){
+        assert.ok(await body.evaluate(el => el === document.activeElement))
+        assert.equal(await status.getAttribute('role'),'status')
+      }
       assert.doesNotMatch(await status.innerText(),/已保存|保存失败/)
       assert.equal(await body.inputValue(),'初稿')
       assert.equal(saved.size,mode==='timeout-before'?0:1)
@@ -507,9 +512,15 @@ for (const field of ['title', 'text']) {
     assert.match(await editor.innerText(), title ? /标题.*201.*200/ : /正文.*200001.*200000/)
     await page.clock.runFor(2500)
     assert.equal(writes.length, 0)
-    await page.locator('#saveEntry').click()
-    await page.keyboard.press('Control+s')
-    await page.keyboard.press('Meta+s')
+    const other = page.locator(title ? '#editText' : '#editTitle')
+    await page.locator('#saveEntry').press('Enter')
+    assert.ok(await input.evaluate(el => el === document.activeElement))
+    for (const shortcut of ['Control+s','Meta+s']) {
+      await other.focus()
+      await page.keyboard.press(shortcut)
+      assert.ok(await input.evaluate(el => el === document.activeElement))
+    }
+    assert.equal(await page.locator('#lengthWarning').getAttribute('role'),'alert')
     assert.equal(writes.length, 0)
     assert.ok(await input.inputValue() === over)
     assert.doesNotMatch(await editor.innerText(), /已保存/)
