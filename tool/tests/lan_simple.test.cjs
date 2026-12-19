@@ -2756,3 +2756,96 @@ test('DN-187: cross-month edit waits for phone ACK and reopens the same block in
   assert.equal(await date.inputValue(),newDay)
   assert.deepEqual(writes,[revision])
 })
+
+test('DN-026/DN-187: only acknowledged deletion and restoration move the original month entry', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
+  const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
+  const path = '/api/v3/months/'+topicId+'/'+monthKey
+  const dayKey = monthKey+'-12', time = Date.parse(dayKey+'T08:00:00Z')
+  const original = {topicId,monthKey,dayKey,kind:'entry',deleted:false,blockId:'block-original',
+    revisionId:'revision-original',parentRevisionId:null,createdAtMs:time,occurredAtMs:time,
+    editedAtMs:time,document:richDocument('相同正文')}
+  const sibling = {...original,blockId:'block-sibling',revisionId:'revision-sibling',occurredAtMs:time+60000}
+  const writes = []
+  let current = original, gate
+  const page = await workbench(t, {
+    topics,
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
+        const includeDeleted = new URL(req.url()).searchParams.get('includeDeleted') === 'true'
+        const blocks = url === path ? [current,sibling].filter(b => !b.deleted || includeDeleted) : []
+        await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),syncState:'local_only',blocks}})
+      } else if (req.method() === 'POST' && url === path+'/revisions') {
+        const {operationId,...revision} = req.postDataJSON()
+        writes.push(revision)
+        if (!gate) {
+          await route.fulfill({status:422,json:{error:'invalid_month_revision'}})
+        } else {
+          await gate
+          current = {...current,...revision,editedAtMs:time+writes.length*60000}
+          await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block:current}})
+        }
+      } else return false
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  const rows = page.locator('.month-block'), trash = page.locator('.month-trash')
+  const dialog = page.getByRole('dialog')
+  await button('长期记录').click()
+  await page.locator('.month-empty').waitFor()
+  await button(monthKey).click()
+  const target = page.locator('[data-block-id="'+original.blockId+'"]')
+  await target.waitFor()
+  const ids = () => rows.evaluateAll(items => items.map(el => el.dataset.blockId))
+  const both = [original.blockId,sibling.blockId]
+  assert.deepEqual(await ids(),both)
+  const originalClock = await target.locator('time').innerText()
+
+  for (const deleting of [true,false]) {
+    const before = writes.length, parent = current.revisionId
+    const success = page.getByText(deleting ? '已移入回收站，可在本月恢复' : '已保存到手机',{exact:true})
+    const visible = deleting ? both : [sibling.blockId]
+    if (!deleting) await trash.locator('summary').click()
+    const open = (deleting ? target : trash).getByRole('button',{name:deleting ? '删除记录' : '恢复记录'})
+    const confirm = button(deleting ? '确认删除' : '恢复到手机')
+    await open.click()
+    await dialog.getByRole('button',{name:'关闭'}).click()
+    await open.click()
+    assert.equal(writes.length,before)
+    await confirm.click()
+    await dialog.getByRole('status').filter({hasText:'未完成操作'}).waitFor()
+    assert.equal(writes.length,before+1)
+    assert.equal(await success.count(),0)
+    assert.deepEqual(await ids(),visible)
+    assert.equal(await trash.count(),deleting ? 0 : 1)
+
+    let release
+    gate = new Promise(resolve => { release = resolve })
+    const sent = page.waitForRequest(r => r.method() === 'POST')
+    await confirm.click()
+    await sent
+    assert.ok(await button('保存中…').isDisabled())
+    assert.equal(await success.count(),0)
+    assert.deepEqual(await ids(),visible)
+    assert.equal(await trash.count(),deleting ? 0 : 1)
+    release()
+    await dialog.waitFor({state:'detached'})
+    await success.waitFor()
+    gate = null
+    assert.equal(writes.length,before+2)
+    for (const revision of writes.slice(before)) {
+      assert.equal(revision.blockId,original.blockId)
+      assert.equal(revision.parentRevisionId,parent)
+      assert.equal(revision.deleted,deleting)
+      assert.equal(revision.dayKey,dayKey)
+      assert.equal(revision.occurredAtMs,time)
+      assert.deepEqual(revision.document,original.document)
+    }
+    assert.notEqual(current.revisionId,parent)
+    assert.deepEqual(await ids(),deleting ? [sibling.blockId] : both)
+    assert.equal(await trash.count(),deleting ? 1 : 0)
+  }
+  assert.equal(await target.locator('time').innerText(),originalClock)
+  assert.deepEqual(await rows.locator('.rich-preview').allInnerTexts(),['相同正文','相同正文'])
+})
