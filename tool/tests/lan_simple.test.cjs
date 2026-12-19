@@ -3187,6 +3187,49 @@ async function monthSearchFixture(t,onEdit) {
   return {page,search,timeline,more,order,blocks,first,next,readCount:() => reads}
 }
 
+test('DN-013/DN-187: an incomplete event time keeps the append draft until midnight is explicitly entered', async t => {
+  const writes = []
+  const {page,blocks,first,timeline,readCount} = await monthSearchFixture(t,async (route,payload) => {
+    writes.push(payload)
+    const {operationId,...revision} = payload
+    const {topicId,monthKey} = blocks[0]
+    const block = {...revision,topicId,monthKey,createdAtMs:payload.occurredAtMs,
+      editedAtMs:payload.occurredAtMs}
+    blocks.push(block)
+    await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block}})
+  })
+  await page.getByRole('button',{name:'＋ 追加记录'}).click()
+  const dialog = page.getByRole('dialog',{name:'追加记录'})
+  const body = dialog.locator('.ProseMirror')
+  const time = dialog.getByLabel('事件时间')
+  const save = dialog.getByRole('button',{name:'保存到手机'})
+  await body.click()
+  await page.keyboard.insertText('午夜观察')
+  await time.fill('')
+  await save.click()
+  await dialog.getByRole('status').filter({hasText:'请选择有效的日期和时间'}).waitFor()
+  assert.equal(writes.length,0)
+  assert.equal(await body.innerText(),'午夜观察')
+  assert.equal(await dialog.getByLabel('事件日期').inputValue(),first)
+  assert.equal(await time.inputValue(),'')
+
+  await time.fill('00:00')
+  await save.click()
+  await dialog.waitFor({state:'detached'})
+  await page.getByText('已保存到手机',{exact:true}).waitFor()
+  const row = timeline.locator('.month-block').filter({hasText:'午夜观察'})
+  await row.waitFor()
+  assert.equal(readCount(),2)
+  assert.equal(writes.length,1)
+  const [entry] = writes
+  assert.equal(entry.parentRevisionId,null)
+  assert.equal(entry.kind,'entry')
+  assert.equal(entry.dayKey,first)
+  assert.equal(entry.occurredAtMs,await page.evaluate(day => Date.parse(day+'T00:00:00'),first))
+  assert.deepEqual(entry.document,richDocument('午夜观察'))
+  assert.equal(await row.getAttribute('data-block-id'),entry.blockId)
+})
+
 test('DN-011: monthly search and show more preserve one ordered day across the first 50 entries', async t => {
   const {page,search,timeline,more,order,blocks,first,next,readCount} = await monthSearchFixture(t)
   const ids = blocks.map(b => b.blockId)
