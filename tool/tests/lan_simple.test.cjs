@@ -3831,22 +3831,32 @@ for (const scenario of ['before phone insert','after phone insert','after phone 
   })
 }
 
-test('DN-183: unsupported rich diary stays read-only without writing its text preview back', async t => {
+test('DN-183: unsupported rich diary stays read-only without writing its text preview back',
+  t => checkReadOnlyDiary(t,false))
+
+test('DN-187: reopening the same rich diary after phone media changes blocks stale edits',
+  t => checkReadOnlyDiary(t,true))
+
+async function checkReadOnlyDiary(t, reopen) {
   const diaries = ['普通段落','含媒体'].map((preview,i) => ({
     id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e'+i,title:'同名',date:'2026-01-02',preview,
   }))
   const text = '手机提供的文字\n第二行 <原始标记> & 📷'
   const reads = [], writes = []
+  let mediaAdded = !reopen
   const page = await workbench(t, {
     diaries,
     async handle(route,req,path) {
       const diary = diaries.find(item => path === '/api/rich/diaries/'+item.id)
       if (!diary || req.method() !== 'GET') return false
       reads.push(diary.id)
-      const editable = diary.id === diaries[0].id
+      const target = diary.id === diaries[1].id
+      const editable = !target || !mediaAdded
+      const plain = target ? '添加媒体前的正文' : '普通正文'
       await route.fulfill({json:{id:diary.id,title:diary.title,editable,
-        revision:(editable ? 'a' : 'b').repeat(64),lastModified:'2026-01-02T12:00:00Z',
-        text:editable ? '普通正文' : text,document:editable ? richDocument('普通正文') : null}})
+        revision:(editable ? (target ? 'c' : 'a') : 'b').repeat(64),
+        lastModified:editable ? '2026-01-02T12:00:00Z' : '2026-01-02T12:01:00Z',
+        text:editable ? plain : text,document:editable ? richDocument(plain) : null}})
       return true
     },
   })
@@ -3857,8 +3867,20 @@ test('DN-183: unsupported rich diary stays read-only without writing its text pr
   const editor = page.locator('.ProseMirror[contenteditable=true]')
   const title = page.getByLabel('日记标题')
   const save = page.getByRole('button',{name:'保存到手机',exact:true})
+  await page.clock.install({time:new Date('2026-01-02T12:00:00Z')})
+  await page.clock.pauseAt(new Date('2026-01-02T12:00:01Z'))
+  if (reopen) {
+    await open(diaries[1])
+    await editor.filter({hasText:'添加媒体前的正文'}).waitFor()
+    await editor.click()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.insertText('未提交')
+    assert.ok(await save.isEnabled())
+    page.once('dialog',prompt => prompt.accept())
+  }
   await open(diaries[0])
   await editor.filter({hasText:'普通正文'}).waitFor()
+  mediaAdded = true
   await open(diaries[1])
   await page.getByRole('heading',{name:'只读保护'}).waitFor()
   const preview = page.locator('.readonly pre')
@@ -3868,8 +3890,6 @@ test('DN-183: unsupported rich diary stays read-only without writing its text pr
   assert.equal(await preview.evaluate(el => el.isContentEditable),false)
   assert.ok(await save.isDisabled())
 
-  await page.clock.install({time:new Date('2026-01-02T12:00:00Z')})
-  await page.clock.pauseAt(new Date('2026-01-02T12:00:01Z'))
   await title.click()
   await page.keyboard.type('test')
   await preview.click()
@@ -3885,9 +3905,11 @@ test('DN-183: unsupported rich diary stays read-only without writing its text pr
   await editor.filter({hasText:'普通正文'}).waitFor()
   assert.equal(await preview.count(),0)
   assert.ok(await title.isEditable())
-  assert.deepEqual(reads,[diaries[0].id,diaries[1].id,diaries[0].id])
+  const expected = [diaries[0].id,diaries[1].id,diaries[0].id]
+  if (reopen) expected.unshift(diaries[1].id)
+  assert.deepEqual(reads,expected)
   assert.deepEqual(writes,[])
-})
+}
 
 test('DN-187: cancelling long record discard keeps the original revision and locks navigation', async t => {
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', other = topicId.slice(0,-1)+'3'
