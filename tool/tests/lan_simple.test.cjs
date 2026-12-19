@@ -966,3 +966,50 @@ test('DN-187: manual list recovery keeps the draft and reports the live channel 
   assert.equal(await body.inputValue(), '尚未提交的输入')
   assert.doesNotMatch(await page.locator('#editStatus').innerText(), /已保存/)
 })
+
+test('DN-187: distinguish the phone diary page limit from proof of more history', async t => {
+  const source = Array.from({length:201}, (_, i) => ({
+    id:'d'+i, title:'日记'+i, preview:'合成摘要', date:new Date(Date.UTC(2027,0,1-i)).toISOString(),
+  }))
+  // As in GET /api/diaries, only the most recent 200 items reach the browser.
+  const diaries = source.slice(0,199)
+  const page = await fixture(t, {diaries})
+  const rows = page.locator('#records button.entry')
+  const refresh = page.locator('[data-view=diaries]')
+  const range = page.locator('#records').getByText(/最多显示.*200/)
+  await rows.nth(198).waitFor()
+  assert.equal(await range.count(), 0)
+  let reads = 0
+  page.on('request', req => { if (new URL(req.url()).pathname === '/api/diaries') reads++ })
+  let message
+  for (const size of [200,201]) {
+    const phone = source.slice(0,size)
+    diaries.splice(0,diaries.length,...phone.slice(0,200))
+    const old = await rows.first().elementHandle()
+    await refresh.click()
+    await page.waitForFunction(el => !el.isConnected, old)
+    assert.equal(await rows.count(), 200)
+    assert.equal(await range.count(), 1)
+    assert.equal(await rows.last().getAttribute('data-diary-id'), 'd199')
+    const label = await range.innerText()
+    assert.doesNotMatch(label, /还有更多|已显示全部|共 200/)
+    if (size === 200) message = label
+    else {
+      assert.equal(phone.length - diaries.length, 1)
+      assert.equal(label, message)
+      assert.equal(await page.locator('[data-diary-id=d200]').count(), 0)
+    }
+  }
+  await page.route('**/api/diaries', route => route.abort(), {times:1})
+  await refresh.click()
+  await page.locator('#records .notice').waitFor()
+  assert.equal(await rows.count(), 200)
+  assert.ok(await rows.first().evaluate(el => el.inert))
+  diaries.length = 0
+  await refresh.click()
+  await rows.first().waitFor({state:'detached'})
+  assert.equal(await range.count(), 0)
+  assert.equal(await page.locator('#records .notice').count(), 0)
+  assert.match(await page.locator('#lastSync').innerText(), /列表已刷新/)
+  assert.equal(reads, 4)
+})

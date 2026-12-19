@@ -1444,6 +1444,10 @@ async function show(which){
     if(d.id===focusedId)row.focus();
    }
    markOpenDiary();
+   // GET /api/diaries uses take(200) without a total or continuation flag.
+   if(data.items.length===200){
+    paragraph('此列表最多显示最近 200 篇普通日记。如需核对更早的记录，请在手机上查看。',records,'small');
+   }
   }else{
    const matches=[];
    const index=document.createElement('details');
