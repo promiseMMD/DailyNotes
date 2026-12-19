@@ -901,6 +901,7 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <button data-view="diaries">普通日记</button><button data-view="months">长期记录（只读）</button>
 <button id="toggleAppendTime" hidden>隐藏追加时间</button></nav>
 <section id="editZone"><h2 id="editHeading">新建普通日记</h2>
+<button type="button" id="locateDiary">定位当前日记</button>
 <label>标题<input id="editTitle" maxlength="200" autocomplete="off"></label>
 <label>正文（本阶段仅支持无格式文本）<textarea id="editText" rows="9" maxlength="200000"></textarea></label>
 <div><button id="newEntry">新建</button><button id="saveEntry">保存到手机</button>
@@ -910,6 +911,7 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <script src="/app.js" defer></script></body></html>''';
 
 const _css = '''*{box-sizing:border-box}body{margin:0;background:#f6f7f8;color:#1b2734;font:16px system-ui,-apple-system,sans-serif}main{max-width:1000px;margin:4vh auto;padding:24px}header{display:flex;gap:24px;align-items:center;justify-content:space-between}h1{margin:0}section{background:white;border:1px solid #e2e7eb;border-radius:16px;padding:22px;margin:18px 0}button{border:1px solid #ccd5db;background:white;border-radius:10px;padding:12px 18px;font:inherit;cursor:pointer;margin:4px}button:hover{background:#edf5ff}.notice,small{color:#63727d;font-size:13px}.entry{padding:16px;border-bottom:1px solid #eee}.entry strong{display:block;margin-bottom:5px}.entry p{white-space:pre-wrap;word-break:break-word;color:#3c4b58}.entry time{color:#7a8893;font-size:12px}nav{margin:10px 0}#pairState{white-space:pre-wrap}label{display:block;margin:10px 0}input,textarea{display:block;width:100%;padding:10px;margin-top:5px;border:1px solid #ccd5db;border-radius:8px;font:inherit}#editZone[hidden]{display:none}button:disabled{opacity:.5;cursor:not-allowed}
+#workspace:not(:has(#records button[aria-current=true]:not([inert]))) #locateDiary{display:none}
 button.entry{display:block;width:100%;margin:0;border-width:0 0 1px;border-radius:0;text-align:start;color:inherit;overflow-wrap:anywhere}
 button.entry span{display:block;white-space:pre-wrap;margin:1em 0;color:#3c4b58}''';
 
@@ -937,6 +939,12 @@ function validDiary(d,id){
   typeof d.revision==='string' && /^[0-9a-f]{64}$/.test(d.revision) &&
   typeof d.title==='string' && typeof d.text==='string' && typeof d.editable==='boolean';
 }
+q('locateDiary').addEventListener('click',()=>{
+ const row=records.querySelector('button[aria-current=true]:not([inert])');
+ if(!row || row.dataset.diaryId!==openedId)return;
+ row.focus({preventScroll:true});
+ row.scrollIntoView({block:'start'});
+});
 function markOpenDiary(){
  const previous=records.querySelector('button[aria-current]');
  if(previous){
