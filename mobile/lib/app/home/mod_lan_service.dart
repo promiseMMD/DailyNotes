@@ -1215,6 +1215,20 @@ async function show(which){
    for(const t of data.topics){
     const top=document.createElement('section');
     paragraph(t.title,top,'h2');
+    const rows=[];
+    if(t.months.length>1){
+     const picker=document.createElement('select');
+     picker.setAttribute('aria-label',t.title+' · 选择月份');
+     for(const m of t.months)picker.add(new Option(m.month));
+     top.append(picker);
+     const jump=paragraph('跳转',top,'button');
+     jump.addEventListener('click',()=>{
+      const row=rows[picker.selectedIndex];
+      if(!row)return;
+      row.focus({preventScroll:true});
+      row.scrollIntoView({block:'start'});
+     });
+    }
     for(const m of t.months){
      const row=document.createElement('article');
      row.className='entry';
@@ -1225,6 +1239,8 @@ async function show(which){
       time.hidden=!showAppendTime;
       line.append(p.text);
      }
+     row.tabIndex=-1;
+     rows.push(row);
      top.append(row);
     }
     records.append(top);
