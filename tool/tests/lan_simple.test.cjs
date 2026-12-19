@@ -2126,13 +2126,15 @@ test('DN-020: a pending phone read for the previous diary cannot stall new diary
   assert.equal(reads,2)
 })
 
-for (const [kind,reply,notice] of [
-  ['unrelated JSON',{json:{error:'route_not_found'}},'保存失败'],
-  ['HTML',{contentType:'text/html',body:'<h1>Not Found</h1>'},'手机保存结果未确认'],
+for (const [kind,reply,notice,committed = false] of [
+  ['a non-diary 404 - unrelated JSON',{status:404,json:{error:'route_not_found'}},'保存失败'],
+  ['a non-diary 404 - HTML',{status:404,contentType:'text/html',body:'<h1>Not Found</h1>'},'手机保存结果未确认'],
+  ['HTTP 200 - HTML after commit',{status:200,contentType:'text/html',body:'<p>OK</p>'},'手机保存结果未确认',true],
 ]) {
-  test('DN-187: manual diary update remains retryable after a non-diary 404 - '+kind, async t => {
+  test('DN-187: manual diary update remains retryable after '+kind, async t => {
     const diary = {id:'a',title:'原题',text:'原文',revision:'a'.repeat(64),editable:true}
     const writes = []
+    const originalRevision = diary.revision
     const page = await fixture(t, {
       diaries:[{id:diary.id,title:diary.title,preview:diary.text,date:'2027-01-01'}],
       async handle(route,req,path) {
@@ -2140,8 +2142,12 @@ for (const [kind,reply,notice] of [
         if (req.method() === 'GET') await route.fulfill({json:diary})
         else if (req.method() === 'PUT') {
           writes.push(req.postDataJSON())
-          if (writes.length === 1) await route.fulfill({status:404,...reply})
-          else await route.fulfill({json:{id:diary.id,revision:'b'.repeat(64)}})
+          if (writes.length === 1) {
+            if (committed) Object.assign(diary,writes[0],{revision:'b'.repeat(64)})
+            await route.fulfill(reply)
+          } else if (writes.at(-1).revision !== diary.revision) {
+            await route.fulfill({status:409,json:{error:'stale_revision'}})
+          } else await route.fulfill({json:{id:diary.id,revision:'b'.repeat(64)}})
         } else return false
         return true
       },
@@ -2163,12 +2169,22 @@ for (const [kind,reply,notice] of [
     assert.ok(await title.isEditable())
     assert.ok(await body.isEditable())
     assert.ok(await save.isEnabled())
-    const first = {title:'新标题',text:'未提交正文',revision:diary.revision}
+    const first = {title:'新标题',text:'未提交正文',revision:originalRevision}
     assert.deepEqual(writes,[first])
     await body.fill('继续编辑后重试')
     await save.click()
-    await status.filter({hasText:'已保存至手机'}).waitFor()
+    await status.filter({hasText:committed ? '编辑冲突' : '已保存至手机'}).waitFor()
+    if (committed) {
+      assert.equal(await body.inputValue(),'继续编辑后重试')
+      await body.fill('冲突后保留的新草稿')
+    }
     await page.clock.runFor(5000)
+    if (committed) {
+      assert.match(await status.innerText(),/编辑冲突/)
+      assert.doesNotMatch(await status.innerText(),/已保存/)
+      assert.equal(await body.inputValue(),'冲突后保留的新草稿')
+      assert.equal(await title.inputValue(),'新标题')
+    }
     assert.deepEqual(writes,[first,{...first,text:'继续编辑后重试'}])
   })
 }
