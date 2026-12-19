@@ -3123,7 +3123,7 @@ test('DN-187: cancelling a rich diary switch keeps the selection and saves only 
   assert.deepEqual(reads,['/api/rich/diaries/'+id])
 })
 
-async function editRichDiaryDuringSave(t, {conflict = false} = {}) {
+async function editRichDiaryDuringSave(t, {conflict = false, holdReload} = {}) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
   const diaries = ['甲','乙'].map((preview,i) => ({
     id:i ? id.slice(0,-1)+'3' : id,title:'同名',date:'2026-01-02',preview,
@@ -3139,6 +3139,7 @@ async function editRichDiaryDuringSave(t, {conflict = false} = {}) {
       if (req.method() === 'GET') {
         reads++
         const phone = conflict && reads > 1
+        if (phone && reads === 2 && holdReload) await holdReload
         await route.fulfill({json:{id,title:phone ? '手机标题' : '同名',revision:phone ? next : revision,
           editable:true,document:richDocument(phone ? '手机新版本' : '原文')}})
       } else if (req.method() === 'PUT') {
@@ -3226,5 +3227,43 @@ test('DN-187: a late rich diary conflict keeps newer input until confirmed phone
   assert.equal(await page.locator('.note.selected small').innerText(),'甲')
   assert.equal(await reload.count(),0)
   assert.ok(await save.isDisabled())
+  assert.deepEqual(writes,[first])
+})
+
+test('DN-187: typing during a confirmed rich diary reload protects the newer draft', async t => {
+  let release
+  const holdReload = new Promise(resolve => { release = resolve })
+  const {page,title,body,status,save,original,writes,first,readCount} =
+    await editRichDiaryDuringSave(t,{conflict:true,holdReload})
+  await status.filter({hasText:'已暂停覆盖保存'}).waitFor()
+  const reload = page.getByRole('button',{name:'放弃草稿并读取手机版本'})
+  const reading = page.waitForRequest(req => req.method() === 'GET' && req.url().includes('/api/rich/diaries/'))
+  page.once('dialog',dialog => dialog.accept())
+  await reload.click()
+  await reading
+  await title.fill('重读期间标题')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('再写')
+  release()
+  await status.filter({hasText:'已保留本地草稿并忽略过期响应'}).waitFor()
+  await page.clock.runFor(5000)
+  assert.equal(await title.inputValue(),'重读期间标题')
+  assert.ok(await body.evaluate((el,prev) => el === prev,original))
+  assert.equal(await body.innerText(),'原文初稿补充再写')
+  assert.equal(await page.locator('.note.selected small').innerText(),'甲')
+  assert.ok(await save.isDisabled())
+  assert.equal(readCount(),2)
+  assert.deepEqual(writes,[first])
+
+  page.once('dialog',dialog => dialog.accept())
+  await reload.click()
+  await status.filter({hasText:'可以编辑'}).waitFor()
+  await page.clock.runFor(5000)
+  assert.equal(readCount(),3)
+  assert.equal(await title.inputValue(),'手机标题')
+  assert.equal(await body.innerText(),'手机新版本')
+  assert.equal(await page.locator('.note.selected small').innerText(),'甲')
+  assert.equal(await reload.count(),0)
   assert.deepEqual(writes,[first])
 })
