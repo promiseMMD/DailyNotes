@@ -1333,12 +1333,13 @@ for (const source of ['month', 'quarter', 'day']) {
       })),
     }))})
     const topics = [topic('A'), topic('B')]
-    let reads = 0
+    let reads = 0, interrupted = false
     const page = await fixture(t, {
       async handle(route, req, path) {
         if (req.method() !== 'GET' || path !== '/api/months') return false
         reads++
-        await route.fulfill({json:{topics}})
+        if (interrupted) await route.abort('connectionreset')
+        else await route.fulfill({json:{topics}})
         return true
       },
     })
@@ -1373,6 +1374,27 @@ for (const source of ['month', 'quarter', 'day']) {
     await page.keyboard.press('Shift+Tab')
     assert.ok(await origin.evaluate(el => el === document.activeElement))
     assert.equal(reads, 2)
+
+    if (source === 'day') return
+    await page.keyboard.press('Enter')
+    interrupted = true
+    await refresh.click()
+    await page.locator('#records .notice').filter({hasText:'可能已过期'}).waitFor()
+    assert.match(await row.innerText(), /B 2026-12 1/)
+    interrupted = false
+    const december = topics[0].months[1]
+    topics[0].months = [december]
+    december.preview[0].text = 'B 2026-12 已重读'
+    topics.reverse()
+    await refresh.click()
+    await target.filter({hasText:'B 2026-12 已重读'}).waitFor()
+    assert.equal(await target.getAttribute('data-topic'),'B')
+    assert.equal(await target.getAttribute('data-month'),'2026-12')
+    assert.equal(await page.locator('#records .notice').count(),0)
+    await page.keyboard.press('Shift+Tab')
+    assert.ok(await origin.isVisible(), 'lost the original '+source+' return control')
+    assert.ok(await origin.evaluate(el => el === document.activeElement))
+    assert.equal(reads,4)
   })
 }
 

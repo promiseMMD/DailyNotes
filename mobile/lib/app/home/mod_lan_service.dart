@@ -1825,7 +1825,10 @@ async function show(which,automatic=false){
     }
     const rows=[];
     const selection=selections.get(t.id);
-    if(t.months.length>1 || (selection && t.months.length===1)){
+    // Keep the landing point's return control if a refresh leaves only its month.
+    const keepOrigin=anchor?.topic && anchor.topic===t.id && t.months.length===1 &&
+     anchor.month===t.months[0].month && (jumpSource==='month' || jumpSource==='quarter');
+    if(t.months.length>1 || keepOrigin || (selection && t.months.length===1)){
      const picker=document.createElement('select');
      picker.setAttribute('aria-label',t.title+' · 选择月份');
      for(const m of t.months)picker.add(new Option(m.month));
@@ -1855,7 +1858,7 @@ async function show(which,automatic=false){
       jumpToPreview(row,source);
      }
      jump.addEventListener('click',()=>goTo(picker.selectedIndex));
-     if(t.months.length>1)addQuarterIndex(top,t.months,goTo,t.id,indexState);
+     if(t.months.length>1 || (keepOrigin && jumpSource==='quarter'))addQuarterIndex(top,t.months,goTo,t.id,indexState);
     }
     for(const m of t.months){
      const row=document.createElement('article');
