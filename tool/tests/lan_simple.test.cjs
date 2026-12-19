@@ -1323,34 +1323,41 @@ test('DN-184: pending diary opens coalesce and failed reads retry on the same ro
   assert.deepEqual(reads, ['a','a','a','b','a'])
 })
 
-for (const event of ['invalidate','reset']) {
-  test('DN-187: a late same-diary reopen cannot undo a newer read-only phone version on '+event, async t => {
+for (const event of ['invalidate','reset','switch reset']) {
+  test('DN-187: a late diary read cannot undo a newer read-only phone version on '+event, async t => {
     const diary = {id:'a',title:'原记录',preview:'旧正文',date:'2027-01-01'}
+    const switching = event === 'switch reset'
+    const target = switching ? 'b' : 'a'
     let socket, release, reads = 0
     const gate = new Promise(resolve => { release = resolve })
     const page = await fixture(t, {
-      diaries:[diary], onSocket: ws => { socket = ws },
+      diaries:switching?[diary,{...diary,id:target}]:[diary], onSocket: ws => { socket = ws },
       async handle(route,req,path) {
-        if (req.method() !== 'GET' || path !== '/api/diaries/a') return false
+        if (req.method() !== 'GET' || !path.startsWith('/api/diaries/')) return false
+        const id = path.split('/').pop()
+        if (switching && id === 'a') {
+          await route.fulfill({json:{id,title:diary.title,editable:true,text:'原记录',revision:'c'.repeat(64)}})
+          return true
+        }
         const attempt = ++reads
-        if (attempt === 2) await gate
-        const latest = attempt === 3
-        await route.fulfill({json:{id:diary.id,title:diary.title,editable:!latest,
+        if (attempt === (switching?1:2)) await gate
+        const latest = attempt === (switching?2:3)
+        await route.fulfill({json:{id,title:diary.title,editable:!latest,
           text:latest?'手机富文本预览':'旧正文',revision:(latest?'b':'a').repeat(64)}})
         return true
       },
     })
-    const row = page.locator('[data-diary-id=a]')
+    const row = page.locator('[data-diary-id='+target+']')
     const body = page.locator('#editText')
     const status = page.locator('#editStatus')
-    await row.click()
+    await page.locator('[data-diary-id=a]').click()
     await status.filter({hasText:'已载入'}).waitFor()
     assert.ok(await body.isEditable())
-    const pending = page.waitForRequest('**/api/diaries/a')
+    const pending = page.waitForRequest('**/api/diaries/'+target)
     await row.click()
     const stale = await pending
     const finished = page.waitForEvent('requestfinished', req => req === stale)
-    socket.send(JSON.stringify(event === 'reset'
+    socket.send(JSON.stringify(event !== 'invalidate'
       ? {type:'reset',epoch:'fixture',sequence:1,reason:'new_or_unknown_cursor'}
       : {type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
     await status.filter({hasText:'禁止编辑'}).waitFor()
@@ -1362,7 +1369,8 @@ for (const event of ['invalidate','reset']) {
     assert.equal(await body.isEditable(),false)
     assert.ok(await page.locator('#saveEntry').isDisabled())
     assert.equal(await row.getAttribute('aria-busy'),null)
-    assert.equal(reads,3)
+    assert.equal(await row.getAttribute('aria-current'),'true')
+    assert.equal(reads,switching?2:3)
   })
 }
 

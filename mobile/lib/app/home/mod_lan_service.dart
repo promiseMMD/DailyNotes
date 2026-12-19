@@ -1400,8 +1400,13 @@ function connectEvents(){
    if(writeBusy && openedId && !editorReadOnly){
      // A reset can include our own PUT. Compare against the acknowledged revision.
      updateDuringSave=ws;
-   }else if(entryRead && !entryRead.failed && entryRead.id===openedId){
-     openEntry(openedId,entryRead.discardConfirmed,entryRead.source);
+   }else if(entryRead && !entryRead.failed){
+     // The reset also invalidates a different diary being opened. Check the
+     // bound diary first so its background read cannot supersede the switch.
+     if(entryRead.id!==openedId){
+       if(editorReadOnly)refreshReadOnlyDiary(ws);else checkLiveUpdate(ws);
+     }
+     openEntry(entryRead.id,entryRead.discardConfirmed,entryRead.source);
    }else if(editorReadOnly)refreshReadOnlyDiary(ws);else checkLiveUpdate(ws);
    epoch=payload.epoch;cursor=Math.max(cursor,Number(payload.sequence)||0);scheduleRefresh();
   }else if(payload.type==='invalidate'){
