@@ -7,6 +7,7 @@ DailyNotes 是基于 Moodiary 与 promiseMMD 魔改代码建立的 Android 日�
 ## 正式开发规范
 
 - **现行唯一正式开发规范：[DailyNotes 开发规范 V3.134](docs/requirements/DailyNotes开发规范_V3.134.md)**（2026-12-13 北京时间生效）。
+- [V3.134 正式补充 · 长期记录主题归档后，电脑已有页面只读并保留草稿](docs/requirements/V3.134-long-record-lan-archive.md)。
 - 核心架构：手机唯一权威存储；PC 局域网远程编辑；WebDAV 仅由用户主动手动触发。
 - [开发进度与证据台账](docs/DEVELOPMENT_PROGRESS.md)：用于跟踪实现与测试证据，不替代正式规范，也不代表全部功能已经验收。
 - 历史规范：[V3.132](docs/requirements/DailyNotes开发规范_V3.132.md)、[V3.99](docs/requirements/DailyNotes开发规范_V3.99.md)、[V2.52](docs/DailyNotes开发规范_V2.52.md)、[V2.51](docs/DailyNotes开发规范_V2.51.md)。
