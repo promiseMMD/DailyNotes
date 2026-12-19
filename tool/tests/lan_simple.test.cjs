@@ -1089,24 +1089,7 @@ test('DN-015: a pending month selection survives live refresh without jumping to
   assert.equal(reads, 4)
 })
 
-test('DN-187: read-only diary stays locked and keeps its viewport across phone updates and reset', async t => {
-  const diaries = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
-  const text = '正文\n'.repeat(150)+'选中原文'
-  let socket, sequence = 0, reply = {json:{id:'a', title:'同名', text, revision:'a'.repeat(64), editable:false}}
-  const reads = []
-  const page = await fixture(t, {
-    diaries, onSocket: ws => { socket = ws },
-    async handle(route, req, path) {
-      if (req.method() !== 'GET' || !path.startsWith('/api/diaries/')) return false
-      reads.push(path)
-      await route.fulfill(reply)
-      return true
-    },
-  })
-  const body = page.locator('#editText')
-  const status = page.locator('#editStatus')
-  await page.locator('[data-diary-id=a]').click()
-  await status.filter({hasText:'禁止编辑'}).waitFor()
+async function selectLastPreviewLine(page,body) {
   await body.focus()
   await page.keyboard.press('Control+End')
   await body.scrollIntoViewIfNeeded()
@@ -1125,6 +1108,71 @@ test('DN-187: read-only diary stays locked and keeps its viewport across phone u
   await page.mouse.down()
   await page.mouse.move(point.x+1,point.y,{steps:10})
   await page.mouse.up()
+}
+
+test('DN-184/DN-187: manual recovery of a read-only diary keeps the unchanged reading passage', async t => {
+  const original = {id:'a',title:'同名',text:'前文\n'.repeat(120)+'阅读位置',revision:'a'.repeat(64),editable:false}
+  const appended = {...original,text:original.text+'\n手机补充'.repeat(40),revision:'b'.repeat(64)}
+  const replies = [{json:original},{status:503,json:{error:'offline'}},{json:appended},
+    {json:{...appended,text:'替换开头'+appended.text,revision:'c'.repeat(64)}}]
+  let socket, reads = 0
+  const page = await fixture(t, {
+    diaries:['b','a'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'})),
+    onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/a') return false
+      await route.fulfill(replies[reads++])
+      return true
+    },
+  })
+  const row = page.locator('[data-diary-id=a]'), body = page.locator('#editText')
+  const status = page.locator('#editStatus')
+  await row.click()
+  await status.filter({hasText:'禁止编辑'}).waitFor()
+  await selectLastPreviewLine(page,body)
+  const selection = () => body.evaluate(el => el.value.slice(el.selectionStart,el.selectionEnd))
+  assert.equal(await selection(),'阅读位置')
+  await page.waitForFunction(() => document.querySelector('#editText').scrollTop > 0)
+  const offset = await body.evaluate(el => el.scrollTop)
+  const refreshed = page.waitForResponse('**/api/diaries')
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
+  await refreshed
+  await status.filter({hasText:/刷新失败.*旧内容/}).waitFor()
+  assert.equal(await body.inputValue(),original.text)
+  assert.equal(await selection(),'阅读位置')
+  await row.click()
+  await status.filter({hasText:'禁止编辑'}).waitFor()
+  assert.equal(await body.inputValue(),appended.text)
+  assert.equal(await body.evaluate(el => el.scrollTop),offset)
+  assert.equal(await selection(),'阅读位置')
+  assert.equal(await row.getAttribute('aria-current'),'true')
+  assert.ok(!await body.isEditable())
+  await row.click()
+  await page.waitForFunction(() => document.querySelector('#editText').value.startsWith('替换开头'))
+  assert.equal(await selection(),'')
+  assert.ok(await page.locator('#saveEntry').isDisabled())
+  assert.equal(reads,4)
+})
+
+test('DN-187: read-only diary stays locked and keeps its viewport across phone updates and reset', async t => {
+  const diaries = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
+  const text = '正文\n'.repeat(150)+'选中原文'
+  let socket, sequence = 0, reply = {json:{id:'a', title:'同名', text, revision:'a'.repeat(64), editable:false}}
+  const reads = []
+  const page = await fixture(t, {
+    diaries, onSocket: ws => { socket = ws },
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || !path.startsWith('/api/diaries/')) return false
+      reads.push(path)
+      await route.fulfill(reply)
+      return true
+    },
+  })
+  const body = page.locator('#editText')
+  const status = page.locator('#editStatus')
+  await page.locator('[data-diary-id=a]').click()
+  await status.filter({hasText:'禁止编辑'}).waitFor()
+  await selectLastPreviewLine(page,body)
   const selection = () => body.evaluate(el => [
     el.selectionStart,el.selectionEnd,el.selectionDirection,
     el.value.slice(el.selectionStart,el.selectionEnd),
