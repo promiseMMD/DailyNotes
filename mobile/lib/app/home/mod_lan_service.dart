@@ -1397,22 +1397,25 @@ function connectEvents(){
   if(payload.type==='welcome'){
    if(epoch!==payload.epoch){epoch=payload.epoch;cursor=Number(payload.sequence)||0;scheduleRefresh()}
   }else if(payload.type==='reset'){
-   // A subsequent update must supersede this read before it can rebind the diary.
-   if(editorReadOnly)refreshReadOnlyDiary(ws);else checkLiveUpdate(ws);
+   if(entryRead && !entryRead.failed && entryRead.id===openedId){
+     openEntry(openedId,entryRead.discardConfirmed,entryRead.source);
+   }else if(editorReadOnly)refreshReadOnlyDiary(ws);else checkLiveUpdate(ws);
    epoch=payload.epoch;cursor=Math.max(cursor,Number(payload.sequence)||0);scheduleRefresh();
   }else if(payload.type==='invalidate'){
    if(payload.epoch!==epoch){epoch=payload.epoch;cursor=0;scheduleRefresh()}
    cursor=Math.max(cursor,Number(payload.sequence)||0);
    scheduleRefresh();
-   // The selected target is not bound until its detail read succeeds.
-   if(entryRead && !entryRead.failed && entryRead.id===payload.id && openedId!==payload.id){
-     if(payload.kind==='deleted'){
+   // Supersede the pending detail request even when reopening the bound diary.
+   if(entryRead && !entryRead.failed && entryRead.id===payload.id){
+     if(payload.kind==='updated'){
+       openEntry(payload.id,entryRead.discardConfirmed,entryRead.source);
+       return;
+     }
+     if(openedId!==payload.id && payload.kind==='deleted'){
        invalidateOpen();
        reportOpenFailure('所选日记已在手机端删除，当前内容不变');
-     }else if(payload.kind==='updated'){
-       openEntry(payload.id,entryRead.discardConfirmed,entryRead.source);
+       return;
      }
-     return;
    }
    // The phone can publish changes to the client-supplied ID before POST returns.
    const activeId=openedId || (writeBusy?pendingCreateId:null);
