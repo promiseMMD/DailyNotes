@@ -932,6 +932,7 @@ function matchesConfirmed(){
  return confirmed && confirmed.id===openedId && confirmed.revision===openedRevision &&
   confirmed.title===value(editTitle) && confirmed.text===value(editText);
 }
+const newEntryNotice='请输入内容，然后保存到手机';
 const composingNotice='正在组字，确认后再保存';
 const conflictNotice='编辑冲突：自动保存已暂停。当前电脑输入仍保留，请复制草稿或重新打开；不会覆盖手机内容。';
 let editorReadOnly=false, draftSerial=0, bindingSerial=0, openSerial=0, autoSaveTimer=null;
@@ -1165,7 +1166,7 @@ function newEntry(){
  setReadOnly(false);
  editTitle=freshField(editTitle,'');
  editText=freshField(editText,'');
- updateEditor('请输入内容，然后保存到手机');
+ updateEditor(newEntryNotice);
 }
 async function saveEntry(){
  if(composition || writeBusy || !loaded || editorReadOnly)return;
@@ -1247,10 +1248,12 @@ function markChanged(){
  dirty=true;++draftSerial;clearEntryRead();
  const valid=checkLength();
  if(revisionConflict){updateEditor(conflictNotice);return}
- if(matchesConfirmed()){
+ // A create without an ACK may already exist on the phone, even after undo.
+ const initial=!openedId && !pendingCreateId && editTitle.value==='' && editText.value==='';
+ if(initial || matchesConfirmed()){
   clearTimeout(autoSaveTimer);
   dirty=false;
-  updateEditor('与上次手机确认的内容一致，无待保存修改');
+  updateEditor(initial?newEntryNotice:'与上次手机确认的内容一致，无待保存修改');
   return;
  }
  updateEditor('未保存的修改');

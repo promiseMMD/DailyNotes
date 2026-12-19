@@ -1635,3 +1635,48 @@ test('DN-015: mixed preview navigation reaches only verified phone days in the c
   assert.equal(await row.locator('h3').count(),0)
   assert.equal(reads,2)
 })
+
+for (const mode of ['initial','remaining input','unknown ACK']) {
+  test('DN-187: leave after native undo in a new diary - '+mode, async t => {
+    const writes = []
+    const page = await fixture(t, {
+      async handle(route, req, path) {
+        if (path !== '/api/diaries' || req.method() !== 'POST') return false
+        writes.push(req.postDataJSON())
+        await route.abort('internetdisconnected')
+        return true
+      },
+    })
+    await page.locator('#newEntry').click()
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    const title = page.locator('#editTitle'), body = page.locator('#editText')
+    const status = page.locator('#editStatus')
+    const initial = await status.innerText()
+    const remaining = mode === 'remaining input' ? ' ' : ''
+    await title.click()
+    await page.keyboard.insertText(remaining || 'Title')
+    await body.click()
+    await page.keyboard.insertText('Body')
+    if (mode === 'unknown ACK') {
+      await page.keyboard.press('Control+s')
+      await status.filter({hasText:'未提交草稿'}).waitFor()
+    }
+    await body.press('Control+z')
+    assert.equal(await body.inputValue(),'')
+    assert.equal(await title.inputValue(),remaining || 'Title')
+    if (!remaining) await title.press('Control+z')
+    assert.equal(await title.inputValue(),remaining)
+    await page.clock.runFor(2400)
+    const message = await status.innerText()
+    const dialogs = []
+    page.on('dialog', async dialog => {
+      dialogs.push(dialog.type())
+      await dialog.accept()
+    })
+    await page.goto('about:blank')
+    assert.deepEqual(dialogs,mode === 'initial' ? [] : ['beforeunload'])
+    assert.equal(writes.length,mode === 'unknown ACK' ? 1 : 0)
+    if (mode === 'initial') assert.equal(message,initial)
+  })
+}
