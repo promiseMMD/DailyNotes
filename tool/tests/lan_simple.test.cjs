@@ -4802,6 +4802,9 @@ async function checkRichDiaryDeletion(t, reconnect) {
 test('DN-186: rich diary live updates refresh clean text but protect a newer local draft',
   t => checkRichDiaryRefresh(t))
 
+test('DN-187: cancelling browser navigation protects a conflicted rich diary until explicit reload',
+  t => checkRichDiaryRefresh(t, {checkLeave:true}))
+
 test('DN-186: rich diary reconnect reset checks the phone revision before saving an offline draft',
   t => checkRichDiaryRefresh(t, {reconnect:true}))
 
@@ -4811,7 +4814,9 @@ test('DN-187: live read-only phone revision preserves the rich draft until confi
 test('DN-187: rich diary reconnect with unchanged revision autosaves the offline draft once',
   t => checkRichDiaryRefresh(t, {reconnect:true, unchanged:true}))
 
-async function checkRichDiaryRefresh(t, {reconnect = false, readOnly = false, unchanged = false} = {}) {
+async function checkRichDiaryRefresh(t, {
+  reconnect = false, readOnly = false, unchanged = false, checkLeave = false,
+} = {}) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
   const diaries = [{id,title:'同名',date:'2026-01-02',preview:'甲'}]
   let socket, version = 0, epoch = 'fixture'
@@ -4904,6 +4909,24 @@ async function checkRichDiaryRefresh(t, {reconnect = false, readOnly = false, un
   assert.deepEqual(reads,[0,1,2])
   assert.deepEqual(writes,[])
 
+  const prompts = []
+  if (checkLeave) {
+    const url = page.url()
+    page.once('dialog',async dialog => {
+      prompts.push(dialog.type())
+      await dialog.dismiss()
+    })
+    await assert.rejects(page.goto('about:blank'),/net::ERR_ABORTED/)
+    assert.deepEqual(prompts,['beforeunload'])
+    assert.equal(page.url(),url)
+    await page.clock.runFor(5000)
+    assert.equal(await title.inputValue(),'本地标题')
+    assert.equal(await body.innerText(),'手机版本1草稿')
+    assert.match(await page.locator('.save-state').innerText(),/版本冲突/)
+    assert.ok(await page.getByRole('button',{name:'保存到手机',exact:true}).isDisabled())
+    assert.deepEqual(reads,[0,1,2])
+    assert.deepEqual(writes,[])
+  }
   if (reconnect || readOnly) {
     page.once('dialog',dialog => dialog.dismiss())
     await page.getByRole('button',{name:'放弃草稿并读取手机版本'}).click()
@@ -4932,6 +4955,17 @@ async function checkRichDiaryRefresh(t, {reconnect = false, readOnly = false, un
   assert.equal(await title.inputValue(),'手机标题2')
   assert.deepEqual(reads,[0,1,2,2])
   assert.deepEqual(writes,[])
+
+  if (checkLeave) {
+    page.once('dialog',async dialog => {
+      prompts.push(dialog.type())
+      await dialog.accept()
+    })
+    await page.goto('about:blank')
+    assert.equal(page.url(),'about:blank')
+    assert.deepEqual(prompts,['beforeunload'])
+    assert.deepEqual(writes,[])
+  }
 
   if (reconnect) {
     await title.fill('重读后编辑')
