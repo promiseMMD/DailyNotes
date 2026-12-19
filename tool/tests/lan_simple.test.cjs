@@ -3299,9 +3299,10 @@ test('DN-011/DN-013/DN-187: editing the 51st entry after changing search preserv
   assert.equal(writes.length,1)
 })
 
-test('DN-187: duplicate monthly block IDs lock editing until a valid refresh restores distinct IDs', async t => {
+async function editableMonthFixture(t) {
   const writes = []
-  const {page,timeline,blocks,readCount} = await monthSearchFixture(t,async (route,payload) => {
+  const fixture = await monthSearchFixture(t,async (route,payload) => {
+    const {blocks} = fixture
     writes.push(payload)
     const index = blocks.findIndex(b => b.blockId === payload.blockId)
     const {operationId,...revision} = payload
@@ -3309,6 +3310,47 @@ test('DN-187: duplicate monthly block IDs lock editing until a valid refresh res
     blocks[index] = block
     await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block}})
   })
+  return {...fixture,writes}
+}
+
+test('DN-011/DN-013: editing one of two identical timestamps preserves separate same-second entries', async t => {
+  const {page,timeline,blocks,first,order,readCount,writes} = await editableMonthFixture(t)
+  const base = blocks[0]
+  const time = base.occurredAtMs
+  // Mirror the existing month ordering: event time, creation time, then block ID.
+  // The fixture returns these rows in reverse order.
+  const rows = ['z','b','c','a'].map((suffix,i) => ({
+    ...base,blockId:'same-second-'+suffix,revisionId:'original-'+suffix,
+    occurredAtMs:time+[0,1,1,2][i],createdAtMs:time+100,editedAtMs:time+100,
+    document:richDocument('同一秒观察'),
+  }))
+  blocks.splice(0,blocks.length,...rows)
+  await page.getByRole('button',{name:'刷新主题与记录'}).click()
+  const previews = timeline.locator('.rich-preview')
+  await previews.filter({hasText:'同一秒观察'}).nth(3).waitFor()
+  const expected = [first,...rows.map(row => row.blockId)]
+  assert.deepEqual(await order(),expected)
+  assert.equal(writes.length,0)
+
+  const target = rows[2]
+  await timeline.getByRole('button',{name:'编辑记录'}).nth(2).click()
+  const dialog = page.getByRole('dialog',{name:'编辑记录'})
+  await dialog.locator('.ProseMirror').click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText('仅修正第三条')
+  await dialog.getByRole('button',{name:'保存到手机'}).click()
+  await previews.filter({hasText:'仅修正第三条'}).waitFor()
+  assert.equal(readCount(),3)
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].blockId,target.blockId)
+  assert.equal(writes[0].parentRevisionId,target.revisionId)
+  assert.equal(writes[0].occurredAtMs,target.occurredAtMs)
+  assert.deepEqual(await order(),expected)
+  assert.deepEqual(await previews.allInnerTexts(),['同一秒观察','同一秒观察','仅修正第三条','同一秒观察'])
+})
+
+test('DN-187: duplicate monthly block IDs lock editing until a valid refresh restores distinct IDs', async t => {
+  const {page,timeline,blocks,readCount,writes} = await editableMonthFixture(t)
   const [a,b] = blocks
   const row = block => timeline.locator('[data-block-id="'+block.blockId+'"]')
   const refresh = page.getByRole('button',{name:'刷新主题与记录'})
