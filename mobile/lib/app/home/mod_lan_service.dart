@@ -907,6 +907,7 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <div id="lengthWarning" role="alert"></div>
 <div><button id="newEntry">新建</button><button id="saveEntry">保存到手机</button>
 <button type="button" id="retryPreview" hidden>重试读取当前日记</button>
+<button type="button" id="reloadConflict" hidden>重新读取手机版本</button>
 <span id="editStatus" class="notice" role="status">新建或选择普通日记编辑</span></div></section>
 <div id="records"></div><p class="notice">W4：简单无格式文本可安全新建和编辑；含图片、格式或其它节点的旧日记保持只读。完整 Tiptap 与图片上传尚未开放。</p></section>
 <p class="notice">仅在可信私人局域网使用。HTTP 无传输加密，不能防止同网段流量窃听或篡改。</p></main>
@@ -960,11 +961,16 @@ function matchesSavedContent(result,input){
 }
 const newEntryNotice='请输入内容，然后保存到手机';
 const composingNotice='正在组字，确认后再保存';
-const conflictNotice='编辑冲突：自动保存已暂停。当前电脑输入仍保留，请复制草稿或重新打开；不会覆盖手机内容。';
+const conflictNotice='编辑冲突：自动保存已暂停。当前显示的是本页未提交草稿，请先复制需要保留的内容。不会覆盖手机内容。';
 let editorReadOnly=false, draftSerial=0, bindingSerial=0, openSerial=0, autoSaveTimer=null;
 const editorZone=q('editZone'),editStatus=q('editStatus');
+const reloadConflict=q('reloadConflict');
 let editTitle=q('editTitle'),editText=q('editText');
-function updateEditor(text){if(editStatus.textContent!==text)editStatus.textContent=text}
+function updateEditor(text){
+ // The current diary can leave the latest 200. A pending create has no bound ID.
+ reloadConflict.hidden=!revisionConflict || !openedId || editorReadOnly;
+ if(editStatus.textContent!==text)editStatus.textContent=text;
+}
 const uuidPattern='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx';
 function diaryJson(draft,id){
  return JSON.stringify(openedId?{...draft,revision:openedRevision}:{...draft,id});
@@ -994,6 +1000,11 @@ function checkLength(focusInvalid=false){
  return !issues.length;
 }
 const retryPreview=q('retryPreview');
+reloadConflict.addEventListener('click',()=>{
+ if(authorized && currentView==='diaries' && openedId && revisionConflict && !editorReadOnly){
+  requestEntry(openedId,reloadConflict);
+ }
+});
 retryPreview.addEventListener('click',()=>{
  if(!authorized || currentView!=='diaries' || retryPreview.hidden || (entryRead && !entryRead.failed))return;
  if(editorReadOnly)refreshReadOnlyDiary(socket);
@@ -1038,6 +1049,7 @@ q('locateDiary').addEventListener('click',()=>{
 });
 let entryRead=null;
 function markEntryRead(){
+ reloadConflict.disabled=!!entryRead && entryRead.id===openedId && !entryRead.failed;
  const previous=records.querySelector('[data-read-state]');
  if(previous){
   previous.parentElement.removeAttribute('aria-busy');
@@ -1210,6 +1222,15 @@ function makeUuid(){
 }
 function reportOpenFailure(reason){
  updateEditor('打开失败：'+reason+(revisionConflict?'。'+conflictNotice:''));
+}
+function requestEntry(id,source){
+ if(entryRead?.id===id && !entryRead.failed)return;
+ if(writeBusy){updateEditor('正在保存，请先完成保存后再切换');return}
+ if(dirty && !confirm(revisionConflict && id===openedId
+   ?'读取成功后将放弃本页未提交草稿，改用手机版本。确定继续吗？'
+   :'有未保存的编辑，确定放弃吗？'))return;
+ clearTimeout(autoSaveTimer);
+ openEntry(id,dirty,source);
 }
 async function openEntry(id,discardConfirmed=false,source=null){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再切换日记');return}
@@ -1859,13 +1880,7 @@ async function show(which,automatic=false){
     paragraph(d.title||'无标题',row,'strong');
     paragraph(d.preview||'',row,'span');
     paragraph(d.date||'',row,'time');
-    row.addEventListener('click',()=>{
-     if(entryRead?.id===d.id && !entryRead.failed)return;
-     if(writeBusy){updateEditor('正在保存，请先完成保存后再切换');return}
-     if(dirty&&!confirm('有未保存的编辑，确定放弃吗？'))return;
-     clearTimeout(autoSaveTimer);
-     openEntry(d.id,dirty,row);
-    });
+    row.addEventListener('click',()=>requestEntry(d.id,row));
     records.append(row);
     if(d.id===focusedId)row.focus();
    }

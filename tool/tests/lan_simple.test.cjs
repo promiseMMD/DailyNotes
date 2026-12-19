@@ -3191,6 +3191,95 @@ test('DN-187: failed reopen keeps the draft and conflict visible until a valid p
   assert.deepEqual(writes[1], {title:latest.title,text:'新版本上的修改',revision:latest.revision})
 })
 
+test('DN-187: a conflicted draft can reopen its phone version beyond the latest 200', async t => {
+  const original = {id:'a',title:'同名',text:'旧原文',editable:true,revision:'a'.repeat(64)}
+  const latest = {...original,title:'手机标题',text:'手机新正文',revision:'b'.repeat(64)}
+  const row = (id,day) => ({id,title:original.title,preview:id,date:new Date(Date.UTC(2027,0,day)).toISOString()})
+  const items = Array.from({length:200},(_,i) => row(i === 199 ? original.id : 'd'+i,200-i))
+  const writes = []
+  let release
+  const delay = new Promise(resolve => { release = resolve })
+  let reads = 0
+  const page = await fixture(t, {
+    diaries:route => route.fulfill({json:{items:items.slice(0,200)}}),
+    async handle(route,req,path) {
+      if (path !== '/api/diaries/a') return false
+      if (req.method() === 'GET') {
+        reads++
+        if (reads === 3) await delay
+        await route.fulfill(reads === 2 ? {status:503,json:{error:'offline'}} :
+          {json:reads === 1 ? original : latest})
+      } else if (req.method() === 'PUT') {
+        writes.push(req.postDataJSON())
+        await route.fulfill(writes.length === 1 ? {status:409,json:{error:'stale_revision'}} :
+          {json:{id:original.id,revision:'c'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  const title = page.locator('#editTitle'), body = page.locator('#editText')
+  const status = page.locator('#editStatus')
+  await page.locator('[data-diary-id=a]').click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await body.fill('本页未提交')
+  items.unshift(row('b',201))
+  await page.getByRole('button',{name:'普通日记',exact:true}).click()
+  await page.locator('[data-diary-id=b]').waitFor()
+  assert.equal(await page.locator('#records button.entry').count(),200)
+  assert.equal(await page.locator('[data-diary-id=a]').count(),0)
+  await page.locator('#saveEntry').click()
+  await status.filter({hasText:'编辑冲突'}).waitFor()
+  const reload = page.getByRole('button',{name:/读取手机版本/})
+  assert.ok(await reload.isVisible(),'the current diary must be recoverable without its list row')
+  const prompts = []
+  page.on('dialog',d => {
+    prompts.push(d.message())
+    return prompts.length === 1 ? d.dismiss() : d.accept()
+  })
+  await reload.press('Enter')
+  assert.match(prompts[0],/草稿.*手机版本/)
+  assert.equal(reads,1)
+  assert.equal(await body.inputValue(),'本页未提交')
+  await title.fill('本地标题')
+  await reload.click()
+  await status.filter({hasText:/打开失败.*编辑冲突/}).waitFor()
+  await page.clock.runFor(3000)
+  assert.equal(await title.inputValue(),'本地标题')
+  assert.equal(await body.inputValue(),'本页未提交')
+  assert.equal(writes.length,1)
+  const pending = page.waitForRequest('**/api/diaries/a')
+  const delayed = page.waitForResponse('**/api/diaries/a')
+  await reload.click()
+  await pending
+  try {
+    assert.ok(await reload.isDisabled())
+    await body.fill('确认重读后又输入')
+  } finally {
+    release()
+  }
+  await (await delayed).finished()
+  await page.clock.runFor(3000)
+  assert.equal(await body.inputValue(),'确认重读后又输入')
+  assert.match(await status.innerText(),/编辑冲突.*未提交草稿/)
+  assert.equal(writes.length,1)
+  await reload.click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  assert.deepEqual([reads,prompts.length],[4,4])
+  assert.ok(await reload.isHidden())
+  assert.equal(await title.inputValue(),latest.title)
+  assert.equal(await body.inputValue(),latest.text)
+  assert.equal(await page.locator('#records [aria-current=true]').count(),0)
+  await body.fill('根据新版本编辑')
+  await page.clock.runFor(2200)
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  assert.deepEqual(writes,[
+    {title:original.title,text:'本页未提交',revision:original.revision},
+    {title:latest.title,text:'根据新版本编辑',revision:latest.revision},
+  ])
+})
+
 test('DN-184: live preview refresh preserves a mouse selection only in unchanged original text', async t => {
   const entry = (hour,text) => ({time:'2027-01-01T'+hour+':00:00.000',text})
   const topic = id => ({id,title:'同名',months:[{month:'2027-01',days:1,count:2,
