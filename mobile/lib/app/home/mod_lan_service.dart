@@ -1601,6 +1601,7 @@ async function show(which,automatic=false){
   const reading=livePreview?previewReadingPosition():null;
   const reselect=livePreview?previewSelection():null;
   const previous=records.querySelector('[data-jumped]');
+  const jumpSource=previous?.dataset.jumped;
   const bounds=previous?.getBoundingClientRect();
   const restore=previous && ((!reading && document.activeElement.matches('[data-view=months]')) ||
    (document.activeElement===previous && bounds.bottom>0 && bounds.top<innerHeight));
@@ -1608,6 +1609,9 @@ async function show(which,automatic=false){
   const focusedId=records.contains(document.activeElement)?document.activeElement.dataset.diaryId:null;
   const quarters=which==='months'?quarterIndexState():null;
   const selections=which==='months'?pendingMonths():null;
+  // A mixed-date jump lands on the paragraph. Keep transient focus markers
+  // out of the paragraph comparison when restoring reading and selection.
+  previous?.removeAttribute('data-jumped');
   clear(records);
   if(which==='diaries'){
    for(const d of data.items){
@@ -1693,14 +1697,14 @@ async function show(which,automatic=false){
      paragraph(m.month+' · '+m.days+'天 · '+m.count+'条 · 预览 '+m.preview.length+' 条',row,'strong');
      row.dataset.month=m.month;
      const groupDays=m.preview.every(p=>hasPhoneDay(p.time,m.month));
-     const headings=new Map();
+     const dayTargets=new Map();
      let previousDay='';
      for(const p of m.preview){
       const day=p.time.slice(0,10);
       if(groupDays && day!==previousDay){
        const heading=paragraph(day,row,'h3');
        heading.dataset.day=day;
-       if(!headings.has(day))headings.set(day,heading);
+       if(!dayTargets.has(day))dayTargets.set(day,heading);
       }
       previousDay=day;
       const line=paragraph('',row);
@@ -1709,6 +1713,9 @@ async function show(which,automatic=false){
       // In mixed previews a shared heading could misdate an adjacent UTC entry.
       if(!groupDays && hasPhoneDay(p.time,m.month)){
        paragraph(day+' ',line,'span').className='preview-day';
+       line.dataset.day=day;
+       line.tabIndex=-1;
+       if(!dayTargets.has(day))dayTargets.set(day,line);
       }
       line.append(p.text);
      }
@@ -1716,16 +1723,16 @@ async function show(which,automatic=false){
       row.dataset.topic=t.id;
       if(anchor?.topic===t.id && anchor.month===m.month){
        const day=previous.dataset.day;
-       matches.push(day?headings.get(day):row);
+       matches.push(day?dayTargets.get(day):row);
       }
      }
-     if(headings.size>1){
+     if(dayTargets.size>1){
       const index=document.createElement('details');
       paragraph('按预览日期跳转',index,'summary');
-      for(const [day,heading] of headings){
+      for(const [day,target] of dayTargets){
        const button=paragraph(day,index,'button');
        button.dataset.previewDay=day;
-       button.addEventListener('click',()=>jumpToPreview(heading,'day'));
+       button.addEventListener('click',()=>jumpToPreview(target,'day'));
       }
       row.querySelector('strong').after(index);
      }
@@ -1740,7 +1747,7 @@ async function show(which,automatic=false){
    const keepReading=reading && !quarters.targets.length && (!restore || bounds.top<0);
    if(keepReading)reading();
    if(restore){
-    if(matches.length===1 && matches[0])jumpToPreview(matches[0],previous.dataset.jumped,!keepReading);
+    if(matches.length===1 && matches[0])jumpToPreview(matches[0],jumpSource,!keepReading);
     else{
      q('lastSync').textContent='已刷新，原位置不在当前预览中，请重新选择。';
      document.querySelector('[data-view=months]').focus();

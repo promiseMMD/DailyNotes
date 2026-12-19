@@ -1591,3 +1591,47 @@ for (const field of ['title','text']) {
     assert.equal(writes.length,1)
   })
 }
+
+test('DN-015: mixed preview navigation reaches only verified phone days in the chosen topic', async t => {
+  const topic = id => ({id,title:'同名',months:[{
+    month:'2028-02',days:3,count:3,preview:[
+      {time:'2028-02-27T08:00:00.000',text:'前文\n'.repeat(70)},
+      {time:'2028-02-28T09:00:00.000Z',text:'未知归属'},
+      {time:'2028-02-29T10:00:00.123456',text:id+' 目标'},
+    ],
+  }]})
+  let reads = 0
+  const page = await fixture(t, {
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics:reads === 1 ? [topic('a'),topic('b')] : [topic('b'),topic('a')]}})
+      return true
+    },
+  })
+  const months = page.locator('[data-view=months]')
+  await months.click()
+  const row = page.locator('article[data-topic=b]')
+  await row.waitFor()
+  const buttons = row.locator('[data-preview-day]')
+  assert.deepEqual(await buttons.allTextContents(),['2028-02-27','2028-02-29'])
+  await page.locator('#toggleAppendTime').click()
+  await row.locator('summary').click()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  const target = row.locator('p:focus')
+  assert.equal(await target.innerText(),'2028-02-29 b 目标')
+  assert.equal(await row.locator('p').nth(1).innerText(),'未知归属')
+  assert.ok((await target.boundingBox()).y < page.viewportSize().height)
+  await months.click()
+  await page.locator('#records section').first().locator('article[data-topic=b] p:focus').waitFor()
+  assert.equal(await target.innerText(),'2028-02-29 b 目标')
+  await page.keyboard.press('Shift+Tab')
+  assert.ok(await buttons.last().evaluate(el => document.activeElement === el))
+  await page.locator('#toggleAppendTime').click()
+  await buttons.first().click()
+  assert.match(await target.innerText(),/^2028-02-27T08:00:00.000 前文/)
+  assert.equal(await row.locator('h3').count(),0)
+  assert.equal(reads,2)
+})
