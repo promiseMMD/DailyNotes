@@ -2829,10 +2829,10 @@ test('DN-042: an interrupted tag POST is not replayed on reconnect and needs a f
 const richDocument = text => ({type:'doc',attrs:{v:2},
   content:[{type:'paragraph',content:[{type:'text',text}]}]})
 
-test('DN-184: bold only the selected text, undo, redo and reopen the saved diary', async t => {
+async function formattingDiary(t, initial) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', revision = 'a'.repeat(64)
   const title = '排版练习', text = '甲重点乙'
-  let phone = {id,title,revision,editable:true,document:richDocument(text)}
+  let phone = {id,title,revision,editable:true,document:initial}
   const writes = []
   let reads = 0
   const page = await workbench(t, {
@@ -2842,7 +2842,7 @@ test('DN-184: bold only the selected text, undo, redo and reopen the saved diary
       if (req.method() === 'GET') reads++
       else if (req.method() === 'PUT') {
         writes.push(req.postDataJSON())
-        phone = {...phone,...writes[0],revision:'b'.repeat(64)}
+        phone = {...phone,...writes.at(-1),revision:(writes.length === 1 ? 'b' : 'c').repeat(64)}
       } else return false
       await route.fulfill({json:phone})
       return true
@@ -2851,15 +2851,59 @@ test('DN-184: bold only the selected text, undo, redo and reopen the saved diary
   const card = page.locator('.note').filter({hasText:title})
   await card.click()
   const body = page.locator('.ProseMirror[contenteditable=true]')
-  await body.getByText(text,{exact:true}).waitFor()
+  await body.waitFor()
+  assert.equal(await body.innerText(),text)
   await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
   await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
   const tool = name => page.getByRole('button',{name,exact:true}).click()
-  await body.click()
-  for (const key of ['Home','ArrowRight','Shift+ArrowRight','Shift+ArrowRight']) {
-    await page.keyboard.press(key)
+  async function selectMiddle() {
+    await body.locator('p').click({position:{x:2,y:8}})
+    for (const key of ['Home','ArrowRight','Shift+ArrowRight','Shift+ArrowRight']) {
+      await page.keyboard.press(key)
+    }
+    assert.equal(await page.evaluate(() => getSelection().toString()),'重点')
   }
-  assert.equal(await page.evaluate(() => getSelection().toString()),'重点')
+  return {page,body,card,tool,selectMiddle,title,text,revision,writes,readCount:() => reads}
+}
+
+test('DN-184: add and remove a link on bold text without changing adjacent formatting across saves', async t => {
+  const initial = richDocument('甲重点乙')
+  initial.content[0].content = [
+    {type:'text',text:'甲',marks:[{type:'italic'}]},
+    {type:'text',text:'重点',marks:[{type:'bold'}]},
+    {type:'text',text:'乙'},
+  ]
+  const {page,body,card,tool,selectMiddle,title,text,revision,writes,readCount} = await formattingDiary(t,initial)
+  const href = 'https://example.invalid/reference'
+  const linked = structuredClone(initial)
+  linked.content[0].content[1].marks.unshift({type:'link',attrs:{href}})
+  const expected = []
+  for (const adding of [true,false]) {
+    await selectMiddle()
+    if (adding) page.once('dialog', dialog => dialog.accept(href))
+    await tool(adding ? '链接' : '取消链接')
+    await tool('保存到手机')
+    await page.locator('.save-state').filter({hasText:'已保存到手机'}).waitFor()
+    expected.push({title,revision:adding ? revision : 'b'.repeat(64),document:adding ? linked : initial})
+    assert.deepEqual(writes,expected)
+    const original = await body.elementHandle()
+    await card.click()
+    await original.waitForElementState('hidden')
+    await body.locator('strong').waitFor()
+    assert.equal(readCount(),expected.length+1)
+    assert.equal(await body.innerText(),text)
+    assert.deepEqual(await body.locator('em').allTextContents(),['甲'])
+    assert.deepEqual(await body.locator('strong').allTextContents(),['重点'])
+    assert.deepEqual(await body.locator('a').allTextContents(),adding ? ['重点'] : [])
+    if (adding) assert.equal(await body.locator('a').getAttribute('href'),href)
+  }
+  await page.clock.runFor(5000)
+  assert.deepEqual(writes,expected)
+})
+
+test('DN-184: bold only the selected text, undo, redo and reopen the saved diary', async t => {
+  const {page,body,card,tool,selectMiddle,title,text,revision,writes,readCount} = await formattingDiary(t,richDocument('甲重点乙'))
+  await selectMiddle()
   const bold = body.locator('strong')
   await tool('粗体')
   assert.deepEqual(await bold.allTextContents(),['重点'])
@@ -2880,7 +2924,7 @@ test('DN-184: bold only the selected text, undo, redo and reopen the saved diary
   await card.click()
   await original.waitForElementState('hidden')
   await bold.waitFor()
-  assert.equal(reads,2)
+  assert.equal(readCount(),2)
   assert.equal(await body.innerText(),text)
   assert.deepEqual(await bold.allTextContents(),['重点'])
   await page.clock.runFor(5000)
