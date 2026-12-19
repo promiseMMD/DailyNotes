@@ -1868,6 +1868,11 @@ window.addEventListener('pagehide',event=>{
  ++pageCycle;
  clearTimeout(refreshTimer);
  if(!event.persisted || (!authorized && !resumeWorkspace)){closeConnection();return}
+ // The cursor already includes the notification, but closing this socket
+ // invalidates its pending detail read. Request the normal reset on return.
+ if(pendingUpdate?.serial===bindingSerial && openedId && !editorReadOnly){
+  epoch=null;cursor=0;
+ }
  resumeWorkspace=true;
  resetListSession();
  q('pairButton').disabled=true;

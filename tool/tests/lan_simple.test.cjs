@@ -1087,6 +1087,64 @@ test('DN-184: follow the activated diary across a live list rebuild during keybo
   assert.equal(reads, 1)
 })
 
+for (const draft of [false,true]) {
+  test('DN-186: simulated cache return resumes an interrupted phone check '+(draft?'with draft':'without draft'), async t => {
+    const diary = {id:'a',title:'原日记',preview:'摘要',date:'2027-01-01'}
+    const sockets = [], pending = []
+    const requests = [0,1].map(() => new Promise(resolve => pending.push(resolve)))
+    let reads = 0
+    const version = key => ({json:{...diary,editable:true,text:'正文'+key,revision:key.repeat(64)}})
+    const page = await fixture(t, {
+      diaries:[diary], onSocket: ws => sockets.push(ws),
+      async handle(route,req,path) {
+        if (req.method() !== 'GET' || path !== '/api/diaries/a') return false
+        if (++reads === 1) await route.fulfill(version('a'))
+        else if (reads <= 3) pending[reads-2](route)
+        else await route.fulfill(version('c'))
+        return true
+      },
+    })
+    const status = page.locator('#editStatus')
+    const body = page.locator('#editText')
+    await page.locator('[data-diary-id=a]').click()
+    await status.filter({hasText:'已载入'}).waitFor()
+    await page.clock.install()
+    if (draft) await body.fill('本机草稿')
+    for (const sequence of [1,2]) {
+      sockets[0].send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence,id:'a',kind:'updated'}))
+      await requests[sequence-1]
+    }
+    const transition = type => page.evaluate(name =>
+      window.dispatchEvent(new PageTransitionEvent(name,{persisted:true})),type)
+    await transition('pagehide')
+    const finish = async (i,key) => {
+      const route = await requests[i]
+      const done = page.waitForEvent('requestfinished', req => req === route.request())
+      await route.fulfill(version(key))
+      await done
+    }
+    await finish(1,'c')
+    await transition('pageshow')
+    await page.locator('#conn').filter({hasText:'已连接实时同步通道'}).waitFor()
+    assert.equal(sockets.length,2)
+    // Both notifications were already delivered. A current cursor has no replay.
+    const url = new URL(sockets[1].url())
+    const welcome = {epoch:'fixture',sequence:2}
+    sockets[1].send(JSON.stringify({...welcome,type:'welcome'}))
+    if (url.searchParams.get('epoch') !== welcome.epoch) {
+      sockets[1].send(JSON.stringify({...welcome,type:'reset',reason:'new_or_unknown_cursor'}))
+    } else assert.equal(url.searchParams.get('since'),'2')
+    if (draft) await status.filter({hasText:'编辑冲突'}).waitFor()
+    else await page.waitForFunction(() => document.querySelector('#editText').value === '正文c')
+    await finish(0,'b')
+    await page.clock.runFor(2500)
+    assert.equal(await body.inputValue(),draft?'本机草稿':'正文c')
+    if (draft) assert.match(await status.innerText(),/编辑冲突/)
+    assert.equal(await page.locator('[aria-current=true]').getAttribute('data-diary-id'),'a')
+    assert.equal(reads,4)
+  })
+}
+
 test('DN-187: history cache return rechecks session before restoring one live channel', async t => {
   const diaries = [{id:'a', title:'首次', date:'2027-01-01', preview:'合成'}]
   const sockets = []
