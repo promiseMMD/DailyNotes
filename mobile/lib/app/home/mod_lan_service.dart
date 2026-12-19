@@ -1448,10 +1448,22 @@ function closeConnection(){
   clearInterval(heartbeat);clearTimeout(reconnectTimer);
 }
 let pageCycle=0, resumeWorkspace=false;
+// Bound the two HTTP steps outside the phone's approval poll. Neither
+// timeout should force a reload that would discard the in-memory draft.
+const pairingWaitMs=60000;
+async function pairingStep(url,opts){
+ const controller=new AbortController();
+ const deadline=setTimeout(()=>controller.abort(),pairingWaitMs);
+ try{return await api(url,{...opts,signal:controller.signal})}
+ catch(e){
+  if(controller.signal.aborted)throw Error('连接超时，请保留本页并重新请求连接。');
+  throw e;
+ }finally{clearTimeout(deadline)}
+}
 async function status(afterApproval=false,restoring=false){
  const cycle=pageCycle;
  try {
-  const s=await api('/api/session');
+  const s=afterApproval?await pairingStep('/api/session'):await api('/api/session');
   if(cycle!==pageCycle)return;
   if(restoring && (s.authorized!==true || !csrf || s.csrf!==csrf)){
    resetListSession();
@@ -1476,10 +1488,10 @@ async function pair(){
  const poll=new AbortController();
  let deadline;
  try {
-  const p=await api('/api/pair/request',{method:'POST'});
+  const p=await pairingStep('/api/pair/request',{method:'POST'});
   q('pairState').textContent='请在手机核对并允许：'+p.code;
   // Bound the wait by the phone's 60-second pairing window, including stalled reads.
-  deadline=setTimeout(()=>poll.abort(),60000);
+  deadline=setTimeout(()=>poll.abort(),pairingWaitMs);
   for(let i=0;i<30;i++){
    await new Promise(r=>setTimeout(r,2000));
    const check=await fetch('/api/pair/status?id='+encodeURIComponent(p.id),{cache:'no-store',signal:poll.signal});

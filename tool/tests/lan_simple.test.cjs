@@ -1301,6 +1301,95 @@ test('DN-191/DN-187: reapproval locks the unsaved draft when the phone reports a
   assert.equal(writes.length,1)
 })
 
+for (const stalled of ['pair/request','session']) {
+  test('DN-187/DN-191: recover a copyable unconfirmed draft after a stalled manual reconnect at '+stalled,
+    {timeout:15000}, async t => {
+    const original = {id:'a',title:'原日记',text:'原文',revision:'a'.repeat(64),editable:true}
+    const draft = '仅本页的草稿\n第二行 📝'
+    const sockets = [], writes = []
+    let sessions = 0, lists = 0, requests = 0
+    const page = await fixture(t, {
+      onSocket: ws => sockets.push(ws),
+      session: () => ++sessions === 2 ? {authorized:false} :
+        {authorized:true,csrf:sessions === 1 ? 'initial' : 'renewed'},
+      diaries(route) {
+        lists++
+        return route.fulfill({json:{items:[{id:original.id,title:original.title,preview:original.text,date:'2027-01-01'}]}})
+      },
+      async handle(route,req,path) {
+        if (path === '/api/diaries/a' && req.method() === 'GET') {
+          await route.fulfill({json:original})
+        } else if (path === '/api/diaries/a' && req.method() === 'PUT') {
+          writes.push([req.headers()['x-moodiary-csrf'],req.postDataJSON()])
+          if (writes.length === 1) await route.abort('internetdisconnected')
+          else await route.fulfill({json:{...original,text:draft,revision:'b'.repeat(64)}})
+        } else if (path === '/api/pair/request' && req.method() === 'POST') {
+          await route.fulfill({status:202,json:{id:'try'+requests,code:String(200000+requests)}})
+        } else if (path === '/api/pair/status' && req.method() === 'GET') {
+          await route.fulfill({json:{state:'approved'}})
+        } else return false
+        return true
+      },
+    })
+    page.on('request',req => { if (new URL(req.url()).pathname === '/api/pair/request') requests++ })
+    const body = page.locator('#editText'), status = page.locator('#editStatus')
+    const connect = page.getByRole('button',{name:'请求连接'}), state = page.locator('#pairState')
+    async function checkDraftCopy() {
+      assert.match(await status.innerText(),/仅本浏览器未提交草稿.*未确认/)
+      assert.doesNotMatch(await status.innerText(),/已保存/)
+      assert.equal(await body.inputValue(),draft)
+      await body.press('Control+a')
+      await page.keyboard.press('Control+c')
+      const scratch = await browser.newPage()
+      try {
+        await scratch.setContent('<textarea></textarea>')
+        await scratch.locator('textarea').press('Control+v')
+        assert.ok(await scratch.locator('textarea').inputValue() === draft)
+      } finally { await scratch.close() }
+    }
+    await page.locator('[data-diary-id=a]').click()
+    await status.filter({hasText:'已载入'}).waitFor()
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    await body.fill(draft)
+    await page.keyboard.press('Control+s')
+    await status.filter({hasText:'仅本浏览器未提交草稿'}).waitFor()
+    await checkDraftCopy()
+    await sockets[0].close({code:1000})
+    await connect.waitFor()
+    let hold
+    const pending = new Promise(resolve => { hold = resolve })
+    await page.route('**/api/'+stalled,route => hold(route),{times:1})
+    await connect.click()
+    if (stalled === 'session') {
+      await state.filter({hasText:'200001'}).waitFor()
+      await page.clock.runFor(2100)
+    }
+    const late = await pending
+    await page.clock.runFor(61000)
+    assert.ok(await connect.isEnabled(),'the only way back to the draft is still disabled')
+    assert.match(await state.innerText(),/超时.*重新/)
+    assert.ok(await page.locator('#workspace').isHidden())
+    assert.equal(await page.locator('#records').textContent(),'')
+    assert.deepEqual([requests,lists,writes.length,sockets.length],[1,1,1,1])
+    await connect.click()
+    await state.filter({hasText:'200002'}).waitFor()
+    await late.fulfill({json:stalled === 'session' ? {authorized:true,csrf:'late'} : {id:'old',code:'200001'}})
+    await page.clock.runFor(1000)
+    assert.match(await state.innerText(),/200002/)
+    assert.ok(await page.locator('#workspace').isHidden())
+    await page.clock.runFor(1100)
+    await page.locator('[data-diary-id=a][aria-current=true]').waitFor()
+    await page.clock.runFor(3000)
+    await checkDraftCopy()
+    assert.equal(writes.length,1)
+    await page.locator('#saveEntry').click()
+    await status.filter({hasText:'已保存至手机'}).waitFor()
+    const payload = {title:original.title,text:draft,revision:original.revision}
+    assert.deepEqual(writes,[['initial',payload],['renewed',payload]])
+  })
+}
+
 test('DN-191: a stalled poll cannot keep an expired code or overwrite a manual retry', async t => {
   let requests = 0, checks = 0, release, finished
   const gate = new Promise(resolve => { release = resolve })
