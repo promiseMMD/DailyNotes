@@ -2620,7 +2620,12 @@ for (const editable of [true,false]) {
     assert.equal(await body.isEditable(),editable)
     assert.equal(await page.locator('#saveEntry').isEnabled(),editable)
     await page.locator('#locateDiary').click()
-    assert.ok(await current.evaluate(row => row === document.activeElement))
+    // A scheduled list refresh can replace the row between handle lookup and evaluation.
+    // Read identity, uniqueness and focus together in the live DOM.
+    const focusedRows = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('#records [aria-current=true]'),
+        row => [row.dataset.diaryId,row === document.activeElement]))
+    assert.deepEqual(focusedRows,[[original.id,true]])
     assert.equal(reads,2)
     assert.deepEqual(writes,[])
     if (editable) {
