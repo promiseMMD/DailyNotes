@@ -1115,7 +1115,10 @@ function validTopic(t){
 }
 async function show(which){
  if(!authorized)return;
- if(which!==currentView)clear(records);
+ if(which!==currentView){
+  ++openSerial; // Ignore diary reads started before the category switch.
+  clear(records);
+ }
  currentView=which;editorZone.hidden=(which!=='diaries');
  const token=++generation;
  try{
