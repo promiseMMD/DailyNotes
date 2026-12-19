@@ -3123,26 +3123,33 @@ test('DN-187: cancelling a rich diary switch keeps the selection and saves only 
   assert.deepEqual(reads,['/api/rich/diaries/'+id])
 })
 
-test('DN-187: a late rich diary ACK preserves newer edits and advances only the original revision', async t => {
+async function editRichDiaryDuringSave(t, {conflict = false} = {}) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
   const diaries = ['甲','乙'].map((preview,i) => ({
     id:i ? id.slice(0,-1)+'3' : id,title:'同名',date:'2026-01-02',preview,
   }))
   const revision = 'a'.repeat(64), next = 'b'.repeat(64)
   const writes = []
-  let acknowledge
-  const firstACK = new Promise(resolve => { acknowledge = resolve })
+  let release, reads = 0
+  const firstResponse = new Promise(resolve => { release = resolve })
   const page = await workbench(t, {
     diaries,
     async handle(route,req,path) {
       if (path !== '/api/rich/diaries/'+id) return false
       if (req.method() === 'GET') {
-        await route.fulfill({json:{id,title:'同名',revision,editable:true,document:richDocument('原文')}})
+        reads++
+        const phone = conflict && reads > 1
+        await route.fulfill({json:{id,title:phone ? '手机标题' : '同名',revision:phone ? next : revision,
+          editable:true,document:richDocument(phone ? '手机新版本' : '原文')}})
       } else if (req.method() === 'PUT') {
         const payload = req.postDataJSON()
         writes.push(payload)
         const first = writes.length === 1
-        if (first) await firstACK
+        if (first) await firstResponse
+        if (conflict) {
+          await route.fulfill({status:409,json:{error:'stale_revision'}})
+          return true
+        }
         await route.fulfill({json:{...payload,id,editable:true,revision:first ? next : 'c'.repeat(64)}})
       } else return false
       return true
@@ -3167,7 +3174,12 @@ test('DN-187: a late rich diary ACK preserves newer edits and advances only the 
   await page.clock.runFor(2500)
   const first = {title:'同名',document:richDocument('原文初稿'),revision}
   assert.deepEqual(writes,[first])
-  acknowledge()
+  release()
+  return {page,title,body,status,save,original,writes,first,next,readCount:() => reads}
+}
+
+test('DN-187: a late rich diary ACK preserves newer edits and advances only the original revision', async t => {
+  const {page,title,body,status,save,original,writes,first,next} = await editRichDiaryDuringSave(t)
   await status.filter({hasText:'期间的新输入尚待保存'}).waitFor()
   assert.equal(await title.inputValue(),'新标题')
   assert.ok(await body.evaluate((el,prev) => el === prev,original))
@@ -3182,4 +3194,37 @@ test('DN-187: a late rich diary ACK preserves newer edits and advances only the 
   assert.equal(await page.locator('.note.selected small').innerText(),'甲')
   assert.equal(await body.innerText(),'原文初稿补充')
   assert.ok(await save.isDisabled())
+})
+
+test('DN-187: a late rich diary conflict keeps newer input until confirmed phone reload', async t => {
+  const {page,title,body,status,save,original,writes,first,readCount} =
+    await editRichDiaryDuringSave(t,{conflict:true})
+  await status.filter({hasText:'已暂停覆盖保存'}).waitFor()
+  const reload = page.getByRole('button',{name:'放弃草稿并读取手机版本'})
+  for (const discard of [false,true]) {
+    await page.clock.runFor(5000)
+    assert.equal(await title.inputValue(),'新标题')
+    assert.ok(await body.evaluate((el,prev) => el === prev,original))
+    assert.equal(await body.innerText(),'原文初稿补充')
+    assert.ok(await save.isDisabled())
+    assert.equal(readCount(),1)
+    assert.deepEqual(writes,[first])
+    let message
+    page.once('dialog',async dialog => {
+      message = dialog.message()
+      if (discard) await dialog.accept()
+      else await dialog.dismiss()
+    })
+    await reload.click()
+    assert.match(message,/放弃当前未保存草稿/)
+  }
+  await status.filter({hasText:'可以编辑'}).waitFor()
+  await page.clock.runFor(5000)
+  assert.equal(readCount(),2)
+  assert.equal(await title.inputValue(),'手机标题')
+  assert.equal(await body.innerText(),'手机新版本')
+  assert.equal(await page.locator('.note.selected small').innerText(),'甲')
+  assert.equal(await reload.count(),0)
+  assert.ok(await save.isDisabled())
+  assert.deepEqual(writes,[first])
 })
