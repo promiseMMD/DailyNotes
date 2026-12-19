@@ -2231,26 +2231,39 @@ for (const mode of ['updated','draft','deleted','unrelated']) {
 }
 
 // Exercise the shipped workbench through the LAN landing page, without a phone.
-test('DN-042: filter, compose and explicitly add a tag after a failed list reload', async t => {
-  const target = {id:'note-a',title:'同名',folderPath:'甲 / 研究 / 项目',revision:7}
-  const sibling = {id:'note-b',title:'同名',folderPath:'乙 / 研究 / 项目',revision:9}
-  const moved = {...target,folderPath:'丙 / 研究 / 项目',revision:8}
+async function workbench(t, {diaries, topics = [], handle}) {
   const bundle = new Map([
     ['/lan-editor/',['index.html','text/html']],
     ['/lan-editor/lan.js',['lan.js','application/javascript']],
     ['/lan-editor/lan.css',['lan.css','text/css']],
   ])
-  const posts = []
-  let reads = 0
   const page = await fixture(t, {
+    diaries,
     onSocket: ws => ws.send(JSON.stringify({type:'welcome',epoch:'fixture',sequence:0})),
     async handle(route, req, path) {
       if (req.method() === 'GET' && bundle.has(path)) {
         const [file,contentType] = bundle.get(path)
         await route.fulfill({path:'mobile/assets/lan/'+file,contentType:contentType+'; charset=utf-8'})
       } else if (req.method() === 'GET' && path === '/api/v3/topics') {
-        await route.fulfill({json:{schemaVersion:1,topics:[]}})
-      } else if (req.method() === 'GET' && path === '/api/note-tags') {
+        await route.fulfill({json:{schemaVersion:1,topics}})
+      } else return handle(route, req, path)
+      return true
+    },
+  })
+  await page.getByRole('link',{name:'打开日记与长期记录工作台'}).click()
+  await page.getByText('已连接手机',{exact:true}).waitFor()
+  return page
+}
+
+test('DN-042: filter, compose and explicitly add a tag after a failed list reload', async t => {
+  const target = {id:'note-a',title:'同名',folderPath:'甲 / 研究 / 项目',revision:7}
+  const sibling = {id:'note-b',title:'同名',folderPath:'乙 / 研究 / 项目',revision:9}
+  const moved = {...target,folderPath:'丙 / 研究 / 项目',revision:8}
+  const posts = []
+  let reads = 0
+  const page = await workbench(t, {
+    async handle(route, req, path) {
+      if (req.method() === 'GET' && path === '/api/note-tags') {
         reads++
         if (reads === 2) await route.fulfill({status:503,json:{error:'unavailable'}})
         else await route.fulfill({json:reads === 1 ? [sibling,target] : [moved,sibling]})
@@ -2262,8 +2275,6 @@ test('DN-042: filter, compose and explicitly add a tag after a failed list reloa
       return true
     },
   })
-  await page.getByRole('link',{name:'打开日记与长期记录工作台'}).click()
-  await page.getByText('已连接手机',{exact:true}).waitFor()
   await page.getByRole('button',{name:'给笔记加标签'}).click()
   const panel = page.getByRole('dialog',{name:'给笔记加标签'})
   const filter = panel.getByLabel('筛选笔记'), picker = panel.getByLabel('选择笔记')
@@ -2322,4 +2333,132 @@ test('DN-042: filter, compose and explicitly add a tag after a failed list reloa
   assert.equal(await tag.inputValue(),'')
   assert.equal(reads,4)
   assert.deepEqual(posts,[expected,expected])
+})
+
+const richDocument = text => ({type:'doc',attrs:{v:2},
+  content:[{type:'paragraph',content:[{type:'text',text}]}]})
+
+async function cycleLayouts(page, workspace, check) {
+  assert.equal(await workspace.getAttribute('data-layout'),'A')
+  for (const name of ['B 两栏','C 专注','A 三栏']) {
+    const button = page.getByRole('button',{name,exact:true})
+    await button.click()
+    assert.equal(await button.getAttribute('aria-pressed'),'true')
+    assert.equal(await workspace.getAttribute('data-layout'),name[0])
+    await check(name[0])
+  }
+}
+
+for (const conflict of [false,true]) {
+  test('DN-329: diary layouts preserve selection and pending save through '+(conflict?'conflict':'ACK'), async t => {
+    const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', revision = 'a'.repeat(64)
+    const diaries = ['Sibling','Target'].map((preview,i) => ({
+      id:i ? id : id.slice(0,-1)+'3',title:'Same',date:'2026-01-02',preview,
+    }))
+    const writes = []
+    let release, reads = 0
+    const gate = new Promise(resolve => { release = resolve })
+    const page = await workbench(t, {
+      diaries,
+      async handle(route,req,path) {
+        if (path !== '/api/rich/diaries/'+id) return false
+        if (req.method() === 'GET') {
+          reads++
+          await route.fulfill({json:{id,title:'Same',revision,editable:true,document:richDocument('Original')}})
+        } else if (req.method() === 'PUT') {
+          writes.push(req.postDataJSON())
+          await gate
+          await route.fulfill(conflict ? {status:409,json:{error:'stale_revision'}}
+            : {json:{...writes[0],id,editable:true,revision:'b'.repeat(64)}})
+        } else return false
+        return true
+      },
+    })
+    await page.locator('.note').filter({hasText:'Target'}).click()
+    const title = page.getByLabel('日记标题'), body = page.locator('.ProseMirror[contenteditable=true]')
+    const status = page.locator('.save-state'), original = await body.elementHandle()
+    await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+    await title.fill('Edited')
+    await body.click()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.type(' Draft')
+    await page.keyboard.press('Shift+Home')
+    const selection = () => page.evaluate(() => window.getSelection().toString())
+    assert.equal(await selection(),'Original Draft')
+
+    async function cycle(checkFocus = false) {
+      const before = await status.innerText()
+      await cycleLayouts(page,page.locator('.ordinary-app'),async layout => {
+        assert.equal(await page.locator('.note.selected small').textContent(),'Target')
+        assert.equal(await page.locator('.record-list').isVisible(),layout !== 'C')
+        assert.equal(await title.inputValue(),'Edited')
+        assert.equal(await body.innerText(),'Original Draft')
+        assert.ok(await body.evaluate((el,prev) => el === prev,original))
+        if (checkFocus) {
+          assert.ok(await body.evaluate(el => el === document.activeElement))
+          assert.equal(await selection(),'Original Draft')
+        }
+        assert.equal(await status.innerText(),before)
+      })
+    }
+    assert.match(await status.innerText(),/未保存/)
+    await cycle(true)
+    assert.deepEqual(writes,[])
+    await page.getByRole('button',{name:'保存到手机',exact:true}).click()
+    await page.getByRole('button',{name:'保存中…',exact:true}).waitFor()
+    await cycle()
+    assert.doesNotMatch(await status.innerText(),/已保存到手机/)
+    release()
+    await status.filter({hasText:conflict ? '放弃草稿并读取手机版本' : '已保存到手机'}).waitFor()
+    await cycle()
+    await page.clock.runFor(5000)
+    assert.equal(reads,1)
+    assert.deepEqual(writes,[{title:'Edited',document:richDocument('Original Draft'),revision}])
+  })
+}
+
+test('DN-329: long record layouts keep the selected month and visible block without I/O', async t => {
+  const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', month = '2025-09'
+  const topics = [{id,title:'合成主题',months:['2025-08',month],legacyCount:0}]
+  const blocks = Array.from({length:40},(_,i) => {
+    const time = Date.parse(month+'-10T08:00:00Z')+i*60000
+    return {topicId:id,monthKey:month,blockId:'block-actual-'+i,revisionId:'revision-actual-'+i,
+      parentRevisionId:null,kind:'entry',dayKey:month+'-10',deleted:false,
+      createdAtMs:time,occurredAtMs:time,editedAtMs:time,
+      document:richDocument('合成记录 '+i+' '+'这是一段合成的长文本。'.repeat(23))}
+  })
+  const page = await workbench(t, {
+    topics,
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || !path.startsWith('/api/v3/months/'+id+'/')) return false
+      const monthKey = path.split('/').pop()
+      await route.fulfill({json:{schemaVersion:1,topicId:id,monthKey,syncState:'local_only',
+        blocks:monthKey === month ? blocks : []}})
+      return true
+    },
+  })
+  await page.getByRole('button',{name:'长期记录',exact:true}).click()
+  await page.getByRole('button',{name:month,exact:true}).click()
+  const target = page.locator('[data-block-id="block-actual-19"]')
+  const original = await target.elementHandle()
+  await page.getByLabel('搜索本月记录').fill('合成记录')
+  await target.evaluate(el => el.scrollIntoView({block:'center'}))
+  const position = () => target.evaluate(el => {
+    const main = el.closest('main'), row = el.getBoundingClientRect(), view = main.getBoundingClientRect()
+    return {scroll:main.scrollTop,offset:Math.round(row.top-view.top),visible:row.top < view.bottom && row.bottom > view.top}
+  })
+  const before = await position(), requests = []
+  assert.ok(before.scroll > 0 && before.visible)
+  page.on('request',req => requests.push(req.method()+' '+req.url()))
+  await cycleLayouts(page,page.locator('.month-layout'),async () => {
+    assert.equal(await page.getByLabel('选择月份').inputValue(),month)
+    assert.equal(await page.locator('.month-history [aria-pressed=true]').textContent(),month)
+    assert.equal(await page.locator('.topic-list .selected strong').textContent(),'合成主题')
+    assert.equal(await page.getByLabel('搜索本月记录').inputValue(),'合成记录')
+    assert.ok(await target.evaluate((el,prev) => el === prev,original))
+    assert.ok((await position()).visible)
+  })
+  assert.deepEqual(await position(),before)
+  assert.deepEqual(requests,[])
 })
