@@ -430,3 +430,78 @@ for (const field of ['title', 'text']) {
     assert.ok(writes[0][field] === valid)
   })
 }
+
+for (const field of ['title', 'text']) {
+  test('DN-187: block blank diary creation until ' + field + ' is supplied', async t => {
+    const writes = []
+    const page = await fixture(t, {
+      async handle(route, req, path) {
+        if (path !== '/api/diaries' || req.method() !== 'POST') return false
+        const data = req.postDataJSON()
+        writes.push(data)
+        if (!data.title.trim() && !data.text.replaceAll('\u0085', '').trim()) {
+          await route.fulfill({status:422, json:{error:'blank_diary'}})
+        } else {
+          await route.fulfill({json:{id:data.id, revision:'a'.repeat(64)}})
+        }
+        return true
+      },
+    })
+    await page.locator('#newEntry').click()
+    await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+    const title = page.locator('#editTitle')
+    const body = page.locator('#editText')
+    await page.locator('#saveEntry').click()
+    await title.fill('临时')
+    await title.fill('　 ')
+    const spaces = ' \n\u0085\uFEFF'
+    await body.fill(spaces)
+    await page.clock.runFor(2500)
+    await page.keyboard.press('Control+s')
+    await page.locator('#saveEntry').click()
+    assert.equal(writes.length, 0)
+    assert.match(await page.locator('#editStatus').innerText(), /标题或正文.*未提交/)
+    assert.equal(await title.inputValue(), '　 ')
+    assert.equal(await body.inputValue(), spaces)
+    const content = ' 日记😀 '
+    if (field === 'title') {
+      await body.fill('')
+      await title.fill(content)
+      await page.locator('#saveEntry').click()
+    } else {
+      await title.fill('')
+      await body.fill(content)
+      await page.clock.runFor(2100)
+    }
+    await page.locator('#editStatus').filter({hasText:'已保存至手机'}).waitFor()
+    assert.equal(writes.length, 1)
+    assert.deepEqual([writes[0].title, writes[0].text], field === 'title' ? [content,''] : ['',content])
+  })
+}
+
+test('DN-187: clearing an existing diary still updates its original revision', async t => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const revision = 'a'.repeat(64)
+  const writes = []
+  const page = await fixture(t, {
+    diaries:[{id, title:'原记录', preview:'正文', date:'2026-01-01'}],
+    async handle(route, req, path) {
+      if (path !== '/api/diaries/'+id) return false
+      if (req.method() === 'GET') {
+        await route.fulfill({json:{id, revision, title:'原记录', text:'正文', editable:true}})
+      } else if (req.method() === 'PUT') {
+        writes.push(req.postDataJSON())
+        await route.fulfill({json:{id, revision:'b'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  await page.getByText('原记录',{exact:true}).click()
+  await page.locator('#editStatus').filter({hasText:'已载入'}).waitFor()
+  await page.locator('#editTitle').fill('')
+  await page.locator('#editText').fill('')
+  await page.locator('#saveEntry').click()
+  await page.locator('#editStatus').filter({hasText:'已保存至手机'}).waitFor()
+  assert.deepEqual(writes, [{title:'', text:'', revision}])
+})

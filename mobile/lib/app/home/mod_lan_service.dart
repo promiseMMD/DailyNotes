@@ -1057,6 +1057,12 @@ async function saveEntry(){
  if(writeBusy || !loaded || editorReadOnly)return;
  clearTimeout(autoSaveTimer);
  if(!checkLength())return;
+ // Only create rejects blank diaries. Dart trim also treats U+0085 as whitespace.
+ const blank=/^[\s\u0085]*$/;
+ if(!openedId && blank.test(editTitle.value) && blank.test(editText.value)){
+  updateEditor('请填写标题或正文，新日记尚未提交。');
+  return;
+ }
  ++openSerial; // A pending read must not replace the entry being saved.
  const savingSerial=draftSerial;
  writeBusy=true;q('saveEntry').disabled=true;
