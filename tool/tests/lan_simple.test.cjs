@@ -1412,3 +1412,78 @@ test('DN-187: create ACK during IME composition cannot save or requeue a cancell
   assert.equal(writes.length,1)
   assert.equal(writes[0].text,'已确认')
 })
+
+for (const field of ['title','text']) {
+  test('DN-187: native undo and redo compare both fields to the last phone ACK - '+field, async t => {
+    const original = {id:'a',title:'标题',text:'正文',editable:true,revision:'a'.repeat(64)}
+    const writes = []
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const page = await fixture(t, {
+      diaries:[{...original,preview:original.text,date:'2027-01-01'}],
+      async handle(route, req, path) {
+        if (path !== '/api/diaries/a') return false
+        if (req.method() === 'GET') await route.fulfill({json:original})
+        else if (req.method() === 'PUT') {
+          writes.push(req.postDataJSON())
+          if (writes.length === 1) {
+            await gate
+            await route.fulfill({json:{id:'a',revision:'b'.repeat(64)}})
+          } else await route.fulfill({status:409,json:{error:'stale_revision'}})
+        } else return false
+        return true
+      },
+    })
+    await page.locator('[data-diary-id=a]').click()
+    const status = page.locator('#editStatus')
+    await status.filter({hasText:'已载入'}).waitFor()
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    const idle = async () => {
+      await page.clock.runFor(2400)
+      await page.waitForTimeout(100)
+    }
+    const input = page.locator(field === 'title' ? '#editTitle' : '#editText')
+    const other = page.locator(field === 'title' ? '#editText' : '#editTitle')
+    await input.press('End')
+    await page.keyboard.type('X')
+    await input.press('Control+z')
+    assert.equal(await input.inputValue(),original[field])
+    const undone = await status.innerText()
+    await idle()
+    assert.deepEqual(writes,[])
+    assert.doesNotMatch(undone,/未保存|正在保存/)
+    await input.press('Control+Shift+z')
+    assert.equal(await input.inputValue(),original[field]+'X')
+    assert.match(await status.innerText(),/未保存/)
+    await idle()
+    assert.equal(writes.length,1)
+    assert.equal(writes[0][field],original[field]+'X')
+    await input.press('Control+z')
+    await input.press('Control+Shift+z')
+    release()
+    await status.filter({hasText:'已保存至手机'}).waitFor()
+    await idle()
+    assert.equal(writes.length,1)
+    await input.press('Control+z')
+    assert.match(await status.innerText(),/未保存/)
+    await input.press('Control+Shift+z')
+    assert.doesNotMatch(await status.innerText(),/未保存/)
+    await other.press('End')
+    await page.keyboard.type('Y')
+    await input.press('End')
+    await page.keyboard.type('Z')
+    await input.press('Control+z')
+    assert.equal(await input.inputValue(),original[field]+'X')
+    assert.match(await status.innerText(),/未保存/)
+    await idle()
+    await status.filter({hasText:'编辑冲突'}).waitFor()
+    assert.equal(writes[1].revision,'b'.repeat(64))
+    assert.equal(writes[1][field === 'title' ? 'text' : 'title'],original[field === 'title' ? 'text' : 'title']+'Y')
+    await other.press('Control+z')
+    assert.equal(await other.inputValue(),original[field === 'title' ? 'text' : 'title'])
+    await idle()
+    assert.match(await status.innerText(),/编辑冲突/)
+    assert.equal(writes.length,2)
+  })
+}

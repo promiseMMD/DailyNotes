@@ -925,6 +925,13 @@ let socket=null, reconnectTimer=null, heartbeat=null, retryDelay=1000;
 let epoch=null, cursor=0, refreshTimer=null;
 let csrf='', openedId=null, openedRevision=null, pendingCreateId=null, loaded=false, dirty=false, writeBusy=false;
 let revisionConflict=false, composition=null;
+// One in-memory comparison point for the bound diary, never an undo stack.
+let confirmed=null;
+function matchesConfirmed(){
+ const value=field=>composition?.field===field?composition.value:field.value;
+ return confirmed && confirmed.id===openedId && confirmed.revision===openedRevision &&
+  confirmed.title===value(editTitle) && confirmed.text===value(editText);
+}
 const composingNotice='正在组字，确认后再保存';
 const conflictNotice='编辑冲突：自动保存已暂停。当前电脑输入仍保留，请复制草稿或重新打开；不会覆盖手机内容。';
 let editorReadOnly=false, draftSerial=0, bindingSerial=0, openSerial=0, autoSaveTimer=null;
@@ -1013,6 +1020,7 @@ function markOpenDiary(){
 function bindDiary(d){
   ++bindingSerial;
   openedId=d.id;openedRevision=d.revision;loaded=true;dirty=false;revisionConflict=false;
+  confirmed=d.editable?{id:d.id,revision:d.revision,title:d.title,text:d.text}:null;
   markOpenDiary();
   editTitle.value=d.title;editText.value=d.text;
   q('editHeading').textContent='编辑普通日记';
@@ -1125,6 +1133,7 @@ async function openEntry(id,discardConfirmed=false,source=null){
 function newEntry(){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再新建');return}
  invalidateOpen();clearTimeout(autoSaveTimer);
+ confirmed=null;
  openedId=null;openedRevision=null;pendingCreateId=null;loaded=true;dirty=false;revisionConflict=false;
  markOpenDiary();
  editTitle.value='';editText.value='';q('editHeading').textContent='新建普通日记';
@@ -1141,7 +1150,9 @@ async function saveEntry(){
   return;
  }
  invalidateOpen(); // A pending read must not replace the entry being saved.
- const savingSerial=draftSerial;
+ // A lost ACK could mean the phone already advanced. Do not infer a clean
+ // draft from the previous version until another validated ACK or read.
+ confirmed=null;
  writeBusy=true;q('saveEntry').disabled=true;
  const existing=!!openedId;const id=openedId||(pendingCreateId||(pendingCreateId=makeUuid()));
  const input={title:editTitle.value,text:editText.value};
@@ -1163,7 +1174,8 @@ async function saveEntry(){
   openedId=result.id;openedRevision=result.revision;pendingCreateId=null;
   if(!existing)q('editHeading').textContent='编辑普通日记';
   markOpenDiary();
-  const newerInput=draftSerial!==savingSerial;
+  confirmed={id,revision:openedRevision,title:input.title,text:input.text};
+  const newerInput=!matchesConfirmed();
   dirty=newerInput || !!composition;loaded=true;revisionConflict=false;
   const saved='已保存至手机 · WebDAV 同步需在手机上手动发起';
   if(composition && !newerInput){
@@ -1207,6 +1219,12 @@ function markChanged(){
  dirty=true;++draftSerial;clearEntryRead();
  const valid=checkLength();
  if(revisionConflict){updateEditor(conflictNotice);return}
+ if(matchesConfirmed()){
+  clearTimeout(autoSaveTimer);
+  dirty=false;
+  updateEditor('与上次手机确认的内容一致，无待保存修改');
+  return;
+ }
  updateEditor('未保存的修改');
  if(valid)queueAutoSave();else clearTimeout(autoSaveTimer);
 }
