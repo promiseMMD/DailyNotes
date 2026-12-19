@@ -3932,6 +3932,86 @@ test('DN-187: concurrent monthly summary restore keeps the draft until confirmed
   assert.equal(writes.length,1)
 })
 
+test('DN-011/DN-187: a concurrent phone append and the active PC draft both survive one save', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
+  const path = '/api/v3/months/'+topicId+'/'+monthKey, dayKey = monthKey+'-12'
+  const blocks = [], writes = []
+  let socket, release, reads = 0
+  const gate = new Promise(resolve => { release = resolve })
+  const page = await workbench(t,{
+    topics:[{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}],
+    onSocket: ws => { socket = ws },
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && url === path) {
+        reads++
+        await route.fulfill({json:{schemaVersion:1,topicId,monthKey,syncState:'local_only',blocks}})
+      } else if (req.method() === 'POST' && url === path+'/revisions') {
+        const payload = req.postDataJSON()
+        writes.push(payload)
+        await gate
+        const {operationId,...revision} = payload
+        const block = {...revision,topicId,monthKey,createdAtMs:payload.occurredAtMs,
+          editedAtMs:payload.occurredAtMs}
+        blocks.unshift(block)
+        await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block}})
+      } else return false
+      return true
+    },
+  })
+  const time = await page.evaluate(day => Date.parse(day+'T10:00:00'),dayKey)
+  await page.clock.setFixedTime(new Date(time))
+  await page.getByRole('button',{name:'长期记录',exact:true}).click()
+  await page.locator('.month-empty').waitFor()
+  const before = reads
+  await page.getByRole('button',{name:'＋ 追加记录'}).click()
+  const dialog = page.getByRole('dialog',{name:'追加记录'})
+  const body = dialog.locator('.ProseMirror')
+  await body.click()
+  await page.keyboard.insertText('电脑草稿')
+
+  const phone = {topicId,monthKey,dayKey,kind:'entry',deleted:false,blockId:'phone-block',
+    revisionId:'phone-revision',parentRevisionId:null,createdAtMs:time,editedAtMs:time,
+    occurredAtMs:time-3600000,document:richDocument('手机追加')}
+  blocks.push(phone)
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,
+    kind:'updated',id:topicId,source:'local'}))
+  await dialog.getByText('手机记录有更新，当前编辑内容已保留。',{exact:true}).waitFor()
+  assert.equal(await body.innerText(),'电脑草稿')
+  assert.equal(await dialog.getByLabel('事件日期').inputValue(),dayKey)
+  assert.equal(await dialog.getByLabel('事件时间').inputValue(),'10:00')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('补充')
+  assert.equal(writes.length,0)
+  assert.equal(reads,before)
+  const sent = page.waitForRequest(req => req.method() === 'POST')
+  await dialog.getByRole('button',{name:'保存到手机'}).click()
+  const pc = (await sent).postDataJSON()
+  try {
+    assert.equal(await body.innerText(),'电脑草稿补充')
+    assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+    assert.ok(pc.operationId && pc.blockId && pc.revisionId)
+    assert.notEqual(pc.blockId,phone.blockId)
+    assert.notEqual(pc.revisionId,phone.revisionId)
+    assert.equal(pc.parentRevisionId,null)
+    assert.equal(pc.kind,'entry')
+    assert.equal(pc.deleted,false)
+    assert.equal(pc.dayKey,dayKey)
+    assert.equal(pc.occurredAtMs,time)
+    assert.deepEqual(pc.document,richDocument('电脑草稿补充'))
+  } finally { release() }
+  await dialog.waitFor({state:'detached'})
+  await page.getByText('已保存到手机',{exact:true}).waitFor()
+  const timeline = page.locator('.month-timeline'), rows = timeline.locator('.month-block')
+  await rows.nth(1).waitFor()
+  assert.ok(reads > before)
+  assert.deepEqual(writes,[pc])
+  assert.deepEqual(await timeline.locator('.day-heading').allInnerTexts(),[dayKey])
+  assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(node => node.dataset.blockId)),
+    [phone.blockId,pc.blockId])
+  assert.deepEqual(await rows.locator('.rich-preview').allInnerTexts(),['手机追加','电脑草稿补充'])
+})
+
 test('DN-186: phone updates refresh a long record but wait for explicit draft discard while typing', async t => {
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
   const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
