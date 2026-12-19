@@ -979,7 +979,8 @@ function stopUnavailableEntry(reason){
  // Lock the bound diary without cancelling an explicit switch to another ID.
  if(!entryRead || entryRead.id===openedId)invalidateOpen();
  clearTimeout(autoSaveTimer);
- setReadOnly(true,true);
+ // Let keyboard users select their unsaved draft without permitting edits or saves.
+ setReadOnly(true,!dirty,dirty);
  updateEditor(reason+'，已停止保存；当前内容仅保留在此页面');
 }
 function missingDiary(e){return e.status===404 && e.code==='diary_not_found'}

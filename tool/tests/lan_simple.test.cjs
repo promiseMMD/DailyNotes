@@ -2125,3 +2125,50 @@ test('DN-020: a pending phone read for the previous diary cannot stall new diary
   assert.equal(writes.length,1)
   assert.equal(reads,2)
 })
+
+test('DN-184: a deleted diary leaves unsaved fields keyboard-selectable without allowing writes', async t => {
+  const diary = {id:'a',title:'原题',text:'原文',revision:'a'.repeat(64),editable:true}
+  let socket, removed = false
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    diaries:route => route.fulfill({json:{items:removed ? [] :
+      [{id:'a',title:diary.title,preview:diary.text,date:'2027-01-01'}]}}),
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/a' || removed) return false
+      await route.fulfill({json:diary})
+      return true
+    },
+  })
+  await page.locator('[data-diary-id=a]').click()
+  await page.locator('#editStatus').filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  const title = page.locator('#editTitle'), body = page.locator('#editText')
+  await title.fill('尚未提交的标题')
+  await body.fill('电脑草稿\n第二行')
+  removed = true
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'deleted'}))
+  await page.locator('#editStatus').filter({hasText:'已停止保存'}).waitFor()
+  await page.clock.runFor(3000)
+  await page.locator('[data-diary-id=a]').waitFor({state:'detached'})
+  assert.ok(await page.locator('#saveEntry').isDisabled())
+  await page.locator('[data-view=months]').focus()
+  for (const [field,text] of [[title,'尚未提交的标题'],[body,'电脑草稿\n第二行']]) {
+    await page.keyboard.press('Tab')
+    assert.ok(await field.evaluate(el => document.activeElement === el))
+    assert.ok(!await field.isEditable())
+    await page.keyboard.press('Control+a')
+    assert.equal(await field.evaluate(el => el.value.slice(el.selectionStart,el.selectionEnd)),text)
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Control+s')
+    assert.equal(await field.inputValue(),text)
+  }
+  page.once('dialog',d => d.dismiss())
+  await page.locator('#newEntry').click()
+  assert.equal(await body.inputValue(),'电脑草稿\n第二行')
+  page.once('dialog',d => d.accept())
+  await page.locator('#newEntry').click()
+  assert.ok(await title.isEditable())
+  assert.ok(await body.isEditable())
+  assert.equal(await body.inputValue(),'')
+})
