@@ -2570,6 +2570,66 @@ test('DN-042: a new tag after a duplicate requires reselection when the filter h
   assert.equal(reads,1)
 })
 
+test('DN-042: after an archive conflict only explicit reselection can tag the returning note at its new revision', async t => {
+  const target = {id:'note-a',title:'同名',folderPath:'甲 / 项目',revision:7}
+  const sibling = {id:'note-b',title:'同名',folderPath:'乙 / 项目',revision:9}
+  let rows = [target,sibling], reads = 0
+  const posts = []
+  const page = await workbench(t, {
+    async handle(route,req,path) {
+      if (path !== '/api/note-tags') return false
+      if (req.method() === 'GET') {
+        reads++
+        await route.fulfill({json:rows})
+      } else if (req.method() === 'POST') {
+        const input = req.postDataJSON()
+        posts.push(input)
+        if (rows.some(row => row.id === input.id && row.revision === input.revision)) {
+          await route.fulfill({json:{changed:true}})
+        } else await route.fulfill({status:409,json:{error:'note_unavailable_or_changed'}})
+      } else return false
+      return true
+    },
+  })
+  await page.getByRole('button',{name:'给笔记加标签'}).click()
+  const panel = page.getByRole('dialog',{name:'给笔记加标签'})
+  const picker = panel.getByLabel('选择笔记'), tag = panel.getByLabel('新增标签')
+  const submit = panel.getByRole('button',{name:'添加标签',exact:true})
+  const message = text => panel.getByRole('status').filter({hasText:text}).waitFor()
+  const choose = () => picker.selectOption({label:'同名 · '+target.folderPath})
+  await message('请选择笔记')
+  await choose()
+  await tag.fill('项目归纳')
+  rows = [sibling]
+  await submit.click()
+  await message('笔记已变更或不可用')
+  const first = {id:target.id,revision:target.revision,tag:'项目归纳'}
+  assert.equal(reads,1)
+  assert.deepEqual(posts,[first])
+  async function reload() {
+    await panel.getByRole('button',{name:'重新读取'}).click()
+    await message('请选择笔记')
+    assert.deepEqual(await picker.locator('option').evaluateAll(opts => opts.map(o => o.value)),
+      ['',...rows.map(row => row.id)])
+    assert.equal(await picker.inputValue(),'')
+    assert.equal(await tag.inputValue(),first.tag)
+    assert.ok(await submit.isDisabled())
+    await tag.press('Enter')
+    assert.deepEqual(posts,[first])
+  }
+  await reload()
+  // The phone makes the original note available again, now second in the list.
+  const returned = {...target,revision:10}
+  rows = [sibling,returned]
+  await reload()
+  await choose()
+  await submit.click()
+  await message('已添加，请重新读取')
+  assert.equal(reads,3)
+  assert.deepEqual(posts,[first,{...first,revision:returned.revision}])
+  assert.equal(await tag.inputValue(),'')
+})
+
 const richDocument = text => ({type:'doc',attrs:{v:2},
   content:[{type:'paragraph',content:[{type:'text',text}]}]})
 
