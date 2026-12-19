@@ -1073,3 +1073,58 @@ test('DN-184: pending diary opens coalesce and failed reads retry on the same ro
   assert.equal(await a.getAttribute('aria-busy'), null)
   assert.deepEqual(reads, ['a','a','a','b','a'])
 })
+
+for (const scenario of ['updated','deleted','missing','draft','target update','target delete']) {
+  test('DN-187: phone event during diary switch - '+scenario, async t => {
+    const diaries = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
+    let socket, release
+    const gate = new Promise(resolve => { release = resolve })
+    const reads = []
+    const page = await fixture(t, {
+      diaries, onSocket: ws => { socket = ws },
+      async handle(route, req, path) {
+        if (req.method() !== 'GET' || !path.startsWith('/api/diaries/')) return false
+        const id = path.split('/').pop()
+        const attempt = reads.push(id)
+        if (attempt === 2) await gate
+        const missing = id === 'a' && attempt > 1 && scenario === 'missing'
+        await route.fulfill(missing ? {status:404,json:{error:'diary_not_found'}} :
+          {json:{id,title:'同名',text:id+attempt,revision:String(attempt).repeat(64),editable:true}})
+        return true
+      },
+    })
+    const body = page.locator('#editText')
+    const status = page.locator('#editStatus')
+    await page.locator('[data-diary-id=a]').click()
+    await status.filter({hasText:'已载入'}).waitFor()
+    const pending = page.waitForRequest('**/api/diaries/b')
+    const first = page.waitForResponse('**/api/diaries/b')
+    await page.locator('[data-diary-id=b]').click()
+    await pending
+    if (scenario === 'draft') await body.fill('原记录的新输入')
+    const target = scenario.startsWith('target')
+    const deleted = scenario === 'deleted' || scenario === 'target delete'
+    const refresh = page.waitForResponse('**/api/diaries')
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,
+      id:target?'b':'a',kind:deleted?'deleted':'updated'}))
+    await refresh
+    if (scenario === 'deleted' || scenario === 'missing') {
+      await status.filter({hasText:'已停止保存'}).waitFor()
+      assert.ok(await body.isDisabled())
+    }
+    if (scenario === 'target delete') await status.filter({hasText:'所选日记已在手机端删除'}).waitFor()
+    if (scenario === 'target update') await page.locator('[data-diary-id=b][aria-current=true]').waitFor()
+    if (scenario === 'draft') await status.filter({hasText:'编辑冲突'}).waitFor()
+    release()
+    await (await first).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    const stay = scenario === 'draft' || scenario === 'target delete'
+    assert.equal(await page.locator('[aria-current=true]').getAttribute('data-diary-id'), stay?'a':'b')
+    assert.equal(await body.inputValue(), ({
+      draft:'原记录的新输入','target delete':'a1','target update':'b3',
+    })[scenario] || 'b2')
+    assert.ok(await body.isEditable())
+    assert.equal(await page.locator('[aria-busy=true]').count(), 0)
+    assert.deepEqual(reads, deleted ? ['a','b'] : ['a','b',target?'b':'a'])
+  })
+}

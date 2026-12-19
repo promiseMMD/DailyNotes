@@ -950,7 +950,9 @@ function setReadOnly(lock,unavailable=false){
  q('saveEntry').disabled=lock||writeBusy;
 }
 function stopUnavailableEntry(reason){
- invalidateOpen();clearTimeout(autoSaveTimer);
+ // Lock the bound diary without cancelling an explicit switch to another ID.
+ if(!entryRead || entryRead.id===openedId)invalidateOpen();
+ clearTimeout(autoSaveTimer);
  setReadOnly(true,true);
  updateEditor(reason+'，已停止保存；当前内容仅保留在此页面');
 }
@@ -1077,7 +1079,7 @@ function makeUuid(){
 async function openEntry(id,discardConfirmed=false,source=null){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再切换日记');return}
  const load=++openSerial, draftAtOpen=draftSerial;
- entryRead=source?{id,failed:false}:null;
+ entryRead=source?{id,source,discardConfirmed,failed:false}:null;
  markEntryRead();
  let failed=false;
  try{
@@ -1110,7 +1112,7 @@ async function openEntry(id,discardConfirmed=false,source=null){
   }
  }finally{
   if(load===openSerial && entryRead){
-   if(failed){entryRead.failed=true;markEntryRead()}
+   if(failed){entryRead={id,failed:true};markEntryRead()}
    else clearEntryRead();
   }
  }
@@ -1293,6 +1295,16 @@ function connectEvents(){
    if(payload.epoch!==epoch){epoch=payload.epoch;cursor=0;scheduleRefresh()}
    cursor=Math.max(cursor,Number(payload.sequence)||0);
    scheduleRefresh();
+   // The selected target is not bound until its detail read succeeds.
+   if(entryRead && !entryRead.failed && entryRead.id===payload.id && openedId!==payload.id){
+     if(payload.kind==='deleted'){
+       invalidateOpen();
+       updateEditor('打开失败：所选日记已在手机端删除，当前内容不变'+(revisionConflict?'。'+conflictNotice:''));
+     }else if(payload.kind==='updated'){
+       openEntry(payload.id,entryRead.discardConfirmed,entryRead.source);
+     }
+     return;
+   }
    if(openedId && openedId===payload.id && payload.kind==='deleted'){
      stopUnavailableEntry('此日记已在手机端删除');
    }else if(openedId && openedId===payload.id && payload.kind==='updated' && writeBusy){
@@ -1300,7 +1312,7 @@ function connectEvents(){
    }else if(openedId===payload.id && !writeBusy){
      if(editorReadOnly){
        refreshReadOnlyDiary(ws);
-     }else if(payload.kind==='updated'){
+     }else if(payload.kind==='updated' || (entryRead && !entryRead.failed && entryRead.id!==openedId)){
        checkLiveUpdate(ws);
      }else if(dirty){
        updateEditor('手机端有新的修改，当前电脑草稿保留；保存时将进行版本检查');
