@@ -79,7 +79,7 @@ test('revocation clears visible previews before session lookup and ignores a lat
   const list = page.locator('#records')
   try {
     await page.waitForFunction(() => document.querySelector('#workspace').hidden ||
-      document.querySelector('#lastSync').textContent.includes('中断'))
+      document.querySelector('#conn').textContent.includes('中断'))
     assert.equal(await list.textContent(), '')
     assert.ok(await page.locator('#pair').isVisible())
   } finally {
@@ -916,7 +916,7 @@ test('DN-187: history cache return rechecks session before restoring one live ch
   } finally {
     resume()
   }
-  await page.locator('#lastSync').filter({hasText:'已连接实时同步通道'}).waitFor()
+  await page.locator('#conn').filter({hasText:'已连接实时同步通道'}).waitFor()
   assert.deepEqual([checks, sockets.length, reads], [2,2,1])
   diaries[0].title = '手机已更新'
   sockets[1].send(JSON.stringify({type:'invalidate', epoch:'fixture', sequence:1}))
@@ -927,4 +927,42 @@ test('DN-187: history cache return rechecks session before restoring one live ch
   assert.ok(await workspace.isHidden())
   assert.equal(await page.locator('#records').innerText(), '')
   assert.deepEqual([checks, sockets.length, reads], [3,2,2])
+})
+
+test('DN-187: manual list recovery keeps the draft and reports the live channel independently', async t => {
+  const sockets = []
+  const diaries = [{id:'a', title:'原列表', preview:'合成', date:'2027-01-01'}]
+  const page = await fixture(t, {diaries, onSocket: ws => sockets.push(ws)})
+  await page.getByText('原列表').waitFor()
+  await page.getByText('已连接实时同步通道', {exact:true}).waitFor()
+  await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  const body = page.locator('#editText')
+  const refresh = page.locator('[data-view=diaries]')
+  const list = page.locator('#lastSync')
+  const channel = page.locator('#conn')
+  await body.fill('尚未提交的输入')
+  const checked = page.waitForResponse('**/api/session')
+  await sockets[0].close({code:1000})
+  await (await checked).finished()
+  await page.getByText(/实时连接中断/).waitFor()
+  await page.route('**/api/diaries', route => route.abort('internetdisconnected'), {times:1})
+  await refresh.click()
+  await list.filter({hasText:'列表刷新失败'}).waitFor()
+  await page.locator('#records .notice').waitFor()
+  assert.equal(await body.inputValue(), '尚未提交的输入')
+  diaries[0].title = '恢复后的列表'
+  await refresh.click()
+  await page.getByText('恢复后的列表').waitFor()
+  assert.equal(await page.locator('#records .notice').count(), 0)
+  assert.equal(sockets.length, 1)
+  assert.match(await channel.innerText(), /实时连接中断/)
+  assert.match(await list.innerText(), /列表已刷新/)
+  assert.doesNotMatch(await list.innerText(), /已连接/)
+  await page.clock.runFor(1200)
+  await channel.filter({hasText:'已连接实时同步通道'}).waitFor()
+  assert.equal(sockets.length, 2)
+  assert.match(await list.innerText(), /列表已刷新/)
+  assert.equal(await body.inputValue(), '尚未提交的输入')
+  assert.doesNotMatch(await page.locator('#editStatus').innerText(), /已保存/)
 })

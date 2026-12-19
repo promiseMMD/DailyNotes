@@ -897,7 +897,7 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <body><main><header><h1>DailyNotes Web</h1><small>W4 · 实时双向简单文本编辑测试版</small></header>
 <section id="pair"><h2>连接手机</h2><p>请在手机 DailyNotes 里确认本次配对。</p>
 <button id="pairButton">请求连接</button><p id="pairState"></p></section>
-<section id="workspace" hidden><p id="conn">已连接手机</p><p><a href="/lan-editor/">打开日记与长期记录工作台</a></p><p id="lastSync" class="notice">准备建立实时连接…</p><nav>
+<section id="workspace" hidden><p id="conn" role="status">准备建立实时连接…</p><p><a href="/lan-editor/">打开日记与长期记录工作台</a></p><p id="lastSync" class="notice">正在读取手机列表…</p><nav>
 <button data-view="diaries">普通日记</button><button data-view="months">长期记录（只读）</button>
 <button id="toggleAppendTime" hidden>隐藏追加时间</button></nav>
 <section id="editZone"><h2 id="editHeading">新建普通日记</h2>
@@ -1201,10 +1201,9 @@ async function status(afterApproval=false,restoring=false){
   if(afterApproval)q('pairState').textContent=authorized?'':'未建立有效会话，请重新请求连接。';
   q('pair').hidden=authorized;q('workspace').hidden=!authorized;
   if(authorized){
-   if(restoring){
-    q('pairState').textContent='';
-    q('lastSync').textContent='正在重新读取手机列表…';
-   }
+   if(restoring)q('pairState').textContent='';
+   q('conn').textContent='准备建立实时连接…';
+   q('lastSync').textContent='正在读取手机列表…';
    await show(currentView);
    if(cycle===pageCycle && !socket)connectEvents();
   }
@@ -1236,11 +1235,11 @@ function connectEvents(){
  const args=new URLSearchParams({epoch:epoch||'',since:String(cursor)});
  const ws=new WebSocket('ws://'+location.host+'/api/events?'+args.toString());
  socket=ws;
- q('lastSync').textContent='连接实时同步通道…';
+ q('conn').textContent='连接实时同步通道…';
  ws.onopen=()=>{
   if(ws!==socket)return;
   retryDelay=1000;
-  q('lastSync').textContent='已连接实时同步通道';
+  q('conn').textContent='已连接实时同步通道';
   heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN)ws.send('ping')},15000);
  };
  ws.onmessage=event=>{
@@ -1279,7 +1278,7 @@ function connectEvents(){
   socket=null;
   if(event.code===1008 && event.reason==='session revoked'){resetListSession();return}
   const cycle=pageCycle;
-  q('lastSync').textContent='实时连接中断，正在尝试重新连接…';
+  q('conn').textContent='实时连接中断，正在尝试重新连接…';
   try{
    const session=await api('/api/session');
    if(cycle!==pageCycle)return;
@@ -1557,8 +1556,7 @@ async function show(which){
     }
    }
   }
-  const label=which==='diaries' && editorReadOnly?'列表':'内容';
-  q('lastSync').textContent='已连接手机 · '+label+'已刷新 '+new Date().toLocaleTimeString();
+  q('lastSync').textContent=(which==='diaries'?'普通日记':'长期记录')+'列表已刷新 '+new Date().toLocaleTimeString();
  }catch(e){
   if(token!==generation)return;
   if(e.accessDenied){resetListSession();return}
