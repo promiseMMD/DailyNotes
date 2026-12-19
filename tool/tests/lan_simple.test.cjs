@@ -1308,3 +1308,107 @@ test('DN-184: live preview refresh preserves a mouse selection only in unchanged
   assert.equal((await selected())[0], '')
   assert.equal(reads,5)
 })
+
+for (const field of ['title','text']) {
+  test('DN-187: IME composition stays local until confirmed in '+field, async t => {
+    const writes = []
+    const original = {id:'a',title:'标题',text:'正文',editable:true,revision:'a'.repeat(64)}
+    const page = await fixture(t, {
+      diaries:[{...original,preview:original.text,date:'2027-01-01'}],
+      async handle(route, req, path) {
+        if (path !== '/api/diaries/a') return false
+        if (req.method() === 'GET') await route.fulfill({json:original})
+        else if (req.method() === 'PUT') {
+          writes.push(req.postDataJSON())
+          if (writes.length === 1) await route.fulfill({json:{id:'a',revision:'b'.repeat(64)}})
+          else if (writes.length === 2) await route.abort('internetdisconnected')
+          else await route.fulfill({status:409,json:{error:'stale_revision'}})
+        } else return false
+        return true
+      },
+    })
+    await page.locator('[data-diary-id=a]').click()
+    const status = page.locator('#editStatus')
+    await status.filter({hasText:'已载入'}).waitFor()
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    const input = page.locator(field === 'title' ? '#editTitle' : '#editText')
+    await input.press('End')
+    // Chromium generates composition events. No native input method is required.
+    const cdp = await page.context().newCDPSession(page)
+    const compose = text => cdp.send('Input.imeSetComposition', {
+      text,selectionStart:text.length,selectionEnd:text.length,
+    })
+    const waitIdle = async () => {
+      await page.clock.runFor(2600)
+      await page.waitForTimeout(100)
+    }
+    await compose('zhong')
+    assert.equal(await input.inputValue(),original[field]+'zhong')
+    await waitIdle()
+    assert.deepEqual(writes,[])
+    await page.keyboard.press('Control+s')
+    await page.keyboard.press('Meta+s')
+    await compose('')
+    await waitIdle()
+    assert.equal(await input.inputValue(),original[field])
+    assert.deepEqual(writes,[])
+
+    await page.keyboard.insertText('，')
+    await compose('zhong')
+    await waitIdle()
+    assert.deepEqual(writes,[])
+    await cdp.send('Input.insertText',{text:'中'})
+    await waitIdle()
+    await status.filter({hasText:'已保存至手机'}).waitFor()
+    const confirmed = original[field]+'，中'
+    assert.deepEqual(writes,[{title:original.title,text:original.text,revision:original.revision,[field]:confirmed}])
+    await compose('wen')
+    await cdp.send('Input.insertText',{text:'文'})
+    await page.keyboard.press('Control+s')
+    await status.filter({hasText:'仅本浏览器未提交草稿'}).waitFor()
+    assert.equal(await input.inputValue(),confirmed+'文')
+    assert.equal(writes[1].revision,'b'.repeat(64))
+    await page.keyboard.press('Meta+s')
+    await status.filter({hasText:'编辑冲突'}).waitFor()
+    await compose('zi')
+    await cdp.send('Input.insertText',{text:'字'})
+    await waitIdle()
+    assert.match(await status.innerText(),/编辑冲突/)
+    assert.equal(await input.inputValue(),confirmed+'文字')
+    assert.equal(writes.length,3)
+  })
+}
+
+test('DN-187: create ACK during IME composition cannot save or requeue a cancelled candidate', async t => {
+  const writes = []
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const page = await fixture(t, {
+    async handle(route, req, path) {
+      if (path !== '/api/diaries' || req.method() !== 'POST') return false
+      const data = req.postDataJSON()
+      writes.push(data)
+      await gate
+      await route.fulfill({json:{id:data.id,revision:'a'.repeat(64)}})
+      return true
+    },
+  })
+  const body = page.locator('#editText'), status = page.locator('#editStatus')
+  await body.fill('已确认')
+  const sent = page.waitForRequest(req => req.method() === 'POST')
+  await page.keyboard.press('Control+s')
+  await sent
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition',{text:'pin',selectionStart:3,selectionEnd:3})
+  release()
+  await page.locator('#editHeading').filter({hasText:'编辑普通日记'}).waitFor()
+  assert.equal(await body.inputValue(),'已确认pin')
+  assert.doesNotMatch(await status.innerText(),/已保存至手机/)
+  await cdp.send('Input.imeSetComposition',{text:'',selectionStart:0,selectionEnd:0})
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  await page.waitForTimeout(2200)
+  assert.equal(await body.inputValue(),'已确认')
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].text,'已确认')
+})

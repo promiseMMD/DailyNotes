@@ -924,7 +924,8 @@ let currentView='diaries', generation=0, authorized=false;
 let socket=null, reconnectTimer=null, heartbeat=null, retryDelay=1000;
 let epoch=null, cursor=0, refreshTimer=null;
 let csrf='', openedId=null, openedRevision=null, pendingCreateId=null, loaded=false, dirty=false, writeBusy=false;
-let revisionConflict=false;
+let revisionConflict=false, composition=null;
+const composingNotice='正在组字，确认后再保存';
 const conflictNotice='编辑冲突：自动保存已暂停。当前电脑输入仍保留，请复制草稿或重新打开；不会覆盖手机内容。';
 let editorReadOnly=false, draftSerial=0, bindingSerial=0, openSerial=0, autoSaveTimer=null;
 const editorZone=q('editZone'), editTitle=q('editTitle'),editText=q('editText'),editStatus=q('editStatus');
@@ -942,6 +943,7 @@ function checkLength(){
  return !issues.length;
 }
 function setReadOnly(lock,unavailable=false){
+ composition=null;
  q('lengthWarning').textContent='';
  editorReadOnly=lock;
  editTitle.disabled=lock;
@@ -1129,7 +1131,7 @@ function newEntry(){
  setReadOnly(false);updateEditor('请输入内容，然后保存到手机');
 }
 async function saveEntry(){
- if(writeBusy || !loaded || editorReadOnly)return;
+ if(composition || writeBusy || !loaded || editorReadOnly)return;
  clearTimeout(autoSaveTimer);
  if(!checkLength())return;
  // Only create rejects blank diaries. Dart trim also treats U+0085 as whitespace.
@@ -1162,8 +1164,14 @@ async function saveEntry(){
   if(!existing)q('editHeading').textContent='编辑普通日记';
   markOpenDiary();
   const newerInput=draftSerial!==savingSerial;
-  dirty=newerInput;loaded=true;revisionConflict=false;
-  updateEditor(newerInput?'已保存此前内容；保存期间的新输入仍待保存':'已保存至手机 · WebDAV 同步需在手机上手动发起');
+  dirty=newerInput || !!composition;loaded=true;revisionConflict=false;
+  const saved='已保存至手机 · WebDAV 同步需在手机上手动发起';
+  if(composition && !newerInput){
+   // The ACK covers the text before composition, including on cancellation.
+   composition.dirty=false;
+   composition.status=saved;
+   updateEditor(composingNotice);
+  }else updateEditor(newerInput?'已保存此前内容；保存期间的新输入仍待保存':saved);
   if(newerInput)queueAutoSave();
   scheduleRefresh();
  }catch(e){
@@ -1191,8 +1199,8 @@ async function saveEntry(){
 }
 function queueAutoSave(){
  clearTimeout(autoSaveTimer);
- if(!editorReadOnly&&loaded&&dirty){
-  autoSaveTimer=setTimeout(()=>{if(!writeBusy&&pendingUpdate?.serial!==bindingSerial&&dirty)saveEntry();else if(dirty)queueAutoSave()},2000);
+ if(!editorReadOnly&&loaded&&dirty&&!revisionConflict){
+  autoSaveTimer=setTimeout(()=>{if(!composition&&!writeBusy&&pendingUpdate?.serial!==bindingSerial&&dirty)saveEntry();else if(dirty)queueAutoSave()},2000);
  }
 }
 function markChanged(){
@@ -1202,8 +1210,29 @@ function markChanged(){
  updateEditor('未保存的修改');
  if(valid)queueAutoSave();else clearTimeout(autoSaveTimer);
 }
-editTitle.addEventListener('input',markChanged);
-editText.addEventListener('input',markChanged);
+for(const field of [editTitle,editText]){
+ field.addEventListener('compositionstart',()=>{
+  if(editorReadOnly)return;
+  composition={field,value:field.value,dirty,status:editStatus.textContent};
+  // Block late reads now, but advance the committed draft serial only on confirmation.
+  invalidateOpen();
+  dirty=true;
+  if(!revisionConflict)updateEditor(composingNotice);
+ });
+ field.addEventListener('input',()=>{
+  if(!composition)markChanged();
+ });
+ field.addEventListener('compositionend',()=>{
+  if(composition?.field!==field)return;
+  const before=composition;
+  composition=null;
+  if(field.value!==before.value){markChanged();return}
+  if(!revisionConflict){
+   dirty=before.dirty;
+   if(editStatus.textContent===composingNotice)updateEditor(before.status);
+  }
+ });
+}
 q('newEntry').addEventListener('click',()=>{if(dirty&&!confirm('有未保存的修改，确定放弃吗？'))return;newEntry()});
 q('saveEntry').addEventListener('click',saveEntry);
 window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){
