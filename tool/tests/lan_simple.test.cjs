@@ -629,3 +629,41 @@ test('DN-016: live refresh keeps the open quarter and keyboard target by topic a
   assert.equal(await first.locator('details[open]').count(), 2)
   assert.equal(reads, 3)
 })
+
+test('DN-191: retire a consumed pairing code when approval yields no session, then retry manually', async t => {
+  let checks = 0, requests = 0, polls = 0, reads = 0
+  const page = await fixture(t, {
+    session: () => ++checks === 3 ? {authorized:true, csrf:'fixture'} : {authorized:false},
+    diaries:[{id:'a', title:'合成记录', preview:'正文', date:'2026-01-01'}],
+    async handle(route, req, path) {
+      if (path === '/api/pair/request' && req.method() === 'POST') {
+        requests++
+        await route.fulfill({status:202, json:{id:'pair'+requests, code:String(100000+requests)}})
+      } else if (path === '/api/pair/status' && req.method() === 'GET') {
+        polls++
+        await route.fulfill({json:{state:'approved'}})
+      } else return false
+      return true
+    },
+  })
+  page.on('request', req => { if (new URL(req.url()).pathname === '/api/diaries') reads++ })
+  await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  const request = page.getByRole('button', {name:'请求连接'})
+  const state = page.locator('#pairState')
+  await request.click()
+  await state.filter({hasText:'100001'}).waitFor()
+  await page.clock.runFor(2100)
+  await page.locator('#pairButton:enabled').waitFor()
+  assert.equal(await page.locator('#workspace').isHidden(), true)
+  assert.doesNotMatch(await state.innerText(), /100001/)
+  assert.match(await state.innerText(), /重新/)
+  await page.clock.runFor(65000)
+  assert.deepEqual([requests, polls, checks, reads], [1,1,2,0])
+  await request.click()
+  await state.filter({hasText:'100002'}).waitFor()
+  await page.clock.runFor(2100)
+  await page.getByText('合成记录').waitFor()
+  assert.deepEqual([requests, polls, checks, reads], [2,2,3,1])
+  assert.equal(await state.textContent(), '')
+})

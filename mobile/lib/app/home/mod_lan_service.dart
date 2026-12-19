@@ -1156,9 +1156,10 @@ function closeConnection(){
   if(socket){const s=socket;socket=null;s.onclose=null;s.close()}
   clearInterval(heartbeat);clearTimeout(reconnectTimer);
 }
-async function status(){
+async function status(afterApproval=false){
  try {
   const s=await api('/api/session');authorized=!!s.authorized;csrf=s.csrf||'';
+  if(afterApproval)q('pairState').textContent=authorized?'':'未建立有效会话，请重新请求连接。';
   q('pair').hidden=authorized;q('workspace').hidden=!authorized;
   if(authorized){await show(currentView);if(!socket)connectEvents()}
   else {++generation;clear(records);closeConnection()}
@@ -1173,7 +1174,11 @@ async function pair(){
    await new Promise(r=>setTimeout(r,2000));
    const check=await fetch('/api/pair/status?id='+encodeURIComponent(p.id),{cache:'no-store'});
    const body=await check.json();
-   if(body.state==='approved'){await status();return}
+   if(body.state==='approved'){
+    q('pairState').textContent='手机已允许，正在确认连接…';
+    await status(true);
+    return;
+   }
    if(body.state==='rejected'||body.state==='expired')throw Error(body.state);
   }
   throw Error('timeout');
