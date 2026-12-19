@@ -2025,3 +2025,50 @@ test('DN-186: a reconnect reset cannot supersede a newer phone edit in flight', 
   assert.equal(reads,3)
   assert.equal(sockets.length,2)
 })
+
+for (const utcFirst of [true,false]) {
+  test('DN-011: group adjacent same-day entries apart from a UTC preview, UTC first='+utcFirst, async t => {
+    const local = ['甲','乙'].map(text => ({time:'2028-02-27T09:00:00.000',text}))
+    const utc = {time:utcFirst?'2028-02-25T12:00:00.000Z':'2028-02-28T12:00:00.000Z',text:'归属不明'}
+    const preview = utcFirst ? [utc,...local] : [...local,utc]
+    let reads = 0, socket
+    const page = await fixture(t, {
+      onSocket: ws => { socket = ws },
+      async handle(route, req, path) {
+        if (req.method() !== 'GET' || path !== '/api/months') return false
+        reads++
+        await route.fulfill({json:{topics:[{id:'a',title:'观察',months:[
+          {month:'2028-02',days:2,count:3,preview},
+        ]}]}})
+        return true
+      },
+    })
+    await page.locator('[data-view=months]').click()
+    const row = page.locator('article[data-topic=a]')
+    await row.waitFor()
+    const lines = row.locator('p')
+    const original = preview.map(p => p.time+' '+p.text)
+    assert.deepEqual(await lines.allInnerTexts(),original)
+    await page.locator('#toggleAppendTime').click()
+    assert.equal((await row.innerText()).split('2028-02-27').length-1,1)
+    const group = row.getByRole('group',{name:'2028-02-27'})
+    assert.deepEqual(await group.locator('p').allInnerTexts(),['甲','乙'])
+    assert.deepEqual(await lines.allInnerTexts(),preview.map(p => p.text))
+    assert.equal(await row.locator('time:visible').count(),0)
+    await page.locator('#toggleAppendTime').click()
+    assert.deepEqual(await lines.allInnerTexts(),original)
+    assert.equal(reads,1)
+    const selected = await lines.evaluateAll(nodes => {
+      const selection = getSelection()
+      selection.setBaseAndExtent(nodes[0].lastChild,0,nodes[2].lastChild,1)
+      return selection.toString()
+    })
+    assert.ok(selected.includes('甲'))
+    const refresh = page.waitForResponse('**/api/months')
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,kind:'updated',id:'a'}))
+    await (await refresh).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.equal(await page.evaluate(() => getSelection().toString()),selected)
+    assert.equal(reads,2)
+  })
+}

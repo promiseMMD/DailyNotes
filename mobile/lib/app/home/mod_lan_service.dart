@@ -912,6 +912,7 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <script src="/app.js" defer></script></body></html>''';
 
 const _css = '''*{box-sizing:border-box}body{margin:0;background:#f6f7f8;color:#1b2734;font:16px system-ui,-apple-system,sans-serif}main{max-width:1000px;margin:4vh auto;padding:24px}header{display:flex;gap:24px;align-items:center;justify-content:space-between}h1{margin:0}section{background:white;border:1px solid #e2e7eb;border-radius:16px;padding:22px;margin:18px 0}button{border:1px solid #ccd5db;background:white;border-radius:10px;padding:12px 18px;font:inherit;cursor:pointer;margin:4px}button:hover{background:#edf5ff}.notice,small{color:#63727d;font-size:13px}.entry{padding:16px;border-bottom:1px solid #eee}.entry strong{display:block;margin-bottom:5px}.entry p{white-space:pre-wrap;word-break:break-word;color:#3c4b58}.entry time{color:#7a8893;font-size:12px}nav{margin:10px 0}#pairState{white-space:pre-wrap}label{display:block;margin:10px 0}input,textarea{display:block;width:100%;padding:10px;margin-top:5px;border:1px solid #ccd5db;border-radius:8px;font:inherit}#editZone[hidden]{display:none}button:disabled{opacity:.5;cursor:not-allowed}
+.entry [role=group]{border-inline-start:2px solid #ccd5db;padding-inline-start:12px}
 .entry time:not([hidden]) + .preview-day{display:none}
 #workspace:not(:has(#records button[aria-current=true]:not([inert]))) #locateDiary{display:none}
 button.entry{display:block;width:100%;margin:0;border-width:0 0 1px;border-radius:0;text-align:start;color:inherit;overflow-wrap:anywhere}
@@ -1557,7 +1558,7 @@ function validTopic(t){
 // (including its phone timestamp) in the same topic and month across one redraw.
 function previewMatcher(line){
  if(!line || !records.contains(line) || !line.querySelector('time').textContent.trim())return null;
- const {topic,month}=line.parentElement.dataset;
+ const {topic,month}=line.closest('article').dataset;
  function match(){
   const rows=[...records.querySelectorAll('article[data-topic]')].filter(row=>
    row.dataset.topic===topic && row.dataset.month===month);
@@ -1568,7 +1569,7 @@ function previewMatcher(line){
  return match()===line?match:null;
 }
 function previewReadingPosition(){
- const line=document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('article[data-topic] > p');
+ const line=document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('article[data-topic] p');
  const match=previewMatcher(line);
  if(!match)return null;
  const top=line.getBoundingClientRect().top;
@@ -1582,26 +1583,27 @@ function previewSelection(){
  if(!selection || selection.isCollapsed || selection.rangeCount!==1)return null;
  const range=selection.getRangeAt(0);
  const {startContainer:start,endContainer:end,startOffset,endOffset}=range;
- const first=start.parentElement?.closest('article[data-topic] > p');
- const last=end.parentElement?.closest('article[data-topic] > p');
+ const first=start.parentElement?.closest('article[data-topic] p');
+ const last=end.parentElement?.closest('article[data-topic] p');
  // Only body text endpoints in one month. Never reselect across a changed entry.
- if(!first || !last || first.parentElement!==last.parentElement ||
+ if(!first || !last || first.closest('article')!==last.closest('article') ||
     first.lastChild!==start || last.lastChild!==end ||
     start.nodeType!==Node.TEXT_NODE || end.nodeType!==Node.TEXT_NODE)return null;
  const findStart=previewMatcher(first);
  const findEnd=first===last?findStart:previewMatcher(last);
  if(!findStart || !findEnd)return null;
+ const selected=first===last?null:range.cloneContents();
  const backwards=selection.anchorNode===end && selection.anchorOffset===endOffset;
  return ()=>{
   const a=findStart(), b=findEnd();
   if(!a || !b)return;
-  let old=first, current=a;
-  while(old!==last){
-   old=old.nextElementSibling;
-   current=current.nextElementSibling;
-   if(!current || !current.isEqualNode(old))return;
+  if(selected){
+   // Include intervening entries even when a date group wraps only part of the range.
+   const current=new Range();
+   current.setStart(a.lastChild,startOffset);
+   current.setEnd(b.lastChild,endOffset);
+   if(!current.cloneContents().isEqualNode(selected))return;
   }
-  if(current!==b)return;
   if(backwards)selection.setBaseAndExtent(b.lastChild,endOffset,a.lastChild,startOffset);
   else selection.setBaseAndExtent(a.lastChild,startOffset,b.lastChild,endOffset);
  };
@@ -1729,22 +1731,30 @@ async function show(which,automatic=false){
      row.className='entry';
      paragraph(m.month+' · '+m.days+'天 · '+m.count+'条 · 预览 '+m.preview.length+' 条',row,'strong');
      row.dataset.month=m.month;
-     const groupDays=m.preview.every(p=>hasPhoneDay(p.time,m.month));
+     const days=m.preview.map(p=>hasPhoneDay(p.time,m.month)?p.time.slice(0,10):null);
+     const groupDays=days.every(Boolean);
      const dayTargets=new Map();
-     let previousDay='';
-     for(const p of m.preview){
-      const day=p.time.slice(0,10);
-      if(groupDays && day!==previousDay){
-       const heading=paragraph(day,row,'h3');
+     let parent=row;
+     for(const [i,p] of m.preview.entries()){
+      const day=days[i];
+      if(!day || day!==days[i-1])parent=row;
+      // Bound a confirmed run so a neighboring UTC entry never inherits its date.
+      if(day && day!==days[i-1] && (groupDays || day===days[i+1])){
+       if(!groupDays){
+        parent=document.createElement('div');
+        parent.setAttribute('role','group');
+        parent.setAttribute('aria-label',day);
+        row.append(parent);
+       }
+       const heading=paragraph(day,parent,groupDays?'h3':'strong');
        heading.dataset.day=day;
        if(!dayTargets.has(day))dayTargets.set(day,heading);
       }
-      previousDay=day;
-      const line=paragraph('',row);
+      const line=paragraph('',parent);
       const time=paragraph(p.time+' ',line,'time');
       time.hidden=!showAppendTime;
       // In mixed previews a shared heading could misdate an adjacent UTC entry.
-      if(!groupDays && hasPhoneDay(p.time,m.month)){
+      if(!groupDays && parent===row && day){
        paragraph(day+' ',line,'span').className='preview-day';
        line.dataset.day=day;
        line.tabIndex=-1;
