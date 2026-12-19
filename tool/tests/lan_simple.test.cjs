@@ -729,9 +729,9 @@ test('DN-016: live refresh keeps the open quarter and keyboard target by topic a
   assert.equal(reads, 3)
 })
 
-async function reapproveDiary(t,phoneChanged) {
+async function reapproveDiary(t,phoneChanged,{editable=true}={}) {
   const original = {id:'a',title:'原日记',text:'手机正文',revision:'a'.repeat(64),editable:true}
-  const updated = {...original,text:'手机新正文',revision:'c'.repeat(64)}
+  const updated = {...original,text:'手机新正文',revision:'c'.repeat(64),editable}
   const writes = [], reads = []
   let phone = original
   let approved = false, requests = 0, release
@@ -834,6 +834,36 @@ test('DN-191/DN-187: reapproval detects a newer phone revision without rebinding
     ['initial',{title:original.title,text:'第一次输入',revision:original.revision}],
     ['renewed',{title:updated.title,text:'基于手机新版编辑',revision:updated.revision}],
   ])
+})
+
+test('DN-191/DN-187: reapproval locks the unsaved draft when the phone reports a read-only diary', async t => {
+  const {page,body,save,original,updated,writes,reads} = await reapproveDiary(t,true,{editable:false})
+  const status = page.locator('#editStatus')
+  await status.filter({hasText:/只读|编辑冲突/}).waitFor()
+  const current = page.locator('[data-diary-id=a][aria-current=true]')
+  await body.press('Control+s')
+  await page.clock.runFor(3000)
+  assert.equal(writes.length,1)
+  assert.ok(await save.isDisabled())
+  assert.match(await status.innerText(),/只读/)
+  for (const field of [body,page.locator('#editTitle')]) {
+    assert.ok(await field.isEnabled())
+    assert.ok(!await field.isEditable())
+  }
+  page.once('dialog',dialog => dialog.dismiss())
+  await current.click()
+  assert.equal(await body.inputValue(),'等待时的新输入')
+  assert.deepEqual(reads,[original.revision,updated.revision])
+  page.once('dialog',dialog => dialog.accept())
+  await current.click()
+  await status.filter({hasText:'禁止编辑'}).waitFor()
+  assert.equal(await body.inputValue(),updated.text)
+  assert.deepEqual(reads,[original.revision,updated.revision,updated.revision])
+  assert.ok(!await body.isEditable())
+  assert.ok(await save.isDisabled())
+  await body.press('Control+s')
+  await page.clock.runFor(3000)
+  assert.equal(writes.length,1)
 })
 
 test('DN-191: retire a consumed pairing code when approval yields no session, then retry manually', async t => {

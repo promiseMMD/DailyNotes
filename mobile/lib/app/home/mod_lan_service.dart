@@ -975,6 +975,12 @@ function setReadOnly(lock,unavailable=false,keepDraft=false){
  editText.disabled=unavailable;
  q('saveEntry').disabled=lock||writeBusy;
 }
+function lockReadOnlyDraft(reason){
+ clearTimeout(autoSaveTimer);
+ // Keep both unsaved fields selectable until the user discards the draft.
+ setReadOnly(true,false,true);
+ updateEditor(reason+'，已停止保存。请先复制本页未提交的草稿，再重新打开。');
+}
 function stopUnavailableEntry(reason){
  // Lock the bound diary without cancelling an explicit switch to another ID.
  if(!entryRead || entryRead.id===openedId)invalidateOpen();
@@ -1112,6 +1118,10 @@ async function checkBoundDiary(ws,check){
   if(socket!==ws || editorReadOnly || serial!==bindingSerial || id!==openedId ||
      !validDiary(d,id))return;
   unverifiedBinding=null;
+  if(dirty && !d.editable){
+   lockReadOnlyDraft('此日记在简易编辑器中已变为只读');
+   return;
+  }
   if(d.revision===openedRevision)return;
   if(dirty)pauseForConflict();
   else if(!writeBusy && load===openSerial)bindDiary(d);
@@ -1264,10 +1274,7 @@ async function saveEntry(){
     return;
   }
   if(existing && e.status===409 && e.code==='complex_diary_read_only'){
-    clearTimeout(autoSaveTimer);
-    // Keep both unsaved fields selectable until the user discards the draft.
-    setReadOnly(true,false,true);
-    updateEditor('保存失败：此日记在简易编辑器中已变为只读，已停止保存。请先复制本页未提交的草稿，再重新打开。');
+    lockReadOnlyDraft('保存失败：此日记在简易编辑器中已变为只读');
     return;
   }
   // A create retry can conflict with a phone copy whose ACK was lost.
