@@ -3338,7 +3338,13 @@ test('DN-014/DN-015: only the latest month and topic read can supply the workben
   assert.equal(await failure.count(),0)
 })
 
-test('DN-011/DN-187: two confirmed same-day appends keep separate identities and event times', async t => {
+test('DN-011/DN-187: two confirmed same-day appends keep separate identities and event times',
+  t => checkSameDayAppends(t,false))
+
+test('DN-011/DN-187: a rejected second append keeps only its draft until manual retry',
+  t => checkSameDayAppends(t,true))
+
+async function checkSameDayAppends(t,rejectSecond) {
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
   const path = '/api/v3/months/'+topicId+'/'+monthKey, dayKey = monthKey+'-08'
   const clocks = ['08:00','09:15','11:30'], texts = ['原记录','第一次追加','第二次追加']
@@ -3354,6 +3360,10 @@ test('DN-011/DN-187: two confirmed same-day appends keep separate identities and
       } else if (req.method() === 'POST' && url === path+'/revisions') {
         const payload = req.postDataJSON()
         writes.push(payload)
+        if (rejectSecond && writes.length === 2) {
+          await route.fulfill({status:422,json:{error:'invalid_month_revision'}})
+          return true
+        }
         await gate
         const {operationId,...revision} = payload
         const block = {...revision,topicId,monthKey,createdAtMs:payload.occurredAtMs,
@@ -3381,6 +3391,27 @@ test('DN-011/DN-187: two confirmed same-day appends keep separate identities and
     const body = dialog.locator('.ProseMirror')
     await body.click()
     await page.keyboard.insertText(texts[i])
+    if (rejectSecond && i === 2) {
+      await button('保存到手机').click()
+      await dialog.getByRole('status').filter({hasText:'未完成操作'}).waitFor()
+      assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+      assert.equal(await dialog.getByRole('alert').count(),0)
+      assert.equal(await body.innerText(),texts[2])
+      assert.ok(await body.isEditable())
+      assert.deepEqual(await rows.locator('.rich-preview').allInnerTexts(),texts.slice(0,2))
+      assert.equal(await rows.nth(1).getAttribute('data-block-id'),writes[0].blockId)
+      const rejected = writes[1]
+      assert.deepEqual(rejected.document,richDocument(texts[2]))
+      assert.equal(rejected.parentRevisionId,null)
+      assert.notEqual(rejected.blockId,writes[0].blockId)
+      assert.notEqual(rejected.operationId,writes[0].operationId)
+      await body.click()
+      await page.keyboard.press('Control+End')
+      await page.keyboard.insertText('补充')
+      texts[2] += '补充'
+      await dialog.getByRole('status').filter({hasText:'未保存的编辑'}).waitFor()
+      assert.equal(writes.length,2)
+    }
     let release
     gate = new Promise(resolve => {release = resolve})
     const before = reads
@@ -3390,12 +3421,14 @@ test('DN-011/DN-187: two confirmed same-day appends keep separate identities and
     try {
       assert.equal(await body.innerText(),texts[i])
       assert.equal(await rows.count(),i)
+      assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
     } finally { release() }
     await dialog.waitFor({state:'detached'})
     await rows.nth(i).waitFor()
     assert.ok(reads > before)
-    assert.equal(writes.length,i)
-    const saved = writes[i-1]
+    await page.getByText('已保存到手机',{exact:true}).waitFor()
+    assert.equal(writes.length,rejectSecond && i === 2 ? 3 : i)
+    const saved = writes.at(-1)
     assert.ok(saved.operationId && saved.blockId && saved.revisionId)
     assert.equal(saved.parentRevisionId,null)
     assert.equal(saved.kind,'entry')
@@ -3409,9 +3442,9 @@ test('DN-011/DN-187: two confirmed same-day appends keep separate identities and
     assert.deepEqual(await rows.locator('time').allInnerTexts(),clocks.slice(0,i+1))
     assert.deepEqual(await rows.locator('.rich-preview').allInnerTexts(),texts.slice(0,i+1))
   }
-  assert.notEqual(writes[0].operationId,writes[1].operationId)
+  assert.equal(new Set(writes.map(w => w.operationId)).size,writes.length)
   for (const key of ['blockId','revisionId']) assert.equal(new Set(blocks.map(b => b[key])).size,3)
-})
+}
 
 for (const uncertain of [false,true]) {
   test('DN-187: delayed long record append double-click with '+(uncertain?'missing ACK and explicit retry':'phone ACK'), async t => {
