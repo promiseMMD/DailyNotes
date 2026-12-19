@@ -1578,12 +1578,18 @@ function validTopic(t){
 // (including its phone timestamp) in the same topic and month across one redraw.
 function previewMatcher(line){
  if(!line || !records.contains(line) || !line.querySelector('time').textContent.trim())return null;
+ // Date labels can move between the paragraph and a heading when the
+ // three-entry preview changes. Match only the phone-supplied fields.
+ const time=line.querySelector('time').textContent;
+ const text=line.lastChild.nodeValue;
+ if(text===null)return null;
  const {topic,month}=line.closest('article').dataset;
  function match(){
   const rows=[...records.querySelectorAll('article[data-topic]')].filter(row=>
    row.dataset.topic===topic && row.dataset.month===month);
   if(rows.length!==1)return null;
-  const lines=[...rows[0].querySelectorAll('p')].filter(p=>p.isEqualNode(line));
+  const lines=[...rows[0].querySelectorAll('p')].filter(p=>
+   p.querySelector('time').textContent===time && p.lastChild.nodeValue===text);
   return lines.length===1?lines[0]:null;
  }
  return match()===line?match:null;
@@ -1675,8 +1681,6 @@ async function show(which,automatic=false){
   const focusedId=records.contains(document.activeElement)?document.activeElement.dataset.diaryId:null;
   const indexState=which==='months'?previewIndexState():null;
   const selections=which==='months'?pendingMonths():null;
-  // A mixed-date jump lands on the paragraph. Keep transient focus markers
-  // out of the paragraph comparison when restoring reading and selection.
   previous?.removeAttribute('data-jumped');
   clear(records);
   if(which==='diaries'){

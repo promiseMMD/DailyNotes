@@ -1480,6 +1480,52 @@ for (const scenario of ['updated','deleted','missing','draft','target update','t
   })
 }
 
+test('DN-015/DN-186: earlier-day append keeps the reading offset when date headings regroup', async t => {
+  const earlier = {time:'2027-01-04T09:00:00.000',text:'前一日'}
+  const reading = {time:'2027-01-05T10:00:00.000',text:'今日正文\n'+'连续阅读\n'.repeat(90)}
+  const month = {month:'2027-01',days:3,count:3,preview:[
+    {time:'2027-01-01T08:00:00.000Z',text:'历史条目'},earlier,reading,
+  ]}
+  let socket, reads = 0
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics:[{id:'a',title:'合成记录',months:[month]}]}})
+      return true
+    },
+  })
+  await page.locator('[data-view=months]').click()
+  const article = page.locator('article[data-topic=a]')
+  const line = article.locator('p').filter({hasText:'今日正文'})
+  await article.locator('summary').click()
+  await article.locator('[data-preview-day="2027-01-04"]').click()
+  assert.equal(await line.getAttribute('data-day'),'2027-01-05')
+  await page.mouse.wheel(0,Math.round((await line.boundingBox()).y + 450))
+  await page.waitForFunction(() => document.querySelector('p[data-day="2027-01-05"]').getBoundingClientRect().top < -400)
+  const before = (await line.boundingBox()).y
+
+  // Only the latest three events are sent. The UTC entry drops out of the preview.
+  month.preview = [earlier,{time:'2027-01-04T18:00:00.000',text:'补记\n'+'较早日期\n'.repeat(65)},reading]
+  month.count++
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
+  await article.locator('h3[data-day="2027-01-05"] + p').filter({hasText:'今日正文'}).waitFor()
+  const after = (await line.boundingBox()).y
+  assert.ok(Math.abs(after-before)<=1,'paragraph moved from '+before+' to '+after)
+  assert.equal(await line.evaluate(p => document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('p')===p),true)
+  assert.equal(reads,2)
+
+  // Without block IDs two identical events cannot be distinguished.
+  const scroll = await page.evaluate(() => scrollY)
+  month.preview = [month.preview[1],reading,{...reading}]
+  month.count++
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:2,id:'a',kind:'updated'}))
+  await line.nth(1).waitFor()
+  assert.equal(await page.evaluate(() => scrollY),scroll)
+  assert.equal(reads,3)
+})
+
 test('DN-015: a live append keeps the visible preview paragraph at its reading offset', async t => {
   const entry = (hour, text) => ({time:'2027-01-01T'+hour+':00:00.000', text})
   const reading = entry('10', '阅读中\n'+'长段落\n'.repeat(80))
