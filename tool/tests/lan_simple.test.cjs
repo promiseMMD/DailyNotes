@@ -3135,6 +3135,71 @@ for (const scenario of ['outside the latest 200 with valid detail','confirmed ab
   })
 }
 
+test('DN-186/DN-187: phone trash and restore require a confirmed reread before replacing the diary draft', async t => {
+  const original = {id:'a',title:'同名',text:'手机正文',revision:'a'.repeat(64),editable:true}
+  const restored = {...original,revision:'c'.repeat(64)}
+  const sibling = {id:'b',title:'同名',preview:'另一篇',date:'2027-01-02'}
+  let socket, phone = original
+  const reads = [], writes = []
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    diaries: route => route.fulfill({json:{items:phone ? [sibling,
+      {id:phone.id,title:phone.title,preview:phone.text,date:'2027-01-01'}] : [sibling]}}),
+    async handle(route,req,path) {
+      if (path !== '/api/diaries/a') return false
+      if (req.method() === 'GET') {
+        reads.push(phone?.revision)
+        await route.fulfill(phone ? {json:phone} : {status:404,json:{error:'diary_not_found'}})
+      } else if (req.method() === 'PUT') {
+        writes.push(req.postDataJSON())
+        await route.fulfill({json:{id:original.id,revision:'d'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  const row = page.locator('[data-diary-id=a]')
+  const body = page.locator('#editText'), status = page.locator('#editStatus')
+  const save = page.locator('#saveEntry')
+  await row.click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await body.fill('未提交草稿')
+  // Visibility changes are DiaryUpdated events, not permanent deletes.
+  const notify = sequence => socket.send(JSON.stringify({
+    type:'invalidate',epoch:'fixture',sequence,id:original.id,kind:'updated',
+  }))
+  phone = null
+  notify(1)
+  await status.filter({hasText:'已停止保存'}).waitFor()
+  await page.clock.runFor(2500)
+  await row.waitFor({state:'detached'})
+  assert.equal(await page.locator('[data-diary-id=b]').getAttribute('aria-current'),null)
+  phone = restored
+  await page.clock.resume()
+  notify(2)
+  await row.waitFor()
+  await page.clock.runFor(2500)
+  assert.ok(await save.isDisabled())
+  assert.equal(await body.isEditable(),false)
+  page.once('dialog',dialog => dialog.dismiss())
+  await row.click()
+  assert.equal(await body.inputValue(),'未提交草稿')
+  assert.deepEqual(reads,[original.revision,undefined])
+  assert.deepEqual(writes,[])
+  page.once('dialog',dialog => dialog.accept())
+  await row.click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  assert.equal(await row.getAttribute('aria-current'),'true')
+  assert.equal(await body.inputValue(),restored.text)
+  assert.deepEqual(reads,[original.revision,undefined,restored.revision])
+  assert.deepEqual(writes,[])
+  await body.fill('恢复后主动编辑')
+  await save.click()
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  assert.deepEqual(writes,[{title:restored.title,text:'恢复后主动编辑',revision:restored.revision}])
+})
+
 test('DN-184: a deleted diary leaves unsaved fields keyboard-selectable without allowing writes', async t => {
   const diary = {id:'a',title:'原题',text:'原文',revision:'a'.repeat(64),editable:true}
   let socket, removed = false
