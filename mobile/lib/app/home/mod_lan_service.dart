@@ -1164,8 +1164,11 @@ async function openEntry(id,discardConfirmed=false,source=null){
   if(load!==openSerial)return;
   if(id===openedId && missingDiary(e))stopUnavailableEntry('手机端原日记不可用');
   else if(draftAtOpen===draftSerial){
-   failed=true;
-   reportOpenFailure(e.message);
+   if(missingDiary(e))reportOpenFailure('所选日记在手机端不可用，当前内容不变');
+   else{
+    failed=true;
+    reportOpenFailure(e.message);
+   }
   }
  }finally{
   if(load===openSerial && entryRead){

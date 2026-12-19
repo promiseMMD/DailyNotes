@@ -1374,6 +1374,57 @@ for (const event of ['invalidate','reset','switch reset']) {
   })
 }
 
+for (const missing of [true,false]) {
+  test('DN-187: reconnect during switch keeps the original draft on target '+(missing?'absence':'read failure'), async t => {
+    const diaries = ['a','b','c'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
+    let socket, release, targetReads = 0
+    const gate = new Promise(resolve => { release = resolve })
+    const page = await fixture(t, {
+      diaries, onSocket: ws => { socket = ws },
+      async handle(route,req,path) {
+        if (req.method() !== 'GET' || !['/api/diaries/a','/api/diaries/b'].includes(path)) return false
+        const id = path.slice(-1)
+        if (id === 'b' && ++targetReads === 2) {
+          await route.fulfill(missing ? {status:404,json:{error:'diary_not_found'}} :
+            {status:503,json:{error:'temporary_failure'}})
+          return true
+        }
+        if (id === 'b') await gate
+        await route.fulfill({json:{id,title:'同名',text:id,revision:id.repeat(64),editable:true}})
+        return true
+      },
+    })
+    const body = page.locator('#editText')
+    const target = page.locator('[data-diary-id=b]')
+    const status = page.locator('#editStatus')
+    await page.locator('[data-diary-id=a]').click()
+    await status.filter({hasText:'已载入'}).waitFor()
+    await page.clock.install()
+    await body.fill('原日记未提交输入')
+    page.once('dialog', dialog => dialog.accept())
+    const pending = page.waitForRequest('**/api/diaries/b')
+    await target.click()
+    const stale = await pending
+    const finished = page.waitForEvent('requestfinished', req => req === stale)
+    await socket.close({code:1000})
+    await page.locator('#conn').filter({hasText:'实时连接中断'}).waitFor()
+    await page.locator('#conn').filter({hasText:'已连接实时同步通道'}).waitFor()
+    socket.send(JSON.stringify({type:'reset',epoch:'fixture',sequence:1,reason:'replay_window_expired'}))
+    await status.filter({hasText:'打开失败'}).waitFor()
+    release()
+    await finished
+    await page.clock.runFor(2500)
+    assert.equal(targetReads,2)
+    assert.equal(await page.locator('[aria-current=true]').getAttribute('data-diary-id'),'a')
+    assert.equal(await body.inputValue(),'原日记未提交输入')
+    assert.ok(await body.isEditable())
+    assert.equal(await target.getAttribute('aria-busy'),null)
+    assert.equal((await target.innerText()).includes('重试'),!missing)
+    if (missing) assert.match(await status.innerText(),/所选日记.*不可用.*当前内容不变/)
+    else assert.doesNotMatch(await status.innerText(),/已删除|不可用|停止保存/)
+  })
+}
+
 for (const scenario of ['updated','deleted','missing','draft','target update','target delete']) {
   test('DN-187: phone event during diary switch - '+scenario, async t => {
     const diaries = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
