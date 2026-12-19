@@ -3160,8 +3160,11 @@ async function monthSearchFixture(t,onEdit) {
       parentRevisionId:null,kind:'entry',dayKey,deleted:false,createdAtMs:time,
       occurredAtMs:time,editedAtMs:time,document:richDocument(text)}
   })
-  let reads = 0
+  let reads = 0, sequence = 0, socket
+  const notifyUpdate = () => socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',
+    sequence:++sequence,kind:'updated',id:topicId,source:'local'}))
   const page = await workbench(t,{
+    onSocket: ws => { socket = ws },
     topics:[{id:topicId,title:'日常观察',months:[monthKey],legacyCount:0}],
     async handle(route,req,path) {
       const monthPath = '/api/v3/months/'+topicId+'/'+monthKey
@@ -3184,7 +3187,7 @@ async function monthSearchFixture(t,onEdit) {
   const order = () => timeline.locator('.day-heading, [data-block-id]').evaluateAll(nodes =>
     nodes.map(node => node.dataset.blockId ?? node.textContent))
   await more.waitFor()
-  return {page,search,timeline,more,order,blocks,first,next,readCount:() => reads}
+  return {page,search,timeline,more,order,blocks,first,next,notifyUpdate,readCount:() => reads}
 }
 
 test('DN-013/DN-187: an incomplete event time keeps the append draft until midnight is explicitly entered', async t => {
@@ -3312,6 +3315,47 @@ async function editableMonthFixture(t) {
   })
   return {...fixture,writes}
 }
+
+test('DN-015/DN-011/DN-186: live edits change monthly search matches without retargeting an identical result', async t => {
+  const {page,search,timeline,order,blocks,first,next,notifyUpdate,writes,readCount} = await editableMonthFixture(t)
+  const ids = blocks.map(b => b.blockId)
+  function phoneEdit(index,text) {
+    const old = blocks[index]
+    blocks[index] = {...old,parentRevisionId:old.revisionId,revisionId:'phone-revision-'+index,
+      editedAtMs:old.editedAtMs+60000,document:richDocument(text)}
+    notifyUpdate()
+  }
+  await search.fill('复查')
+  assert.deepEqual(await order(),[first,ids[49],ids[50],next,ids[51]])
+  phoneEdit(51,'已完成')
+  await timeline.locator('[data-block-id="'+ids[51]+'"]').waitFor({state:'detached'})
+  assert.deepEqual(await order(),[first,ids[49],ids[50]])
+  phoneEdit(0,'复查 50')
+  await timeline.locator('[data-block-id="'+ids[0]+'"]').waitFor()
+  assert.equal(await search.inputValue(),'复查')
+  assert.deepEqual(await order(),[first,ids[0],ids[49],ids[50]])
+  const previews = timeline.locator('.rich-preview')
+  assert.deepEqual(await previews.allInnerTexts(),['复查 50','复查 50','复查 51'])
+  assert.equal(writes.length,0)
+
+  await timeline.getByRole('button',{name:'编辑记录'}).first().click()
+  const dialog = page.getByRole('dialog')
+  const body = dialog.locator('.ProseMirror')
+  assert.equal(await body.innerText(),'复查 50')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText(' 已核对')
+  await dialog.getByRole('button',{name:'保存到手机'}).click()
+  await timeline.getByText('复查 50 已核对',{exact:true}).waitFor()
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].blockId,ids[0])
+  assert.equal(writes[0].parentRevisionId,'phone-revision-0')
+  assert.deepEqual(await order(),[first,ids[0],ids[49],ids[50]])
+  assert.deepEqual(await previews.allInnerTexts(),['复查 50 已核对','复查 50','复查 51'])
+  await search.fill('已完成')
+  assert.deepEqual(await order(),[next,ids[51]])
+  assert.equal(readCount(),4)
+})
 
 test('DN-011/DN-013: editing one of two identical timestamps preserves separate same-second entries', async t => {
   const {page,timeline,blocks,first,order,readCount,writes} = await editableMonthFixture(t)
