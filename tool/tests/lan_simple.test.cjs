@@ -2548,3 +2548,78 @@ test('DN-014/DN-015: only the latest month and topic read can supply the workben
   await empty.filter({hasText:'本月还没有记录'}).waitFor()
   assert.equal(await failure.count(),0)
 })
+
+for (const uncertain of [false,true]) {
+  test('DN-187: delayed long record append double-click with '+(uncertain?'missing ACK and explicit retry':'phone ACK'), async t => {
+    const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
+    const topics = [{id:topicId,title:'合成主题',months:['2025-08',monthKey],legacyCount:0}]
+    const path = '/api/v3/months/'+topicId+'/'+monthKey
+    const writes = [], blocks = []
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const page = await workbench(t, {
+      topics,
+      async handle(route,req,url) {
+        if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
+          await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),
+            syncState:'local_only',blocks:url === path ? blocks : []}})
+        } else if (req.method() === 'POST' && url === path+'/revisions') {
+          const payload = req.postDataJSON()
+          writes.push(payload)
+          if (writes.length === 1) {
+            await gate
+            if (uncertain) {
+              await route.fulfill({status:500,json:{error:'month_request_failed_no_ack'}})
+              return true
+            }
+          }
+          const {operationId,...revision} = payload
+          const block = {...revision,topicId,monthKey,createdAtMs:payload.occurredAtMs,editedAtMs:payload.occurredAtMs}
+          blocks.push(block)
+          await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block}})
+        } else return false
+        return true
+      },
+    })
+    const button = name => page.getByRole('button',{name,exact:true})
+    await button('长期记录').click()
+    await page.locator('.month-empty').waitFor()
+    await button(monthKey).click()
+    await button('＋ 追加记录').click()
+    const dialog = page.getByRole('dialog',{name:'追加记录'})
+    const body = dialog.locator('.ProseMirror'), text = '合成九月追加'
+    await dialog.getByLabel('事件日期').fill(monthKey+'-12')
+    await body.click()
+    await page.keyboard.insertText(text)
+    const post = page.waitForRequest(req => req.method() === 'POST')
+    await button('保存到手机').dblclick()
+    await post
+    assert.ok(await button('保存中…').isDisabled())
+    assert.ok(await dialog.getByRole('button',{name:'关闭'}).isDisabled())
+    assert.ok(await page.getByLabel('选择月份').isDisabled())
+    assert.equal(await body.innerText(),text)
+    assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+    assert.equal(writes.length,1)
+    const [first] = writes
+    assert.ok(first.operationId && first.blockId && first.revisionId)
+    assert.equal(first.dayKey,monthKey+'-12')
+    assert.equal(first.kind,'entry')
+    assert.equal(first.parentRevisionId,null)
+    assert.equal(first.deleted,false)
+    assert.deepEqual(first.document,richDocument(text))
+    release()
+    if (uncertain) {
+      await dialog.getByRole('alert').filter({hasText:'保存结果尚未确认'}).waitFor()
+      assert.equal(await body.innerText(),text)
+      assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+      assert.equal(writes.length,1)
+      await button('验证授权并重试保存').click()
+    }
+    await dialog.waitFor({state:'detached'})
+    await page.getByText('已保存到手机',{exact:true}).waitFor()
+    assert.equal(await page.getByLabel('选择月份').inputValue(),monthKey)
+    assert.equal(await page.locator('.month-block').getAttribute('data-block-id'),first.blockId)
+    assert.deepEqual(await page.locator('.month-block .rich-preview').allInnerTexts(),[text])
+    assert.deepEqual(writes,uncertain ? [first,first] : [first])
+  })
+}
