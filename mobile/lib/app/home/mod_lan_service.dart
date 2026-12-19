@@ -1316,15 +1316,31 @@ async function show(which){
      row.className='entry';
      paragraph(m.month+' · '+m.days+'天 · '+m.count+'条 · 预览 '+m.preview.length+' 条',row,'strong');
      const groupDays=m.preview.every(p=>hasPhoneDay(p.time,m.month));
+     const headings=new Map();
      let previousDay='';
      for(const p of m.preview){
       const day=p.time.slice(0,10);
-      if(groupDays && day!==previousDay)paragraph(day,row,'h3');
+      if(groupDays && day!==previousDay){
+       const heading=paragraph(day,row,'h3');
+       if(!headings.has(day))headings.set(day,heading);
+      }
       previousDay=day;
       const line=paragraph('',row);
       const time=paragraph(p.time+' ',line,'time');
       time.hidden=!showAppendTime;
       line.append(p.text);
+     }
+     if(headings.size>1){
+      const index=document.createElement('details');
+      paragraph('按预览日期跳转',index,'summary');
+      for(const [day,heading] of headings){
+       heading.tabIndex=-1;
+       paragraph(day,index,'button').addEventListener('click',()=>{
+        heading.focus({preventScroll:true});
+        heading.scrollIntoView({block:'start'});
+       });
+      }
+      row.querySelector('strong').after(index);
      }
      row.tabIndex=-1;
      rows.push(row);

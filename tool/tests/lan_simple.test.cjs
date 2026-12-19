@@ -273,3 +273,46 @@ for (const mode of ['normal','delayed','timeout-before','timeout-after','reject'
     assert.ok(posts[0].id);assert.equal(new Set(posts.map(p=>p.id)).size,1)
   })
 }
+
+test('DN-015: jump to an available preview day within the chosen long record', async t => {
+  let reads = 0
+  const topic = (id, suffix = '') => ({
+    id, title: '同名', months: [{
+      month: '2028-02', days: 12, count: 30,
+      preview: [
+        {time: '2028-02-03T08:00:00' + suffix, text: '长内容\n'.repeat(100)},
+        {time: '2028-02-03T09:00:00' + suffix, text: '同日追加'},
+        {time: '2028-02-29T12:00:00' + suffix, text: id + ' 目标'},
+      ],
+    }],
+  })
+  const page = await fixture(t, {
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json: {topics: [topic('A'), topic('B'), topic('UTC', 'Z')]}})
+      return true
+    },
+  })
+  await page.locator('[data-view=months]').click()
+  const sections = page.locator('#records section')
+  await sections.nth(2).waitFor()
+  const target = sections.nth(1)
+  const index = target.getByText('按预览日期跳转', {exact: true})
+  assert.equal(await index.count(), 1)
+  assert.equal(await sections.nth(2).getByText('按预览日期跳转').count(), 0)
+  await page.locator('#toggleAppendTime').click()
+  await index.click()
+  const buttons = target.locator('article button')
+  assert.deepEqual(await buttons.allTextContents(), ['2028-02-03', '2028-02-29'])
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  const focused = target.locator('h3:focus')
+  assert.equal(await focused.innerText(), '2028-02-29')
+  assert.match(await focused.locator('+ p').innerText(), /^B 目标$/)
+  const box = await focused.boundingBox()
+  assert.ok(box.y >= -1 && box.y < page.viewportSize().height)
+  assert.equal(await target.locator('time:visible').count(), 0)
+  assert.equal(reads, 1)
+})
