@@ -2745,6 +2745,13 @@ test('DN-184: live reorder keeps a pending long record jump by ID until Enter', 
   await page.keyboard.press('Enter')
   assert.equal(await page.locator('#records section:has(h2:focus) article').getAttribute('data-topic'),'b')
 
+  // Native backward navigation lands on the last index item, a different namesake.
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await index.locator('button:focus').innerText(),'1. 观察')
+  await page.keyboard.press('Enter')
+  assert.equal(await page.locator('#records section:has(h2:focus) article').getAttribute('data-topic'),'b')
+  assert.equal(reads,2)
+
   await index.locator('summary').focus()
   await page.keyboard.press('Tab')
   topics = [topic('c'),topic('a')]

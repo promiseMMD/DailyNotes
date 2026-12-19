@@ -1567,8 +1567,11 @@ function pendingMonths(){
  return pending;
 }
 // Only reverse the jump while focus is still on its landing point.
+function isPreviewReturn(e){
+ return e.key==='Tab' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
+}
 records.addEventListener('keydown',e=>{
- if(e.key!=='Tab'||!e.shiftKey||e.ctrlKey||e.altKey||e.metaKey)return;
+ if(!isPreviewReturn(e))return;
  const target=e.target;
  if(!target.hasAttribute('data-jumped'))return;
  const row=target.closest('article'),section=row.closest('section');
@@ -1759,6 +1762,13 @@ async function show(which,automatic=false){
      if(typeof t.id==='string' && t.id.trim()){
       identifyIndexControl(jump,indexState,JSON.stringify([t.id]));
      }
+     // Return to the exact button that led here, even for identical titles.
+     heading.addEventListener('keydown',e=>{
+      if(!isPreviewReturn(e))return;
+      index.open=true;
+      jump.focus();
+      if(document.activeElement===jump)e.preventDefault();
+     });
      jump.addEventListener('click',()=>{
       records.querySelector('[data-jumped]')?.removeAttribute('data-jumped');
       heading.focus({preventScroll:true});
