@@ -2521,6 +2521,55 @@ test('DN-042: filter, compose and explicitly add a tag after a failed list reloa
   assert.deepEqual(posts,[expected,expected])
 })
 
+test('DN-042: a new tag after a duplicate requires reselection when the filter hides the target', async t => {
+  const target = {id:'note-a',title:'同名',folderPath:'甲 / 研究',revision:7}
+  const sibling = {id:'note-b',title:'同名',folderPath:'乙 / 研究',revision:9}
+  const posts = []
+  let reads = 0
+  const page = await workbench(t, {
+    async handle(route,req,path) {
+      if (path !== '/api/note-tags') return false
+      if (req.method() === 'GET') {
+        reads++
+        await route.fulfill({json:[sibling,target]})
+      } else if (req.method() === 'POST') {
+        posts.push(req.postDataJSON())
+        await route.fulfill({json:{changed:posts.length > 1}})
+      } else return false
+      return true
+    },
+  })
+  await page.getByRole('button',{name:'给笔记加标签'}).click()
+  const panel = page.getByRole('dialog',{name:'给笔记加标签'})
+  const picker = panel.getByLabel('选择笔记'), filter = panel.getByLabel('筛选笔记')
+  const tag = panel.getByLabel('新增标签'), submit = panel.getByRole('button',{name:'添加标签',exact:true})
+  const status = panel.getByRole('status')
+  await status.filter({hasText:'请选择笔记'}).waitFor()
+  await picker.selectOption({label:'同名 · '+target.folderPath})
+  await tag.fill('已有标签')
+  await submit.click()
+  await status.filter({hasText:'标签已存在'}).waitFor()
+  const first = {id:target.id,revision:target.revision,tag:'已有标签'}
+  assert.deepEqual(posts,[first])
+  assert.equal(await picker.inputValue(),target.id)
+  await tag.fill('新标签')
+  await filter.fill(sibling.folderPath)
+  assert.deepEqual(await picker.locator('option').evaluateAll(opts => opts.map(o => o.value)),['',sibling.id])
+  assert.equal(await picker.inputValue(),'')
+  assert.ok(await submit.isDisabled())
+  await tag.press('Enter')
+  await filter.fill('')
+  assert.equal(await picker.inputValue(),'')
+  assert.ok(await submit.isDisabled())
+  assert.equal(await tag.inputValue(),'新标签')
+  assert.deepEqual(posts,[first])
+  await picker.selectOption({label:'同名 · '+target.folderPath})
+  await submit.click()
+  await status.filter({hasText:'已添加，请重新读取'}).waitFor()
+  assert.deepEqual(posts,[first,{...first,tag:'新标签'}])
+  assert.equal(reads,1)
+})
+
 const richDocument = text => ({type:'doc',attrs:{v:2},
   content:[{type:'paragraph',content:[{type:'text',text}]}]})
 
