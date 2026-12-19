@@ -3522,12 +3522,15 @@ for (const uncertain of [false,true]) {
 }
 
 test('DN-187: a long record conflict keeps the draft until confirmed phone reload',
-  t => checkMonthConflict(t, 'entry'))
+  t => checkMonthConcurrentEdit(t, 'entry'))
 
 test('DN-186: live monthly summary update preserves the draft and stops writes on revision conflict',
-  t => checkMonthConflict(t, 'summary'))
+  t => checkMonthConcurrentEdit(t, 'summary'))
 
-async function checkMonthConflict(t, kind) {
+test('DN-011/DN-187: edits to different blocks in one month retain both phone and PC revisions',
+  t => checkMonthConcurrentEdit(t, 'entry', {editSibling:true}))
+
+async function checkMonthConcurrentEdit(t, kind, {editSibling=false} = {}) {
   const summary = kind === 'summary'
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
   const path = '/api/v3/months/'+topicId+'/'+monthKey
@@ -3537,21 +3540,32 @@ async function checkMonthConflict(t, kind) {
     revisionId:'revision-original',parentRevisionId:null,createdAtMs:time,occurredAtMs:time,
     editedAtMs:time,document:richDocument('相同原文')}
   const sibling = {...original,kind:'entry',dayKey,blockId:'block-sibling',revisionId:'revision-sibling'}
-  const phone = {...original,revisionId:'revision-phone',parentRevisionId:original.revisionId,
+  const phoneTarget = editSibling ? sibling : original
+  const phone = {...phoneTarget,revisionId:'revision-phone',parentRevisionId:phoneTarget.revisionId,
     editedAtMs:time+60000,document:richDocument('手机新版本')}
   const writes = []
-  let reads = 0, socket, changed = false
+  const current = new Map([[sibling.blockId,sibling],[original.blockId,original]])
+  let reads = 0, socket
   const page = await workbench(t, {
     topics, onSocket: ws => { socket = ws },
     async handle(route,req,url) {
       if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
         if (url === path) reads++
         await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),
-          syncState:'local_only',blocks:url === path ? [sibling,changed ? phone : original] : []}})
+          syncState:'local_only',blocks:url === path ? [...current.values()] : []}})
       } else if (req.method() === 'POST' && url === path+'/revisions') {
-        writes.push(req.postDataJSON())
-        changed = true
-        await route.fulfill({status:409,json:{error:'stale_revision'}})
+        const payload = req.postDataJSON()
+        writes.push(payload)
+        if (!summary && !editSibling) current.set(phone.blockId,phone)
+        const previous = current.get(payload.blockId)
+        if (!previous || previous.revisionId !== payload.parentRevisionId) {
+          await route.fulfill({status:409,json:{error:'stale_revision'}})
+        } else {
+          const {operationId,...revision} = payload
+          const block = {...previous,...revision,editedAtMs:time+120000}
+          current.set(block.blockId,block)
+          await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block}})
+        }
       } else return false
       return true
     },
@@ -3569,9 +3583,9 @@ async function checkMonthConflict(t, kind) {
   await body.click()
   await page.keyboard.press('Control+End')
   await page.keyboard.insertText('电脑草稿')
-  if (summary) {
+  if (summary || editSibling) {
     await page.clock.install()
-    changed = true
+    current.set(phone.blockId,phone)
     socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,
       kind:'updated',id:topicId,source:'local'}))
     await dialog.getByText('手机记录有更新，当前编辑内容已保留。',{exact:true}).waitFor()
@@ -3581,7 +3595,17 @@ async function checkMonthConflict(t, kind) {
     assert.deepEqual(writes,[])
   }
   await button('保存到手机').click()
-  await dialog.getByRole('alert').filter({hasText:'版本冲突'}).waitFor()
+  if (editSibling) {
+    await dialog.waitFor({state:'detached'})
+    await page.getByText('已保存到手机',{exact:true}).waitFor()
+    await row(sibling).getByText('手机新版本',{exact:true}).waitFor()
+    assert.equal(await target.locator('.rich-preview').innerText(),'相同原文电脑草稿')
+    assert.equal(await page.locator('.month-block').count(),2)
+    assert.deepEqual(await page.locator('.month-timeline .day-heading').allInnerTexts(),[dayKey])
+    assert.equal(reads,2)
+  } else {
+    await dialog.getByRole('alert').filter({hasText:'版本冲突'}).waitFor()
+  }
   if (summary) await page.clock.fastForward(5000)
   assert.equal(writes.length,1)
   assert.equal(writes[0].kind,kind)
@@ -3589,6 +3613,13 @@ async function checkMonthConflict(t, kind) {
   assert.equal(writes[0].blockId,original.blockId)
   assert.equal(writes[0].parentRevisionId,original.revisionId)
   assert.deepEqual(writes[0].document,richDocument('相同原文电脑草稿'))
+  if (editSibling) {
+    assert.equal(writes[0].deleted,false)
+    assert.equal(writes[0].occurredAtMs,time)
+    const prior = [original.revisionId,sibling.revisionId,phone.revisionId]
+    assert.ok(writes[0].revisionId && !prior.includes(writes[0].revisionId))
+    return
+  }
   const reload = button('重新读取手机版本')
   for (const confirm of [false,true]) {
     assert.equal(await body.innerText(),'相同原文电脑草稿')
