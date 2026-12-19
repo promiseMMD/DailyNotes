@@ -898,7 +898,8 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <section id="pair"><h2>连接手机</h2><p>请在手机 DailyNotes 里确认本次配对。</p>
 <button id="pairButton">请求连接</button><p id="pairState"></p></section>
 <section id="workspace" hidden><p id="conn">已连接手机</p><p><a href="/lan-editor/">打开日记与长期记录工作台</a></p><p id="lastSync" class="notice">准备建立实时连接…</p><nav>
-<button data-view="diaries">普通日记</button><button data-view="months">长期记录（只读）</button></nav>
+<button data-view="diaries">普通日记</button><button data-view="months">长期记录（只读）</button>
+<button id="toggleAppendTime" hidden>隐藏追加时间</button></nav>
 <section id="editZone"><h2 id="editHeading">新建普通日记</h2>
 <label>标题<input id="editTitle" maxlength="200" autocomplete="off"></label>
 <label>正文（本阶段仅支持无格式文本）<textarea id="editText" rows="9" maxlength="200000"></textarea></label>
@@ -1088,7 +1089,7 @@ async function api(url,opts){const r=await fetch(url,{cache:'no-store',credentia
 function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>show(currentView),150)}
 function resetListSession(){
  ++generation;++openSerial;authorized=false;
- clear(records);closeConnection();
+ toggleAppendTime.hidden=true;clear(records);closeConnection();
  q('workspace').hidden=true;q('pair').hidden=false;
  q('pairState').textContent='请重新连接手机';
 }
@@ -1173,6 +1174,13 @@ function connectEvents(){
  };
  ws.onerror=()=>{ws.close()};
 }
+const toggleAppendTime=q('toggleAppendTime');
+let showAppendTime=true;
+toggleAppendTime.addEventListener('click',()=>{
+ showAppendTime=!showAppendTime;
+ for(const time of records.querySelectorAll('time'))time.hidden=!showAppendTime;
+ toggleAppendTime.textContent=showAppendTime?'隐藏追加时间':'显示追加时间';
+});
 function validTopic(t){
  return typeof t?.title==='string' && Array.isArray(t.months) && t.months.every(m=>
   typeof m?.month==='string' && m.month.trim() &&
@@ -1183,6 +1191,7 @@ function validTopic(t){
 async function show(which){
  if(!authorized)return;
  if(which!==currentView){
+  toggleAppendTime.hidden=true;
   ++openSerial; // Ignore diary reads started before the category switch.
   clear(records);
  }
@@ -1203,7 +1212,24 @@ async function show(which){
   if(which==='diaries'){
    for(const d of data.items){const div=document.createElement('article');div.className='entry';paragraph(d.title||'无标题',div,'strong');paragraph(d.preview||'',div);paragraph(d.date||'',div,'time');div.style.cursor='pointer';div.addEventListener('click',()=>{if(writeBusy){updateEditor('正在保存，请先完成保存后再切换');return}if(dirty&&!confirm('有未保存的编辑，确定放弃吗？'))return;clearTimeout(autoSaveTimer);openEntry(d.id,dirty)});records.append(div)}
   }else{
-   for(const t of data.topics){const top=document.createElement('section');paragraph(t.title,top,'h2');for(const m of t.months){const row=document.createElement('article');row.className='entry';paragraph(m.month+' · '+m.days+'天 · '+m.count+'条',row,'strong');for(const p of m.preview)paragraph(p.time+' '+p.text,row);top.append(row)}records.append(top)}
+   for(const t of data.topics){
+    const top=document.createElement('section');
+    paragraph(t.title,top,'h2');
+    for(const m of t.months){
+     const row=document.createElement('article');
+     row.className='entry';
+     paragraph(m.month+' · '+m.days+'天 · '+m.count+'条',row,'strong');
+     for(const p of m.preview){
+      const line=paragraph('',row);
+      const time=paragraph(p.time+' ',line,'time');
+      time.hidden=!showAppendTime;
+      line.append(p.text);
+     }
+     top.append(row);
+    }
+    records.append(top);
+   }
+   toggleAppendTime.hidden=!records.querySelector('time');
   }
   q('lastSync').textContent='已连接手机 · 内容已刷新 '+new Date().toLocaleTimeString();
  }catch(e){
