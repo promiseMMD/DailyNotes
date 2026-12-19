@@ -2251,6 +2251,48 @@ for (const mode of ['newer phone edit','own update','newer phone edit with draft
   })
 }
 
+test('DN-184/DN-187: undoing an over-limit paste restores the confirmed diary without a write or discard prompt', async t => {
+  const text = ('中'.repeat(83)+'\n').repeat(799)+'中'.repeat(81)+'🚀'
+  assert.equal(Buffer.byteLength(text),199997)
+  const diary = {id:'a',title:'字节边界',text,editable:true,revision:'a'.repeat(64)}
+  const page = await fixture(t, {
+    diaries:[{id:diary.id,title:diary.title,preview:'合成',date:'2027-01-01'}],
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/a') return false
+      await route.fulfill({json:diary})
+      return true
+    },
+  })
+  const body = page.locator('#editText'), status = page.locator('#editStatus')
+  const warning = page.locator('#lengthWarning')
+  const writes = []
+  page.on('request', req => { if (req.method() !== 'GET') writes.push(req.method()) })
+  await page.locator('[data-diary-id=a]').click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  // Copy the final four-byte character from this synthetic diary.
+  await body.press('Control+End')
+  await page.keyboard.press('Shift+ArrowLeft')
+  await page.keyboard.press('Control+c')
+  await page.keyboard.press('Control+End')
+  await page.keyboard.press('Control+v')
+  assert.ok(await body.inputValue() === text+'🚀')
+  assert.match(await warning.innerText(), /200001\/200000 字节/)
+  await page.clock.runFor(2500)
+  await body.press('Control+z')
+  assert.ok(await body.inputValue() === text)
+  assert.equal(await warning.textContent(),'')
+  assert.match(await status.innerText(), /无待保存修改/)
+  await page.clock.runFor(2500)
+  assert.deepEqual(writes,[])
+  const prompts = []
+  page.on('dialog', async dialog => { prompts.push(dialog.type()); await dialog.dismiss() })
+  await page.locator('#newEntry').click()
+  assert.deepEqual(prompts,[])
+  assert.equal(await body.inputValue(),'')
+})
+
 test('DN-184/DN-187: multiline plain-text paste replaces only the selected line and survives reload', async t => {
   const mixed = '中文与 English 👩🏽‍💻\n\n  第二段 📝\n末行🚀'
   const expected = '前文\n'+mixed+'\n后文'
