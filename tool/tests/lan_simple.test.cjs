@@ -1235,3 +1235,76 @@ test('DN-187: failed reopen keeps the draft and conflict visible until a valid p
   assert.equal(writes.length, 2)
   assert.deepEqual(writes[1], {title:latest.title,text:'新版本上的修改',revision:latest.revision})
 })
+
+test('DN-184: live preview refresh preserves a mouse selection only in unchanged original text', async t => {
+  const entry = (hour,text) => ({time:'2027-01-01T'+hour+':00:00.000',text})
+  const topic = id => ({id,title:'同名',months:[{month:'2027-01',days:1,count:2,
+    preview:[entry('09','前文'),entry('10','开头 原文片段 结尾')]}]})
+  const a = topic('a'), b = topic('b')
+  let topics = [a,b], socket, reads = 0
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics}})
+      return true
+    },
+  })
+  await page.locator('[data-view=months]').click()
+  const line = page.locator('article[data-topic=a] p').filter({hasText:'原文片段'})
+  await line.scrollIntoViewIfNeeded()
+  const box = await line.evaluate(p => {
+    const range = new Range()
+    range.setStart(p.lastChild,3)
+    range.setEnd(p.lastChild,7)
+    const {left,right,top,height} = range.getBoundingClientRect()
+    return {left,right,y:top+height/2}
+  })
+  await page.mouse.move(box.right-1,box.y)
+  await page.mouse.down()
+  await page.mouse.move(box.left+1,box.y,{steps:10})
+  await page.mouse.up()
+  const selected = () => page.evaluate(() => {
+    const s = getSelection()
+    return [s.toString(),s.anchorNode?.parentElement?.closest('article')?.dataset.topic,s.anchorOffset,s.focusOffset]
+  })
+  const expected = ['原文片段','a',7,3]
+  assert.deepEqual(await selected(),expected)
+  async function refresh(marker) {
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:reads,id:'a',kind:'updated'}))
+    await page.locator('article[data-topic=a] p').filter({hasText:marker}).waitFor()
+  }
+  topics = [b,a]
+  const month = a.months[0]
+  month.preview.push(entry('11','刚追加'))
+  month.count++
+  await refresh('刚追加')
+  assert.deepEqual(await selected(),expected)
+  month.preview[1].text = '开头 已经修改 结尾'
+  await refresh('已经修改')
+  assert.equal((await selected())[0], '')
+  // A forward selection spanning all three entries must also match in between.
+  const lines = page.locator('article[data-topic=a] p')
+  await lines.last().scrollIntoViewIfNeeded()
+  const points = await lines.evaluateAll(nodes => [nodes[0],nodes[2]].map(p => {
+    const range = new Range()
+    range.selectNodeContents(p.lastChild)
+    const {left,right,top,height} = range.getBoundingClientRect()
+    return {left,right,y:top+height/2}
+  }))
+  await page.mouse.move(points[0].left+1,points[0].y)
+  await page.mouse.down()
+  await page.mouse.move(points[1].right-1,points[1].y,{steps:10})
+  await page.mouse.up()
+  const across = await selected()
+  assert.match(across[0], /前文.*已经修改.*刚追加/s)
+  topics = [a,b]
+  await refresh('已经修改')
+  await page.locator('#records article').first().filter({hasText:'刚追加'}).waitFor()
+  assert.deepEqual(await selected(),across)
+  month.preview[1].text = '中间段落变化'
+  await refresh('中间段落变化')
+  assert.equal((await selected())[0], '')
+  assert.equal(reads,5)
+})

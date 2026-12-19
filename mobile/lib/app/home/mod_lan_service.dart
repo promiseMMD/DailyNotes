@@ -1451,8 +1451,7 @@ function validTopic(t){
 }
 // Preview entries have no block ID. Only follow a unique, unchanged paragraph
 // (including its phone timestamp) in the same topic and month across one redraw.
-function previewReadingPosition(){
- const line=document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('article[data-topic] > p');
+function previewMatcher(line){
  if(!line || !records.contains(line) || !line.querySelector('time').textContent.trim())return null;
  const {topic,month}=line.parentElement.dataset;
  function match(){
@@ -1462,11 +1461,45 @@ function previewReadingPosition(){
   const lines=[...rows[0].querySelectorAll('p')].filter(p=>p.isEqualNode(line));
   return lines.length===1?lines[0]:null;
  }
- if(!match())return null;
+ return match()===line?match:null;
+}
+function previewReadingPosition(){
+ const line=document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('article[data-topic] > p');
+ const match=previewMatcher(line);
+ if(!match)return null;
  const top=line.getBoundingClientRect().top;
  return ()=>{
   const current=match();
   if(current)window.scrollBy(0,current.getBoundingClientRect().top-top);
+ };
+}
+function previewSelection(){
+ const selection=window.getSelection();
+ if(!selection || selection.isCollapsed || selection.rangeCount!==1)return null;
+ const range=selection.getRangeAt(0);
+ const {startContainer:start,endContainer:end,startOffset,endOffset}=range;
+ const first=start.parentElement?.closest('article[data-topic] > p');
+ const last=end.parentElement?.closest('article[data-topic] > p');
+ // Only body text endpoints in one month. Never reselect across a changed entry.
+ if(!first || !last || first.parentElement!==last.parentElement ||
+    first.lastChild!==start || last.lastChild!==end ||
+    start.nodeType!==Node.TEXT_NODE || end.nodeType!==Node.TEXT_NODE)return null;
+ const findStart=previewMatcher(first);
+ const findEnd=first===last?findStart:previewMatcher(last);
+ if(!findStart || !findEnd)return null;
+ const backwards=selection.anchorNode===end && selection.anchorOffset===endOffset;
+ return ()=>{
+  const a=findStart(), b=findEnd();
+  if(!a || !b)return;
+  let old=first, current=a;
+  while(old!==last){
+   old=old.nextElementSibling;
+   current=current.nextElementSibling;
+   if(!current || !current.isEqualNode(old))return;
+  }
+  if(current!==b)return;
+  if(backwards)selection.setBaseAndExtent(b.lastChild,endOffset,a.lastChild,startOffset);
+  else selection.setBaseAndExtent(a.lastChild,startOffset,b.lastChild,endOffset);
  };
 }
 async function show(which,automatic=false){
@@ -1489,7 +1522,9 @@ async function show(which,automatic=false){
   if(which==='months' && (!Array.isArray(data?.topics) || !data.topics.every(validTopic))){
    throw Error('长期记录列表不完整');
   }
-  const reading=automatic && which==='months'?previewReadingPosition():null;
+  const livePreview=automatic && which==='months';
+  const reading=livePreview?previewReadingPosition():null;
+  const reselect=livePreview?previewSelection():null;
   const previous=records.querySelector('[data-jumped]');
   const bounds=previous?.getBoundingClientRect();
   const restore=previous && ((!reading && document.activeElement.matches('[data-view=months]')) ||
@@ -1637,6 +1672,7 @@ async function show(which,automatic=false){
      return;
     }
    }
+   reselect?.();
   }
   q('lastSync').textContent=(which==='diaries'?'普通日记':'长期记录')+'列表已刷新 '+new Date().toLocaleTimeString();
  }catch(e){
