@@ -1103,13 +1103,13 @@ async function checkBoundDiary(ws,check){
  if(!id || editorReadOnly)return;
  try{
   const d=await api('/api/diaries/'+encodeURIComponent(id));
-  if(check && pendingUpdate!==check)return;
+  if(pendingUpdate!==check)return;
   if(socket!==ws || editorReadOnly || serial!==bindingSerial || id!==openedId ||
      !validDiary(d,id) || d.revision===openedRevision)return;
   if(dirty)pauseForConflict();
   else if(!writeBusy && load===openSerial)bindDiary(d);
  }catch(e){
-  if((!check || pendingUpdate===check) && socket===ws && !editorReadOnly && serial===bindingSerial && id===openedId && missingDiary(e)){
+  if(pendingUpdate===check && socket===ws && !editorReadOnly && serial===bindingSerial && id===openedId && missingDiary(e)){
    stopUnavailableEntry('手机端原日记不可用');
   }
  }
@@ -1392,7 +1392,8 @@ function connectEvents(){
   if(payload.type==='welcome'){
    if(epoch!==payload.epoch){epoch=payload.epoch;cursor=Number(payload.sequence)||0;scheduleRefresh()}
   }else if(payload.type==='reset'){
-   if(editorReadOnly)refreshReadOnlyDiary(ws);else checkBoundDiary(ws);
+   // A subsequent update must supersede this read before it can rebind the diary.
+   if(editorReadOnly)refreshReadOnlyDiary(ws);else checkLiveUpdate(ws);
    epoch=payload.epoch;cursor=Math.max(cursor,Number(payload.sequence)||0);scheduleRefresh();
   }else if(payload.type==='invalidate'){
    if(payload.epoch!==epoch){epoch=payload.epoch;cursor=0;scheduleRefresh()}

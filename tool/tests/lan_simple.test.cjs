@@ -1983,3 +1983,45 @@ test('DN-187: a phone read-only rejection stops queued saves and keeps the lates
   assert.ok(await title.isEditable())
   assert.ok(await body.isEditable())
 })
+
+test('DN-186: a reconnect reset cannot supersede a newer phone edit in flight', {timeout:12000}, async t => {
+  const diary = {id:'a',title:'同一篇',editable:true}
+  const version = (key,text) => ({json:{...diary,text,revision:key.repeat(64)}})
+  const sockets = [], pending = []
+  const routes = [0,1].map(() => new Promise(resolve => pending.push(resolve)))
+  let reads = 0
+  const page = await fixture(t, {
+    diaries:[{id:'a',title:diary.title,preview:'摘要',date:'2027-01-01'}],
+    onSocket: ws => sockets.push(ws),
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/a') return false
+      if (++reads === 1) await route.fulfill(version('a','原文'))
+      else pending[reads-2](route)
+      return true
+    },
+  })
+  await page.locator('[data-diary-id=a]').click()
+  await page.locator('#editStatus').filter({hasText:'已载入'}).waitFor()
+  await sockets[0].close({code:1000})
+  await page.getByText(/实时连接中断/).waitFor()
+  await page.getByText('已连接实时同步通道',{exact:true}).waitFor()
+  const ws = sockets[1]
+  const send = data => ws.send(JSON.stringify({epoch:'fixture',sequence:1,...data}))
+  send({type:'welcome'})
+  send({type:'reset',reason:'replay_window_expired'})
+  const reset = await routes[0]
+  send({type:'invalidate',sequence:2,kind:'updated',id:'a'})
+  const update = await routes[1]
+  async function reply(route, data) {
+    const response = page.waitForResponse('**/api/diaries/a')
+    await route.fulfill(data)
+    await (await response).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  }
+  await reply(reset,version('b','重连时的旧版本'))
+  await reply(update,version('c','手机最新版本'))
+  assert.equal(await page.locator('#editText').inputValue(),'手机最新版本')
+  assert.equal(await page.locator('[aria-current=true]').getAttribute('data-diary-id'),'a')
+  assert.equal(reads,3)
+  assert.equal(sockets.length,2)
+})
