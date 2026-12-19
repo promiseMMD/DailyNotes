@@ -969,6 +969,12 @@ async function saveEntry(){
    method:existing?'PUT':'POST',headers:{'content-type':'application/json','x-moodiary-csrf':csrf},
    body:JSON.stringify(input),
   });
+  if(!result || typeof result.id!=='string' || result.id!==id ||
+     typeof result.revision!=='string' || !/^[0-9a-f]{64}$/.test(result.revision)){
+    dirty=true;
+    updateEditor('仅本浏览器未提交草稿 · 手机回执无效，保存结果未确认，请勿刷新或关闭页面');
+    return;
+  }
   openedId=result.id;openedRevision=result.revision;pendingCreateId=null;
   const newerInput=draftSerial!==savingSerial;
   dirty=newerInput;loaded=true;
