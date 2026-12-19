@@ -1922,3 +1922,64 @@ for (const field of ['title','text']) {
     assert.match(await status.innerText(),/无待保存修改/)
   })
 }
+
+test('DN-187: a phone read-only rejection stops queued saves and keeps the latest draft', async t => {
+  const diary = {id:'a',title:'普通日记',text:'原文',revision:'a'.repeat(64),editable:true}
+  let release, reads = 0
+  const gate = new Promise(resolve => { release = resolve })
+  const writes = []
+  const page = await fixture(t, {
+    diaries:[{id:'a',title:diary.title,preview:'原文',date:'2027-01-01'}],
+    async handle(route, req, path) {
+      if (path !== '/api/diaries/a') return false
+      if (req.method() === 'GET') {
+        await route.fulfill({json:++reads === 1 ? diary :
+          {...diary,text:'手机富文本预览',editable:false,revision:'b'.repeat(64)}})
+        return true
+      }
+      if (req.method() !== 'PUT') return false
+      writes.push(req.postDataJSON())
+      await gate
+      await route.fulfill({status:409,json:{error:'complex_diary_read_only'}})
+      return true
+    },
+  })
+  const row = page.locator('[data-diary-id=a]'), status = page.locator('#editStatus')
+  const body = page.locator('#editText'), title = page.locator('#editTitle'), save = page.locator('#saveEntry')
+  await row.click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await body.fill('提交的草稿')
+  const pending = page.waitForRequest(r => r.method() === 'PUT')
+  await save.click()
+  await pending
+  await title.fill('电脑新标题')
+  await body.fill('等待期间的最新草稿')
+  release()
+  await status.filter({hasText:/保存失败|只读/}).waitFor()
+  await page.clock.runFor(2500)
+  await page.waitForTimeout(100)
+  assert.equal(writes.length,1)
+  assert.match(await status.innerText(),/只读/)
+  assert.doesNotMatch(await status.innerText(),/已保存/)
+  assert.ok(await save.isDisabled())
+  assert.ok(await title.isEnabled())
+  assert.ok(!await title.isEditable())
+  assert.ok(await body.isEnabled())
+  assert.ok(!await body.isEditable())
+  await body.press('Control+s')
+  page.once('dialog', d => d.dismiss())
+  await row.click()
+  assert.equal(reads,1)
+  assert.equal(await title.inputValue(),'电脑新标题')
+  assert.equal(await body.inputValue(),'等待期间的最新草稿')
+  page.once('dialog', d => d.accept())
+  await row.click()
+  await page.waitForFunction(() => document.querySelector('#editText').value === '手机富文本预览')
+  assert.ok(await save.isDisabled())
+  assert.equal(writes.length,1)
+  await page.locator('#newEntry').click()
+  assert.ok(await title.isEditable())
+  assert.ok(await body.isEditable())
+})

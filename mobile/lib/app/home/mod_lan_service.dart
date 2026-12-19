@@ -964,11 +964,12 @@ function checkLength(){
   issues.join('，')+'，超出手机保存上限。草稿已保留在本页，请缩短后保存。':'';
  return !issues.length;
 }
-function setReadOnly(lock,unavailable=false){
+function setReadOnly(lock,unavailable=false,keepDraft=false){
  composition=null;
  q('lengthWarning').textContent='';
  editorReadOnly=lock;
- editTitle.disabled=lock;
+ editTitle.disabled=lock&&!keepDraft;
+ editTitle.readOnly=lock&&keepDraft;
  editText.readOnly=lock;
  editText.disabled=unavailable;
  q('saveEntry').disabled=lock||writeBusy;
@@ -1238,6 +1239,13 @@ async function saveEntry(){
   }
   if(existing && missingDiary(e)){
     stopUnavailableEntry('手机端原日记不可用');
+    return;
+  }
+  if(existing && e.status===409 && e.code==='complex_diary_read_only'){
+    clearTimeout(autoSaveTimer);
+    // Keep both unsaved fields selectable until the user discards the draft.
+    setReadOnly(true,false,true);
+    updateEditor('保存失败：此日记在简易编辑器中已变为只读，已停止保存。请先复制本页未提交的草稿，再重新打开。');
     return;
   }
   // A create retry can conflict with a phone copy whose ACK was lost.
