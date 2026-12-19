@@ -937,9 +937,24 @@ function validDiary(d,id){
   typeof d.revision==='string' && /^[0-9a-f]{64}$/.test(d.revision) &&
   typeof d.title==='string' && typeof d.text==='string' && typeof d.editable==='boolean';
 }
+function markOpenDiary(){
+ const previous=records.querySelector('button[aria-current]');
+ if(previous){
+  previous.removeAttribute('aria-current');
+  previous.querySelector('small').remove();
+ }
+ if(!openedId)return;
+ for(const row of records.querySelectorAll('button[data-diary-id]')){
+  if(row.dataset.diaryId!==openedId)continue;
+  row.setAttribute('aria-current','true');
+  paragraph(' · 当前打开',row,'small');
+  break;
+ }
+}
 function bindDiary(d){
   ++bindingSerial;
   openedId=d.id;openedRevision=d.revision;loaded=true;dirty=false;revisionConflict=false;
+  markOpenDiary();
   editTitle.value=d.title;editText.value=d.text;
   q('editHeading').textContent='编辑普通日记';
   setReadOnly(!d.editable);
@@ -1006,6 +1021,7 @@ function newEntry(){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再新建');return}
  ++openSerial;clearTimeout(autoSaveTimer);
  openedId=null;openedRevision=null;pendingCreateId=null;loaded=true;dirty=false;revisionConflict=false;
+ markOpenDiary();
  editTitle.value='';editText.value='';q('editHeading').textContent='新建普通日记';
  setReadOnly(false);updateEditor('请输入内容，然后保存到手机');
 }
@@ -1033,6 +1049,7 @@ async function saveEntry(){
   }
   ++bindingSerial;
   openedId=result.id;openedRevision=result.revision;pendingCreateId=null;
+  markOpenDiary();
   const newerInput=draftSerial!==savingSerial;
   dirty=newerInput;loaded=true;revisionConflict=false;
   updateEditor(newerInput?'已保存此前内容；保存期间的新输入仍待保存':'已保存至手机 · WebDAV 同步需在手机上手动发起');
@@ -1256,6 +1273,7 @@ async function show(which){
     records.append(row);
     if(d.id===focusedId)row.focus();
    }
+   markOpenDiary();
   }else{
    for(const t of data.topics){
     const top=document.createElement('section');
