@@ -964,6 +964,10 @@ let editorReadOnly=false, draftSerial=0, bindingSerial=0, openSerial=0, autoSave
 const editorZone=q('editZone'),editStatus=q('editStatus');
 let editTitle=q('editTitle'),editText=q('editText');
 function updateEditor(text){if(editStatus.textContent!==text)editStatus.textContent=text}
+const uuidPattern='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx';
+function diaryJson(draft,id){
+ return JSON.stringify(openedId?{...draft,revision:openedRevision}:{...draft,id});
+}
 // Match ModLanWriteSafety: Dart String.length for titles, UTF-8 bytes for text.
 const utf8=new TextEncoder();
 function checkLength(focusInvalid=false){
@@ -974,10 +978,16 @@ function checkLength(focusInvalid=false){
  const issues=[];
  if(titleOver)issues.push('标题 '+title+'/200 个 UTF-16 代码单元');
  if(textOver)issues.push('正文 '+bytes+'/200000 字节（UTF-8）');
+ if(!issues.length){
+  // _readJson counts the entire escaped request. Size a new UUID without
+  // marking an unsent draft as a create awaiting acknowledgement.
+  const size=utf8.encode(diaryJson(draft,pendingCreateId||uuidPattern)).length;
+  if(size>262144)issues.push('保存请求 '+size+'/262144 字节（含换行、引号等转义）');
+ }
  q('lengthWarning').textContent=issues.length?
   issues.join('，')+'，超出手机保存上限。草稿已保留在本页，请缩短后保存。':'';
  if(focusInvalid && issues.length){
-  if(textOver && (!titleOver || document.activeElement===editText))editText.focus();
+  if(!titleOver || (textOver && document.activeElement===editText))editText.focus();
   else editTitle.focus();
  }
  return !issues.length;
@@ -1191,9 +1201,8 @@ async function checkLiveUpdate(ws){
 }
 function makeUuid(){
  const random=()=>Math.floor(Math.random()*16);
- const pieces='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx';
  // This is an idempotency identifier, never an authentication token.
- return pieces.replace(/[xy]/g,c=>{const r=random();return(c==='x'?r:((r&3)|8)).toString(16)});
+ return uuidPattern.replace(/[xy]/g,c=>{const r=random();return(c==='x'?r:((r&3)|8)).toString(16)});
 }
 function reportOpenFailure(reason){
  updateEditor('打开失败：'+reason+(revisionConflict?'。'+conflictNotice:''));
@@ -1278,7 +1287,6 @@ async function saveEntry(manual=false){
  const existing=!!openedId;const id=openedId||(pendingCreateId||(pendingCreateId=makeUuid()));
  const saveSession=csrf;
  const input=draftValues();
- if(existing)input.revision=openedRevision;else input.id=id;
  updateEditor('正在保存到手机…');
  // Match LanClient's 30s deadline. Aborting the wait cannot undo a phone commit.
  const controller=new AbortController();
@@ -1287,7 +1295,7 @@ async function saveEntry(manual=false){
   const result=await api('/api/diaries'+(existing?'/'+encodeURIComponent(id):''),{
    signal:controller.signal,
    method:existing?'PUT':'POST',headers:{'content-type':'application/json','x-moodiary-csrf':saveSession},
-   body:JSON.stringify(input),
+   body:diaryJson(input,id),
   });
   if(editorReadOnly)return; // A committed deletion supersedes this pending save.
   if(!result || typeof result.id!=='string' || result.id!==id ||
@@ -1345,6 +1353,11 @@ async function saveEntry(manual=false){
   }
   if(existing && e.status===409 && e.code==='complex_diary_read_only'){
     lockReadOnlyDraft('保存失败：此日记在简易编辑器中已变为只读');
+    return;
+  }
+  if(e.status===422 && (e.code==='invalid_title' || e.code==='invalid_body')){
+    const field=e.code==='invalid_title'?'标题':'正文';
+    updateEditor('保存失败，手机未接受上次提交的'+field+'。草稿仍在本页，请检查后重试。');
     return;
   }
   // A create retry can conflict with a phone copy whose ACK was lost.

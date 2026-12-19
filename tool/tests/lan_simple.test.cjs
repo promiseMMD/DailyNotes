@@ -793,6 +793,116 @@ for (const field of ['title', 'text']) {
   })
 }
 
+for (const method of ['POST','PUT']) {
+  test('DN-187: count the escaped diary request before saving by '+method, async t => {
+    const id = '11111111-1111-4111-8111-111111111111'
+    const revision = 'a'.repeat(64), title = '记录😀'
+    const create = method === 'POST'
+    const target = '/api/diaries' + (create ? '' : '/'+id)
+    const writes = []
+    const page = await fixture(t, {
+      diaries:[{id, title, preview:'原文', date:'2026-01-01'}],
+      async handle(route, req, path) {
+        if (path !== target) return false
+        if (!create && req.method() === 'GET') {
+          await route.fulfill({json:{id, revision, title, text:'原文', editable:true}})
+        } else if (req.method() === method) {
+          const size = req.postDataBuffer().length, data = req.postDataJSON()
+          writes.push({size,data})
+          await route.fulfill(size > 262144 ? {status:413,json:{error:'request_too_large'}} :
+            {json:{id:create ? data.id : id, revision:'b'.repeat(64), title, text:data.text}})
+        } else return false
+        return true
+      },
+    })
+    const status = page.locator('#editStatus'), input = page.locator('#editText')
+    if (create) {
+      await page.locator('#newEntry').click()
+    } else {
+      await page.getByText(title,{exact:true}).click()
+      await status.filter({hasText:'已载入'}).waitFor()
+    }
+    await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+    if (create) await page.locator('#editTitle').fill(title)
+    // Each quote is one byte in the text but two on the wire.
+    const envelope = create ? {title,text:'',id} : {title,text:'',revision}
+    const budget = 262144 - Buffer.byteLength(JSON.stringify(envelope))
+    const exact = '"'.repeat(Math.floor(budget/2)) + 'x'.repeat(budget%2)
+    const over = exact+'x'
+    assert.ok(Buffer.byteLength(over) < 200000)
+    await input.fill(over)
+    await page.clock.runFor(2100)
+    await page.locator('#saveEntry').click()
+    await page.locator('#saveEntry:enabled').waitFor()
+    assert.ok(await input.inputValue() === over)
+    assert.doesNotMatch(await status.innerText(), /已保存/)
+    assert.deepEqual(writes.map(w=>w.size), [], await status.innerText())
+    assert.match(await page.locator('#lengthWarning').innerText(), /262145.*262144/)
+    assert.ok(await input.evaluate(el => document.activeElement === el))
+    await input.fill(exact)
+    assert.equal(await page.locator('#lengthWarning').textContent(),'')
+    if (create) await page.keyboard.press('Control+s')
+    else await page.clock.runFor(2100)
+    await status.filter({hasText:'已保存至手机'}).waitFor()
+    await page.clock.runFor(2200)
+    assert.deepEqual(writes.map(w=>w.size), [262144])
+    assert.ok(writes[0].data.text === exact)
+    assert.equal(writes[0].data.title,title)
+    if (create) {
+      assert.match(writes[0].data.id,/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+      assert.notEqual(writes[0].data.id,id)
+    } else assert.equal(writes[0].data.revision,revision)
+  })
+}
+
+for (const [code,field,label] of [['invalid_title','title','标题'],['invalid_body','text','正文']]) {
+  test('DN-020/DN-187: correct a phone-rejected new diary after '+code, async t => {
+    const posts = [], accepted = []
+    const page = await fixture(t, {
+      async handle(route, req, path) {
+        if (path !== '/api/diaries' || req.method() !== 'POST') return false
+        const data = req.postDataJSON()
+        posts.push(data)
+        // Inject a definite phone refusal independently of the browser's local limits.
+        if (posts.length === 1) await route.fulfill({status:422,json:{error:code}})
+        else {
+          accepted.push(data)
+          await route.fulfill({json:{...data,revision:'a'.repeat(64)}})
+        }
+        return true
+      },
+    })
+    await page.locator('#newEntry').click()
+    await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+    const title = page.locator('#editTitle'), text = page.locator('#editText')
+    const status = page.locator('#editStatus')
+    await title.fill('新标题')
+    await text.fill('第一行\n第二行😀')
+    await page.locator('#saveEntry').click()
+    await status.filter({hasText:'保存失败'}).waitFor()
+    await page.clock.runFor(2200)
+    const refusal = await status.innerText()
+    assert.doesNotMatch(refusal, /已保存|未确认/)
+    assert.equal(await page.locator('#editHeading').innerText(),'新建普通日记')
+    assert.equal(await title.inputValue(),'新标题')
+    assert.equal(await text.inputValue(),'第一行\n第二行😀')
+    assert.equal(posts.length,1)
+    assert.deepEqual(posts[0],{id:posts[0].id,title:'新标题',text:'第一行\n第二行😀'})
+    assert.equal(accepted.length,0)
+    await (field === 'title' ? title : text).fill('已修正')
+    await page.keyboard.press('Control+s')
+    await status.filter({hasText:'已保存至手机'}).waitFor()
+    await page.clock.runFor(2200)
+    assert.equal(posts.length,2)
+    assert.ok(posts[0].id)
+    assert.deepEqual(accepted,[{...posts[0],[field]:'已修正'}])
+    assert.equal(await page.locator('#editHeading').innerText(),'编辑普通日记')
+    assert.ok(refusal.includes(label),refusal)
+  })
+}
+
 for (const field of ['title', 'text']) {
   test('DN-187: block blank diary creation until ' + field + ' is supplied', async t => {
     const writes = []
