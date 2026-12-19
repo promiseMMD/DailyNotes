@@ -1267,6 +1267,46 @@ test('DN-187: manual list recovery keeps the draft and reports the live channel 
   assert.doesNotMatch(await page.locator('#editStatus').innerText(), /已保存/)
 })
 
+test('DN-186/DN-187: phone date change moves the open legacy diary behind its namesake', async t => {
+  const original = {id:'a',title:'同名',preview:'甲正文',date:'2026-03-01T09:12:13.456'}
+  const sibling = {...original,id:'b',preview:'乙正文',date:'2026-02-28T09:12:13.456'}
+  const moved = {...original,date:'2026-02-27T09:12:13.456'}
+  let socket, changed = false, lists = 0, details = 0
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async diaries(route) {
+      lists++
+      // The phone orders the list by diary time, not by last modification.
+      await route.fulfill({json:{items:changed?[sibling,moved]:[original,sibling]}})
+    },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/a') return false
+      details++
+      await route.fulfill({json:{id:original.id,title:original.title,text:original.preview,
+        editable:false,revision:(changed?'c':'a').repeat(64)}})
+      return true
+    },
+  })
+  const rows = page.locator('#records button.entry')
+  const current = page.locator('#records [aria-current=true]')
+  await rows.first().click()
+  await page.locator('#editStatus').filter({hasText:'禁止编辑'}).waitFor()
+  assert.equal(await current.locator('time').innerText(),original.date)
+  changed = true
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:original.id,kind:'updated'}))
+  await page.locator('#editStatus').filter({hasText:'已从手机刷新正文'}).waitFor()
+  await current.locator('time').filter({hasText:moved.date}).waitFor()
+  assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(row =>
+    [row.dataset.diaryId,row.querySelector('time').textContent])),[[sibling.id,sibling.date],[original.id,moved.date]])
+  await page.locator('#locateDiary').click()
+  assert.ok(await rows.last().evaluate(row => row === document.activeElement))
+  assert.equal(await current.getAttribute('data-diary-id'),original.id)
+  assert.equal(await page.locator('#editText').inputValue(),original.preview)
+  assert.equal(await page.locator('#editText').isEditable(),false)
+  assert.ok(await page.locator('#saveEntry').isDisabled())
+  assert.deepEqual([lists,details],[2,2])
+})
+
 test('DN-186/DN-187: phone rename to a namesake survives late list and previous diary reads', async t => {
   const a = {id:'a',title:'同名',text:'甲正文',editable:true,revision:'a'.repeat(64)}
   const b = {id:'b',title:'乙旧标题',text:'乙正文',editable:true,revision:'b'.repeat(64)}
