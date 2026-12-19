@@ -2476,25 +2476,29 @@ for (const [kind,reply,notice,committed = false] of [
   })
 }
 
-for (const scenario of ['confirmed absence','temporary detail failure','temporary detail failure then save conflict',
+for (const scenario of ['outside the latest 200 with valid detail','confirmed absence','temporary detail failure','temporary detail failure then save conflict',
   'temporary detail failure then missing on save']) {
   test('DN-187: simple diary reconnect with omitted row and '+scenario, async t => {
+    const capped = scenario === 'outside the latest 200 with valid detail'
     const missing = scenario === 'confirmed absence'
     const conflict = scenario === 'temporary detail failure then save conflict'
     const missingOnSave = scenario === 'temporary detail failure then missing on save'
     let rejectSave
     const pending = (conflict || missingOnSave) && new Promise(resolve => { rejectSave = resolve })
     const diary = {id:'a',title:'同名',text:'原文',revision:'a'.repeat(64),editable:true}
-    const items = ['a','b'].map(id => ({id,title:diary.title,preview:id,date:'2027-01-01'}))
+    const row = (id,day) => ({id,title:diary.title,preview:id,date:new Date(Date.UTC(2027,0,day)).toISOString()})
+    const items = capped
+      ? Array.from({length:200},(_,i) => row(i === 199 ? diary.id : 'd'+i,200-i))
+      : [row('a',2),row('b',1)]
     const writes = []
     let socket, reads = 0
     const page = await fixture(t, {
-      diaries:items,
+      diaries:route => route.fulfill({json:{items:items.slice(0,200)}}),
       onSocket: ws => { socket = ws },
       async handle(route,req,path) {
         if (path !== '/api/diaries/a') return false
         if (req.method() === 'GET') {
-          if (++reads === 1) await route.fulfill({json:diary})
+          if (++reads === 1 || capped) await route.fulfill({json:diary})
           else await route.fulfill(missing ? {status:404,json:{error:'diary_not_found'}} :
             {status:503,json:{error:'unavailable'}})
         } else if (req.method() === 'PUT') {
@@ -2521,17 +2525,25 @@ for (const scenario of ['confirmed absence','temporary detail failure','temporar
     await (await session).finished()
     await body.fill('离线草稿')
     // All snapshots omit A. Only its own detail response can confirm absence.
-    items.shift()
+    if (capped) items.unshift(row('b',201))
+    else items.shift()
     await page.clock.runFor(1200)
     await page.locator('#conn').filter({hasText:'已连接实时同步通道'}).waitFor()
     assert.notEqual(socket,previous)
     const detail = page.waitForResponse('**/api/diaries/a')
     socket.send(JSON.stringify({type:'reset',epoch:'new',sequence:0,reason:'new_or_unknown_cursor'}))
     const response = await detail
-    assert.equal(response.status(),missing ? 404 : 503)
+    assert.equal(response.status(),capped ? 200 : missing ? 404 : 503)
     await response.finished()
     await page.clock.runFor(400)
     await page.locator('[data-diary-id=a]').waitFor({state:'detached'})
+    if (capped) {
+      const rows = page.locator('#records button.entry')
+      assert.equal(await rows.count(),200)
+      assert.equal(await rows.first().getAttribute('data-diary-id'),'b')
+      assert.equal(await page.locator('#records [aria-current=true]').count(),0)
+      assert.ok(await page.locator('#locateDiary').isHidden())
+    }
     assert.equal(reads,2)
     assert.deepEqual(writes,[])
     assert.equal(await body.inputValue(),'离线草稿')
