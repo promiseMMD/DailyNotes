@@ -3982,7 +3982,7 @@ async function checkLongRecordReadback(t, incompleteReadback) {
   assert.equal(writes.length,2)
 }
 
-test('DN-187: switching to long records keeps a cancelled diary draft and drops only confirmed edits', async t => {
+async function diarySectionFixture(t) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', revision = 'a'.repeat(64)
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e3', monthKey = '2025-09'
   const dayKey = monthKey+'-08', time = Date.parse(dayKey+'T08:00:00Z')
@@ -3991,8 +3991,10 @@ test('DN-187: switching to long records keeps a cancelled diary draft and drops 
     occurredAtMs:time,editedAtMs:time,document:richDocument('长期记录原文')}
   const row = {id,title:'日记原题',date:dayKey,preview:'原文'}
   let phone = {id,title:row.title,revision,editable:true,document:richDocument(row.preview)}
-  const reads = [], writes = [], prompts = []
+  const reads = [], writes = []
+  let socket
   const page = await workbench(t,{
+    onSocket:ws => { socket = ws },
     diaries:[row],topics:[{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}],
     async handle(route,req,path) {
       if (path === '/api/v3/months/'+topicId+'/'+monthKey && req.method() === 'GET') {
@@ -4004,7 +4006,7 @@ test('DN-187: switching to long records keeps a cancelled diary draft and drops 
       else if (req.method() === 'PUT') {
         const payload = req.postDataJSON()
         writes.push(payload)
-        phone = {...phone,...payload,revision:'b'.repeat(64)}
+        phone = {...phone,...payload,revision:phone.revision === revision ? 'b'.repeat(64) : 'd'.repeat(64)}
         row.title = payload.title
       } else return false
       await route.fulfill({json:phone})
@@ -4014,6 +4016,55 @@ test('DN-187: switching to long records keeps a cancelled diary draft and drops 
   const button = name => page.getByRole('button',{name,exact:true})
   const body = page.locator('.ProseMirror[contenteditable=true]')
   const heading = page.getByLabel('日记标题')
+  function updatePhone(title,text,nextRevision) {
+    Object.assign(row,{title,preview:text})
+    phone = {...phone,title,document:richDocument(text),revision:nextRevision}
+  }
+  return {id,revision,page,button,body,heading,reads,writes,updatePhone,
+    notify:() => socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,
+      kind:'updated',id,source:'local'}))}
+}
+
+test('DN-187: a clean diary receives phone edits during long record browsing and rereads on reopen', async t => {
+  const {id,revision,page,button,body,heading,reads,writes,updatePhone,notify} = await diarySectionFixture(t)
+  const card = page.locator('.note')
+  const selected = page.locator('.note.selected strong')
+  const block = page.locator('[data-block-id="block-actual-01"]').filter({hasText:'长期记录原文'})
+  await card.click()
+  await body.getByText('原文',{exact:true}).waitFor()
+  await page.clock.setFixedTime(new Date('2025-09-08T08:00:00Z'))
+  await button('长期记录').click()
+  await block.waitFor()
+
+  const background = 'b'.repeat(64), latest = 'c'.repeat(64)
+  const detail = page.waitForResponse(r => new URL(r.url()).pathname === '/api/rich/diaries/'+id)
+  updatePhone('手机改题','后台更新正文',background)
+  notify()
+  assert.equal((await detail).status(),200)
+  await block.waitFor()
+  assert.equal(await button('长期记录').getAttribute('aria-pressed'),'true')
+  await button('普通日记').click()
+  await body.getByText('后台更新正文',{exact:true}).waitFor()
+  assert.equal(await selected.innerText(),'手机改题')
+  assert.equal(await heading.inputValue(),'手机改题')
+  assert.deepEqual(reads,[revision,background])
+
+  // A newer phone commit precedes its notification. Reopening must fetch it.
+  updatePhone('最新标题','重开时正文',latest)
+  await card.click()
+  await body.getByText('重开时正文',{exact:true}).waitFor()
+  assert.equal(await heading.inputValue(),'最新标题')
+  assert.deepEqual(reads,[revision,background,latest])
+  assert.deepEqual(writes,[])
+  await heading.fill('电脑续写')
+  await button('保存到手机').click()
+  await page.locator('.save-state').filter({hasText:'已保存到手机'}).waitFor()
+  assert.deepEqual(writes,[{title:'电脑续写',revision:latest,document:richDocument('重开时正文')}])
+})
+
+test('DN-187: switching to long records keeps a cancelled diary draft and drops only confirmed edits', async t => {
+  const {revision,page,button,body,heading,reads,writes} = await diarySectionFixture(t)
+  const prompts = []
   async function switchToRecords(discard) {
     page.once('dialog',dialog => {
       prompts.push(dialog.message())
