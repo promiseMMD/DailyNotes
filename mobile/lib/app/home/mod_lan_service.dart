@@ -1397,7 +1397,10 @@ function connectEvents(){
   if(payload.type==='welcome'){
    if(epoch!==payload.epoch){epoch=payload.epoch;cursor=Number(payload.sequence)||0;scheduleRefresh()}
   }else if(payload.type==='reset'){
-   if(entryRead && !entryRead.failed && entryRead.id===openedId){
+   if(writeBusy && openedId && !editorReadOnly){
+     // A reset can include our own PUT. Compare against the acknowledged revision.
+     updateDuringSave=ws;
+   }else if(entryRead && !entryRead.failed && entryRead.id===openedId){
      openEntry(openedId,entryRead.discardConfirmed,entryRead.source);
    }else if(editorReadOnly)refreshReadOnlyDiary(ws);else checkLiveUpdate(ws);
    epoch=payload.epoch;cursor=Math.max(cursor,Number(payload.sequence)||0);scheduleRefresh();

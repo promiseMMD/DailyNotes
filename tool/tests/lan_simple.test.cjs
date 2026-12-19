@@ -2188,8 +2188,8 @@ test('DN-187: deletion of an open diary supersedes its delayed successful PUT an
   assert.deepEqual(writes,[{title:original.title,text:'已提交的版本',revision:original.revision}])
 })
 
-for (const mode of ['newer phone edit','own update','newer phone edit with draft']) {
-  test('DN-187: live update before the save ACK - '+mode, async t => {
+for (const reset of [false,true]) for (const mode of ['newer phone edit','own update','newer phone edit with draft']) {
+  test('DN-187: live update before the save ACK - '+(reset?'reset: ':'')+mode, async t => {
     const original = {id:'a',title:'合成日记',text:'原文',editable:true,revision:'a'.repeat(64)}
     const saved = {...original,text:'电脑提交',revision:'b'.repeat(64)}
     const phone = mode === 'own update' ? saved : {...saved,text:'手机后续修改',revision:'c'.repeat(64)}
@@ -2221,9 +2221,19 @@ for (const mode of ['newer phone edit','own update','newer phone edit with draft
     await page.locator('#saveEntry').click()
     await put
     if (draft) await body.fill('电脑继续写')
+    if (reset) {
+      const previous = socket
+      await previous.close({code:1000})
+      await page.locator('#conn').filter({hasText:'实时连接中断'}).waitFor()
+      await page.locator('#conn').filter({hasText:'已连接实时同步通道'}).waitFor()
+      assert.notEqual(socket,previous)
+    }
     const refreshed = page.waitForResponse('**/api/diaries')
-    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
+    socket.send(JSON.stringify(reset
+      ? {type:'reset',epoch:'fixture',sequence:1,reason:'replay_window_expired'}
+      : {type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
     await refreshed
+    assert.doesNotMatch(await status.innerText(),/编辑冲突|已保存至手机/)
     assert.equal(reads,1)
     const checked = page.waitForResponse(r => r.request().method() === 'GET' && r.url().endsWith('/api/diaries/a'))
     release()
