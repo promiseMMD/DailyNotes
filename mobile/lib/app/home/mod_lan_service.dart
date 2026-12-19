@@ -1196,7 +1196,7 @@ function newEntry(){
  updateEditor(newEntryNotice);
 }
 async function saveEntry(){
- if(composition || writeBusy || !loaded || editorReadOnly)return;
+ if(!authorized || composition || writeBusy || !loaded || editorReadOnly)return;
  clearTimeout(autoSaveTimer);
  if(!checkLength())return;
  // Only create rejects blank diaries. Dart trim also treats U+0085 as whitespace.
@@ -1211,12 +1211,13 @@ async function saveEntry(){
  if(confirmed)confirmed.awaitingAck=true;
  writeBusy=true;q('saveEntry').disabled=true;
  const existing=!!openedId;const id=openedId||(pendingCreateId||(pendingCreateId=makeUuid()));
+ const saveSession=csrf;
  const input=draftValues();
  if(existing)input.revision=openedRevision;else input.id=id;
  updateEditor('正在保存到手机…');
  try{
   const result=await api('/api/diaries'+(existing?'/'+encodeURIComponent(id):''),{
-   method:existing?'PUT':'POST',headers:{'content-type':'application/json','x-moodiary-csrf':csrf},
+   method:existing?'PUT':'POST',headers:{'content-type':'application/json','x-moodiary-csrf':saveSession},
    body:JSON.stringify(input),
   });
   if(editorReadOnly)return; // A committed deletion supersedes this pending save.
@@ -1248,6 +1249,14 @@ async function saveEntry(){
   if(e instanceof TypeError || e instanceof SyntaxError ||
      e.name==='TimeoutError' || e.name==='AbortError'){
     updateEditor('仅本浏览器未提交草稿 · 手机保存结果未确认，请勿刷新或关闭页面');
+    return;
+  }
+  if(e.status===401 && e.code==='pairing_required'){
+    updateEditor('未提交草稿仍在本页，请核对内容后手动保存');
+    if(authorized && saveSession===csrf){
+      resetListSession();
+      q('pairState').textContent='请重新连接手机，未提交草稿仍在本页，请勿刷新或关闭页面';
+    }
     return;
   }
   if(existing && missingDiary(e)){

@@ -729,6 +729,62 @@ test('DN-016: live refresh keeps the open quarter and keyboard target by topic a
   assert.equal(reads, 3)
 })
 
+test('DN-191/DN-187: pairing_required during save returns to approval without resending the draft', async t => {
+  const original = {id:'a',title:'原日记',text:'手机正文',revision:'a'.repeat(64),editable:true}
+  const writes = []
+  let approved = false, requests = 0, release
+  const gate = new Promise(resolve => { release = resolve })
+  const page = await fixture(t, {
+    session: () => ({authorized:true,csrf:approved ? 'renewed' : 'initial'}),
+    diaries:[{id:'a',title:original.title,preview:original.text,date:'2027-01-01'}],
+    async handle(route,req,path) {
+      if (path === '/api/diaries/a' && req.method() === 'GET') {
+        await route.fulfill({json:original})
+      } else if (path === '/api/diaries/a' && req.method() === 'PUT') {
+        writes.push([req.headers()['x-moodiary-csrf'],req.postDataJSON()])
+        if (writes.length === 1) {
+          await gate
+          await route.fulfill({status:401,json:{error:'pairing_required'}})
+        } else await route.fulfill({json:{id:'a',revision:'b'.repeat(64)}})
+      } else if (path === '/api/pair/request' && req.method() === 'POST') {
+        requests++
+        await route.fulfill({status:202,json:{id:'pair',code:'123456'}})
+      } else if (path === '/api/pair/status' && req.method() === 'GET') {
+        approved = true
+        await route.fulfill({json:{state:'approved'}})
+      } else return false
+      return true
+    },
+  })
+  const body = page.locator('#editText'), save = page.locator('#saveEntry')
+  await page.locator('[data-diary-id=a]').click()
+  await page.locator('#editStatus').filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await body.fill('第一次输入')
+  const pending = page.waitForRequest(r => r.method() === 'PUT')
+  await save.click()
+  await pending
+  await body.fill('等待时的新输入')
+  release()
+  await page.waitForFunction(() => !document.querySelector('#saveEntry').disabled)
+  assert.ok(await page.locator('#workspace').isHidden())
+  assert.match(await page.locator('#pairState').innerText(),/重新连接.*未提交草稿/)
+  await page.clock.runFor(5000)
+  assert.deepEqual([requests,writes.length],[0,1])
+  await page.locator('#pairButton').click()
+  await page.locator('#pairState').filter({hasText:'123456'}).waitFor()
+  await page.clock.runFor(2100)
+  await page.locator('[data-diary-id=a][aria-current=true]').waitFor()
+  await page.clock.runFor(5000)
+  assert.equal(await body.inputValue(),'等待时的新输入')
+  assert.deepEqual([requests,writes.length],[1,1])
+  await save.click()
+  await page.locator('#editStatus').filter({hasText:'已保存至手机'}).waitFor()
+  const base = {title:original.title,revision:original.revision}
+  assert.deepEqual(writes,[['initial',{...base,text:'第一次输入'}],['renewed',{...base,text:'等待时的新输入'}]])
+})
+
 test('DN-191: retire a consumed pairing code when approval yields no session, then retry manually', async t => {
   let checks = 0, requests = 0, polls = 0, reads = 0
   const page = await fixture(t, {
