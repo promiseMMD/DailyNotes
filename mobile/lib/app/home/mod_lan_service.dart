@@ -919,7 +919,7 @@ let epoch=null, cursor=0, refreshTimer=null;
 let csrf='', openedId=null, openedRevision=null, pendingCreateId=null, loaded=false, dirty=false, writeBusy=false;
 let revisionConflict=false;
 const conflictNotice='编辑冲突：自动保存已暂停。当前电脑输入仍保留，请复制草稿或重新打开；不会覆盖手机内容。';
-let editorReadOnly=false, draftSerial=0, openSerial=0, autoSaveTimer=null;
+let editorReadOnly=false, draftSerial=0, bindingSerial=0, openSerial=0, autoSaveTimer=null;
 const editorZone=q('editZone'), editTitle=q('editTitle'),editText=q('editText'),editStatus=q('editStatus');
 function updateEditor(text){editStatus.textContent=text}
 function setReadOnly(lock){editorReadOnly=lock;editTitle.disabled=lock;editText.disabled=lock;q('saveEntry').disabled=lock||writeBusy}
@@ -927,6 +927,19 @@ function stopUnavailableEntry(reason){
  ++openSerial;clearTimeout(autoSaveTimer);
  setReadOnly(true);
  updateEditor(reason+'，已停止保存；当前内容仅保留在此页面');
+}
+function missingDiary(e){return e.status===404 && e.code==='diary_not_found'}
+async function checkAfterReset(ws){
+ // A list snapshot is capped at 200. Only the original ID can confirm absence.
+ const id=openedId, serial=bindingSerial;
+ if(!id || editorReadOnly)return;
+ try{
+  await api('/api/diaries/'+encodeURIComponent(id));
+ }catch(e){
+  if(socket===ws && !editorReadOnly && serial===bindingSerial && id===openedId && missingDiary(e)){
+   stopUnavailableEntry('手机端原日记不可用');
+  }
+ }
 }
 function makeUuid(){
  const random=()=>Math.floor(Math.random()*16);
@@ -951,13 +964,16 @@ async function openEntry(id,discardConfirmed=false){
     updateEditor('另一端可能已更改此日记，当前草稿仍保留，请比较后保存');
     return;
   }
+  ++bindingSerial;
   openedId=d.id;openedRevision=d.revision;loaded=true;dirty=false;revisionConflict=false;
   editTitle.value=d.title;editText.value=d.text;
   q('editHeading').textContent='编辑普通日记';
   setReadOnly(!d.editable);
   updateEditor(d.editable?'已载入 · 可安全编辑文字':'此日记包含富文本/图片等复杂内容，W4 为保护原始格式禁止编辑');
  }catch(e){
-  if(load===openSerial && draftAtOpen===draftSerial)updateEditor('打开失败：'+e.message);
+  if(load!==openSerial)return;
+  if(id===openedId && missingDiary(e))stopUnavailableEntry('手机端原日记不可用');
+  else if(draftAtOpen===draftSerial)updateEditor('打开失败：'+e.message);
  }
 }
 function newEntry(){
@@ -989,6 +1005,7 @@ async function saveEntry(){
     updateEditor('仅本浏览器未提交草稿 · 手机回执无效，保存结果未确认，请勿刷新或关闭页面');
     return;
   }
+  ++bindingSerial;
   openedId=result.id;openedRevision=result.revision;pendingCreateId=null;
   const newerInput=draftSerial!==savingSerial;
   dirty=newerInput;loaded=true;revisionConflict=false;
@@ -1003,7 +1020,7 @@ async function saveEntry(){
     updateEditor('仅本浏览器未提交草稿 · 手机保存结果未确认，请勿刷新或关闭页面');
     return;
   }
-  if(existing && e.message==='diary_not_found'){
+  if(existing && missingDiary(e)){
     stopUnavailableEntry('手机端原日记不可用');
     return;
   }
@@ -1041,7 +1058,7 @@ async function api(url,opts){const r=await fetch(url,{cache:'no-store',credentia
  if((url==='/api/diaries'||url==='/api/months')&&!opts&&(r.status===401||r.status===403)){
   throw Object.assign(Error('请重新连接手机'),{accessDenied:true});
  }
- const j=await r.json();if(!r.ok)throw Error(j.error||String(r.status));return j}
+ const j=await r.json();if(!r.ok)throw Object.assign(Error(j.error||String(r.status)),{status:r.status,code:j.error});return j}
 function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>show(currentView),150)}
 function resetListSession(){
  ++generation;++openSerial;authorized=false;
@@ -1095,6 +1112,7 @@ function connectEvents(){
   if(payload.type==='welcome'){
    if(epoch!==payload.epoch){epoch=payload.epoch;cursor=Number(payload.sequence)||0;scheduleRefresh()}
   }else if(payload.type==='reset'){
+   checkAfterReset(ws);
    epoch=payload.epoch;cursor=Math.max(cursor,Number(payload.sequence)||0);scheduleRefresh();
   }else if(payload.type==='invalidate'){
    if(payload.epoch!==epoch){epoch=payload.epoch;cursor=0;scheduleRefresh()}
