@@ -1088,13 +1088,16 @@ test('DN-184: follow the activated diary across a live list rebuild during keybo
 })
 
 for (const interruption of ['simulated cache return','HTTP fails first','socket closes first']) {
- for (const draft of [false,true]) {
-  test('DN-186: '+interruption+' resumes an interrupted phone check '+(draft?'with draft':'without draft'), async t => {
+ for (const mode of ['without draft','with draft','read-only preview']) {
+  test('DN-186: '+interruption+' resumes an interrupted phone check '+mode, async t => {
+    const draft = mode === 'with draft'
+    const preview = mode === 'read-only preview'
+    const prefix = preview ? '只读段落\n'.repeat(150) : ''
     const diary = {id:'a',title:'原日记',preview:'摘要',date:'2027-01-01'}
     const sockets = [], pending = []
     const requests = [0,1].map(() => new Promise(resolve => pending.push(resolve)))
     let reads = 0
-    const version = key => ({json:{...diary,editable:true,text:'正文'+key,revision:key.repeat(64)}})
+    const version = key => ({json:{...diary,editable:!preview,text:prefix+'正文'+key,revision:key.repeat(64)}})
     const page = await fixture(t, {
       diaries:[diary], onSocket: ws => sockets.push(ws),
       async handle(route,req,path) {
@@ -1108,7 +1111,13 @@ for (const interruption of ['simulated cache return','HTTP fails first','socket 
     const status = page.locator('#editStatus')
     const body = page.locator('#editText')
     await page.locator('[data-diary-id=a]').click()
-    await status.filter({hasText:'已载入'}).waitFor()
+    await status.filter({hasText:preview?'禁止编辑':'已载入'}).waitFor()
+    let offset
+    if (preview) {
+      await body.press('Control+End')
+      await page.waitForFunction(() => document.querySelector('#editText').scrollTop > 0)
+      offset = await body.evaluate(el => el.scrollTop)
+    }
     await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
     if (draft) await body.fill('本机草稿')
     for (const sequence of [1,2]) {
@@ -1152,10 +1161,16 @@ for (const interruption of ['simulated cache return','HTTP fails first','socket 
       sockets[1].send(JSON.stringify({...welcome,type:'reset',reason:'new_or_unknown_cursor'}))
     } else assert.equal(url.searchParams.get('since'),'2')
     if (draft) await status.filter({hasText:'编辑冲突'}).waitFor()
-    else await page.waitForFunction(() => document.querySelector('#editText').value === '正文c')
+    else await page.waitForFunction(text => document.querySelector('#editText').value === text,prefix+'正文c')
     await finish(0,'b')
     await page.clock.runFor(2500)
-    assert.equal(await body.inputValue(),draft?'本机草稿':'正文c')
+    assert.equal(await body.inputValue(),draft?'本机草稿':prefix+'正文c')
+    if (preview) {
+      assert.equal(await body.evaluate(el => el.scrollTop),offset)
+      assert.ok(await body.evaluate(el => el.readOnly && !el.disabled))
+      assert.ok(await page.locator('#saveEntry').isDisabled())
+      assert.match(await status.innerText(),/已从手机刷新正文.*只读/)
+    }
     if (draft) assert.match(await status.innerText(),/编辑冲突/)
     assert.equal(await page.locator('[aria-current=true]').getAttribute('data-diary-id'),'a')
     assert.equal(reads,4)

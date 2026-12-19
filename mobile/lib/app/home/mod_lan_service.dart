@@ -1072,6 +1072,7 @@ let previewRequest=0;
 async function refreshReadOnlyDiary(ws){
  if(!openedId || editText.disabled || dirty)return;
  const id=openedId, load=openSerial, serial=bindingSerial, request=++previewRequest;
+ unverifiedBinding=serial;
  const current=()=>socket===ws && request===previewRequest && load===openSerial &&
   serial===bindingSerial && id===openedId && editorReadOnly && !editText.disabled;
  updateEditor('正在核对手机端正文 · 只读');
@@ -1079,6 +1080,7 @@ async function refreshReadOnlyDiary(ws){
   const d=await api('/api/diaries/'+encodeURIComponent(id));
   if(!current())return;
   if(!validDiary(d,id))throw Error('invalid_diary');
+  unverifiedBinding=null;
   // A background read must not unlock the reader or restart the user's scroll.
   const {scrollTop,selectionStart:start,selectionEnd:end,selectionDirection}=editText;
   const previous=editText.value;
@@ -1388,7 +1390,7 @@ function connectEvents(){
  if(!authorized||socket)return;
  // The cursor counts notifications, not completed reads. HTTP can fail
  // before or after the socket closes, including on history cache return.
- if(unverifiedBinding===bindingSerial && openedId && !editorReadOnly){
+ if(unverifiedBinding===bindingSerial && openedId && (!editorReadOnly || (!editText.disabled && !dirty))){
   epoch=null;cursor=0;
  }
  const args=new URLSearchParams({epoch:epoch||'',since:String(cursor)});
