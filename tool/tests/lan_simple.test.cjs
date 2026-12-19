@@ -3267,3 +3267,60 @@ test('DN-187: typing during a confirmed rich diary reload protects the newer dra
   assert.equal(await reload.count(),0)
   assert.deepEqual(writes,[first])
 })
+
+test('DN-186: rich diary live updates refresh clean text but protect a newer local draft', async t => {
+  const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
+  const diaries = [{id,title:'同名',date:'2026-01-02',preview:'甲'}]
+  let socket, version = 0
+  const reads = [], writes = []
+  const page = await workbench(t, {
+    diaries,
+    onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (path !== '/api/rich/diaries/'+id) return false
+      if (req.method() === 'GET') {
+        reads.push(version)
+        await route.fulfill({json:{id,title:'手机标题'+version,revision:'abc'[version].repeat(64),
+          editable:true,document:richDocument('手机版本'+version)}})
+      } else {
+        writes.push(req.method())
+        await route.fulfill({status:409,json:{error:'stale_revision'}})
+      }
+      return true
+    },
+  })
+  function phoneUpdate() {
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:++version,
+      kind:'updated',id,source:'local'}))
+  }
+  await page.locator('.note').filter({hasText:'甲'}).click()
+  const body = page.locator('.ProseMirror[contenteditable=true]')
+  const title = page.getByLabel('日记标题')
+  await body.filter({hasText:'手机版本0'}).waitFor()
+  phoneUpdate()
+  await body.filter({hasText:'手机版本1'}).waitFor()
+  assert.equal(await title.inputValue(),'手机标题1')
+
+  await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  await title.fill('本地标题')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('草稿')
+  phoneUpdate()
+  await page.locator('.save-state').filter({hasText:'本地草稿已保留，需先处理版本冲突'}).waitFor()
+  await page.clock.runFor(5000)
+  assert.equal(await title.inputValue(),'本地标题')
+  assert.equal(await body.innerText(),'手机版本1草稿')
+  assert.ok(await page.getByRole('button',{name:'保存到手机',exact:true}).isDisabled())
+  assert.deepEqual(reads,[0,1,2])
+  assert.deepEqual(writes,[])
+
+  page.once('dialog',dialog => dialog.accept())
+  await page.getByRole('button',{name:'放弃草稿并读取手机版本'}).click()
+  await body.filter({hasText:'手机版本2'}).waitFor()
+  assert.equal(await title.inputValue(),'手机标题2')
+  assert.equal(await body.innerText(),'手机版本2')
+  assert.deepEqual(reads,[0,1,2,2])
+  assert.deepEqual(writes,[])
+})
