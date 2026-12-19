@@ -1189,6 +1189,24 @@ function hasPhoneDay(time,month){
  const date=new Date(day+'T00:00:00Z');
  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day);
 }
+function addQuarterIndex(top,months,goTo){
+ const years=new Map(),quarters=new Map();
+ function group(parent,label){
+  const details=document.createElement('details');
+  paragraph(label,details,'summary');
+  parent.append(details);
+  return details;
+ }
+ months.forEach(({month},index)=>{
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return;
+  const year=month.slice(0,4),quarter=Math.ceil(Number(month.slice(5))/3);
+  const key=year+'-'+quarter;
+  if(!years.has(year))years.set(year,group(top,year+' 年 · 季度索引'));
+  if(!quarters.has(key))quarters.set(key,group(years.get(year),'第 '+quarter+' 季度'));
+  const preview=paragraph(month+' 预览',quarters.get(key),'button');
+  preview.addEventListener('click',()=>goTo(index));
+ });
+}
 function validTopic(t){
  return typeof t?.title==='string' && Array.isArray(t.months) && t.months.every(m=>
   typeof m?.month==='string' && m.month.trim() &&
@@ -1230,17 +1248,20 @@ async function show(which){
      for(const m of t.months)picker.add(new Option(m.month));
      top.append(picker);
      const jump=paragraph('跳转',top,'button');
-     jump.addEventListener('click',()=>{
-      const row=rows[picker.selectedIndex];
+     function goTo(index){
+      const row=rows[index];
       if(!row)return;
+      picker.selectedIndex=index;
       row.focus({preventScroll:true});
       row.scrollIntoView({block:'start'});
-     });
+     }
+     jump.addEventListener('click',()=>goTo(picker.selectedIndex));
+     addQuarterIndex(top,t.months,goTo);
     }
     for(const m of t.months){
      const row=document.createElement('article');
      row.className='entry';
-     paragraph(m.month+' · '+m.days+'天 · '+m.count+'条',row,'strong');
+     paragraph(m.month+' · '+m.days+'天 · '+m.count+'条 · 预览 '+m.preview.length+' 条',row,'strong');
      const groupDays=m.preview.every(p=>hasPhoneDay(p.time,m.month));
      let previousDay='';
      for(const p of m.preview){
