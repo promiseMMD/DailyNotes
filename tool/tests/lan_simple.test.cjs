@@ -2829,6 +2829,64 @@ test('DN-042: an interrupted tag POST is not replayed on reconnect and needs a f
 const richDocument = text => ({type:'doc',attrs:{v:2},
   content:[{type:'paragraph',content:[{type:'text',text}]}]})
 
+test('DN-184: bold only the selected text, undo, redo and reopen the saved diary', async t => {
+  const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', revision = 'a'.repeat(64)
+  const title = '排版练习', text = '甲重点乙'
+  let phone = {id,title,revision,editable:true,document:richDocument(text)}
+  const writes = []
+  let reads = 0
+  const page = await workbench(t, {
+    diaries:[{id,title,date:'2027-01-01',preview:text}],
+    async handle(route,req,path) {
+      if (path !== '/api/rich/diaries/'+id) return false
+      if (req.method() === 'GET') reads++
+      else if (req.method() === 'PUT') {
+        writes.push(req.postDataJSON())
+        phone = {...phone,...writes[0],revision:'b'.repeat(64)}
+      } else return false
+      await route.fulfill({json:phone})
+      return true
+    },
+  })
+  const card = page.locator('.note').filter({hasText:title})
+  await card.click()
+  const body = page.locator('.ProseMirror[contenteditable=true]')
+  await body.getByText(text,{exact:true}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  const tool = name => page.getByRole('button',{name,exact:true}).click()
+  await body.click()
+  for (const key of ['Home','ArrowRight','Shift+ArrowRight','Shift+ArrowRight']) {
+    await page.keyboard.press(key)
+  }
+  assert.equal(await page.evaluate(() => getSelection().toString()),'重点')
+  const bold = body.locator('strong')
+  await tool('粗体')
+  assert.deepEqual(await bold.allTextContents(),['重点'])
+  await tool('撤销')
+  assert.equal(await bold.count(),0)
+  assert.equal(await body.innerText(),text)
+  await tool('重做')
+  assert.deepEqual(await bold.allTextContents(),['重点'])
+  assert.deepEqual(writes,[])
+  await tool('保存到手机')
+  await page.locator('.save-state').filter({hasText:'已保存到手机'}).waitFor()
+  const expected = richDocument(text)
+  expected.content[0].content = [
+    {type:'text',text:'甲'}, {type:'text',text:'重点',marks:[{type:'bold'}]}, {type:'text',text:'乙'},
+  ]
+  assert.deepEqual(writes,[{title,revision,document:expected}])
+  const original = await body.elementHandle()
+  await card.click()
+  await original.waitForElementState('hidden')
+  await bold.waitFor()
+  assert.equal(reads,2)
+  assert.equal(await body.innerText(),text)
+  assert.deepEqual(await bold.allTextContents(),['重点'])
+  await page.clock.runFor(5000)
+  assert.equal(writes.length,1)
+})
+
 async function cycleLayouts(page, workspace, check) {
   assert.equal(await workspace.getAttribute('data-layout'),'A')
   for (const name of ['B 两栏','C 专注','A 三栏']) {
