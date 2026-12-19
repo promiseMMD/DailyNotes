@@ -4482,6 +4482,65 @@ test('DN-187: second rich diary save updates the created ID with the first phone
   assert.ok(await save.isDisabled())
 })
 
+test('DN-187: a pending rich diary read follows the chosen ID through a live search reorder', async t => {
+  const title = '周报', date = '2027-01-01'
+  const target = {id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e2',title,date,preview:'项目乙'}
+  const sibling = {...target,id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e3',preview:'项目甲'}
+  const other = {...target,id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e4',preview:'其他'}
+  const rows = [other,target,sibling]
+  const path = '/api/rich/diaries/'+target.id, revision = 'a'.repeat(64)
+  const reads = [], writes = []
+  let socket, release
+  const pending = new Promise(resolve => { release = resolve })
+  const page = await workbench(t,{
+    diaries:rows,
+    onSocket:ws => { socket = ws },
+    async handle(route,req,url) {
+      if (url !== path) return false
+      if (req.method() === 'GET') {
+        reads.push(url)
+        await pending
+        await route.fulfill({json:{id:target.id,title,revision,editable:true,
+          document:richDocument('项目乙完整正文')}})
+      } else if (req.method() === 'PUT') {
+        writes.push({url,payload:req.postDataJSON()})
+        await route.fulfill({json:{id:target.id,revision:'b'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  const search = page.getByLabel('搜索当前日记列表')
+  const previews = page.locator('.note small')
+  await previews.filter({hasText:'其他'}).waitFor()
+  await search.fill('项目')
+  await page.getByText('其他',{exact:true}).waitFor({state:'hidden'})
+  assert.deepEqual(await previews.allTextContents(),['项目乙','项目甲'])
+  const started = page.waitForRequest(req => new URL(req.url()).pathname === path)
+  await page.locator('.note').first().click()
+  await started
+  const body = page.locator('.ProseMirror[contenteditable=true]')
+  try {
+    rows.splice(0,rows.length,{...sibling,preview:'项目甲更新'},other,target)
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,
+      kind:'updated',id:sibling.id,source:'local'}))
+    await page.getByText('项目甲更新',{exact:true}).waitFor()
+    assert.deepEqual(await previews.allTextContents(),['项目甲更新','项目乙'])
+    assert.equal(await body.count(),0)
+    assert.deepEqual(writes,[])
+  } finally {
+    release()
+  }
+  await body.getByText('项目乙完整正文',{exact:true}).waitFor()
+  assert.equal(await search.inputValue(),'项目')
+  assert.equal(await page.locator('.note.selected small').innerText(),'项目乙')
+  await page.getByLabel('日记标题').fill('乙周报')
+  await page.getByRole('button',{name:'保存到手机',exact:true}).click()
+  await page.locator('.save-state').filter({hasText:'已保存到手机'}).waitFor()
+  assert.deepEqual(reads,[path])
+  assert.deepEqual(writes,[{url:path,payload:{title:'乙周报',revision,
+    document:richDocument('项目乙完整正文')}}])
+})
+
 test('DN-187: saving a diary that leaves search results never retargets its same-title sibling', async t => {
   const title = '周报', date = '2027-01-01'
   const target = {id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e2',title,date,preview:'待核对乙'}
