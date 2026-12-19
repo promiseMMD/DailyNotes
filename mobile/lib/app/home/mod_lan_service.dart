@@ -975,8 +975,9 @@ function checkLength(focusInvalid=false){
 }
 const retryPreview=q('retryPreview');
 retryPreview.addEventListener('click',()=>{
- if(authorized && currentView==='diaries' && editorReadOnly && !retryPreview.hidden &&
-    (!entryRead || entryRead.failed))refreshReadOnlyDiary(socket);
+ if(!authorized || currentView!=='diaries' || retryPreview.hidden || (entryRead && !entryRead.failed))return;
+ if(editorReadOnly)refreshReadOnlyDiary(socket);
+ else if(!dirty && !writeBusy && !pendingUpdate)checkLiveUpdate(socket);
 });
 function setReadOnly(lock,unavailable=false,keepDraft=false){
  retryPreview.hidden=true;
@@ -1147,19 +1148,29 @@ async function checkBoundDiary(ws,check){
  try{
   const d=await api('/api/diaries/'+encodeURIComponent(id));
   if(pendingUpdate!==check)return;
-  if(socket!==ws || editorReadOnly || serial!==bindingSerial || id!==openedId ||
-     !validDiary(d,id))return;
+  if(socket!==ws || editorReadOnly || serial!==bindingSerial || id!==openedId)return;
+  if(!validDiary(d,id))throw Error('invalid_diary');
   unverifiedBinding=null;
   if(dirty && !d.editable){
    lockReadOnlyDraft('此日记在简易编辑器中已变为只读');
    return;
   }
-  if(d.revision===openedRevision)return;
+  if(d.revision===openedRevision){
+   if(!retryPreview.hidden && !dirty && !writeBusy && load===openSerial){
+    retryPreview.hidden=true;
+    clearRecoveredRead(id);
+    updateEditor('已核对手机正文 · 可安全编辑文字');
+   }
+   return;
+  }
   if(dirty)pauseForConflict();
   else if(!writeBusy && load===openSerial)bindDiary(d);
  }catch(e){
-  if(pendingUpdate===check && socket===ws && !editorReadOnly && serial===bindingSerial && id===openedId && missingDiary(e)){
-   stopUnavailableEntry('手机端原日记不可用');
+  if(pendingUpdate!==check || socket!==ws || editorReadOnly || serial!==bindingSerial || id!==openedId)return;
+  if(missingDiary(e))stopUnavailableEntry('手机端原日记不可用');
+  else if(authorized && !dirty && !writeBusy && load===openSerial && (!entryRead || entryRead.failed)){
+   retryPreview.hidden=false;
+   updateEditor('正文刷新失败，当前显示旧内容，请重试读取');
   }
  }
 }
@@ -1249,6 +1260,7 @@ async function saveEntry(manual=false){
   updateEditor('请填写标题或正文，新日记尚未提交。');
   return;
  }
+ retryPreview.hidden=true;
  invalidateOpen(); // A pending read must not replace the entry being saved.
  // A lost ACK could mean the phone already advanced. Do not infer a clean
  // draft from the previous version until another validated ACK or read.
@@ -1329,6 +1341,7 @@ function queueAutoSave(){
  }
 }
 function markChanged(){
+ retryPreview.hidden=true;
  dirty=true;++draftSerial;clearEntryRead();
  const valid=checkLength();
  if(revisionConflict){updateEditor(conflictNotice);return}

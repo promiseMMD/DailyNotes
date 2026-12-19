@@ -1260,6 +1260,40 @@ test('DN-184/DN-187: retry the original read-only preview outside the latest 200
   assert.deepEqual(reads,Array(4).fill('/api/diaries/a'))
 })
 
+test('DN-186/DN-187: failed live editable refresh exposes stale text and retries the original diary', async t => {
+  const diaries = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
+  let socket
+  const reads = []
+  const page = await fixture(t, {
+    diaries, onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/a') return false
+      const n = reads.push(path)
+      await route.fulfill(n === 2 ? {status:503,json:{error:'unavailable'}} :
+        {json:{id:'a',title:'同名',text:n === 1 ? '旧正文' : '手机新正文',revision:String(n).repeat(64),editable:true}})
+      return true
+    },
+  })
+  const body = page.locator('#editText'), status = page.locator('#editStatus')
+  const retry = page.getByRole('button',{name:'重试读取当前日记'})
+  await page.locator('[data-diary-id=a]').click()
+  await status.filter({hasText:'可安全编辑'}).waitFor()
+  diaries.reverse()
+  const failure = page.waitForResponse(r => r.url().endsWith('/api/diaries/a') && r.status() === 503)
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
+  await (await failure).finished()
+  await page.waitForFunction(() => document.querySelector("#records button.entry")?.dataset.diaryId === "b")
+  await status.filter({hasText:/刷新失败.*旧内容/}).waitFor({timeout:3000})
+  assert.equal(await body.inputValue(),'旧正文')
+  assert.doesNotMatch(await status.innerText(),/可安全编辑|已删除|版本冲突/)
+  await retry.click()
+  await status.filter({hasText:'可安全编辑'}).waitFor()
+  assert.equal(await body.inputValue(),'手机新正文')
+  assert.equal(await retry.count(),0)
+  assert.equal(await page.locator('[aria-current=true][data-diary-id]').getAttribute('data-diary-id'),'a')
+  assert.deepEqual(reads,Array(3).fill('/api/diaries/a'))
+})
+
 test('DN-184/DN-187: manual recovery of a read-only diary keeps the unchanged reading passage', async t => {
   const original = {id:'a',title:'同名',text:'前文\n'.repeat(120)+'阅读位置',revision:'a'.repeat(64),editable:false}
   const appended = {...original,text:original.text+'\n手机补充'.repeat(40),revision:'b'.repeat(64)}
