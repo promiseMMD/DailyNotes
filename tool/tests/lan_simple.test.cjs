@@ -3149,6 +3149,52 @@ test('DN-329: long record layouts keep the selected month and visible block with
   assert.deepEqual(requests,[])
 })
 
+test('DN-011: monthly search and show more preserve one ordered day across the first 50 entries', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
+  const first = monthKey+'-08', next = monthKey+'-09'
+  const blocks = Array.from({length:52},(_,i) => {
+    const dayKey = i < 51 ? first : next
+    const time = Date.parse(dayKey+'T08:00:00Z')+i*60000
+    const text = i >= 49 ? '复查 '+(i+1) : '观察 '+(i+1)
+    return {topicId,monthKey,blockId:'entry-block-'+i,revisionId:'entry-revision-'+i,
+      parentRevisionId:null,kind:'entry',dayKey,deleted:false,createdAtMs:time,
+      occurredAtMs:time,editedAtMs:time,document:richDocument(text)}
+  })
+  let reads = 0
+  const page = await workbench(t,{
+    topics:[{id:topicId,title:'日常观察',months:[monthKey],legacyCount:0}],
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/v3/months/'+topicId+'/'+monthKey) return false
+      reads++
+      await route.fulfill({json:{schemaVersion:1,topicId,monthKey,syncState:'local_only',
+        blocks:[...blocks].reverse()}})
+      return true
+    },
+  })
+  await page.clock.setFixedTime(new Date(first+'T08:00:00Z'))
+  await page.getByRole('button',{name:'长期记录',exact:true}).click()
+  const more = page.getByRole('button',{name:'再显示 50 条',exact:true})
+  const search = page.getByLabel('搜索本月记录')
+  const timeline = page.locator('.month-timeline')
+  const order = () => timeline.locator('.day-heading, [data-block-id]').evaluateAll(nodes =>
+    nodes.map(node => node.dataset.blockId ?? node.textContent))
+  const ids = blocks.map(b => b.blockId)
+  await more.waitFor()
+  assert.deepEqual(await order(),[first,...ids.slice(0,50)])
+  await search.fill('复查')
+  await more.waitFor({state:'hidden'})
+  assert.deepEqual(await order(),[first,ids[49],ids[50],next,ids[51]])
+  assert.match(await timeline.locator('[data-block-id="entry-block-50"]').innerText(),/复查 51/)
+  await search.fill('无匹配的观察')
+  await page.getByText('本月没有匹配的记录。',{exact:true}).waitFor()
+  assert.deepEqual(await order(),[])
+  await search.fill('')
+  await more.press('Enter')
+  await more.waitFor({state:'hidden'})
+  assert.deepEqual(await order(),[first,...ids.slice(0,51),next,ids[51]])
+  assert.equal(reads,1)
+})
+
 test('DN-014/DN-015: only the latest month and topic read can supply the workbench content', {timeout:20000}, async t => {
   const august = '2025-08', september = '2025-09'
   const topics = ['甲','乙'].map((title,i) => ({
