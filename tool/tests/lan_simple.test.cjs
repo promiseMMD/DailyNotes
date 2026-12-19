@@ -3190,7 +3190,7 @@ async function monthSearchFixture(t,onEdit) {
   return {page,search,timeline,more,order,blocks,first,next,notifyUpdate,readCount:() => reads}
 }
 
-test('DN-013/DN-187: an incomplete event time keeps the append draft until midnight is explicitly entered', async t => {
+async function appendMonthFixture(t) {
   const writes = []
   const {page,blocks,first,timeline,readCount} = await monthSearchFixture(t,async (route,payload) => {
     writes.push(payload)
@@ -3201,6 +3201,54 @@ test('DN-013/DN-187: an incomplete event time keeps the append draft until midni
     blocks.push(block)
     await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block}})
   })
+  return {page,writes,first,timeline,readCount}
+}
+
+test('DN-184/DN-010: keyboard navigation stays inside append and Escape cancellation preserves the draft for Ctrl+S', async t => {
+  const {page,writes,first,timeline,readCount} = await appendMonthFixture(t)
+  await page.getByRole('button',{name:'＋ 追加记录'}).press('Enter')
+  const dialog = page.getByRole('dialog',{name:'追加记录'})
+  const body = dialog.locator('.ProseMirror')
+  const focused = locator => locator.evaluate(el => el === document.activeElement)
+  await dialog.waitFor()
+  await page.keyboard.press('Shift+Tab')
+  assert.ok(await focused(dialog.getByRole('button',{name:'保存到手机'})))
+  await page.keyboard.press('Tab')
+  assert.ok(await focused(dialog.getByRole('button',{name:'关闭'})))
+  for (let i = 0; i < 50 && !await focused(body); i++) {
+    await page.keyboard.press('Tab')
+    assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)))
+  }
+  assert.ok(await focused(body))
+  await page.keyboard.insertText('键盘追加')
+  const prompts = []
+  page.once('dialog',prompt => {
+    prompts.push(prompt.message())
+    return prompt.dismiss()
+  })
+  await page.keyboard.press('Escape')
+  assert.equal(prompts.length,1)
+  assert.match(prompts[0],/放弃当前未保存的草稿/)
+  assert.equal(await body.innerText(),'键盘追加')
+  assert.ok(await focused(body))
+  assert.equal(writes.length,0)
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('继续')
+  await page.keyboard.press('Control+s')
+  await dialog.waitFor({state:'detached'})
+  const row = timeline.locator('.month-block').filter({hasText:'键盘追加继续'})
+  await row.waitFor()
+  assert.equal(readCount(),2)
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].kind,'entry')
+  assert.equal(writes[0].parentRevisionId,null)
+  assert.equal(writes[0].dayKey,first)
+  assert.deepEqual(writes[0].document,richDocument('键盘追加继续'))
+  assert.equal(await row.getAttribute('data-block-id'),writes[0].blockId)
+})
+
+test('DN-013/DN-187: an incomplete event time keeps the append draft until midnight is explicitly entered', async t => {
+  const {page,writes,first,timeline,readCount} = await appendMonthFixture(t)
   await page.getByRole('button',{name:'＋ 追加记录'}).click()
   const dialog = page.getByRole('dialog',{name:'追加记录'})
   const body = dialog.locator('.ProseMirror')
