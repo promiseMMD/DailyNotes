@@ -1013,3 +1013,63 @@ test('DN-187: distinguish the phone diary page limit from proof of more history'
   assert.match(await page.locator('#lastSync').innerText(), /列表已刷新/)
   assert.equal(reads, 4)
 })
+
+test('DN-184: pending diary opens coalesce and failed reads retry on the same row', async t => {
+  const diaries = ['a','b'].map(id => ({id,title:'同名',preview:'摘要',date:'2027-01-01'}))
+  const reads = []
+  let release, gate
+  const page = await fixture(t, {
+    diaries,
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || !path.startsWith('/api/diaries/')) return false
+      const id = path.split('/').pop()
+      const attempt = reads.push(id)
+      if (id === 'a') await gate
+      await route.fulfill(attempt === 1 ? {status:503,json:{error:'unavailable'}} :
+        {json:{id,title:'同名',text:'正文 '+id,revision:'a'.repeat(64),editable:true}})
+      return true
+    },
+  })
+  const a = page.locator('[data-diary-id="a"]')
+  const b = page.locator('[data-diary-id="b"]')
+  const body = page.locator('#editText')
+  async function startRead() {
+    gate = new Promise(resolve => { release = resolve })
+    const pending = page.waitForRequest('**/api/diaries/a')
+    await a.press('Enter')
+    await pending
+  }
+  async function finishRead() {
+    const response = page.waitForResponse('**/api/diaries/a')
+    release()
+    await (await response).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  }
+  assert.equal(await page.locator('[aria-current=true]').count(), 0)
+  await startRead()
+  await a.press('Enter')
+  await finishRead()
+  assert.deepEqual(reads, ['a'])
+  await a.filter({hasText:'重试'}).waitFor()
+  assert.equal(await a.getAttribute('aria-current'), null)
+  assert.equal(await body.inputValue(), '')
+  await a.press('Enter')
+  await page.locator('[data-diary-id=a][aria-current=true]').waitFor()
+  assert.equal(await body.inputValue(), '正文 a')
+  assert.doesNotMatch(await a.innerText(), /重试|正在读取/)
+
+  await startRead()
+  assert.equal(await a.getAttribute('aria-busy'), 'true')
+  assert.match(await a.innerText(), /正在读取/)
+  await b.click()
+  await page.locator('[data-diary-id=b][aria-current=true]').waitFor()
+  await finishRead()
+  assert.equal(await body.inputValue(), '正文 b')
+  await startRead()
+  await body.fill('保留草稿')
+  await finishRead()
+  assert.equal(await body.inputValue(), '保留草稿')
+  assert.equal(await b.getAttribute('aria-current'), 'true')
+  assert.equal(await a.getAttribute('aria-busy'), null)
+  assert.deepEqual(reads, ['a','a','a','b','a'])
+})

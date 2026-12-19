@@ -950,7 +950,7 @@ function setReadOnly(lock,unavailable=false){
  q('saveEntry').disabled=lock||writeBusy;
 }
 function stopUnavailableEntry(reason){
- ++openSerial;clearTimeout(autoSaveTimer);
+ invalidateOpen();clearTimeout(autoSaveTimer);
  setReadOnly(true,true);
  updateEditor(reason+'，已停止保存；当前内容仅保留在此页面');
 }
@@ -966,6 +966,32 @@ q('locateDiary').addEventListener('click',()=>{
  row.focus({preventScroll:true});
  row.scrollIntoView({block:'start'});
 });
+let entryRead=null;
+function markEntryRead(){
+ const previous=records.querySelector('[data-read-state]');
+ if(previous){
+  previous.parentElement.removeAttribute('aria-busy');
+  previous.remove();
+ }
+ if(!entryRead)return;
+ for(const row of records.querySelectorAll('button[data-diary-id]')){
+  if(row.dataset.diaryId!==entryRead.id)continue;
+  if(!entryRead.failed)row.setAttribute('aria-busy','true');
+  const hint=paragraph(entryRead.failed?' · 打开失败，点击重试':' · 正在读取手机日记…',row,'em');
+  hint.dataset.readState='';
+  hint.setAttribute('role','status');
+  break;
+ }
+}
+function clearEntryRead(){
+ if(!entryRead)return;
+ entryRead=null;
+ markEntryRead();
+}
+function invalidateOpen(){
+ ++openSerial;
+ clearEntryRead();
+}
 function markOpenDiary(){
  const previous=records.querySelector('button[aria-current]');
  if(previous){
@@ -1051,11 +1077,15 @@ function makeUuid(){
 async function openEntry(id,discardConfirmed=false,source=null){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再切换日记');return}
  const load=++openSerial, draftAtOpen=draftSerial;
+ entryRead=source?{id,failed:false}:null;
+ markEntryRead();
+ let failed=false;
  try{
   const d=await api('/api/diaries/'+encodeURIComponent(id));
   // A switch cannot discard input made after the user requested it.
   if(load!==openSerial || draftAtOpen!==draftSerial)return;
   if(!validDiary(d,id)){
+    failed=true;
     updateEditor('打开失败：手机返回的日记与请求不符或内容不完整');
     return;
   }
@@ -1074,12 +1104,20 @@ async function openEntry(id,discardConfirmed=false,source=null){
  }catch(e){
   if(load!==openSerial)return;
   if(id===openedId && missingDiary(e))stopUnavailableEntry('手机端原日记不可用');
-  else if(draftAtOpen===draftSerial)updateEditor('打开失败：'+e.message);
+  else if(draftAtOpen===draftSerial){
+   failed=true;
+   updateEditor('打开失败：'+e.message);
+  }
+ }finally{
+  if(load===openSerial && entryRead){
+   if(failed){entryRead.failed=true;markEntryRead()}
+   else clearEntryRead();
+  }
  }
 }
 function newEntry(){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再新建');return}
- ++openSerial;clearTimeout(autoSaveTimer);
+ invalidateOpen();clearTimeout(autoSaveTimer);
  openedId=null;openedRevision=null;pendingCreateId=null;loaded=true;dirty=false;revisionConflict=false;
  markOpenDiary();
  editTitle.value='';editText.value='';q('editHeading').textContent='新建普通日记';
@@ -1095,7 +1133,7 @@ async function saveEntry(){
   updateEditor('请填写标题或正文，新日记尚未提交。');
   return;
  }
- ++openSerial; // A pending read must not replace the entry being saved.
+ invalidateOpen(); // A pending read must not replace the entry being saved.
  const savingSerial=draftSerial;
  writeBusy=true;q('saveEntry').disabled=true;
  const existing=!!openedId;const id=openedId||(pendingCreateId||(pendingCreateId=makeUuid()));
@@ -1153,7 +1191,7 @@ function queueAutoSave(){
  }
 }
 function markChanged(){
- dirty=true;++draftSerial;
+ dirty=true;++draftSerial;clearEntryRead();
  const valid=checkLength();
  if(revisionConflict){updateEditor(conflictNotice);return}
  updateEditor('未保存的修改');
@@ -1177,7 +1215,7 @@ async function api(url,opts){const r=await fetch(url,{cache:'no-store',credentia
  const j=await r.json();if(!r.ok)throw Object.assign(Error(j.error||String(r.status)),{status:r.status,code:j.error});return j}
 function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>show(currentView),150)}
 function resetListSession(){
- ++generation;++openSerial;authorized=false;
+ ++generation;invalidateOpen();authorized=false;
  toggleAppendTime.hidden=true;clear(records);closeConnection();
  q('workspace').hidden=true;q('pair').hidden=false;
  q('pairState').textContent='请重新连接手机';
@@ -1400,7 +1438,7 @@ async function show(which){
  if(!authorized)return;
  if(which!==currentView){
   toggleAppendTime.hidden=true;
-  ++openSerial; // Ignore diary reads started before the category switch.
+  invalidateOpen(); // Ignore diary reads started before the category switch.
   clear(records);
  }
  currentView=which;editorZone.hidden=(which!=='diaries');
@@ -1435,6 +1473,7 @@ async function show(which){
     paragraph(d.preview||'',row,'span');
     paragraph(d.date||'',row,'time');
     row.addEventListener('click',()=>{
+     if(entryRead?.id===d.id && !entryRead.failed)return;
      if(writeBusy){updateEditor('正在保存，请先完成保存后再切换');return}
      if(dirty&&!confirm('有未保存的编辑，确定放弃吗？'))return;
      clearTimeout(autoSaveTimer);
@@ -1444,6 +1483,7 @@ async function show(which){
     if(d.id===focusedId)row.focus();
    }
    markOpenDiary();
+   markEntryRead();
    // GET /api/diaries uses take(200) without a total or continuation flag.
    if(data.items.length===200){
     paragraph('此列表最多显示最近 200 篇普通日记。如需核对更早的记录，请在手机上查看。',records,'small');
