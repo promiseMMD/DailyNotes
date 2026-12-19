@@ -1187,14 +1187,29 @@ function closeConnection(){
   if(socket){const s=socket;socket=null;s.onclose=null;s.close()}
   clearInterval(heartbeat);clearTimeout(reconnectTimer);
 }
-async function status(afterApproval=false){
+let pageCycle=0, resumeWorkspace=false;
+async function status(afterApproval=false,restoring=false){
+ const cycle=pageCycle;
  try {
-  const s=await api('/api/session');authorized=!!s.authorized;csrf=s.csrf||'';
+  const s=await api('/api/session');
+  if(cycle!==pageCycle)return;
+  if(restoring && (s.authorized!==true || !csrf || s.csrf!==csrf)){
+   resetListSession();
+   return;
+  }
+  authorized=!!s.authorized;csrf=s.csrf||'';
   if(afterApproval)q('pairState').textContent=authorized?'':'未建立有效会话，请重新请求连接。';
   q('pair').hidden=authorized;q('workspace').hidden=!authorized;
-  if(authorized){await show(currentView);if(!socket)connectEvents()}
+  if(authorized){
+   if(restoring){
+    q('pairState').textContent='';
+    q('lastSync').textContent='正在重新读取手机列表…';
+   }
+   await show(currentView);
+   if(cycle===pageCycle && !socket)connectEvents();
+  }
   else {++generation;clear(records);closeConnection()}
- }catch(e){q('pairState').textContent='连接失败：'+e.message}
+ }catch(e){if(cycle===pageCycle)q('pairState').textContent='连接失败：'+e.message}
 }
 async function pair(){
  q('pairButton').disabled=true;
@@ -1223,11 +1238,13 @@ function connectEvents(){
  socket=ws;
  q('lastSync').textContent='连接实时同步通道…';
  ws.onopen=()=>{
+  if(ws!==socket)return;
   retryDelay=1000;
   q('lastSync').textContent='已连接实时同步通道';
   heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN)ws.send('ping')},15000);
  };
  ws.onmessage=event=>{
+  if(ws!==socket)return;
   let payload;
   try{payload=JSON.parse(event.data)}catch{return}
   if(payload.type==='welcome'){
@@ -1261,11 +1278,14 @@ function connectEvents(){
   if(socket!==ws)return;
   socket=null;
   if(event.code===1008 && event.reason==='session revoked'){resetListSession();return}
+  const cycle=pageCycle;
   q('lastSync').textContent='实时连接中断，正在尝试重新连接…';
   try{
    const session=await api('/api/session');
+   if(cycle!==pageCycle)return;
    if(!session.authorized){resetListSession();return}
   }catch(e){}
+  if(cycle!==pageCycle)return;
   reconnectTimer=setTimeout(connectEvents,retryDelay);
   retryDelay=Math.min(retryDelay*2,10000);
  };
@@ -1562,6 +1582,22 @@ window.addEventListener('beforeunload',e=>{
  e.preventDefault();
  e.returnValue='';
 });
-window.addEventListener('pagehide',closeConnection);
+window.addEventListener('pagehide',event=>{
+ ++pageCycle;
+ clearTimeout(refreshTimer);
+ if(!event.persisted || (!authorized && !resumeWorkspace)){closeConnection();return}
+ resumeWorkspace=true;
+ resetListSession();
+ q('pairButton').disabled=true;
+ q('pairState').textContent='正在核对手机连接…';
+});
+window.addEventListener('pageshow',async event=>{
+ if(!event.persisted || !resumeWorkspace)return;
+ const cycle=pageCycle;
+ await status(false,true);
+ if(cycle!==pageCycle)return;
+ resumeWorkspace=false;
+ q('pairButton').disabled=false;
+});
 status();
 })();''';

@@ -14,7 +14,11 @@ for(const [path,name,type] of [['/','page','text/html'],['/app.js','script','app
 
 let browser
 before(async () => {
-  browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium'})
+  browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium',
+    // Retain Chromium's normal history cache for actual back/forward navigation.
+    ignoreDefaultArgs: ['--disable-back-forward-cache'],
+  })
 })
 after(async () => { await browser?.close() })
 
@@ -33,7 +37,7 @@ async function fixture(t, {diaries = [], handle, onSocket = () => {}, session} =
     const {origin, pathname: path} = new URL(req.url())
     if (origin === 'http://fixture.invalid') {
       if (req.method() === 'GET') {
-        if (assets[path]) return route.fulfill(assets[path])
+        if (assets[path]) return route.fulfill({...assets[path], headers:{'cache-control':'no-store, max-age=0'}})
         if (path === '/api/session') {
           return route.fulfill({json: session ? await session() : {authorized:true, csrf:'fixture'}})
         }
@@ -872,4 +876,55 @@ test('DN-184: open a distant diary into view and return without stealing focus o
   assert.ok((await body.boundingBox()).y >= 0)
   assert.ok(await body.isEditable())
   assert.deepEqual(reads, ['entry-197','entry-198','entry-199'])
+})
+
+test('DN-187: history cache return rechecks session before restoring one live channel', async t => {
+  const diaries = [{id:'a', title:'首次', date:'2027-01-01', preview:'合成'}]
+  const sockets = []
+  let checks = 0, reads = 0, resume
+  const gate = new Promise(resolve => { resume = resolve })
+  const page = await fixture(t, {
+    diaries, onSocket: ws => sockets.push(ws),
+    async session() {
+      const check = ++checks
+      if (check === 2) await gate
+      return check <= 2 ? {authorized:true, csrf:'fixture'} : {authorized:false}
+    },
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/lan-editor/') return false
+      await route.fulfill({contentType:'text/html', body:'<meta charset=utf-8><p>合成目标页</p>'})
+      return true
+    },
+  })
+  await page.getByText('首次').waitFor()
+  page.on('request', req => { if (new URL(req.url()).pathname === '/api/diaries') reads++ })
+  await page.evaluate(() => {
+    window.restores = 0
+    window.addEventListener('pageshow', e => { if (e.persisted) window.restores++ })
+  })
+  const back = async count => {
+    await page.getByText('合成目标页').waitFor()
+    await page.goBack({waitUntil:'commit'})
+    await page.waitForFunction(n => window.restores === n, count)
+  }
+  const workspace = page.locator('#workspace')
+  await page.locator('a[href="/lan-editor/"]').click()
+  await back(1)
+  try {
+    assert.ok(await workspace.isHidden())
+    assert.deepEqual([sockets.length, reads], [1,0])
+  } finally {
+    resume()
+  }
+  await page.locator('#lastSync').filter({hasText:'已连接实时同步通道'}).waitFor()
+  assert.deepEqual([checks, sockets.length, reads], [2,2,1])
+  diaries[0].title = '手机已更新'
+  sockets[1].send(JSON.stringify({type:'invalidate', epoch:'fixture', sequence:1}))
+  await page.getByText('手机已更新').waitFor()
+  await page.goForward({waitUntil:'commit'})
+  await back(2)
+  await page.locator('#pairState').filter({hasText:'请重新连接手机'}).waitFor()
+  assert.ok(await workspace.isHidden())
+  assert.equal(await page.locator('#records').innerText(), '')
+  assert.deepEqual([checks, sockets.length, reads], [3,2,2])
 })
