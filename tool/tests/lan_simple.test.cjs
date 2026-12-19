@@ -1130,6 +1130,55 @@ test('DN-187: manual list recovery keeps the draft and reports the live channel 
   assert.doesNotMatch(await page.locator('#editStatus').innerText(), /已保存/)
 })
 
+test('DN-187: typing through a manual list reorder saves the latest draft only to the opened diary', async t => {
+  const [a,b] = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
+  const revision = 'b'.repeat(64)
+  const writes = []
+  let lists = 0, reads = 0, release
+  const gate = new Promise(resolve => { release = resolve })
+  const page = await fixture(t, {
+    async diaries(route) {
+      if (++lists === 2) await gate
+      await route.fulfill({json:{items:lists === 1 ? [a,b] : [b,a]}})
+    },
+    async handle(route,req,path) {
+      if (path !== '/api/diaries/b') return false
+      if (req.method() === 'GET') {
+        reads++
+        await route.fulfill({json:{id:b.id,title:b.title,text:'原文',revision,editable:true}})
+      } else if (req.method() === 'PUT') {
+        writes.push(req.postDataJSON())
+        await route.fulfill({json:{id:b.id,revision:'c'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  const rows = page.locator('#records button.entry')
+  const status = page.locator('#editStatus')
+  const body = page.locator('#editText')
+  await rows.nth(1).click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await body.fill('草稿')
+  const pending = page.waitForRequest('**/api/diaries')
+  await page.locator('[data-view=diaries]').click()
+  await pending
+  await body.press('Control+End')
+  await page.keyboard.insertText('，刷新期间续写')
+  release()
+  await page.locator('#records button.entry:first-child[data-diary-id=b][aria-current=true]').waitFor()
+  assert.equal(await body.inputValue(), '草稿，刷新期间续写')
+  assert.ok(await body.evaluate(el => el === document.activeElement))
+  assert.match(await status.innerText(), /未保存/)
+  assert.deepEqual(writes, [])
+  await page.locator('#saveEntry').click()
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  await page.clock.runFor(3000)
+  assert.equal(reads, 1)
+  assert.deepEqual(writes, [{title:'同名',text:'草稿，刷新期间续写',revision}])
+})
+
 test('DN-187: distinguish the phone diary page limit from proof of more history', async t => {
   const source = Array.from({length:201}, (_, i) => ({
     id:'d'+i, title:'日记'+i, preview:'合成摘要', date:new Date(Date.UTC(2027,0,1-i)).toISOString(),
