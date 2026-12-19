@@ -586,3 +586,46 @@ test('DN-013: hiding times keeps confirmed dates in a mixed long record preview'
   assert.deepEqual(await lines.allInnerTexts(), full)
   assert.equal(reads, 2)
 })
+
+test('DN-016: live refresh keeps the open quarter and keyboard target by topic and month', async t => {
+  const topic = (id, keys) => ({id, title:'同名', months:keys.map(month => ({
+    month, days:1, count:1, preview:[{time:month+'-01T08:00:00', text:id+' '+month}],
+  }))})
+  const a = topic('A', ['2027-01','2026-11'])
+  let topics = [a, topic('B', ['2027-01','2026-11'])], socket, reads = 0
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics}})
+      return true
+    },
+  })
+  await page.locator('[data-view=months]').click()
+  const sections = page.locator('#records section')
+  const original = sections.nth(1)
+  await original.getByText('2026 年 · 季度索引').click()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  const focused = page.locator('#records button:focus')
+  assert.equal(await focused.innerText(), '2026-11 预览')
+  topics = [topic('B', ['2027-01','2026-12','2026-11']), a]
+  socket.send(JSON.stringify({type:'welcome', epoch:'fixture', sequence:0}))
+  const first = sections.first()
+  await first.getByText('B 2026-12', {exact:false}).last().waitFor()
+  assert.equal(await first.locator('details[open]').count(), 2)
+  assert.equal(await sections.nth(1).locator('details[open]').count(), 0)
+  assert.equal(await first.locator('button:focus').innerText(), '2026-11 预览')
+  await page.keyboard.press('Enter')
+  assert.match(await first.locator('article:focus').innerText(), /B 2026-11/)
+  assert.equal(reads, 2)
+  await first.getByText('2026-11 预览').focus()
+  topics = [topic('B', ['2027-01','2026-12']), a]
+  socket.send(JSON.stringify({type:'invalidate', epoch:'fixture', sequence:1}))
+  await first.getByText(/B 2026-11/).waitFor({state:'detached'})
+  assert.equal(await focused.count(), 0)
+  assert.equal(await first.locator('details[open]').count(), 2)
+  assert.equal(reads, 3)
+})

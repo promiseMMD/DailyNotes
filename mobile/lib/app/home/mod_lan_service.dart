@@ -1248,21 +1248,38 @@ function hasPhoneDay(time,month){
  const date=new Date(day+'T00:00:00Z');
  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day);
 }
-function addQuarterIndex(top,months,goTo){
+function quarterIndexState(){
+ const open=new Set();
+ let focus;
+ for(const control of records.querySelectorAll('[data-index-key]')){
+  if(control.matches('details[open] > summary'))open.add(control.dataset.indexKey);
+  if(control===document.activeElement)focus=control.dataset.indexKey;
+ }
+ return {open,focus,targets:[]};
+}
+function addQuarterIndex(top,months,goTo,topicId,state){
+ function identify(control,period){
+  if(typeof topicId!=='string'||!topicId.trim())return;
+  const key=JSON.stringify([topicId,period]);
+  control.dataset.indexKey=key;
+  if(control.matches('summary') && state.open.has(key))control.parentElement.open=true;
+  if(key===state.focus)state.targets.push(control);
+ }
  const years=new Map(),quarters=new Map();
- function group(parent,label){
+ function group(parent,label,period){
   const details=document.createElement('details');
-  paragraph(label,details,'summary');
+  identify(paragraph(label,details,'summary'),period);
   parent.append(details);
   return details;
  }
  months.forEach(({month},index)=>{
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return;
   const year=month.slice(0,4),quarter=Math.ceil(Number(month.slice(5))/3);
-  const key=year+'-'+quarter;
-  if(!years.has(year))years.set(year,group(top,year+' 年 · 季度索引'));
-  if(!quarters.has(key))quarters.set(key,group(years.get(year),'第 '+quarter+' 季度'));
+  const key=year+'-Q'+quarter;
+  if(!years.has(year))years.set(year,group(top,year+' 年 · 季度索引',year));
+  if(!quarters.has(key))quarters.set(key,group(years.get(year),'第 '+quarter+' 季度',key));
   const preview=paragraph(month+' 预览',quarters.get(key),'button');
+  identify(preview,month);
   preview.addEventListener('click',()=>goTo(index));
  });
 }
@@ -1309,6 +1326,7 @@ async function show(which){
    (document.activeElement===previous && bounds.bottom>0 && bounds.top<innerHeight));
   const anchor=restore?previous.closest('article').dataset:null;
   const focusedId=records.contains(document.activeElement)?document.activeElement.dataset.diaryId:null;
+  const quarters=which==='months'?quarterIndexState():null;
   clear(records);
   if(which==='diaries'){
    for(const d of data.items){
@@ -1361,7 +1379,7 @@ async function show(which){
       jumpToPreview(row);
      }
      jump.addEventListener('click',()=>goTo(picker.selectedIndex));
-     addQuarterIndex(top,t.months,goTo);
+     addQuarterIndex(top,t.months,goTo,t.id,quarters);
     }
     for(const m of t.months){
      const row=document.createElement('article');
@@ -1410,6 +1428,7 @@ async function show(which){
     records.append(top);
    }
    toggleAppendTime.hidden=!records.querySelector('time');
+   if(quarters.targets.length===1)quarters.targets[0].focus();
    if(restore){
     if(matches.length===1 && matches[0])jumpToPreview(matches[0]);
     else{
