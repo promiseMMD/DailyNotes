@@ -3675,6 +3675,75 @@ test('DN-187: second rich diary save updates the created ID with the first phone
   assert.ok(await save.isDisabled())
 })
 
+test('DN-187: reopening a newly created rich diary reads its latest phone document and revision by ID', async t => {
+  const path = '/api/rich/diaries', title = '同名', date = '2026-01-02'
+  const sibling = {id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e2',title,date,preview:'另一篇'}
+  const items = [sibling], reads = [], writes = []
+  let phone
+  const page = await workbench(t, {
+    diaries:items,
+    async handle(route,req,url) {
+      const method = req.method()
+      if (method === 'POST' && url === path) {
+        const payload = req.postDataJSON()
+        writes.push({method,url,payload})
+        phone = {...payload,editable:true,revision:'a'.repeat(64)}
+        items.unshift({id:phone.id,title,date,preview:'首次正文'})
+        await route.fulfill({json:phone})
+      } else if (method === 'GET' && url === path+'/'+sibling.id) {
+        reads.push(url)
+        await route.fulfill({json:{id:sibling.id,title,editable:true,revision:'b'.repeat(64),
+          document:richDocument('另一篇正文')}})
+      } else if (phone && url === path+'/'+phone.id && method === 'GET') {
+        reads.push(url)
+        await route.fulfill({json:phone})
+      } else if (phone && url === path+'/'+phone.id && method === 'PUT') {
+        const payload = req.postDataJSON()
+        writes.push({method,url,payload})
+        await route.fulfill({json:{...phone,...payload,revision:'d'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  await page.getByRole('button',{name:'新建富文本日记'}).click()
+  const body = page.locator('.ProseMirror[contenteditable=true]')
+  const heading = page.getByLabel('日记标题')
+  const save = page.getByRole('button',{name:'保存到手机',exact:true})
+  const saved = page.locator('.save-state').filter({hasText:'已保存到手机'})
+  await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  await heading.fill(title)
+  await body.click()
+  await page.keyboard.insertText('首次正文')
+  await save.click()
+  await saved.waitFor()
+  const {id} = phone
+  assert.notEqual(id,sibling.id)
+  const card = preview => page.locator('.note').filter({hasText:preview})
+  await card('首次正文').waitFor()
+  await card('另一篇').click()
+  await body.getByText('另一篇正文',{exact:true}).waitFor()
+  assert.deepEqual(reads,[path+'/'+sibling.id])
+
+  // Only the phone detail response has this second paragraph and newer revision.
+  const document = richDocument('首次正文')
+  document.content.push(...richDocument('手机新增段落').content)
+  document.content[1].content[0].marks = [{type:'bold'}]
+  const revision = 'c'.repeat(64)
+  phone = {...phone,document,revision}
+  await card('首次正文').click()
+  await body.getByText('手机新增段落',{exact:true}).waitFor()
+  assert.deepEqual(await body.locator('p').allTextContents(),['首次正文','手机新增段落'])
+  assert.deepEqual(reads,[path+'/'+sibling.id,path+'/'+id])
+  assert.deepEqual(writes,[{method:'POST',url:path,payload:{id,title,document:richDocument('首次正文')}}])
+
+  await heading.fill('读回后改题')
+  await save.click()
+  await saved.waitFor()
+  assert.equal(writes.length,2)
+  assert.deepEqual(writes[1],{method:'PUT',url:path+'/'+id,payload:{title:'读回后改题',document,revision}})
+})
+
 for (const scenario of ['before phone insert','after phone insert','after phone insert with subsequent edits']) {
   test('DN-187: first rich diary save loses connection '+scenario, async t => {
     const committed = scenario !== 'before phone insert'
