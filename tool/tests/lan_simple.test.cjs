@@ -3729,3 +3729,77 @@ test('DN-187: concurrent first monthly summary keeps the draft until the user re
   assert.equal(reads,2)
   assert.equal(writes.length,1)
 })
+
+test('DN-187: retrying a committed monthly summary after a lost ACK reuses the original operation', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
+  const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
+  const path = '/api/v3/months/'+topicId+'/'+monthKey
+  const writes = [], operations = new Map()
+  let release
+  const retryAck = new Promise(resolve => { release = resolve })
+  const page = await workbench(t, {
+    topics,
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
+        await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),
+          syncState:'local_only',blocks:url === path ? [...operations.values()] : []}})
+      } else if (req.method() === 'POST' && url === path+'/revisions') {
+        const payload = req.postDataJSON()
+        writes.push(payload)
+        const {operationId,...revision} = payload
+        if (!operations.size) {
+          // Commit before losing the response. Only the identical operation can replay it.
+          operations.set(operationId,{...revision,topicId,monthKey,
+            createdAtMs:payload.occurredAtMs,editedAtMs:payload.occurredAtMs})
+          await route.abort('connectionreset')
+        } else if (operations.has(operationId) && !require('node:util').isDeepStrictEqual(payload,writes[0])) {
+          await route.fulfill({status:409,json:{error:'operation_id_collision'}})
+        } else if (!operations.has(operationId)) {
+          await route.fulfill({status:409,json:{error:'summary_already_exists'}})
+        } else {
+          await retryAck
+          await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block:operations.get(operationId)}})
+        }
+      } else return false
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  await button('长期记录').click()
+  await page.locator('.month-empty').waitFor()
+  await button(monthKey).click()
+  await button('添加本月总结').click()
+  const dialog = page.getByRole('dialog',{name:'编辑本月总结'})
+  const body = dialog.locator('.ProseMirror'), text = '合成九月总结'
+  await body.click()
+  await page.keyboard.insertText(text)
+  await page.clock.install()
+  await button('保存到手机').click()
+  await dialog.getByRole('alert').filter({hasText:'保存结果尚未确认'}).waitFor()
+  await page.clock.fastForward(5000)
+  assert.equal(writes.length,1)
+  const [first] = writes
+  assert.ok(first.operationId && first.blockId && first.revisionId)
+  assert.equal(first.kind,'summary')
+  assert.equal(first.dayKey,null)
+  assert.equal(first.parentRevisionId,null)
+  assert.equal(first.deleted,false)
+  assert.deepEqual(first.document,richDocument(text))
+  assert.equal(await body.innerText(),text)
+  assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+
+  const retry = page.waitForRequest(req => req.method() === 'POST')
+  await button('验证授权并重试保存').click()
+  assert.deepEqual((await retry).postDataJSON(),first)
+  assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+  release()
+  await dialog.waitFor({state:'detached'})
+  await page.locator('.month-summary summary').click()
+  await page.getByText('已保存到手机',{exact:true}).waitFor()
+  assert.deepEqual(await page.locator('.month-summary .rich-preview').allInnerTexts(),[text])
+  assert.equal(await page.getByLabel('选择月份').inputValue(),monthKey)
+  await button('编辑总结').click()
+  assert.equal(await body.innerText(),text)
+  assert.deepEqual(writes,[first,first])
+  assert.equal(operations.size,1)
+})
