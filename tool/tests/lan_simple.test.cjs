@@ -7958,8 +7958,11 @@ test('DN-187: live read-only phone revision preserves the rich draft until confi
 test('DN-187: rich diary reconnect with unchanged revision autosaves the offline draft once',
   t => checkRichDiaryRefresh(t, {reconnect:true, unchanged:true}))
 
+test('DN-187: temporary rich diary read failure on reconnect protects the draft without claiming a phone change',
+  t => checkRichDiaryRefresh(t, {reconnect:true, temporaryFailure:true}))
+
 async function checkRichDiaryRefresh(t, {
-  reconnect = false, readOnly = false, unchanged = false, checkLeave = false,
+  reconnect = false, readOnly = false, unchanged = false, checkLeave = false, temporaryFailure = false,
 } = {}) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
   const diaries = [{id,title:'同名',date:'2026-01-02',preview:'甲'}]
@@ -7972,6 +7975,11 @@ async function checkRichDiaryRefresh(t, {
     async handle(route,req,path) {
       if (path !== '/api/rich/diaries/'+id) return false
       if (req.method() === 'GET') {
+        if (temporaryFailure && reads.length === 2) {
+          reads.push(503)
+          await route.fulfill({status:503,json:{error:'unavailable'}})
+          return true
+        }
         reads.push(version)
         const editable = !(readOnly && version === 2)
         const text = editable ? '手机版本'+version : '手机媒体预览'
@@ -8010,7 +8018,7 @@ async function checkRichDiaryRefresh(t, {
   if (reconnect) {
     // A new event epoch does not imply a new document revision.
     epoch = 'new-phone-epoch'
-    if (!unchanged) version++
+    if (!unchanged && !temporaryFailure) version++
     assert.deepEqual(reads,[0,1])
     await page.clock.runFor(500)
     await page.getByText('已连接手机',{exact:true}).waitFor()
@@ -8021,7 +8029,40 @@ async function checkRichDiaryRefresh(t, {
     const recheck = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/rich/diaries/'+id && response.request().method() === 'GET')
     socket.send(JSON.stringify({type:'reset',epoch,sequence:0,reason:'new_or_unknown_cursor'}))
-    const phone = await (await recheck).json()
+    const response = await recheck
+    if (temporaryFailure) {
+      assert.equal(response.status(),503)
+      const status = page.locator('.save-state')
+      const reload = page.getByRole('button',{name:'放弃草稿并读取手机版本'})
+      const save = page.getByRole('button',{name:'保存到手机',exact:true})
+      await reload.waitFor()
+      const message = await status.innerText()
+      for (const confirm of [false,true]) {
+        await page.clock.runFor(5000)
+        assert.equal(await title.inputValue(),'本地标题')
+        assert.equal(await body.innerText(),'手机版本1草稿')
+        assert.ok(await save.isDisabled())
+        assert.deepEqual(reads,[0,1,503])
+        assert.deepEqual(writes,[])
+        page.once('dialog',dialog => confirm ? dialog.accept() : dialog.dismiss())
+        await reload.click()
+      }
+      await status.filter({hasText:'可以编辑'}).waitFor()
+      assert.equal(await title.inputValue(),'手机标题1')
+      assert.equal(await body.innerText(),'手机版本1')
+      assert.deepEqual(reads,[0,1,503,1])
+      assert.deepEqual(writes,[])
+      await title.fill('重读后编辑')
+      await save.click()
+      await status.filter({hasText:'已保存到手机'}).waitFor()
+      await page.clock.runFor(5000)
+      assert.deepEqual(writes,[{method:'PUT',payload:{
+        title:'重读后编辑',document:richDocument('手机版本1'),revision:'b'.repeat(64),
+      }}])
+      assert.doesNotMatch(message,/已有新版本|已删除|不存在|已保存到手机/)
+      return
+    }
+    const phone = await response.json()
     if (unchanged) {
       const revision = 'b'.repeat(64)
       assert.equal(phone.id,id)

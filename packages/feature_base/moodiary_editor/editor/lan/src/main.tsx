@@ -67,6 +67,7 @@ function App(){
   }
   const refreshList = useCallback(async()=>{
     const request=++listRequest.current
+    const opening=openSequence.current
     setListReady(false)
     try {
       const rows=await api.list()
@@ -74,7 +75,7 @@ function App(){
       setItems(rows)
       setListReady(true)
     } catch(e) {
-      if(request===listRequest.current)setStatus(msg(e))
+      if(request===listRequest.current&&opening===openSequence.current&&!conflictRef.current)setStatus(msg(e))
     }
   },[])
 
@@ -201,29 +202,37 @@ function App(){
       invalidateTags(n=>n+1)
     }
     window.addEventListener('offline',loseTags)
+    let lastCheck=0
     async function syncOpen(changedId?:string){
       setMonthRefresh(n=>n+1)
-      await refreshList()
       const note=noteRef.current
-      if (!note|| (changedId&&changedId!==note.id))return
-      // A local browser save emits the same event before its HTTP response.
-      // CAS resolves competing writes; never misclassify that event as conflict.
-      if(savingRef.current)return
+      const opening=openSequence.current
+      const relevant=note&&(!changedId||changedId===note.id)
+      const check=relevant ? ++lastCheck : 0
+      const stale=()=>closed||check!==lastCheck||opening!==openSequence.current||
+        noteRef.current!==note||savingRef.current||conflictRef.current
+      await refreshList()
+      if(!note||!relevant||stale())return
       if(dirtyRef.current){
-        // Our own committed event may arrive after the save acknowledgment
-        // while the user has already started typing the next edit.
-        // Only a DIFFERENT authoritative revision is a real conflict.
         if(!note.revision)return // Unsaved new document has no remote row.
-        let changed=true
+        let message='未能确认手机版本：本地草稿已保留，已暂停保存。'
         try{
           const latest=await api.read(note.id)
-          changed=latest.revision!==noteRef.current?.revision
-        }catch{
-          // Missing or inaccessible remote state is unsafe to overwrite.
+          if(latest.id===note.id&&typeof latest.revision==='string'&&
+              /^[a-f0-9]{64}$/.test(latest.revision)){
+            // A notification for our own acknowledged save is not a conflict.
+            if(latest.revision===note.revision)return
+            message='手机端已有新版本：本地草稿已保留，需先处理版本冲突'
+          }
+        }catch(e){
+          if(e instanceof LanApiError&&e.status===404&&e.code==='diary_not_found'){
+            message='手机端找不到原日记：本地草稿已保留，需先处理版本冲突'
+          }
         }
-        if(!changed || noteRef.current?.id!==note.id)return
+        // A stale check must not replace a newer conflict or affect a reopened diary.
+        if(stale()||!dirtyRef.current)return
         conflictRef.current=true;discardAutosave()
-        setStatus('手机端已有新版本：本地草稿已保留，需先处理版本冲突')
+        setStatus(message)
         return
       }
       if(!note.revision)return // New, not-yet-committed document.
