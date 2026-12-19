@@ -3252,6 +3252,58 @@ test('DN-011/DN-187: editing the 51st entry after changing search preserves its 
   assert.equal(writes.length,1)
 })
 
+test('DN-187: duplicate monthly block IDs lock editing until a valid refresh restores distinct IDs', async t => {
+  const writes = []
+  const {page,timeline,blocks,readCount} = await monthSearchFixture(t,async (route,payload) => {
+    writes.push(payload)
+    const index = blocks.findIndex(b => b.blockId === payload.blockId)
+    const {operationId,...revision} = payload
+    const block = {...blocks[index],...revision,editedAtMs:blocks[index].editedAtMs+60000}
+    blocks[index] = block
+    await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block}})
+  })
+  const [a,b] = blocks
+  const row = block => timeline.locator('[data-block-id="'+block.blockId+'"]')
+  const refresh = page.getByRole('button',{name:'刷新主题与记录'})
+  const warning = page.getByRole('alert').filter({hasText:'当前内容仅供查看'})
+  blocks[0] = {...a,revisionId:'revision-new-a',parentRevisionId:a.revisionId,document:richDocument('甲更新')}
+  blocks[1] = {...b,revisionId:'revision-new-b',parentRevisionId:b.revisionId,document:richDocument('乙更新'),
+    blockId:a.blockId}
+  await refresh.click()
+  await warning.waitFor()
+  assert.match(await page.locator('.month-layout .save-state').innerText(),/读取到的数据不完整/)
+  assert.equal(await timeline.getByText(/甲更新|乙更新/).count(),0)
+  for (const [block,text] of [[a,'观察 1'],[b,'观察 2']]) {
+    assert.equal(await row(block).locator('.rich-preview').innerText(),text)
+    assert.ok(await row(block).getByRole('button',{name:'编辑记录'}).isDisabled())
+    assert.ok(await row(block).getByRole('button',{name:'删除记录'}).isDisabled())
+  }
+  assert.ok(await page.getByRole('button',{name:'＋ 追加记录'}).isDisabled())
+  assert.equal(readCount(),2)
+  assert.deepEqual(writes,[])
+
+  // Change only the duplicate ID. The new documents and revisions stay identical.
+  blocks[1].blockId = b.blockId
+  await refresh.click()
+  await row(b).getByText('乙更新',{exact:true}).waitFor()
+  await warning.waitFor({state:'hidden'})
+  assert.equal(await row(a).locator('.rich-preview').innerText(),'甲更新')
+  assert.equal(readCount(),3)
+  assert.deepEqual(writes,[])
+  await row(b).getByRole('button',{name:'编辑记录'}).click()
+  const dialog = page.getByRole('dialog',{name:'编辑记录'})
+  await dialog.locator('.ProseMirror').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('补充')
+  await dialog.getByRole('button',{name:'保存到手机'}).click()
+  await row(b).getByText('乙更新补充',{exact:true}).waitFor()
+  assert.equal(await row(a).locator('.rich-preview').innerText(),'甲更新')
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].blockId,b.blockId)
+  assert.equal(writes[0].parentRevisionId,'revision-new-b')
+  assert.deepEqual(writes[0].document,richDocument('乙更新补充'))
+})
+
 test('DN-187: a same-text sibling ACK cannot confirm a long record edit or retarget its retry', async t => {
   const writes = []
   const {page,search,timeline,order,blocks,first,readCount} = await monthSearchFixture(t,async (route,payload) => {
