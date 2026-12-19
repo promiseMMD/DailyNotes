@@ -1330,9 +1330,23 @@ async function show(which){
    markOpenDiary();
   }else{
    const matches=[];
-   for(const t of data.topics){
+   const index=document.createElement('details');
+   if(data.topics.length>1){
+    paragraph('按长期记录跳转',index,'summary');
+    records.append(index);
+   }
+   for(const [position,t] of data.topics.entries()){
     const top=document.createElement('section');
-    paragraph(t.title,top,'h2');
+    const heading=paragraph(t.title,top,'h2');
+    if(data.topics.length>1){
+     heading.tabIndex=-1;
+     const jump=paragraph((position+1)+'. '+(t.title||'无标题'),index,'button');
+     jump.addEventListener('click',()=>{
+      records.querySelector('[data-jumped]')?.removeAttribute('data-jumped');
+      heading.focus({preventScroll:true});
+      heading.scrollIntoView({block:'start'});
+     });
+    }
     const rows=[];
     if(t.months.length>1){
      const picker=document.createElement('select');

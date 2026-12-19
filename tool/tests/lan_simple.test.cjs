@@ -505,3 +505,46 @@ test('DN-187: clearing an existing diary still updates its original revision', a
   await page.locator('#editStatus').filter({hasText:'已保存至手机'}).waitFor()
   assert.deepEqual(writes, [{title:'', text:'', revision}])
 })
+
+test('DN-184: keyboard navigation reaches a namesake long record without month or day controls', async t => {
+  const topic = (id, text) => ({id, title:'观察', months:[{
+    month:'2026-12', days:1, count:1,
+    preview:[{time:'2026-12-01T08:00:00', text}],
+  }]})
+  const topics = [topic('a', '甲\n'.repeat(120)), topic('b', '乙的记录')]
+  let reads = 0
+  const page = await fixture(t, {
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics}})
+      return true
+    },
+  })
+  const months = page.locator('[data-view=months]')
+  await months.click()
+  const target = page.locator('#records section').nth(1)
+  await target.waitFor()
+  assert.ok((await target.boundingBox()).y > page.viewportSize().height)
+  const index = page.getByText('按长期记录跳转', {exact:true})
+  assert.equal(await index.count(), 1)
+  await page.locator('#toggleAppendTime').focus()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  assert.equal(await page.locator(':focus').innerText(), '2. 观察')
+  await page.keyboard.press('Enter')
+  assert.equal(await target.locator('h2:focus').count(), 1)
+  assert.equal(await target.locator('article').getAttribute('data-topic'), 'b')
+  assert.match(await target.innerText(), /乙的记录/)
+  assert.ok((await target.boundingBox()).y < page.viewportSize().height)
+  assert.equal(reads, 1)
+  await page.locator('[data-view=diaries]').click()
+  assert.equal(await index.count(), 0)
+  topics.pop()
+  await months.click()
+  await page.locator('#records section').waitFor()
+  assert.equal(await index.count(), 0)
+  assert.equal(reads, 2)
+})
