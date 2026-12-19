@@ -1504,13 +1504,12 @@ toggleAppendTime.addEventListener('click',()=>{
  for(const time of records.querySelectorAll('time'))time.hidden=!showAppendTime;
  toggleAppendTime.textContent=showAppendTime?'隐藏追加时间':'显示追加时间';
 });
-function hasPhoneDay(time,month){
+function phoneDay(time){
  // Dart emits local times without a suffix. UTC alone cannot prove the phone day.
- if(!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{3}(?:\d{3})?)?$/.test(time) ||
-    time.slice(0,7)!==month)return false;
+ if(!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{3}(?:\d{3})?)?$/.test(time))return null;
  const day=time.slice(0,10);
  const date=new Date(day+'T00:00:00Z');
- return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day);
+ return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day)?day:null;
 }
 function previewIndexState(){
  const open=new Set();
@@ -1602,6 +1601,16 @@ function jumpToPreview(target,source='month',scroll=true){
  target.focus({preventScroll:true});
  if(scroll)target.scrollIntoView({block:'start'});
 }
+function validPreviewDays(m){
+ const days=new Set();
+ for(const entry of m.preview){
+  const day=phoneDay(entry.time);
+  if(!day)continue;
+  if(day.slice(0,7)!==m.month)return false;
+  days.add(day);
+ }
+ return days.size<=m.days;
+}
 function validTopic(t){
  return typeof t?.title==='string' && Array.isArray(t.months) && t.months.every(m=>
   typeof m?.month==='string' && m.month.trim() &&
@@ -1610,7 +1619,7 @@ function validTopic(t){
   m.days<=m.count && Array.isArray(m.preview) && m.preview.length<=m.count &&
   (m.count===0 || (m.days>0 && m.preview.length>0)) &&
   m.preview.every(p=>typeof p?.time==='string' && typeof p.text==='string') &&
-  new Set(m.preview.filter(p=>hasPhoneDay(p.time,m.month)).map(p=>p.time.slice(0,10))).size<=m.days);
+  validPreviewDays(m));
 }
 // Preview entries have no block ID. Only follow a unique, unchanged paragraph
 // (including its phone timestamp) in the same topic and month across one redraw.
@@ -1818,7 +1827,7 @@ async function show(which,automatic=false){
      row.className='entry';
      paragraph(m.month+' · '+m.days+'天 · '+m.count+'条 · 预览 '+m.preview.length+' 条',row,'strong');
      row.dataset.month=m.month;
-     const days=m.preview.map(p=>hasPhoneDay(p.time,m.month)?p.time.slice(0,10):null);
+     const days=m.preview.map(p=>phoneDay(p.time));
      const groupDays=days.every(Boolean);
      const dayTargets=new Map();
      let parent=row;

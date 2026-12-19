@@ -329,6 +329,45 @@ test('DN-015: jump to an available preview day within the chosen long record', a
   assert.equal(reads, 1)
 })
 
+test('DN-011/DN-015: reject a foreign local month without inferring phone dates from UTC or offsets', async t => {
+  const local = {time:'2028-02-29T23:59:59.999999',text:'闰日原文'}
+  const replies = [
+    [local],
+    [local,{time:'2028-03-01T00:00:00.000',text:'错月正文'}],
+    [{time:'2028-01-31T23:30:00.000Z',text:'UTC 边界'},
+      {time:'2028-02-01T09:00:00.000',text:'本地首日'},local],
+    [{time:'',text:'无日期'},local,{time:'2028-03-01T03:00:00+08:00',text:'偏移边界'}],
+  ]
+  let reads = 0
+  const page = await fixture(t, {
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      const preview = replies[reads++]
+      const month = {month:'2028-02',days:Math.min(2,preview.length),count:preview.length,preview}
+      await route.fulfill({json:{topics:[{id:'a',title:'观察',months:[month]}]}})
+      return true
+    },
+  })
+  const refresh = page.locator('[data-view=months]'), list = page.locator('#records')
+  await refresh.click()
+  await list.getByText(/闰日原文/).waitFor()
+  await refresh.click()
+  await page.waitForFunction(() => document.querySelector('#records .notice') || document.body.innerText.includes('错月正文'))
+  assert.doesNotMatch(await list.innerText(),/错月正文/)
+  assert.match(await list.innerText(),/闰日原文/)
+  assert.match(await list.innerText(),/可能已过期/)
+  await refresh.click()
+  await list.getByText(/UTC 边界/).waitFor()
+  assert.equal(await list.locator('.notice').count(),0)
+  assert.deepEqual(await list.locator('[data-preview-day]').evaluateAll(nodes => nodes.map(n => n.dataset.previewDay)),
+    ['2028-02-01','2028-02-29'])
+  await refresh.click()
+  await list.getByText(/偏移边界/).waitFor()
+  assert.match(await list.innerText(),/无日期/)
+  assert.equal(await list.locator('[data-day]').filter({hasText:/无日期|偏移边界/}).count(),0)
+  assert.equal(reads,4)
+})
+
 test('DN-015/DN-187: inconsistent monthly totals cannot replace a trusted preview or its day index', async t => {
   const entry = day => ({time:'2027-01-'+day+'T09:00:00.000',text:'正文'+day})
   const month = {month:'2027-01',days:2,count:2,preview:[entry('01'),entry('02')]}
