@@ -1233,9 +1233,9 @@ async function saveEntry(){
   }else updateEditor('保存失败，当前内容仍在网页中：'+e.message);
  }finally{
   writeBusy=false;q('saveEntry').disabled=editorReadOnly;
-  // A live event can precede our own ACK. Compare against the acknowledged revision.
+  // A queued event may be our own write or a later phone edit, even with no new draft.
   const ws=updateDuringSave;updateDuringSave=null;
-  if(ws && ws===socket && dirty && !editorReadOnly)checkLiveUpdate(ws);
+  if(ws && ws===socket && !editorReadOnly)checkLiveUpdate(ws);
  }
 }
 function queueAutoSave(){

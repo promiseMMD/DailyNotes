@@ -1822,3 +1822,66 @@ test('DN-184: live reorder keeps a pending long record jump by ID until Enter', 
   assert.equal(await page.locator('h2:focus').count(),0)
   assert.equal(reads,3)
 })
+
+for (const mode of ['newer phone edit','own update','newer phone edit with draft']) {
+  test('DN-187: live update before the save ACK - '+mode, async t => {
+    const original = {id:'a',title:'合成日记',text:'原文',editable:true,revision:'a'.repeat(64)}
+    const saved = {...original,text:'电脑提交',revision:'b'.repeat(64)}
+    const phone = mode === 'own update' ? saved : {...saved,text:'手机后续修改',revision:'c'.repeat(64)}
+    const draft = mode.endsWith('with draft')
+    const writes = []
+    let release, socket, reads = 0
+    const gate = new Promise(resolve => { release = resolve })
+    const page = await fixture(t, {
+      diaries:[{id:'a',title:original.title,preview:'摘要',date:'2027-01-01'}],
+      onSocket: ws => { socket = ws },
+      async handle(route, req, path) {
+        if (path !== '/api/diaries/a') return false
+        if (req.method() === 'GET') {
+          await route.fulfill({json:++reads === 1 ? original : phone})
+          return true
+        }
+        if (req.method() !== 'PUT') return false
+        writes.push(req.postDataJSON())
+        if (writes.length === 1) await gate
+        await route.fulfill({json:writes.length === 1 ? saved : {...phone,...writes[1],revision:'d'.repeat(64)}})
+        return true
+      },
+    })
+    const body = page.locator('#editText'), status = page.locator('#editStatus')
+    await page.locator('[data-diary-id=a]').click()
+    await status.filter({hasText:'已载入'}).waitFor()
+    await body.fill(saved.text)
+    const put = page.waitForRequest(r => r.method() === 'PUT')
+    await page.locator('#saveEntry').click()
+    await put
+    if (draft) await body.fill('电脑继续写')
+    const refreshed = page.waitForResponse('**/api/diaries')
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
+    await refreshed
+    assert.equal(reads,1)
+    const checked = page.waitForResponse(r => r.request().method() === 'GET' && r.url().endsWith('/api/diaries/a'))
+    release()
+    await (await checked).finished()
+    assert.equal(reads,2)
+    if (draft) {
+      await status.filter({hasText:'编辑冲突'}).waitFor()
+      await page.waitForTimeout(2200)
+      assert.equal(await body.inputValue(),'电脑继续写')
+    } else {
+      if (mode === 'own update') await status.filter({hasText:'已保存至手机'}).waitFor()
+      else await page.waitForFunction(() => document.querySelector('#editText').value === '手机后续修改')
+      assert.equal(await body.inputValue(),phone.text)
+      assert.doesNotMatch(await status.innerText(),/编辑冲突/)
+    }
+    assert.equal(writes.length,1)
+    assert.equal(writes[0].revision,original.revision)
+    assert.equal(writes[0].text,saved.text)
+    if (mode === 'newer phone edit') {
+      await body.fill('继续编辑手机新版本')
+      await page.locator('#saveEntry').click()
+      await status.filter({hasText:'已保存至手机'}).waitFor()
+      assert.equal(writes[1].revision,phone.revision)
+    }
+  })
+}
