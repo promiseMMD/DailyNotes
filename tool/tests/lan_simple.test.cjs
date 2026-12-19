@@ -376,3 +376,57 @@ test('DN-015: refresh follows the original topic and day, never its namesake', a
   assert.match(await original.locator('article:focus').innerText(), /乙/)
   assert.equal(reads, 7)
 })
+
+for (const field of ['title', 'text']) {
+  test('DN-187: preserve over-limit ' + field + ' and save only after correction', async t => {
+    const writes = []
+    let ack
+    const gate = new Promise(resolve => { ack = resolve })
+    const page = await fixture(t, {
+      async handle(route, req, path) {
+        if (path !== '/api/diaries' || req.method() !== 'POST') return false
+        const data = req.postDataJSON()
+        writes.push(data)
+        await gate
+        await route.fulfill({json:{id:data.id, revision:'a'.repeat(64)}})
+        return true
+      },
+    })
+    await page.locator('#newEntry').click()
+    await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+    const title = field === 'title'
+    const input = page.locator(title ? '#editTitle' : '#editText')
+    const valid = title ? '中'.repeat(198)+'😀' : '中'.repeat(66664)+'😀😀'
+    const length = text => title ? text.length : Buffer.byteLength(text)
+    const limit = title ? 200 : 200000
+    assert.equal(length(valid), limit)
+    const over = valid + 'x'
+    await input.fill(over)
+    assert.equal(length(await input.inputValue()), limit + 1)
+    const editor = page.locator('#editZone')
+    assert.match(await editor.innerText(), title ? /标题.*201.*200/ : /正文.*200001.*200000/)
+    await page.clock.runFor(2500)
+    assert.equal(writes.length, 0)
+    await page.locator('#saveEntry').click()
+    await page.keyboard.press('Control+s')
+    await page.keyboard.press('Meta+s')
+    assert.equal(writes.length, 0)
+    assert.ok(await input.inputValue() === over)
+    assert.doesNotMatch(await editor.innerText(), /已保存/)
+    if (!title) {
+      await input.fill('x'.repeat(200001))
+      assert.equal((await input.inputValue()).length, 200001)
+    }
+    const sent = page.waitForRequest(r => r.method() === 'POST')
+    await input.fill(valid)
+    if (title) await page.locator('#saveEntry').click()
+    else await page.clock.runFor(2100)
+    await sent
+    assert.doesNotMatch(await editor.innerText(), /超出|已保存/)
+    ack()
+    await page.locator('#editStatus').filter({hasText:'已保存至手机'}).waitFor()
+    assert.equal(writes.length, 1)
+    assert.ok(writes[0][field] === valid)
+  })
+}

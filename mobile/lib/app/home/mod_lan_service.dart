@@ -902,8 +902,9 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <button id="toggleAppendTime" hidden>隐藏追加时间</button></nav>
 <section id="editZone"><h2 id="editHeading">新建普通日记</h2>
 <button type="button" id="locateDiary">定位当前日记</button>
-<label>标题<input id="editTitle" maxlength="200" autocomplete="off"></label>
-<label>正文（本阶段仅支持无格式文本）<textarea id="editText" rows="9" maxlength="200000"></textarea></label>
+<label>标题<input id="editTitle" aria-describedby="lengthWarning" autocomplete="off"></label>
+<label>正文（本阶段仅支持无格式文本）<textarea id="editText" rows="9" aria-describedby="lengthWarning"></textarea></label>
+<div id="lengthWarning" role="alert"></div>
 <div><button id="newEntry">新建</button><button id="saveEntry">保存到手机</button>
 <span id="editStatus" class="notice">新建或选择普通日记编辑</span></div></section>
 <div id="records"></div><p class="notice">W4：简单无格式文本可安全新建和编辑；含图片、格式或其它节点的旧日记保持只读。完整 Tiptap 与图片上传尚未开放。</p></section>
@@ -927,7 +928,20 @@ const conflictNotice='编辑冲突：自动保存已暂停。当前电脑输入�
 let editorReadOnly=false, draftSerial=0, bindingSerial=0, openSerial=0, autoSaveTimer=null;
 const editorZone=q('editZone'), editTitle=q('editTitle'),editText=q('editText'),editStatus=q('editStatus');
 function updateEditor(text){editStatus.textContent=text}
+// Match ModLanWriteSafety: Dart String.length for titles, UTF-8 bytes for text.
+const utf8=new TextEncoder();
+function checkLength(){
+ const title=editTitle.value.length;
+ const bytes=utf8.encode(editText.value).length;
+ const issues=[];
+ if(title>200)issues.push('标题 '+title+'/200 个 UTF-16 代码单元');
+ if(bytes>200000)issues.push('正文 '+bytes+'/200000 字节（UTF-8）');
+ q('lengthWarning').textContent=issues.length?
+  issues.join('，')+'，超出手机保存上限。草稿已保留在本页，请缩短后保存。':'';
+ return !issues.length;
+}
 function setReadOnly(lock,unavailable=false){
+ q('lengthWarning').textContent='';
  editorReadOnly=lock;
  editTitle.disabled=lock;
  editText.readOnly=lock;
@@ -1042,6 +1056,7 @@ function newEntry(){
 async function saveEntry(){
  if(writeBusy || !loaded || editorReadOnly)return;
  clearTimeout(autoSaveTimer);
+ if(!checkLength())return;
  ++openSerial; // A pending read must not replace the entry being saved.
  const savingSerial=draftSerial;
  writeBusy=true;q('saveEntry').disabled=true;
@@ -1101,8 +1116,10 @@ function queueAutoSave(){
 }
 function markChanged(){
  dirty=true;++draftSerial;
+ const valid=checkLength();
  if(revisionConflict){updateEditor(conflictNotice);return}
- updateEditor('未保存的修改');queueAutoSave();
+ updateEditor('未保存的修改');
+ if(valid)queueAutoSave();else clearTimeout(autoSaveTimer);
 }
 editTitle.addEventListener('input',markChanged);
 editText.addEventListener('input',markChanged);
