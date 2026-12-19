@@ -3528,9 +3528,13 @@ test('DN-186: live monthly summary update preserves the draft and stops writes o
   t => checkMonthConcurrentEdit(t, 'summary'))
 
 test('DN-011/DN-187: edits to different blocks in one month retain both phone and PC revisions',
-  t => checkMonthConcurrentEdit(t, 'entry', {editSibling:true}))
+  t => checkMonthConcurrentEdit(t, 'entry', 'editSibling'))
 
-async function checkMonthConcurrentEdit(t, kind, {editSibling=false} = {}) {
+test('DN-187: phone deletion during a long record edit keeps the draft until discard and requires verified readback',
+  t => checkMonthConcurrentEdit(t, 'entry', 'deleteTarget'))
+
+async function checkMonthConcurrentEdit(t, kind, change = 'editTarget') {
+  const editSibling = change === 'editSibling', deleted = change === 'deleteTarget'
   const summary = kind === 'summary'
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
   const path = '/api/v3/months/'+topicId+'/'+monthKey
@@ -3541,8 +3545,9 @@ async function checkMonthConcurrentEdit(t, kind, {editSibling=false} = {}) {
     editedAtMs:time,document:richDocument('相同原文')}
   const sibling = {...original,kind:'entry',dayKey,blockId:'block-sibling',revisionId:'revision-sibling'}
   const phoneTarget = editSibling ? sibling : original
-  const phone = {...phoneTarget,revisionId:'revision-phone',parentRevisionId:phoneTarget.revisionId,
-    editedAtMs:time+60000,document:richDocument('手机新版本')}
+  const live = summary || editSibling || deleted
+  const phone = {...phoneTarget,deleted,revisionId:'revision-phone',parentRevisionId:phoneTarget.revisionId,
+    editedAtMs:time+60000,document:deleted ? original.document : richDocument('手机新版本')}
   const writes = []
   const current = new Map([[sibling.blockId,sibling],[original.blockId,original]])
   let reads = 0, socket
@@ -3551,12 +3556,16 @@ async function checkMonthConcurrentEdit(t, kind, {editSibling=false} = {}) {
     async handle(route,req,url) {
       if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
         if (url === path) reads++
+        if (deleted && url === path && reads === 2) {
+          await route.fulfill({status:503,json:{error:'temporarily_unavailable'}})
+          return true
+        }
         await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),
           syncState:'local_only',blocks:url === path ? [...current.values()] : []}})
       } else if (req.method() === 'POST' && url === path+'/revisions') {
         const payload = req.postDataJSON()
         writes.push(payload)
-        if (!summary && !editSibling) current.set(phone.blockId,phone)
+        if (!live) current.set(phone.blockId,phone)
         const previous = current.get(payload.blockId)
         if (!previous || previous.revisionId !== payload.parentRevisionId) {
           await route.fulfill({status:409,json:{error:'stale_revision'}})
@@ -3583,7 +3592,7 @@ async function checkMonthConcurrentEdit(t, kind, {editSibling=false} = {}) {
   await body.click()
   await page.keyboard.press('Control+End')
   await page.keyboard.insertText('电脑草稿')
-  if (summary || editSibling) {
+  if (live) {
     await page.clock.install()
     current.set(phone.blockId,phone)
     socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,
@@ -3606,7 +3615,7 @@ async function checkMonthConcurrentEdit(t, kind, {editSibling=false} = {}) {
   } else {
     await dialog.getByRole('alert').filter({hasText:'版本冲突'}).waitFor()
   }
-  if (summary) await page.clock.fastForward(5000)
+  if (live) await page.clock.fastForward(5000)
   assert.equal(writes.length,1)
   assert.equal(writes[0].kind,kind)
   assert.equal(writes[0].dayKey,original.dayKey)
@@ -3620,6 +3629,8 @@ async function checkMonthConcurrentEdit(t, kind, {editSibling=false} = {}) {
     assert.ok(writes[0].revisionId && !prior.includes(writes[0].revisionId))
     return
   }
+  assert.equal(writes[0].deleted,false)
+  assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
   const reload = button('重新读取手机版本')
   for (const confirm of [false,true]) {
     assert.equal(await body.innerText(),'相同原文电脑草稿')
@@ -3630,10 +3641,28 @@ async function checkMonthConcurrentEdit(t, kind, {editSibling=false} = {}) {
     await reload.click()
   }
   await dialog.waitFor({state:'detached'})
-  await target.getByText('手机新版本',{exact:true}).waitFor()
+  if (deleted) {
+    const trash = page.locator('.month-trash')
+    await page.getByRole('alert').filter({hasText:'当前内容仅供查看'}).waitFor()
+    assert.equal(reads,2)
+    assert.match(await page.locator(".month-layout .save-state").innerText(),/未完成操作/)
+    assert.equal(await trash.count(),0)
+    assert.equal(await target.locator('.rich-preview').innerText(),'相同原文')
+    assert.ok(await target.getByRole('button',{name:'编辑记录'}).isDisabled())
+    await button('刷新主题与记录').click()
+    await trash.locator('summary').click()
+    assert.equal(await trash.locator('article').count(),1)
+    assert.equal(await trash.locator('article p').innerText(),dayKey+' · 相同原文')
+    assert.equal(await target.count(),0)
+    assert.equal(await page.locator('.month-block').count(),1)
+    await page.clock.fastForward(5000)
+    assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+  } else {
+    await target.getByText('手机新版本',{exact:true}).waitFor()
+  }
   assert.equal(await row(sibling).locator('.rich-preview').innerText(),'相同原文')
   assert.equal(await page.getByLabel('选择月份').inputValue(),monthKey)
-  assert.equal(reads,2)
+  assert.equal(reads,deleted ? 3 : 2)
   assert.equal(writes.length,1)
 }
 
