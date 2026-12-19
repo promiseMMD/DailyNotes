@@ -4201,6 +4201,41 @@ async function openMonthDeletion(t, kind, {deleted = false} = {}) {
     get current() { return current }, set gate(value) { gate = value }}
 }
 
+test('DN-026/DN-011: restoring one matching entry returns it between its neighbours without restoring its next-day match', async t => {
+  const {page,timeline,blocks,first,next,order,writes,readCount} = await editableMonthFixture(t)
+  const [before,target,after,other] = [blocks[0],blocks[1],blocks[2],blocks[51]]
+  const deleted = row => ({...row,deleted:true,parentRevisionId:row.revisionId,
+    revisionId:'deleted-'+row.blockId,editedAtMs:row.createdAtMs+60000,document:richDocument('相同正文')})
+  const removed = deleted(target), untouched = deleted(other)
+  const adjacent = {...other,blockId:'adjacent-entry',revisionId:'adjacent-revision',
+    occurredAtMs:other.occurredAtMs+1000,document:richDocument('次日原文')}
+  blocks.splice(0,blocks.length,before,removed,{...after,document:richDocument('相同正文')},untouched,adjacent)
+  await page.getByRole('button',{name:'刷新主题与记录'}).click()
+  const trash = page.locator('.month-trash')
+  await trash.locator('summary').click()
+  const items = trash.locator('article')
+  assert.equal(await items.count(),2)
+  assert.deepEqual(await order(),[first,before.blockId,after.blockId,next,adjacent.blockId])
+  await items.filter({hasText:first}).getByRole('button',{name:'恢复记录'}).click()
+  const dialog = page.getByRole('dialog')
+  assert.equal(await dialog.getByLabel('事件日期').inputValue(),first)
+  assert.equal(writes.length,0)
+  await dialog.getByRole('button',{name:'恢复到手机'}).click()
+  await timeline.locator('[data-block-id="'+target.blockId+'"]').waitFor()
+  assert.equal(readCount(),3)
+  assert.equal(writes.length,1)
+  const [sent] = writes
+  assert.equal(sent.blockId,target.blockId)
+  assert.equal(sent.parentRevisionId,removed.revisionId)
+  assert.equal(sent.deleted,false)
+  assert.equal(sent.dayKey,first)
+  assert.equal(sent.occurredAtMs,target.occurredAtMs)
+  assert.deepEqual(sent.document,removed.document)
+  assert.deepEqual(await order(),[first,before.blockId,target.blockId,after.blockId,next,adjacent.blockId])
+  assert.deepEqual(await timeline.locator('.rich-preview').allInnerTexts(),['观察 1','相同正文','相同正文','次日原文'])
+  assert.deepEqual(await items.locator('p').allTextContents(),[next+' · 相同正文'])
+})
+
 test('DN-026/DN-187: only acknowledged deletion and restoration move the original month entry', async t => {
   const fixture = await openMonthDeletion(t,'entry')
   const {page,button,rows,trash,dialog,original,sibling,writes,dayKey,time} = fixture
