@@ -2697,6 +2697,77 @@ test('DN-042: a delayed tag ACK cannot clear a new selection after phone invalid
   assert.equal(reads,2)
 })
 
+test('DN-042: an interrupted tag POST is not replayed on reconnect and needs a fresh selection', async t => {
+  const target = {id:'note-a',title:'同名',folderPath:'甲',revision:7}
+  const sibling = {id:'note-b',title:'同名',folderPath:'乙',revision:9}
+  const current = {...target,revision:8}
+  const posts = []
+  let socket, interrupt, reads = 0
+  const pending = new Promise(resolve => { interrupt = resolve })
+  const page = await workbench(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (path !== '/api/note-tags') return false
+      if (req.method() === 'GET') {
+        await route.fulfill({json:++reads === 1 ? [target,sibling] : [sibling,current]})
+      } else if (req.method() === 'POST') {
+        posts.push(req.postDataJSON())
+        if (posts.length === 1) {
+          await pending
+          await route.abort('internetdisconnected')
+        } else await route.fulfill({json:{changed:true}})
+      } else return false
+      return true
+    },
+  })
+  await page.getByRole('button',{name:'给笔记加标签'}).click()
+  const panel = page.getByRole('dialog',{name:'给笔记加标签'})
+  const picker = panel.getByLabel('选择笔记'), tag = panel.getByLabel('新增标签')
+  const submit = panel.getByRole('button',{name:'添加标签',exact:true})
+  const reload = panel.getByRole('button',{name:'重新读取'})
+  const message = text => panel.getByRole('status').filter({hasText:text}).waitFor()
+  const choose = () => picker.selectOption({label:'同名 · 甲'})
+  const first = {id:target.id,revision:target.revision,tag:'项目'}
+  await message('请选择笔记')
+  await choose()
+  await tag.fill(first.tag)
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  const isPost = req => req.method() === 'POST' && req.url().endsWith('/api/note-tags')
+  const sent = page.waitForRequest(isPost)
+  const failed = page.waitForEvent('requestfailed',isPost)
+  await submit.click()
+  const request = await sent
+  await message('正在添加')
+  const previous = socket
+  await previous.close({code:1000})
+  await message('连接未确认')
+  interrupt()
+  assert.equal(await failed,request)
+  assert.ok(await reload.isDisabled())
+  assert.ok(await submit.isDisabled())
+  await page.clock.runFor(500)
+  await message('如曾提交，请在手机核对')
+  assert.notEqual(socket,previous)
+  await page.clock.runFor(5000)
+  assert.equal(reads,1)
+  assert.deepEqual(posts,[first])
+  assert.ok(await picker.isDisabled())
+  assert.ok(await submit.isDisabled())
+  await reload.click()
+  await message('请选择笔记')
+  assert.equal(await picker.inputValue(),'')
+  await tag.fill(first.tag)
+  assert.ok(await submit.isDisabled())
+  await choose()
+  assert.equal(await picker.inputValue(),target.id)
+  assert.deepEqual(posts,[first])
+  await submit.click()
+  await message('已添加，请重新读取')
+  assert.deepEqual(posts,[first,{...first,revision:current.revision}])
+  assert.equal(reads,2)
+})
+
 const richDocument = text => ({type:'doc',attrs:{v:2},
   content:[{type:'paragraph',content:[{type:'text',text}]}]})
 
