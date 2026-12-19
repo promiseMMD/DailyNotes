@@ -2126,8 +2126,12 @@ test('DN-020: a pending phone read for the previous diary cannot stall new diary
   assert.equal(reads,2)
 })
 
-for (const missing of [true,false]) {
-  test('DN-187: simple diary reconnect with omitted row and '+(missing ? 'confirmed absence' : 'temporary detail failure'), async t => {
+for (const scenario of ['confirmed absence','temporary detail failure','temporary detail failure then save conflict']) {
+  test('DN-187: simple diary reconnect with omitted row and '+scenario, async t => {
+    const missing = scenario === 'confirmed absence'
+    const conflict = scenario === 'temporary detail failure then save conflict'
+    let rejectSave
+    const pending = conflict && new Promise(resolve => { rejectSave = resolve })
     const diary = {id:'a',title:'同名',text:'原文',revision:'a'.repeat(64),editable:true}
     const items = ['a','b'].map(id => ({id,title:diary.title,preview:id,date:'2027-01-01'}))
     const writes = []
@@ -2143,7 +2147,10 @@ for (const missing of [true,false]) {
             {status:503,json:{error:'unavailable'}})
         } else if (req.method() === 'PUT') {
           writes.push(req.postDataJSON())
-          await route.fulfill({json:{id:diary.id,revision:'b'.repeat(64)}})
+          if (conflict) {
+            await pending
+            await route.fulfill({status:409,json:{error:'stale_revision'}})
+          } else await route.fulfill({json:{id:diary.id,revision:'b'.repeat(64)}})
         } else return false
         return true
       },
@@ -2160,7 +2167,7 @@ for (const missing of [true,false]) {
     await page.locator('#conn').filter({hasText:'实时连接中断'}).waitFor()
     await (await session).finished()
     await body.fill('离线草稿')
-    // Both snapshots omit A. Only its own detail response can confirm absence.
+    // All snapshots omit A. Only its own detail response can confirm absence.
     items.shift()
     await page.clock.runFor(1200)
     await page.locator('#conn').filter({hasText:'已连接实时同步通道'}).waitFor()
@@ -2184,11 +2191,23 @@ for (const missing of [true,false]) {
       assert.doesNotMatch(await status.innerText(),/已删除|不可用|已停止保存|已保存至手机|版本冲突/)
       assert.ok(await body.isEditable())
       await body.fill('离线草稿补充')
+      const sent = page.waitForRequest(req => req.method() === 'PUT' && new URL(req.url()).pathname === '/api/diaries/a')
       await save.click()
-      await status.filter({hasText:'已保存至手机'}).waitFor()
+      await sent
+      if (conflict) {
+        await body.fill('等待回执时补写')
+        rejectSave()
+        await status.filter({hasText:'编辑冲突'}).waitFor()
+        assert.equal(await body.inputValue(),'等待回执时补写')
+        await body.fill('冲突后继续补写')
+      } else await status.filter({hasText:'已保存至手机'}).waitFor()
     }
     await page.clock.runFor(5000)
-    assert.equal(await body.inputValue(),missing ? '离线草稿' : '离线草稿补充')
+    if (conflict) {
+      assert.equal(await body.inputValue(),'冲突后继续补写')
+      assert.match(await status.innerText(),/编辑冲突/)
+      assert.doesNotMatch(await status.innerText(),/已保存至手机|已删除/)
+    } else assert.equal(await body.inputValue(),missing ? '离线草稿' : '离线草稿补充')
     assert.deepEqual(writes,missing ? [] : [{title:diary.title,text:'离线草稿补充',revision:diary.revision}])
   })
 }
