@@ -1497,7 +1497,19 @@ test('DN-184/DN-187: keyboard New starts at the title and saves one distinct dia
   const status = page.locator('#editStatus')
   await status.filter({hasText:'正在保存'}).waitFor()
   assert.equal(await page.locator('#records [aria-current=true]').count(),0)
-  release()
+  // Starting another diary cannot discard a write already sent to the phone.
+  const prompts = []
+  page.on('dialog',dialog => {
+    prompts.push(dialog.message())
+    return dialog.accept()
+  })
+  try {
+    await tabTo(page.locator('#newEntry'))
+    await press('Enter')
+    assert.deepEqual(prompts,[])
+    assert.match(await status.innerText(),/正在保存.*新建/)
+    assert.equal(await page.locator('#editText').inputValue(),'新正文')
+  } finally { release() }
   await status.filter({hasText:'已保存至手机'}).waitFor()
   const current = page.locator('#records [aria-current=true]')
   await current.waitFor()
@@ -1506,6 +1518,12 @@ test('DN-184/DN-187: keyboard New starts at the title and saves one distinct dia
   assert.deepEqual(posts,[{id,title:'同名',text:'新正文'}])
   assert.match(await originalRow.innerText(),/原正文/)
   assert.match(await current.innerText(),/新正文/)
+  await tabTo(page.locator('#newEntry'))
+  await press('Enter')
+  assert.equal(await page.locator(':focus').getAttribute('id'),'editTitle')
+  assert.equal(await page.locator('#editText').inputValue(),'')
+  assert.deepEqual(prompts,[])
+  assert.equal(posts.length,1)
 })
 
 test('DN-184/DN-187: a failed manual refresh at a distant diary offers keyboard recovery by ID', async t => {

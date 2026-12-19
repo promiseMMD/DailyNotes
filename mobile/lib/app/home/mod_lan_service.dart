@@ -1226,6 +1226,7 @@ async function openEntry(id,discardConfirmed=false,source=null){
 }
 function newEntry(focusTitle=false){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再新建');return}
+ if(dirty&&!confirm('有未保存的修改，确定放弃吗？'))return;
  invalidateOpen();clearTimeout(autoSaveTimer);
  ++bindingSerial; // A pending phone check belongs to the previous diary.
  confirmed=null;
@@ -1365,7 +1366,7 @@ function listenToField(field){
   }
  });
 }
-q('newEntry').addEventListener('click',()=>{if(dirty&&!confirm('有未保存的修改，确定放弃吗？'))return;newEntry(true)});
+q('newEntry').addEventListener('click',()=>newEntry(true));
 q('saveEntry').addEventListener('click',()=>saveEntry(true));
 window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){
  e.preventDefault();
