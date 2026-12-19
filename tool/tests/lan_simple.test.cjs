@@ -2134,13 +2134,16 @@ for (const [kind,reply,notice,committed = false] of [
   test('DN-187: manual diary update remains retryable after '+kind, async t => {
     const diary = {id:'a',title:'原题',text:'原文',revision:'a'.repeat(64),editable:true}
     const writes = []
-    const originalRevision = diary.revision
+    const original = {...diary}
+    let reads = 0
     const page = await fixture(t, {
       diaries:[{id:diary.id,title:diary.title,preview:diary.text,date:'2027-01-01'}],
       async handle(route,req,path) {
         if (path !== '/api/diaries/a') return false
-        if (req.method() === 'GET') await route.fulfill({json:diary})
-        else if (req.method() === 'PUT') {
+        if (req.method() === 'GET') {
+          reads++
+          await route.fulfill({json:diary})
+        } else if (req.method() === 'PUT') {
           writes.push(req.postDataJSON())
           if (writes.length === 1) {
             if (committed) Object.assign(diary,writes[0],{revision:'b'.repeat(64)})
@@ -2169,8 +2172,28 @@ for (const [kind,reply,notice,committed = false] of [
     assert.ok(await title.isEditable())
     assert.ok(await body.isEditable())
     assert.ok(await save.isEnabled())
-    const first = {title:'新标题',text:'未提交正文',revision:originalRevision}
+    const first = {title:'新标题',text:'未提交正文',revision:original.revision}
     assert.deepEqual(writes,[first])
+    if (committed) {
+      // Reverting both fields cannot prove a clean draft when the phone ACK was lost.
+      await title.fill(original.title)
+      await body.fill(original.text)
+      const prompts = []
+      page.once('dialog', dialog => {
+        prompts.push([dialog.type(),dialog.message()])
+        return dialog.dismiss()
+      })
+      await page.locator('[data-diary-id=a]').click()
+      assert.equal(prompts.length,1)
+      assert.equal(prompts[0][0],'confirm')
+      assert.match(prompts[0][1],/未保存.*放弃/)
+      assert.equal(reads,1)
+      assert.deepEqual(writes,[first])
+      assert.equal(await title.inputValue(),original.title)
+      assert.equal(await body.inputValue(),original.text)
+      assert.match(await status.innerText(),/未保存/)
+      await title.fill('新标题')
+    }
     await body.fill('继续编辑后重试')
     await save.click()
     await status.filter({hasText:committed ? '编辑冲突' : '已保存至手机'}).waitFor()
@@ -2180,6 +2203,7 @@ for (const [kind,reply,notice,committed = false] of [
     }
     await page.clock.runFor(5000)
     if (committed) {
+      assert.equal(reads,1)
       assert.match(await status.innerText(),/编辑冲突/)
       assert.doesNotMatch(await status.innerText(),/已保存/)
       assert.equal(await body.inputValue(),'冲突后保留的新草稿')
