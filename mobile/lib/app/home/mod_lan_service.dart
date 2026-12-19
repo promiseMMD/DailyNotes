@@ -1437,7 +1437,7 @@ function hasPhoneDay(time,month){
  const date=new Date(day+'T00:00:00Z');
  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day);
 }
-function quarterIndexState(){
+function previewIndexState(){
  const open=new Set();
  let focus;
  for(const control of records.querySelectorAll('[data-index-key]')){
@@ -1446,13 +1446,16 @@ function quarterIndexState(){
  }
  return {open,focus,targets:[]};
 }
+function identifyIndexControl(control,state,key){
+ control.dataset.indexKey=key;
+ if(control.matches('summary') && state.open.has(key))control.parentElement.open=true;
+ if(key===state.focus)state.targets.push(control);
+}
 function addQuarterIndex(top,months,goTo,topicId,state){
  function identify(control,period){
-  if(typeof topicId!=='string'||!topicId.trim())return;
-  const key=JSON.stringify([topicId,period]);
-  control.dataset.indexKey=key;
-  if(control.matches('summary') && state.open.has(key))control.parentElement.open=true;
-  if(key===state.focus)state.targets.push(control);
+  if(typeof topicId==='string' && topicId.trim()){
+   identifyIndexControl(control,state,JSON.stringify([topicId,period]));
+  }
  }
  const years=new Map(),quarters=new Map();
  function group(parent,label,period){
@@ -1611,7 +1614,7 @@ async function show(which,automatic=false){
    (document.activeElement===previous && bounds.bottom>0 && bounds.top<innerHeight));
   const anchor=restore?previous.closest('article').dataset:null;
   const focusedId=records.contains(document.activeElement)?document.activeElement.dataset.diaryId:null;
-  const quarters=which==='months'?quarterIndexState():null;
+  const indexState=which==='months'?previewIndexState():null;
   const selections=which==='months'?pendingMonths():null;
   // A mixed-date jump lands on the paragraph. Keep transient focus markers
   // out of the paragraph comparison when restoring reading and selection.
@@ -1646,7 +1649,8 @@ async function show(which,automatic=false){
    const matches=[];
    const index=document.createElement('details');
    if(data.topics.length>1){
-    paragraph('按长期记录跳转',index,'summary');
+    const summary=paragraph('按长期记录跳转',index,'summary');
+    identifyIndexControl(summary,indexState,'topics');
     records.append(index);
    }
    for(const [position,t] of data.topics.entries()){
@@ -1655,6 +1659,9 @@ async function show(which,automatic=false){
     if(data.topics.length>1){
      heading.tabIndex=-1;
      const jump=paragraph((position+1)+'. '+(t.title||'无标题'),index,'button');
+     if(typeof t.id==='string' && t.id.trim()){
+      identifyIndexControl(jump,indexState,JSON.stringify([t.id]));
+     }
      jump.addEventListener('click',()=>{
       records.querySelector('[data-jumped]')?.removeAttribute('data-jumped');
       heading.focus({preventScroll:true});
@@ -1685,7 +1692,7 @@ async function show(which,automatic=false){
        picker.add(missing);
        jump.disabled=true;
       }
-      if(selection.focus)quarters.targets.push(selection.focus==='jump'&&!jump.disabled?jump:picker);
+      if(selection.focus)indexState.targets.push(selection.focus==='jump'&&!jump.disabled?jump:picker);
      }
      function goTo(index,source){
       const row=rows[index];
@@ -1693,7 +1700,7 @@ async function show(which,automatic=false){
       jumpToPreview(row,source);
      }
      jump.addEventListener('click',()=>goTo(picker.selectedIndex));
-     if(t.months.length>1)addQuarterIndex(top,t.months,goTo,t.id,quarters);
+     if(t.months.length>1)addQuarterIndex(top,t.months,goTo,t.id,indexState);
     }
     for(const m of t.months){
      const row=document.createElement('article');
@@ -1747,8 +1754,8 @@ async function show(which,automatic=false){
     records.append(top);
    }
    toggleAppendTime.hidden=!records.querySelector('time');
-   if(quarters.targets.length===1)quarters.targets[0].focus();
-   const keepReading=reading && !quarters.targets.length && (!restore || bounds.top<0);
+   if(indexState.targets.length===1)indexState.targets[0].focus();
+   const keepReading=reading && !indexState.targets.length && (!restore || bounds.top<0);
    if(keepReading)reading();
    if(restore){
     if(matches.length===1 && matches[0])jumpToPreview(matches[0],jumpSource,!keepReading);

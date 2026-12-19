@@ -1783,3 +1783,42 @@ test('DN-187: a pending first list cannot block live updates after manual refres
     release()
   }
 })
+
+test('DN-184: live reorder keeps a pending long record jump by ID until Enter', async t => {
+  const topic = id => ({id, title:'观察', months:[{
+    month:'2026-12', days:1, count:1, preview:[{time:'2026-12-01T08:00:00', text:id}],
+  }]})
+  let topics = [topic('a'),topic('b')], socket, reads = 0
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics}})
+      return true
+    },
+  })
+  await page.locator('[data-view=months]').click()
+  const index = page.locator('#records > details')
+  await index.locator('summary').click()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  assert.equal(await index.locator('button:focus').innerText(),'2. 观察')
+  topics.reverse()
+  socket.send(JSON.stringify({type:'welcome',epoch:'fixture',sequence:0}))
+  await page.locator('#records section').first().locator('article[data-topic=b]').waitFor()
+  assert.equal(await index.evaluate(el => el.open),true)
+  assert.equal(await index.locator('button:focus').innerText(),'1. 观察')
+  await page.keyboard.press('Enter')
+  assert.equal(await page.locator('#records section:has(h2:focus) article').getAttribute('data-topic'),'b')
+
+  await index.locator('summary').focus()
+  await page.keyboard.press('Tab')
+  topics = [topic('c'),topic('a')]
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1}))
+  await page.locator('article[data-topic=c]').waitFor()
+  assert.equal(await index.locator('button:focus').count(),0)
+  await page.keyboard.press('Enter')
+  assert.equal(await page.locator('h2:focus').count(),0)
+  assert.equal(reads,3)
+})
