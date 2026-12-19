@@ -4573,7 +4573,7 @@ async function checkCancelledDiarySwitch(t, creating) {
   assert.deepEqual(reads,['/api/rich/diaries/'+id])
 }
 
-async function editRichDiaryDuringSave(t, {conflict = false, holdReload} = {}) {
+async function startRichDiarySave(t, {conflict = false, holdReload} = {}) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
   const diaries = ['甲','乙'].map((preview,i) => ({
     id:i ? id.slice(0,-1)+'3' : id,title:'同名',date:'2026-01-02',preview,
@@ -4618,16 +4618,54 @@ async function editRichDiaryDuringSave(t, {conflict = false, holdReload} = {}) {
   const sent = page.waitForRequest(req => req.method() === 'PUT')
   await save.click()
   await sent
+  const first = {title:'同名',document:richDocument('原文初稿'),revision}
+  return {page,title,body,status,save,original,writes,first,next,readCount:() => reads,release}
+}
+
+async function editRichDiaryDuringSave(t, options) {
+  const pending = await startRichDiarySave(t,options)
+  const {page,title,body,writes,first,release} = pending
   await title.fill('新标题')
   await body.click()
   await page.keyboard.press('Control+End')
   await page.keyboard.insertText('补充')
   await page.clock.runFor(2500)
-  const first = {title:'同名',document:richDocument('原文初稿'),revision}
   assert.deepEqual(writes,[first])
   release()
-  return {page,title,body,status,save,original,writes,first,next,readCount:() => reads}
+  return pending
 }
+
+test('DN-187: pending rich diary save guards browser navigation until the phone ACK', async t => {
+  const {page,title,body,status,save,writes,first,release} = await startRichDiarySave(t)
+  const url = page.url(), prompts = []
+  page.on('dialog',async dialog => {
+    prompts.push(dialog.type())
+    if (prompts.length === 1) await dialog.dismiss()
+    else await dialog.accept()
+  })
+  try {
+    await assert.rejects(page.goto('about:blank'),/net::ERR_ABORTED/)
+    assert.deepEqual(prompts,['beforeunload'])
+    assert.equal(page.url(),url)
+    await page.clock.runFor(5000)
+    assert.equal(await page.locator('.note.selected small').innerText(),'甲')
+    assert.equal(await title.inputValue(),first.title)
+    assert.equal(await body.innerText(),'原文初稿')
+    assert.ok(await page.getByRole('button',{name:'保存中…',exact:true}).isDisabled())
+    assert.doesNotMatch(await status.innerText(),/已保存到手机/)
+    assert.deepEqual(writes,[first])
+  } finally {
+    release()
+  }
+  await status.filter({hasText:'已保存到手机'}).waitFor()
+  await page.clock.runFor(5000)
+  assert.ok(await save.isDisabled())
+  assert.equal(await body.innerText(),'原文初稿')
+  await page.goto('about:blank')
+  assert.equal(page.url(),'about:blank')
+  assert.deepEqual(prompts,['beforeunload'])
+  assert.deepEqual(writes,[first])
+})
 
 test('DN-187: a late rich diary ACK preserves newer edits and advances only the original revision', async t => {
   const {page,title,body,status,save,original,writes,first,next} = await editRichDiaryDuringSave(t)
