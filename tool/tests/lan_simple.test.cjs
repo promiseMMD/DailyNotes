@@ -2796,18 +2796,21 @@ async function openMonthDeletion(t, kind, {deleted = false} = {}) {
   const writes = []
   let current = deleted ? {...original,deleted:true,revisionId:'revision-deletion',
     parentRevisionId:original.revisionId,editedAtMs:time+60000} : original
-  let gate
+  let gate, reads = 0
   const page = await workbench(t, {
     topics,
     async handle(route,req,url) {
       if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
+        if (url === path) reads++
         const includeDeleted = new URL(req.url()).searchParams.get('includeDeleted') === 'true'
         const blocks = url === path ? [current,sibling].filter(b => !b.deleted || includeDeleted) : []
         await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),syncState:'local_only',blocks}})
       } else if (req.method() === 'POST' && url === path+'/revisions') {
         const {operationId,...revision} = req.postDataJSON()
         writes.push(revision)
-        if (!gate) {
+        if (revision.parentRevisionId !== current.revisionId) {
+          await route.fulfill({status:409,json:{error:'stale_revision'}})
+        } else if (!gate) {
           await route.fulfill({status:422,json:{error:'invalid_month_revision'}})
         } else {
           await gate
@@ -2825,6 +2828,11 @@ async function openMonthDeletion(t, kind, {deleted = false} = {}) {
   await page.locator('.month-empty').waitFor()
   await button(monthKey).click()
   return {page,button,rows,trash,dialog,original,sibling,writes,dayKey,time,
+    restoreOnPhone(document) {
+      current = {...current,deleted:false,parentRevisionId:current.revisionId,
+        revisionId:'revision-phone',editedAtMs:time+120000,document}
+    },
+    get reads() { return reads },
     get current() { return current }, set gate(value) { gate = value }}
 }
 
@@ -2988,6 +2996,46 @@ test('DN-187: rejected monthly summary restore keeps edits and retries the delet
     assert.equal(revision.occurredAtMs,deleted.occurredAtMs)
     assert.deepEqual(revision.document,richDocument('相同正文补充'))
   }
+})
+
+test('DN-187: concurrent monthly summary restore keeps the draft until confirmed reload', async t => {
+  const fixture = await openMonthDeletion(t,'summary',{deleted:true})
+  const {page,button,rows,trash,dialog,sibling,writes,current:deleted} = fixture
+  await button('恢复并编辑本月总结').click()
+  const body = dialog.locator('.ProseMirror')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('电脑草稿')
+  await page.clock.install()
+  fixture.restoreOnPhone(richDocument('手机先恢复的总结'))
+  await button('恢复到手机').click()
+  await dialog.getByRole('alert').filter({hasText:'版本冲突'}).waitFor()
+  await page.clock.fastForward(5000)
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].blockId,deleted.blockId)
+  assert.equal(writes[0].parentRevisionId,deleted.revisionId)
+  assert.equal(writes[0].kind,'summary')
+  assert.equal(writes[0].deleted,false)
+  assert.deepEqual(writes[0].document,richDocument('相同正文电脑草稿'))
+  for (const confirm of [false,true]) {
+    assert.equal(await body.innerText(),'相同正文电脑草稿')
+    assert.equal(await button('恢复到手机').count(),0)
+    assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+    assert.equal(fixture.reads,1)
+    assert.equal(writes.length,1)
+    page.once('dialog',prompt => confirm ? prompt.accept() : prompt.dismiss())
+    await button('重新读取手机版本').click()
+  }
+  await dialog.waitFor({state:'detached'})
+  await page.locator('.month-summary summary').click()
+  assert.deepEqual(await page.locator('.month-summary .rich-preview').allInnerTexts(),['手机先恢复的总结'])
+  assert.equal(await trash.count(),0)
+  assert.equal(await rows.getAttribute('data-block-id'),sibling.blockId)
+  assert.equal(await page.getByLabel('选择月份').inputValue(),deleted.monthKey)
+  await button('编辑总结').click()
+  assert.equal(await body.innerText(),'手机先恢复的总结')
+  assert.equal(fixture.reads,2)
+  assert.equal(writes.length,1)
 })
 
 test('DN-186: phone updates refresh a long record but wait for explicit draft discard while typing', async t => {
