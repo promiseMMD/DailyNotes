@@ -923,6 +923,11 @@ let editorReadOnly=false, draftSerial=0, openSerial=0, autoSaveTimer=null;
 const editorZone=q('editZone'), editTitle=q('editTitle'),editText=q('editText'),editStatus=q('editStatus');
 function updateEditor(text){editStatus.textContent=text}
 function setReadOnly(lock){editorReadOnly=lock;editTitle.disabled=lock;editText.disabled=lock;q('saveEntry').disabled=lock||writeBusy}
+function stopUnavailableEntry(reason){
+ ++openSerial;clearTimeout(autoSaveTimer);
+ setReadOnly(true);
+ updateEditor(reason+'，已停止保存；当前内容仅保留在此页面');
+}
 function makeUuid(){
  const random=()=>Math.floor(Math.random()*16);
  const pieces='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx';
@@ -977,6 +982,7 @@ async function saveEntry(){
    method:existing?'PUT':'POST',headers:{'content-type':'application/json','x-moodiary-csrf':csrf},
    body:JSON.stringify(input),
   });
+  if(editorReadOnly)return; // A committed deletion supersedes this pending save.
   if(!result || typeof result.id!=='string' || result.id!==id ||
      typeof result.revision!=='string' || !/^[0-9a-f]{64}$/.test(result.revision)){
     dirty=true;
@@ -990,10 +996,15 @@ async function saveEntry(){
   if(newerInput)queueAutoSave();
   scheduleRefresh();
  }catch(e){
+  if(editorReadOnly)return;
   dirty=true; // Unacknowledged edits remain unsaved.
   if(e instanceof TypeError || e instanceof SyntaxError ||
      e.name==='TimeoutError' || e.name==='AbortError'){
     updateEditor('仅本浏览器未提交草稿 · 手机保存结果未确认，请勿刷新或关闭页面');
+    return;
+  }
+  if(existing && e.message==='diary_not_found'){
+    stopUnavailableEntry('手机端原日记不可用');
     return;
   }
   // Input during the request may have queued a save against this stale revision.
@@ -1089,10 +1100,10 @@ function connectEvents(){
    if(payload.epoch!==epoch){epoch=payload.epoch;cursor=0;scheduleRefresh()}
    cursor=Math.max(cursor,Number(payload.sequence)||0);
    scheduleRefresh();
-   if(openedId===payload.id && !writeBusy){
-     if(payload.kind==='deleted'){
-       setReadOnly(true);updateEditor('此日记已在手机端删除，电脑草稿不会自动覆盖恢复');
-     }else if(dirty){
+   if(openedId && openedId===payload.id && payload.kind==='deleted'){
+     stopUnavailableEntry('此日记已在手机端删除');
+   }else if(openedId===payload.id && !writeBusy){
+     if(dirty){
        updateEditor('手机端有新的修改，当前电脑草稿保留；保存时将进行版本检查');
      }else{
        openEntry(openedId);
