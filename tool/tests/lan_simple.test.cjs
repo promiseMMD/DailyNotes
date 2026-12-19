@@ -1110,6 +1110,53 @@ async function selectLastPreviewLine(page,body) {
   await page.mouse.up()
 }
 
+for (const editable of [false,true]) {
+  test('DN-184/DN-187: live recovery clears only the matching retry hint, editable='+editable, async t => {
+    const diaries = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
+    let socket, sequence = 0
+    const reads = []
+    const page = await fixture(t, {
+      diaries, onSocket: ws => { socket = ws },
+      async handle(route,req,path) {
+        if (req.method() !== 'GET' || !['/api/diaries/a','/api/diaries/b'].includes(path)) return false
+        const id = path.split('/').pop()
+        const attempt = reads.push(id)
+        await route.fulfill([2,4].includes(attempt) ? {status:503,json:{error:'unavailable'}} :
+          {json:{id,title:'同名',text:id+sequence,revision:String(attempt).repeat(64),editable}})
+        return true
+      },
+    })
+    const a = page.locator('[data-diary-id=a]'), b = page.locator('[data-diary-id=b]')
+    const body = page.locator('#editText')
+    const waitText = text => page.waitForFunction(value => document.querySelector('#editText').value === value,text)
+    async function refreshA() {
+      diaries.reverse()
+      socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:++sequence,id:'a',kind:'updated'}))
+      await waitText('a'+sequence)
+      await page.waitForFunction(id => document.querySelector('#records button.entry')?.dataset.diaryId === id, diaries[0].id)
+      assert.equal(await a.getAttribute('aria-current'),'true')
+      assert.equal(await body.evaluate(el => el.readOnly),!editable)
+    }
+    await a.click()
+    await waitText('a0')
+    await a.press('Enter')
+    await a.getByText(/打开失败，点击重试/).waitFor()
+    assert.equal(await body.inputValue(),'a0')
+    assert.doesNotMatch(await page.locator('#editStatus').innerText(),/删除|原日记不可用/)
+    await refreshA()
+    assert.equal(await a.locator('[data-read-state]').count(),0)
+
+    await b.press('Enter')
+    await b.getByText(/打开失败，点击重试/).waitFor()
+    await refreshA()
+    assert.match(await b.innerText(),/打开失败，点击重试/)
+    await b.press('Enter')
+    await waitText('b2')
+    assert.equal(await b.getAttribute('aria-current'),'true')
+    assert.deepEqual(reads,['a','a','a','b','a','b'])
+  })
+}
+
 test('DN-184/DN-187: manual recovery of a read-only diary keeps the unchanged reading passage', async t => {
   const original = {id:'a',title:'同名',text:'前文\n'.repeat(120)+'阅读位置',revision:'a'.repeat(64),editable:false}
   const appended = {...original,text:original.text+'\n手机补充'.repeat(40),revision:'b'.repeat(64)}

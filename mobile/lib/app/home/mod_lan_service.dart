@@ -1028,6 +1028,9 @@ function clearEntryRead(){
  entryRead=null;
  markEntryRead();
 }
+function clearRecoveredRead(id){
+ if(entryRead?.failed && entryRead.id===id)clearEntryRead();
+}
 function invalidateOpen(){
  ++openSerial;
  clearEntryRead();
@@ -1071,6 +1074,7 @@ function refreshPreviewFields(d){
   editText.scrollTop=scrollTop;
 }
 function bindDiary(d){
+  clearRecoveredRead(d.id);
   const switching=openedId!==d.id;
   const samePreview=!switching && editorReadOnly && !dirty && !editText.disabled && !d.editable;
   ++bindingSerial;
@@ -1110,6 +1114,7 @@ async function refreshReadOnlyDiary(ws){
   unverifiedBinding=null;
   // A background read must not unlock the reader or restart the user's scroll.
   refreshPreviewFields(d);
+  clearRecoveredRead(id);
   openedRevision=d.revision;
   updateEditor('已从手机刷新正文 · 只读');
  }catch(e){
