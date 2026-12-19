@@ -3369,8 +3369,9 @@ async function checkRichDiaryConflict(t, reconnect) {
   }
 }
 
-for (const committed of [false,true]) {
-  test('DN-187: first rich diary save loses connection '+(committed?'after':'before')+' phone insert', async t => {
+for (const scenario of ['before phone insert','after phone insert','after phone insert with subsequent edits']) {
+  test('DN-187: first rich diary save loses connection '+scenario, async t => {
+    const committed = scenario !== 'before phone insert'
     const rows = new Map(), requests = []
     const revision = 'a'.repeat(64)
     const page = await workbench(t, {
@@ -3416,6 +3417,33 @@ for (const committed of [false,true]) {
     const {id} = requests[0]
     assert.match(id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
     assert.deepEqual(requests[0],{id,title:'首次保存',document:richDocument('本地草稿')})
+
+    if (scenario === 'after phone insert with subsequent edits') {
+      const append = async text => {
+        await body.click()
+        await page.keyboard.press('Control+End')
+        await page.keyboard.insertText(text)
+      }
+      await append('补充')
+      await save.click()
+      const reload = page.getByRole('button',{name:'放弃草稿并读取手机版本'})
+      await reload.waitFor()
+      assert.doesNotMatch(await status.innerText(),/已保存到手机/)
+      assert.equal(await body.innerText(),'本地草稿补充')
+      assert.ok(await save.isDisabled())
+      page.once('dialog',dialog => dialog.dismiss())
+      await reload.click()
+      await append('继续写')
+      await page.clock.runFor(5000)
+      assert.equal(await body.innerText(),'本地草稿补充继续写')
+      assert.equal(await title.inputValue(),'首次保存')
+      assert.ok(await save.isDisabled())
+      assert.ok(await reload.isVisible())
+      assert.doesNotMatch(await status.innerText(),/已保存到手机/)
+      assert.deepEqual(requests,[requests[0],{id,title:'首次保存',document:richDocument('本地草稿补充')}])
+      assert.deepEqual([...rows.values()],[{...requests[0],editable:true,revision}])
+      return
+    }
 
     if (committed) await save.click()
     else await page.clock.runFor(2500)
