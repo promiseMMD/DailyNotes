@@ -2565,6 +2565,73 @@ test('DN-186/DN-187: phone rename to a namesake survives late list and previous 
   assert.deepEqual(writes,[{title:renamed.title,text:'乙续写',revision:renamed.revision}])
 })
 
+for (const editable of [true,false]) {
+  test('DN-186: returning from long records keeps the in-flight phone rename, editable='+editable, async t => {
+    const original = {id:'aaaaaaaa-1234-4567-8901-123456789012',title:'原标题',text:'原日记正文',
+      revision:'a'.repeat(64),editable}
+    const sibling = {id:'bbbbbbbb-1234-4567-8901-123456789012',title:'同名',text:'另一篇正文'}
+    const renamed = {...original,title:sibling.title,revision:'b'.repeat(64)}
+    const row = d => ({id:d.id,title:d.title,preview:d.text,date:'2027-01-01'})
+    let socket, release, reads = 0, phone = original
+    const gate = new Promise(resolve => { release = resolve })
+    const writes = []
+    const page = await fixture(t, {
+      onSocket:ws => { socket = ws },
+      diaries:route => route.fulfill({json:{items:[sibling,phone].map(row)}}),
+      async handle(route,req,path) {
+        if (path === '/api/months' && req.method() === 'GET') {
+          await route.fulfill({json:{topics:[{id:'topic',title:'只读主题',months:[]}]}})
+          return true
+        }
+        if (path !== '/api/diaries/'+original.id) return false
+        if (req.method() === 'GET') {
+          if (++reads === 2) await gate
+          await route.fulfill({json:phone})
+        } else if (editable && req.method() === 'PUT') {
+          writes.push(req.postDataJSON())
+          await route.fulfill({json:{id:original.id,revision:'c'.repeat(64)}})
+        } else return false
+        return true
+      },
+    })
+    const body = page.locator('#editText'), title = page.locator('#editTitle')
+    const current = page.locator('[data-diary-id="'+original.id+'"][aria-current=true]')
+    await page.getByText(original.title,{exact:true}).click()
+    await current.waitFor()
+    assert.equal(await title.inputValue(),original.title)
+    await page.locator('[data-view=months]').click()
+    await page.getByText('只读主题',{exact:true}).waitFor()
+    phone = renamed
+    const request = page.waitForRequest('**/api/diaries/'+original.id)
+    socket.send(JSON.stringify({type:'invalidate',kind:'updated',epoch:'fixture',sequence:1,id:original.id}))
+    const pending = await request
+    const finished = page.waitForEvent('requestfinished',req => req === pending)
+    try {
+      await page.locator('[data-view=diaries]').click()
+      await current.locator('strong').filter({hasText:renamed.title}).waitFor()
+      assert.equal(await page.locator('#records strong').count(),2)
+    } finally {
+      release()
+    }
+    await finished
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.equal(await title.inputValue(),renamed.title)
+    assert.equal(await body.inputValue(),original.text)
+    assert.equal(await body.isEditable(),editable)
+    assert.equal(await page.locator('#saveEntry').isEnabled(),editable)
+    await page.locator('#locateDiary').click()
+    assert.ok(await current.evaluate(row => row === document.activeElement))
+    assert.equal(reads,2)
+    assert.deepEqual(writes,[])
+    if (editable) {
+      await body.fill('原日记续写')
+      await page.locator('#saveEntry').click()
+      await page.locator('#editStatus').filter({hasText:'已保存至手机'}).waitFor()
+      assert.deepEqual(writes,[{title:renamed.title,text:'原日记续写',revision:renamed.revision}])
+    }
+  })
+}
+
 test('DN-187: typing through a manual list reorder saves the latest draft only to the opened diary', async t => {
   const [a,b] = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
   const revision = 'b'.repeat(64)

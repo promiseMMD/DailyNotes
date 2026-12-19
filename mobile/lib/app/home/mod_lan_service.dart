@@ -1816,7 +1816,10 @@ async function show(which,automatic=false){
  if(!authorized)return;
  if(which!==currentView){
   toggleAppendTime.hidden=true;
-  invalidateOpen(); // Ignore diary reads started before the category switch.
+  // Only a pending user selection needs cancellation. Live refreshes of the
+  // bound diary already check the socket, record ID and binding before applying.
+  if(entryRead && !entryRead.failed)invalidateOpen();
+  else clearEntryRead();
   if(records.querySelector(currentView==='months'?'section':'button.entry')){
    previousLists.set(currentView,Array.from(records.children));
   }
