@@ -3438,6 +3438,59 @@ test('DN-187: a same-text sibling ACK cannot confirm a long record edit or retar
   assert.deepEqual(writes,[sent,sent])
 })
 
+test('DN-015/DN-011: changing months from search hides old actions until the new entry loads', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
+  const source = '2025-08', destination = '2025-09'
+  const path = '/api/v3/months/'+topicId+'/'
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const reads = []
+  const page = await workbench(t,{
+    topics:[{id:topicId,title:'日常观察',months:[source,destination],legacyCount:0}],
+    async handle(route,req,url) {
+      if (req.method() !== 'GET' || ![path+source,path+destination].includes(url)) return false
+      const monthKey = url.slice(path.length)
+      reads.push(monthKey)
+      if (monthKey === destination) await gate
+      const texts = monthKey === source ? ['复查旧月','其他观察'] : ['复查新月']
+      const blocks = texts.map((text,i) => {
+        const dayKey = monthKey+'-08', time = Date.parse(dayKey+'T08:00:00Z')+i*60000
+        return {topicId,monthKey,dayKey,blockId:'entry-'+monthKey+'-'+i,revisionId:'revision-'+monthKey+'-'+i,
+          parentRevisionId:null,kind:'entry',deleted:false,createdAtMs:time,occurredAtMs:time,
+          editedAtMs:time,document:richDocument(text)}
+      })
+      await route.fulfill({json:{schemaVersion:1,topicId,monthKey,syncState:'local_only',blocks}})
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  const rows = page.locator('.month-block')
+  await page.clock.setFixedTime(new Date(source+'-12T12:00:00Z'))
+  await button('长期记录').click()
+  await rows.nth(1).waitFor()
+  // Both months match the term regardless of whether navigation retains the filter.
+  await page.getByLabel('搜索本月记录').fill('复查')
+  assert.deepEqual(await rows.locator('.rich-preview').allInnerTexts(),['复查旧月'])
+  try {
+    await button(destination).click()
+    await page.locator('.month-main [role=status]').filter({hasText:'正在读取手机记录'}).waitFor()
+    assert.equal(await page.getByLabel('选择月份').inputValue(),destination)
+    assert.equal(await rows.count(),0)
+    assert.equal(await button('编辑记录').count(),0)
+    assert.equal(await button('删除记录').count(),0)
+    assert.equal(await page.locator('.month-empty').count(),0)
+    assert.ok(await button('＋ 追加记录').isDisabled())
+  } finally { release() }
+  await rows.getByText('复查新月',{exact:true}).waitFor()
+  assert.equal(await rows.getAttribute('data-block-id'),'entry-'+destination+'-0')
+  await button('编辑记录').click()
+  const dialog = page.getByRole('dialog')
+  assert.equal(await dialog.getByLabel('事件日期').inputValue(),destination+'-08')
+  assert.equal(await dialog.locator('.ProseMirror').innerText(),'复查新月')
+  await dialog.getByRole('button',{name:'关闭'}).click()
+  assert.deepEqual(reads,[source,destination])
+})
+
 test('DN-014/DN-015: only the latest month and topic read can supply the workbench content', {timeout:20000}, async t => {
   const august = '2025-08', september = '2025-09'
   const topics = ['甲','乙'].map((title,i) => ({
