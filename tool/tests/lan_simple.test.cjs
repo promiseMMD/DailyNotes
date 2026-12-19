@@ -2229,3 +2229,97 @@ for (const mode of ['updated','draft','deleted','unrelated']) {
     assert.deepEqual(creates,[{id,title:'',text:'电脑初稿'}])
   })
 }
+
+// Exercise the shipped workbench through the LAN landing page, without a phone.
+test('DN-042: filter, compose and explicitly add a tag after a failed list reload', async t => {
+  const target = {id:'note-a',title:'同名',folderPath:'甲 / 研究 / 项目',revision:7}
+  const sibling = {id:'note-b',title:'同名',folderPath:'乙 / 研究 / 项目',revision:9}
+  const moved = {...target,folderPath:'丙 / 研究 / 项目',revision:8}
+  const bundle = new Map([
+    ['/lan-editor/',['index.html','text/html']],
+    ['/lan-editor/lan.js',['lan.js','application/javascript']],
+    ['/lan-editor/lan.css',['lan.css','text/css']],
+  ])
+  const posts = []
+  let reads = 0
+  const page = await fixture(t, {
+    onSocket: ws => ws.send(JSON.stringify({type:'welcome',epoch:'fixture',sequence:0})),
+    async handle(route, req, path) {
+      if (req.method() === 'GET' && bundle.has(path)) {
+        const [file,contentType] = bundle.get(path)
+        await route.fulfill({path:'mobile/assets/lan/'+file,contentType:contentType+'; charset=utf-8'})
+      } else if (req.method() === 'GET' && path === '/api/v3/topics') {
+        await route.fulfill({json:{schemaVersion:1,topics:[]}})
+      } else if (req.method() === 'GET' && path === '/api/note-tags') {
+        reads++
+        if (reads === 2) await route.fulfill({status:503,json:{error:'unavailable'}})
+        else await route.fulfill({json:reads === 1 ? [sibling,target] : [moved,sibling]})
+      } else if (req.method() === 'POST' && path === '/api/note-tags') {
+        posts.push(req.postDataJSON())
+        // A non-boolean acknowledgement must not discard the user's input.
+        await route.fulfill({json:{changed:posts.length === 1 ? 'true' : true}})
+      } else return false
+      return true
+    },
+  })
+  await page.getByRole('link',{name:'打开日记与长期记录工作台'}).click()
+  await page.getByText('已连接手机',{exact:true}).waitFor()
+  await page.getByRole('button',{name:'给笔记加标签'}).click()
+  const panel = page.getByRole('dialog',{name:'给笔记加标签'})
+  const filter = panel.getByLabel('筛选笔记'), picker = panel.getByLabel('选择笔记')
+  const tag = panel.getByLabel('新增标签'), submit = panel.getByRole('button',{name:'添加标签',exact:true})
+  const reload = panel.getByRole('button',{name:'重新读取'})
+  const message = text => panel.getByRole('status').filter({hasText:text}).waitFor()
+  await message('请选择笔记')
+  await filter.fill(target.folderPath)
+  await filter.press('Tab')
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await picker.inputValue(),target.id)
+  await page.keyboard.press('Tab')
+  assert.ok(await tag.evaluate(el => el === document.activeElement))
+
+  // Synthetic Chromium composition, not an OS input method.
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition',{text:'hecheng',selectionStart:7,selectionEnd:7})
+  assert.equal(await tag.inputValue(),'hecheng')
+  await tag.dispatchEvent('keydown',{key:'Enter',code:'Enter',isComposing:true,keyCode:229})
+  await cdp.send('Input.insertText',{text:'合成标签'})
+  await tag.dispatchEvent('keyup',{key:'Enter',code:'Enter'})
+  await cdp.detach()
+  assert.equal(await tag.inputValue(),'合成标签')
+  assert.ok(await submit.isEnabled())
+  await filter.press('Enter')
+  assert.deepEqual(posts,[])
+  assert.equal(reads,1)
+
+  async function reselect() {
+    await reload.click()
+    await message('请选择笔记')
+    assert.equal(await picker.inputValue(),'')
+    assert.equal(await tag.inputValue(),'合成标签')
+    assert.ok(await submit.isDisabled())
+    await picker.selectOption({label:'同名 · '+moved.folderPath})
+    assert.equal(await picker.inputValue(),target.id)
+  }
+  await reload.click()
+  await message('读取失败')
+  assert.equal(await picker.inputValue(),'')
+  assert.ok(await submit.isDisabled())
+  assert.equal(await tag.inputValue(),'合成标签')
+  await reselect()
+  assert.deepEqual(posts,[])
+  const expected = {id:target.id,revision:moved.revision,tag:'合成标签'}
+  await submit.click()
+  await message('无法确认是否已添加')
+  assert.equal(await tag.inputValue(),'合成标签')
+  assert.equal(await picker.inputValue(),'')
+  assert.ok(await submit.isDisabled())
+  assert.deepEqual(posts,[expected])
+  await reselect()
+  assert.deepEqual(posts,[expected])
+  await submit.press('Enter')
+  await message('已添加，请重新读取')
+  assert.equal(await tag.inputValue(),'')
+  assert.equal(reads,4)
+  assert.deepEqual(posts,[expected,expected])
+})
