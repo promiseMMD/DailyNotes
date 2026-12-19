@@ -1300,6 +1300,11 @@ async function show(which){
 }
 q('pairButton').addEventListener('click',pair);newEntry();
 for(const b of document.querySelectorAll('button[data-view]'))b.addEventListener('click',()=>show(b.dataset.view));
+window.addEventListener('beforeunload',e=>{
+ if(!dirty)return;
+ e.preventDefault();
+ e.returnValue='';
+});
 window.addEventListener('pagehide',closeConnection);
 status();
 })();''';
