@@ -893,9 +893,9 @@ class ModLanServer {
 
 const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Moodiary Web — W4 安全文本编辑</title><link rel="stylesheet" href="/style.css"></head>
-<body><main><header><h1>Moodiary Web</h1><small>W4 · 实时双向简单文本编辑测试版</small></header>
-<section id="pair"><h2>连接手机</h2><p>请在手机 Moodiary 里确认本次配对。</p>
+<title>DailyNotes Web — W4 安全文本编辑</title><link rel="stylesheet" href="/style.css"></head>
+<body><main><header><h1>DailyNotes Web</h1><small>W4 · 实时双向简单文本编辑测试版</small></header>
+<section id="pair"><h2>连接手机</h2><p>请在手机 DailyNotes 里确认本次配对。</p>
 <button id="pairButton">请求连接</button><p id="pairState"></p></section>
 <section id="workspace" hidden><p id="conn">已连接手机</p><p><a href="/lan-editor/">打开日记与长期记录工作台</a></p><p id="lastSync" class="notice">准备建立实时连接…</p><nav>
 <button data-view="diaries">普通日记</button><button data-view="months">长期记录（只读）</button></nav>
