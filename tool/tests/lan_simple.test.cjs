@@ -3455,3 +3455,61 @@ for (const scenario of ['before phone insert','after phone insert','after phone 
     assert.ok(await save.isDisabled())
   })
 }
+
+test('DN-183: unsupported rich diary stays read-only without writing its text preview back', async t => {
+  const diaries = ['普通段落','含媒体'].map((preview,i) => ({
+    id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e'+i,title:'同名',date:'2026-01-02',preview,
+  }))
+  const text = '手机提供的文字\n第二行 <原始标记> & 📷'
+  const reads = [], writes = []
+  const page = await workbench(t, {
+    diaries,
+    async handle(route,req,path) {
+      const diary = diaries.find(item => path === '/api/rich/diaries/'+item.id)
+      if (!diary || req.method() !== 'GET') return false
+      reads.push(diary.id)
+      const editable = diary.id === diaries[0].id
+      await route.fulfill({json:{id:diary.id,title:diary.title,editable,
+        revision:(editable ? 'a' : 'b').repeat(64),lastModified:'2026-01-02T12:00:00Z',
+        text:editable ? '普通正文' : text,document:editable ? richDocument('普通正文') : null}})
+      return true
+    },
+  })
+  page.on('request',req => {
+    if (req.method() !== 'GET') writes.push([req.method(),new URL(req.url()).pathname])
+  })
+  const open = item => page.locator('.note').filter({hasText:item.preview}).click()
+  const editor = page.locator('.ProseMirror[contenteditable=true]')
+  const title = page.getByLabel('日记标题')
+  const save = page.getByRole('button',{name:'保存到手机',exact:true})
+  await open(diaries[0])
+  await editor.filter({hasText:'普通正文'}).waitFor()
+  await open(diaries[1])
+  await page.getByRole('heading',{name:'只读保护'}).waitFor()
+  const preview = page.locator('.readonly pre')
+  assert.equal(await preview.textContent(),text)
+  assert.equal(await editor.count(),0)
+  assert.equal(await title.isEditable(),false)
+  assert.equal(await preview.evaluate(el => el.isContentEditable),false)
+  assert.ok(await save.isDisabled())
+
+  await page.clock.install({time:new Date('2026-01-02T12:00:00Z')})
+  await page.clock.pauseAt(new Date('2026-01-02T12:00:01Z'))
+  await title.click()
+  await page.keyboard.type('test')
+  await preview.click()
+  await page.keyboard.type('test')
+  await page.keyboard.press('Control+s')
+  await page.clock.runFor(5000)
+  assert.equal(await title.inputValue(),'同名')
+  assert.equal(await preview.textContent(),text)
+  assert.match(await page.locator('.save-state').innerText(),/保持只读/)
+  assert.ok(await save.isDisabled())
+
+  await open(diaries[0])
+  await editor.filter({hasText:'普通正文'}).waitFor()
+  assert.equal(await preview.count(),0)
+  assert.ok(await title.isEditable())
+  assert.deepEqual(reads,[diaries[0].id,diaries[1].id,diaries[0].id])
+  assert.deepEqual(writes,[])
+})
