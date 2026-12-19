@@ -929,11 +929,12 @@ function makeUuid(){
 }
 async function openEntry(id){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再切换日记');return}
- const load=++openSerial;
+ const load=++openSerial, draftAtOpen=draftSerial;
  try{
   const previous=openedId;
   const d=await api('/api/diaries/'+encodeURIComponent(id));
-  if(load!==openSerial)return;
+  // A switch cannot discard input made after the user requested it.
+  if(load!==openSerial || draftAtOpen!==draftSerial)return;
   if((previous===id || openedId===id) && dirty){
     updateEditor('另一端可能已更改此日记，当前草稿仍保留，请比较后保存');
     return;
@@ -943,7 +944,9 @@ async function openEntry(id){
   q('editHeading').textContent='编辑普通日记';
   setReadOnly(!d.editable);
   updateEditor(d.editable?'已载入 · 可安全编辑文字':'此日记包含富文本/图片等复杂内容，W4 为保护原始格式禁止编辑');
- }catch(e){updateEditor('打开失败：'+e.message)}
+ }catch(e){
+  if(load===openSerial && draftAtOpen===draftSerial)updateEditor('打开失败：'+e.message);
+ }
 }
 function newEntry(){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再新建');return}
