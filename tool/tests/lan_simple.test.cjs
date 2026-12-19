@@ -4482,6 +4482,66 @@ test('DN-187: second rich diary save updates the created ID with the first phone
   assert.ok(await save.isDisabled())
 })
 
+test('DN-187: reversed same-title diary reads preserve the second draft and its save target', async t => {
+  const title = '周报', date = '2027-01-01'
+  const first = {id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e2',title,date,preview:'甲组'}
+  const second = {...first,id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e3',preview:'乙组'}
+  const path = row => '/api/rich/diaries/'+row.id
+  const reads = [], writes = [], revision = 'b'.repeat(64)
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  const page = await workbench(t,{
+    diaries:[first,second],
+    async handle(route,req,url) {
+      const row = [first,second].find(item => path(item) === url)
+      if (!row) return false
+      if (req.method() === 'GET') {
+        reads.push(url)
+        if (row === first) await pending
+        await route.fulfill({json:{id:row.id,title,editable:true,
+          revision:row === first ? 'a'.repeat(64) : revision,
+          document:richDocument(row.preview+'完整正文')}})
+      } else if (req.method() === 'PUT') {
+        writes.push({url,payload:req.postDataJSON()})
+        await route.fulfill({json:{id:row.id,revision:'c'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  await page.getByLabel('搜索当前日记列表').fill(title)
+  const card = row => page.locator('.note').filter({hasText:row.preview})
+  const body = page.locator('.ProseMirror[contenteditable=true]')
+  const heading = page.getByLabel('日记标题')
+  const status = page.locator('.save-state')
+  const started = page.waitForRequest(req => new URL(req.url()).pathname === path(first))
+  try {
+    await card(first).click()
+    await started
+    await card(second).click()
+    await body.getByText('乙组完整正文',{exact:true}).waitFor()
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    await heading.fill('乙组周报草稿')
+    await body.click()
+    await page.keyboard.press('End')
+    await page.keyboard.insertText('新增')
+  } finally {
+    release()
+  }
+  await status.filter({hasText:'已保留本地草稿并忽略过期响应'}).waitFor()
+  assert.deepEqual(reads,[path(first),path(second)])
+  assert.deepEqual(writes,[])
+  assert.equal(await page.locator('.note.selected small').innerText(),'乙组')
+  assert.equal(await heading.inputValue(),'乙组周报草稿')
+  assert.equal(await body.innerText(),'乙组完整正文新增')
+  await page.getByRole('button',{name:'保存到手机',exact:true}).click()
+  await status.filter({hasText:'已保存到手机'}).waitFor()
+  await page.clock.runFor(5000)
+  assert.deepEqual(writes,[{url:path(second),payload:{
+    title:'乙组周报草稿',revision,document:richDocument('乙组完整正文新增'),
+  }}])
+})
+
 test('DN-187: a pending rich diary read follows the chosen ID through a live search reorder', async t => {
   const title = '周报', date = '2027-01-01'
   const target = {id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e2',title,date,preview:'项目乙'}
