@@ -1013,7 +1013,8 @@ editText.addEventListener('input',markChanged);
 q('newEntry').addEventListener('click',()=>{if(dirty&&!confirm('有未保存的修改，确定放弃吗？'))return;newEntry()});
 q('saveEntry').addEventListener('click',saveEntry);
 window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){
- e.preventDefault();if(!q('saveEntry').disabled)saveEntry();
+ e.preventDefault();
+ if(authorized && currentView==='diaries' && !q('saveEntry').disabled)saveEntry();
 }});
 
 function clear(node){while(node.firstChild)node.removeChild(node.firstChild)}
