@@ -1106,6 +1106,13 @@ function connectEvents(){
  };
  ws.onerror=()=>{ws.close()};
 }
+function validTopic(t){
+ return typeof t?.title==='string' && Array.isArray(t.months) && t.months.every(m=>
+  typeof m?.month==='string' && m.month.trim() &&
+  Number.isInteger(m.days) && m.days>=0 && Number.isInteger(m.count) && m.count>=0 &&
+  Array.isArray(m.preview) && m.preview.every(p=>
+   typeof p?.time==='string' && typeof p.text==='string'));
+}
 async function show(which){
  if(!authorized)return;
  if(which!==currentView)clear(records);
@@ -1119,6 +1126,9 @@ async function show(which){
     typeof d.preview==='string' && typeof d.date==='string'))){
    throw Error('日记列表不完整');
   }
+  if(which==='months' && (!Array.isArray(data?.topics) || !data.topics.every(validTopic))){
+   throw Error('长期记录列表不完整');
+  }
   clear(records);
   if(which==='diaries'){
    for(const d of data.items){const div=document.createElement('article');div.className='entry';paragraph(d.title||'无标题',div,'strong');paragraph(d.preview||'',div);paragraph(d.date||'',div,'time');div.style.cursor='pointer';div.addEventListener('click',()=>{if(writeBusy){updateEditor('正在保存，请先完成保存后再切换');return}if(dirty&&!confirm('有未保存的编辑，确定放弃吗？'))return;clearTimeout(autoSaveTimer);openEntry(d.id,dirty)});records.append(div)}
@@ -1129,15 +1139,15 @@ async function show(which){
  }catch(e){
   if(token!==generation)return;
   if(e.accessDenied){resetListSession();return}
-  if(which==='diaries'){
-   q('lastSync').textContent='日记列表刷新失败';
-   if(records.querySelector('.entry')){
-    records.querySelector('.notice')?.remove();
-    const notice=paragraph('刷新失败，以下为上次读取的日记，可能已过期。请点「普通日记」刷新。',records);
-    notice.className='notice';records.prepend(notice);
-    for(const row of records.querySelectorAll('.entry'))row.inert=true;
-    return;
-   }
+  const monthly=which==='months';
+  const label=monthly?'长期记录':'普通日记';
+  q('lastSync').textContent=label+'列表刷新失败';
+  if(records.querySelector(monthly?'section':'.entry')){
+   records.querySelector('.notice')?.remove();
+   const notice=paragraph('刷新失败，以下为上次读取的'+label+'，可能已过期。请点「'+label+'」刷新。',records);
+   notice.className='notice';records.prepend(notice);
+   if(!monthly)for(const row of records.querySelectorAll('.entry'))row.inert=true;
+   return;
   }
   clear(records);paragraph('读取失败：'+e.message,records);
  }
