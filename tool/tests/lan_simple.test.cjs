@@ -3522,7 +3522,13 @@ test('DN-187: typing during a confirmed rich diary reload protects the newer dra
   assert.deepEqual(writes,[first])
 })
 
-test('DN-187: phone deletion during rich diary editing keeps the draft without updating or recreating it', async t => {
+test('DN-187: phone deletion during rich diary editing keeps the draft without updating or recreating it',
+  t => checkRichDiaryDeletion(t,false))
+
+test('DN-187: reconnect after a missed phone deletion checks the original rich diary and protects the draft',
+  t => checkRichDiaryDeletion(t,true))
+
+async function checkRichDiaryDeletion(t, reconnect) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
   const target = {id,title:'同名',date:'2026-01-02',preview:'原记录'}
   const diaries = [target,{...target,id:id.slice(0,-1)+'3',preview:'另一篇'}]
@@ -3559,8 +3565,26 @@ test('DN-187: phone deletion during rich diary editing keeps the draft without u
   await page.keyboard.insertText('草稿')
   assert.ok(await save.isEnabled())
 
+  const previous = socket
+  if (reconnect) {
+    await previous.close({code:1000})
+    await page.getByText('正在连接手机',{exact:true}).waitFor()
+  }
   diaries.shift()
-  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,kind:'deleted',id,source:'local'}))
+  const missing = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/rich/diaries/'+id && response.request().method() === 'GET')
+  if (reconnect) {
+    // No deletion event is replayed. The new socket only requests a snapshot refresh.
+    await page.clock.runFor(500)
+    await page.getByText('已连接手机',{exact:true}).waitFor()
+    assert.notEqual(socket,previous)
+    socket.send(JSON.stringify({type:'reset',epoch:'fixture',sequence:1,reason:'new_or_unknown_cursor'}))
+  } else {
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,kind:'deleted',id,source:'local'}))
+  }
+  const response = await missing
+  assert.equal(response.status(),404)
+  assert.deepEqual(await response.json(),{error:'diary_not_found'})
   await status.filter({hasText:'本地草稿已保留，需先处理版本冲突'}).waitFor()
   await page.clock.runFor(5000)
   assert.deepEqual(await page.locator('.note small').allTextContents(),['另一篇'])
@@ -3577,7 +3601,7 @@ test('DN-187: phone deletion during rich diary editing keeps the draft without u
   assert.ok(await save.isDisabled())
   assert.doesNotMatch(await status.innerText(),/已保存到手机/)
   assert.deepEqual(writes,[])
-})
+}
 
 test('DN-186: rich diary live updates refresh clean text but protect a newer local draft',
   t => checkRichDiaryConflict(t))
