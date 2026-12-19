@@ -917,6 +917,8 @@ let currentView='diaries', generation=0, authorized=false;
 let socket=null, reconnectTimer=null, heartbeat=null, retryDelay=1000;
 let epoch=null, cursor=0, refreshTimer=null;
 let csrf='', openedId=null, openedRevision=null, pendingCreateId=null, loaded=false, dirty=false, writeBusy=false;
+let revisionConflict=false;
+const conflictNotice='编辑冲突：自动保存已暂停。当前电脑输入仍保留，请复制草稿或重新打开；不会覆盖手机内容。';
 let editorReadOnly=false, draftSerial=0, openSerial=0, autoSaveTimer=null;
 const editorZone=q('editZone'), editTitle=q('editTitle'),editText=q('editText'),editStatus=q('editStatus');
 function updateEditor(text){editStatus.textContent=text}
@@ -944,7 +946,7 @@ async function openEntry(id,discardConfirmed=false){
     updateEditor('另一端可能已更改此日记，当前草稿仍保留，请比较后保存');
     return;
   }
-  openedId=d.id;openedRevision=d.revision;loaded=true;dirty=false;
+  openedId=d.id;openedRevision=d.revision;loaded=true;dirty=false;revisionConflict=false;
   editTitle.value=d.title;editText.value=d.text;
   q('editHeading').textContent='编辑普通日记';
   setReadOnly(!d.editable);
@@ -956,7 +958,7 @@ async function openEntry(id,discardConfirmed=false){
 function newEntry(){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再新建');return}
  ++openSerial;clearTimeout(autoSaveTimer);
- openedId=null;openedRevision=null;pendingCreateId=null;loaded=true;dirty=false;
+ openedId=null;openedRevision=null;pendingCreateId=null;loaded=true;dirty=false;revisionConflict=false;
  editTitle.value='';editText.value='';q('editHeading').textContent='新建普通日记';
  setReadOnly(false);updateEditor('请输入内容，然后保存到手机');
 }
@@ -983,7 +985,7 @@ async function saveEntry(){
   }
   openedId=result.id;openedRevision=result.revision;pendingCreateId=null;
   const newerInput=draftSerial!==savingSerial;
-  dirty=newerInput;loaded=true;
+  dirty=newerInput;loaded=true;revisionConflict=false;
   updateEditor(newerInput?'已保存此前内容；保存期间的新输入仍待保存':'已保存至手机 · WebDAV 同步需在手机上手动发起');
   if(newerInput)queueAutoSave();
   scheduleRefresh();
@@ -995,10 +997,11 @@ async function saveEntry(){
     return;
   }
   // Input during the request may have queued a save against this stale revision.
-  if(e.message==='stale_revision')clearTimeout(autoSaveTimer);
-  updateEditor(e.message==='stale_revision'?
-    '编辑冲突：手机已修改这篇日记。当前电脑输入仍保留，请复制草稿或重新打开；不会覆盖手机内容。':
-    '保存失败，当前内容仍在网页中：'+e.message);
+  if(e.message==='stale_revision'){
+    revisionConflict=true;
+    clearTimeout(autoSaveTimer);
+    updateEditor(conflictNotice);
+  }else updateEditor('保存失败，当前内容仍在网页中：'+e.message);
  }finally{writeBusy=false;q('saveEntry').disabled=editorReadOnly}
 }
 function queueAutoSave(){
@@ -1008,7 +1011,9 @@ function queueAutoSave(){
  }
 }
 function markChanged(){
- dirty=true;++draftSerial;updateEditor('未保存的修改');queueAutoSave();
+ dirty=true;++draftSerial;
+ if(revisionConflict){updateEditor(conflictNotice);return}
+ updateEditor('未保存的修改');queueAutoSave();
 }
 editTitle.addEventListener('input',markChanged);
 editText.addEventListener('input',markChanged);
