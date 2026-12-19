@@ -1067,7 +1067,7 @@ function pauseForConflict(){
  clearTimeout(autoSaveTimer);
  updateEditor(conflictNotice);
 }
-let pendingUpdate=null, updateDuringSave=null;
+let pendingUpdate=null, updateDuringSave=null, unverifiedBinding=null;
 let previewRequest=0;
 async function refreshReadOnlyDiary(ws){
  if(!openedId || editText.disabled || dirty)return;
@@ -1103,11 +1103,14 @@ async function checkBoundDiary(ws,check){
  // A list snapshot is capped at 200. Only the original ID can confirm absence.
  const id=openedId, serial=bindingSerial, load=openSerial;
  if(!id || editorReadOnly)return;
+ unverifiedBinding=serial;
  try{
   const d=await api('/api/diaries/'+encodeURIComponent(id));
   if(pendingUpdate!==check)return;
   if(socket!==ws || editorReadOnly || serial!==bindingSerial || id!==openedId ||
-     !validDiary(d,id) || d.revision===openedRevision)return;
+     !validDiary(d,id))return;
+  unverifiedBinding=null;
+  if(d.revision===openedRevision)return;
   if(dirty)pauseForConflict();
   else if(!writeBusy && load===openSerial)bindDiary(d);
  }catch(e){
@@ -1383,6 +1386,11 @@ async function pair(){
 }
 function connectEvents(){
  if(!authorized||socket)return;
+ // The cursor counts notifications, not completed reads. HTTP can fail
+ // before or after the socket closes, including on history cache return.
+ if(unverifiedBinding===bindingSerial && openedId && !editorReadOnly){
+  epoch=null;cursor=0;
+ }
  const args=new URLSearchParams({epoch:epoch||'',since:String(cursor)});
  const ws=new WebSocket('ws://'+location.host+'/api/events?'+args.toString());
  socket=ws;
@@ -1868,11 +1876,6 @@ window.addEventListener('pagehide',event=>{
  ++pageCycle;
  clearTimeout(refreshTimer);
  if(!event.persisted || (!authorized && !resumeWorkspace)){closeConnection();return}
- // The cursor already includes the notification, but closing this socket
- // invalidates its pending detail read. Request the normal reset on return.
- if(pendingUpdate?.serial===bindingSerial && openedId && !editorReadOnly){
-  epoch=null;cursor=0;
- }
  resumeWorkspace=true;
  resetListSession();
  q('pairButton').disabled=true;

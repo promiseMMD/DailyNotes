@@ -1087,8 +1087,9 @@ test('DN-184: follow the activated diary across a live list rebuild during keybo
   assert.equal(reads, 1)
 })
 
-for (const draft of [false,true]) {
-  test('DN-186: simulated cache return resumes an interrupted phone check '+(draft?'with draft':'without draft'), async t => {
+for (const interruption of ['simulated cache return','HTTP fails first','socket closes first']) {
+ for (const draft of [false,true]) {
+  test('DN-186: '+interruption+' resumes an interrupted phone check '+(draft?'with draft':'without draft'), async t => {
     const diary = {id:'a',title:'原日记',preview:'摘要',date:'2027-01-01'}
     const sockets = [], pending = []
     const requests = [0,1].map(() => new Promise(resolve => pending.push(resolve)))
@@ -1108,7 +1109,7 @@ for (const draft of [false,true]) {
     const body = page.locator('#editText')
     await page.locator('[data-diary-id=a]').click()
     await status.filter({hasText:'已载入'}).waitFor()
-    await page.clock.install()
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
     if (draft) await body.fill('本机草稿')
     for (const sequence of [1,2]) {
       sockets[0].send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence,id:'a',kind:'updated'}))
@@ -1116,15 +1117,31 @@ for (const draft of [false,true]) {
     }
     const transition = type => page.evaluate(name =>
       window.dispatchEvent(new PageTransitionEvent(name,{persisted:true})),type)
-    await transition('pagehide')
     const finish = async (i,key) => {
       const route = await requests[i]
       const done = page.waitForEvent('requestfinished', req => req === route.request())
       await route.fulfill(version(key))
       await done
     }
-    await finish(1,'c')
-    await transition('pageshow')
+    if (interruption === 'simulated cache return') {
+      await transition('pagehide')
+      await finish(1,'c')
+      await transition('pageshow')
+    } else {
+      const abortRead = async () => {
+        const route = await requests[1]
+        const failed = page.waitForEvent('requestfailed', req => req === route.request())
+        await route.abort('internetdisconnected')
+        await failed
+        await page.clock.runFor(50)
+      }
+      if (interruption === 'HTTP fails first') await abortRead()
+      const session = page.waitForResponse('**/api/session')
+      await sockets[0].close({code:1000})
+      await page.locator('#conn').filter({hasText:'实时连接中断'}).waitFor()
+      await (await session).finished()
+      if (interruption === 'socket closes first') await abortRead()
+    }
     await page.locator('#conn').filter({hasText:'已连接实时同步通道'}).waitFor()
     assert.equal(sockets.length,2)
     // Both notifications were already delivered. A current cursor has no replay.
@@ -1143,6 +1160,7 @@ for (const draft of [false,true]) {
     assert.equal(await page.locator('[aria-current=true]').getAttribute('data-diary-id'),'a')
     assert.equal(reads,4)
   })
+ }
 }
 
 test('DN-187: history cache return rechecks session before restoring one live channel', async t => {
