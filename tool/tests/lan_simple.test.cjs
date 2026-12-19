@@ -3604,22 +3604,25 @@ async function checkRichDiaryDeletion(t, reconnect) {
 }
 
 test('DN-186: rich diary live updates refresh clean text but protect a newer local draft',
-  t => checkRichDiaryConflict(t))
+  t => checkRichDiaryRefresh(t))
 
 test('DN-186: rich diary reconnect reset checks the phone revision before saving an offline draft',
-  t => checkRichDiaryConflict(t, {reconnect:true}))
+  t => checkRichDiaryRefresh(t, {reconnect:true}))
 
 test('DN-187: live read-only phone revision preserves the rich draft until confirmed reload',
-  t => checkRichDiaryConflict(t, {readOnly:true}))
+  t => checkRichDiaryRefresh(t, {readOnly:true}))
 
-async function checkRichDiaryConflict(t, {reconnect = false, readOnly = false} = {}) {
+test('DN-187: rich diary reconnect with unchanged revision autosaves the offline draft once',
+  t => checkRichDiaryRefresh(t, {reconnect:true, unchanged:true}))
+
+async function checkRichDiaryRefresh(t, {reconnect = false, readOnly = false, unchanged = false} = {}) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
   const diaries = [{id,title:'同名',date:'2026-01-02',preview:'甲'}]
-  let socket, version = 0
+  let socket, version = 0, epoch = 'fixture'
   const reads = [], writes = []
   const page = await workbench(t, {
     diaries,
-    epoch: () => version === 2 ? 'new-phone-epoch' : 'fixture',
+    epoch: () => epoch,
     onSocket: ws => { socket = ws },
     async handle(route,req,path) {
       if (path !== '/api/rich/diaries/'+id) return false
@@ -3660,8 +3663,9 @@ async function checkRichDiaryConflict(t, {reconnect = false, readOnly = false} =
   await page.keyboard.press('Control+End')
   await page.keyboard.insertText('草稿')
   if (reconnect) {
-    // The phone changed while disconnected. No live invalidate is delivered.
-    version++
+    // A new event epoch does not imply a new document revision.
+    epoch = 'new-phone-epoch'
+    if (!unchanged) version++
     assert.deepEqual(reads,[0,1])
     await page.clock.runFor(500)
     await page.getByText('已连接手机',{exact:true}).waitFor()
@@ -3669,8 +3673,30 @@ async function checkRichDiaryConflict(t, {reconnect = false, readOnly = false} =
     const cursor = new URL(socket.url()).searchParams
     assert.equal(cursor.get('epoch'),'fixture')
     assert.equal(cursor.get('since'),'1')
-    socket.send(JSON.stringify({type:'reset',epoch:'new-phone-epoch',sequence:0,
-      reason:'new_or_unknown_cursor'}))
+    const recheck = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/rich/diaries/'+id && response.request().method() === 'GET')
+    socket.send(JSON.stringify({type:'reset',epoch,sequence:0,reason:'new_or_unknown_cursor'}))
+    const phone = await (await recheck).json()
+    if (unchanged) {
+      const revision = 'b'.repeat(64)
+      assert.equal(phone.id,id)
+      assert.equal(phone.revision,revision)
+      assert.deepEqual(reads,[0,1,1])
+      assert.deepEqual(writes,[])
+      assert.equal(await title.inputValue(),'本地标题')
+      assert.equal(await body.innerText(),'手机版本1草稿')
+      const status = page.locator('.save-state')
+      assert.doesNotMatch(await status.innerText(),/版本冲突|已保存到手机/)
+      await page.clock.runFor(2500)
+      await status.filter({hasText:'已保存到手机'}).waitFor()
+      await page.clock.runFor(5000)
+      assert.deepEqual(writes,[{method:'PUT',payload:{
+        title:'本地标题',document:richDocument('手机版本1草稿'),revision,
+      }}])
+      assert.equal(await body.innerText(),'手机版本1草稿')
+      assert.equal(await page.getByRole('button',{name:'放弃草稿并读取手机版本'}).count(),0)
+      return
+    }
   } else {
     phoneUpdate()
   }
