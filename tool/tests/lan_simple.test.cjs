@@ -2684,3 +2684,75 @@ test('DN-187: a long record conflict keeps the draft until confirmed phone reloa
   assert.equal(reads,2)
   assert.equal(writes.length,1)
 })
+
+test('DN-187: cross-month edit waits for phone ACK and reopens the same block in its destination', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
+  const sourceMonth = '2024-12', destination = '2025-01', newDay = destination+'-02'
+  const topics = [{id:topicId,title:'合成主题',months:[sourceMonth,destination],legacyCount:0}]
+  const path = '/api/v3/months/'+topicId+'/'
+  const time = Date.parse('2024-12-12T08:00:00Z')
+  const original = {topicId,monthKey:sourceMonth,dayKey:sourceMonth+'-12',kind:'entry',deleted:false,
+    blockId:'block-original',revisionId:'revision-original',parentRevisionId:null,
+    createdAtMs:time,occurredAtMs:time,editedAtMs:time,document:richDocument('原始内容')}
+  const writes = [], reads = []
+  let release, moved
+  const gate = new Promise(resolve => { release = resolve })
+  const page = await workbench(t, {
+    topics,
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && url.startsWith(path)) {
+        const monthKey = url.slice(path.length)
+        reads.push(monthKey)
+        const blocks = [moved ?? original].filter(block => block.monthKey === monthKey)
+        await route.fulfill({json:{schemaVersion:1,topicId,monthKey,syncState:'local_only',blocks}})
+      } else if (req.method() === 'POST' && url === path+destination+'/revisions') {
+        const payload = req.postDataJSON()
+        writes.push(payload)
+        await gate
+        moved = {...original,monthKey:destination,dayKey:newDay,parentRevisionId:original.revisionId,
+          revisionId:payload.revisionId,occurredAtMs:payload.occurredAtMs,editedAtMs:payload.occurredAtMs}
+        await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block:moved}})
+      } else return false
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  const month = page.getByLabel('选择月份')
+  const row = page.locator('[data-block-id="'+original.blockId+'"]')
+  await button('长期记录').click()
+  await page.locator('.month-empty').waitFor()
+  await button(sourceMonth).click()
+  await row.getByRole('button',{name:'编辑记录'}).click()
+  const date = page.getByLabel('事件日期')
+  assert.equal(await date.inputValue(),original.dayKey)
+  await date.fill(newDay)
+  const sent = page.waitForRequest(req => req.method() === 'POST')
+  await button('保存到手机').click()
+  const request = await sent
+  assert.equal(new URL(request.url()).pathname,path+destination+'/revisions')
+  const revision = request.postDataJSON()
+  assert.equal(revision.blockId,original.blockId)
+  assert.equal(revision.parentRevisionId,original.revisionId)
+  assert.ok(revision.revisionId && revision.revisionId !== original.revisionId)
+  assert.equal(revision.dayKey,newDay)
+  assert.deepEqual(revision.document,original.document)
+  assert.equal(await date.inputValue(),newDay)
+  assert.equal(await month.inputValue(),sourceMonth)
+  assert.ok(await row.isVisible())
+  assert.equal(await page.getByText(/已保存到手机/).count(),0)
+
+  release()
+  await page.getByText('已保存到手机的 '+destination+'，当前仍停留在 '+sourceMonth,{exact:true}).waitFor()
+  assert.equal(await month.inputValue(),sourceMonth)
+  assert.equal(await row.count(),0)
+  assert.equal(reads.at(-1),sourceMonth)
+  await button(destination).click()
+  await row.waitFor()
+  assert.equal(reads.at(-1),destination)
+  assert.equal(await month.inputValue(),destination)
+  assert.equal(await page.locator('.day-heading').innerText(),newDay)
+  assert.equal(await row.locator('.rich-preview').innerText(),'原始内容')
+  await row.getByRole('button',{name:'编辑记录'}).click()
+  assert.equal(await date.inputValue(),newDay)
+  assert.deepEqual(writes,[revision])
+})
