@@ -2126,6 +2126,73 @@ test('DN-020: a pending phone read for the previous diary cannot stall new diary
   assert.equal(reads,2)
 })
 
+for (const missing of [true,false]) {
+  test('DN-187: simple diary reconnect with omitted row and '+(missing ? 'confirmed absence' : 'temporary detail failure'), async t => {
+    const diary = {id:'a',title:'同名',text:'原文',revision:'a'.repeat(64),editable:true}
+    const items = ['a','b'].map(id => ({id,title:diary.title,preview:id,date:'2027-01-01'}))
+    const writes = []
+    let socket, reads = 0
+    const page = await fixture(t, {
+      diaries:items,
+      onSocket: ws => { socket = ws },
+      async handle(route,req,path) {
+        if (path !== '/api/diaries/a') return false
+        if (req.method() === 'GET') {
+          if (++reads === 1) await route.fulfill({json:diary})
+          else await route.fulfill(missing ? {status:404,json:{error:'diary_not_found'}} :
+            {status:503,json:{error:'unavailable'}})
+        } else if (req.method() === 'PUT') {
+          writes.push(req.postDataJSON())
+          await route.fulfill({json:{id:diary.id,revision:'b'.repeat(64)}})
+        } else return false
+        return true
+      },
+    })
+    const status = page.locator('#editStatus'), body = page.locator('#editText')
+    const save = page.locator('#saveEntry')
+    await page.locator('[data-diary-id=a]').click()
+    await status.filter({hasText:'已载入'}).waitFor()
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    const previous = socket
+    const session = page.waitForResponse('**/api/session')
+    await previous.close({code:1000})
+    await page.locator('#conn').filter({hasText:'实时连接中断'}).waitFor()
+    await (await session).finished()
+    await body.fill('离线草稿')
+    // Both snapshots omit A. Only its own detail response can confirm absence.
+    items.shift()
+    await page.clock.runFor(1200)
+    await page.locator('#conn').filter({hasText:'已连接实时同步通道'}).waitFor()
+    assert.notEqual(socket,previous)
+    const detail = page.waitForResponse('**/api/diaries/a')
+    socket.send(JSON.stringify({type:'reset',epoch:'new',sequence:0,reason:'new_or_unknown_cursor'}))
+    const response = await detail
+    assert.equal(response.status(),missing ? 404 : 503)
+    await response.finished()
+    await page.clock.runFor(400)
+    await page.locator('[data-diary-id=a]').waitFor({state:'detached'})
+    assert.equal(reads,2)
+    assert.deepEqual(writes,[])
+    assert.equal(await body.inputValue(),'离线草稿')
+    if (missing) {
+      await status.filter({hasText:'已停止保存'}).waitFor()
+      assert.ok(await save.isDisabled())
+      assert.ok(!await body.isEditable())
+      await page.keyboard.press('Control+s')
+    } else {
+      assert.doesNotMatch(await status.innerText(),/已删除|不可用|已停止保存|已保存至手机|版本冲突/)
+      assert.ok(await body.isEditable())
+      await body.fill('离线草稿补充')
+      await save.click()
+      await status.filter({hasText:'已保存至手机'}).waitFor()
+    }
+    await page.clock.runFor(5000)
+    assert.equal(await body.inputValue(),missing ? '离线草稿' : '离线草稿补充')
+    assert.deepEqual(writes,missing ? [] : [{title:diary.title,text:'离线草稿补充',revision:diary.revision}])
+  })
+}
+
 test('DN-184: a deleted diary leaves unsaved fields keyboard-selectable without allowing writes', async t => {
   const diary = {id:'a',title:'原题',text:'原文',revision:'a'.repeat(64),editable:true}
   let socket, removed = false
