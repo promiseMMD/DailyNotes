@@ -1137,6 +1137,70 @@ for (const source of ['month', 'quarter', 'day']) {
   })
 }
 
+test('DN-184/DN-187: a failed manual refresh at a distant diary offers keyboard recovery by ID', async t => {
+  const items = Array.from({length:200}, (_,i) => ({
+    id:'entry-'+i,title:'同名',preview:'相同摘要',date:'2027-01-01',
+  }))
+  let release, lists = 0
+  let gate = new Promise(resolve => { release = resolve })
+  const reads = []
+  const page = await fixture(t, {
+    async diaries(route) {
+      if (++lists === 2 || lists === 4) {
+        await gate
+        await route.fulfill({status:503,json:{error:'unavailable'}})
+      } else await route.fulfill({json:{items:lists === 1 ? items : [...items].reverse()}})
+    },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/entry-197') return false
+      reads.push(path)
+      await route.fulfill({json:{id:'entry-197',title:'同名',text:'原文',revision:'a'.repeat(64),editable:false}})
+      return true
+    },
+  })
+  const refresh = page.locator('[data-view=diaries]'), locate = page.locator('#locateDiary')
+  const current = page.locator('[data-diary-id="entry-197"][aria-current=true]')
+  const body = page.locator('#editText'), status = page.locator('#lastSync')
+  await page.locator('[data-diary-id="entry-197"]').click()
+  await page.locator('#editStatus').filter({hasText:'禁止编辑'}).waitFor()
+  const pending = page.waitForRequest('**/api/diaries')
+  await refresh.click()
+  await pending
+  await locate.press('Enter')
+  assert.ok(await current.evaluate(el => el === document.activeElement))
+  assert.ok((await status.boundingBox()).y < 0)
+  release()
+  await status.filter({hasText:'列表刷新失败'}).waitFor()
+  assert.equal(await page.locator('#records button.entry[inert]').count(),200)
+  assert.match(await page.locator('#records .notice[role=alert]').innerText(),/可能已过期/)
+  assert.equal(await body.inputValue(),'原文')
+  assert.ok(!await body.isEditable())
+  assert.ok(await refresh.evaluate(el => el === document.activeElement))
+  const box = await status.boundingBox()
+  assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height)
+  await page.keyboard.press('Enter')
+  await status.filter({hasText:'列表已刷新'}).waitFor()
+  assert.equal(await page.locator('#records .notice').count(),0)
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  assert.ok(await locate.evaluate(el => el === document.activeElement))
+  await page.keyboard.press('Enter')
+  assert.ok(await current.evaluate(el => el === document.activeElement))
+  assert.equal(await page.locator('#records button.entry').nth(2).getAttribute('data-diary-id'),'entry-197')
+  // The same failure must not steal focus if the reader returned to the body.
+  const next = page.waitForRequest('**/api/diaries')
+  gate = new Promise(resolve => { release = resolve })
+  await refresh.click()
+  await next
+  await body.focus()
+  release()
+  await status.filter({hasText:'列表刷新失败'}).waitFor()
+  assert.ok(await body.evaluate(el => el === document.activeElement))
+  assert.equal(await body.inputValue(),'原文')
+  assert.equal(lists,4)
+  assert.deepEqual(reads,['/api/diaries/entry-197'])
+})
+
 test('DN-184: open a distant diary into view and return without stealing focus on late reads', async t => {
   const diaries = Array.from({length:200}, (_, i) => ({
     id:'entry-'+i, title:'同名', preview:'相同摘要', date:'2027-01-01',

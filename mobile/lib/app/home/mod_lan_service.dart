@@ -1876,8 +1876,19 @@ async function show(which,automatic=false){
   if(records.querySelector(monthly?'section':'.entry')){
    records.querySelector('.notice')?.remove();
    const notice=paragraph('刷新失败，以下为上次读取的'+label+'，可能已过期。请点「'+label+'」刷新。',records);
-   notice.className='notice';records.prepend(notice);
-   if(!monthly)for(const row of records.querySelectorAll('.entry'))row.inert=true;
+   notice.className='notice';
+   if(!monthly)notice.setAttribute('role','alert');
+   records.prepend(notice);
+   if(!monthly){
+    // The stale rows become inert and their locator disappears. Leave other focus alone.
+    const focused=document.activeElement;
+    const losingFocus=focused===q('locateDiary') || (records.contains(focused) && focused.matches('button.entry'));
+    for(const row of records.querySelectorAll('.entry'))row.inert=true;
+    if(losingFocus){
+     document.querySelector('[data-view=diaries]').focus({preventScroll:true});
+     q('lastSync').scrollIntoView({block:'center'});
+    }
+   }
    return;
   }
   clear(records);paragraph('读取失败：'+e.message,records);
