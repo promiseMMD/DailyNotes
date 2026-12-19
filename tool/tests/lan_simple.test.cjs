@@ -4127,7 +4127,13 @@ test('DN-186: phone updates refresh a long record but wait for explicit draft di
 })
 
 // Browser draft only. This does not exercise the phone's encrypted emergency archive.
-test('DN-187: explicit long record draft export preserves rich edits without saving or retrying', async t => {
+test('DN-187: explicit long record draft export preserves rich edits without saving or retrying',
+  t => checkLongRecordExport(t,false))
+
+test('DN-187: conflict export keeps the unsaved rich draft and original block revision without resubmission',
+  t => checkLongRecordExport(t,true))
+
+async function checkLongRecordExport(t,conflict) {
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
   const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
   const path = '/api/v3/months/'+topicId+'/'+monthKey
@@ -4147,12 +4153,19 @@ test('DN-187: explicit long record draft export preserves rich edits without sav
           syncState:'local_only',blocks:url === path ? [original] : []}})
       } else if (req.method() === 'POST' && url === path+'/revisions') {
         writes.push(req.postDataJSON())
-        await route.abort('connectionreset')
+        if (conflict) await route.fulfill({status:409,json:{error:'stale_revision'}})
+        else await route.abort('connectionreset')
       } else return false
       return true
     },
   })
   page.on('download',file => downloads.push(file))
+  if (conflict) {
+    await page.evaluate(() => {
+      window.shareCalls = 0
+      navigator.share = async () => { window.shareCalls++ }
+    })
+  }
   const button = name => page.getByRole('button',{name,exact:true})
   await button('长期记录').click()
   await page.locator('.month-empty').waitFor()
@@ -4186,12 +4199,32 @@ test('DN-187: explicit long record draft export preserves rich edits without sav
     }
   }
 
+  const warning = dialog.getByRole('alert').filter({hasText:'版本冲突'})
+  if (conflict) {
+    await page.clock.install()
+    await button('保存到手机').click()
+    await warning.waitFor()
+    assert.equal(writes.length,1)
+    assert.equal(writes[0].blockId,original.blockId)
+    assert.equal(writes[0].parentRevisionId,original.revisionId)
+    assert.deepEqual(writes[0].document,expected)
+  }
   assert.equal(downloads.length,0)
   const {draft} = await exportCurrent()
   assert.equal(draft.dirty,true)
   assert.equal(draft.previous.blockId,original.blockId)
   assert.equal(draft.previous.revisionId,original.revisionId)
   assert.deepEqual(draft.document,expected)
+  if (conflict) {
+    await page.clock.fastForward(5000)
+    assert.ok(await warning.isVisible())
+    assert.equal(await button('保存到手机').count(),0)
+    assert.equal(await page.evaluate(() => window.shareCalls),0)
+    assert.equal(downloads.length,1)
+    assert.equal(writes.length,1)
+    return
+  }
+
   assert.equal(writes.length,0)
 
   await button('保存到手机').click()
@@ -4207,7 +4240,7 @@ test('DN-187: explicit long record draft export preserves rich edits without sav
   assert.ok(await uncertain.isVisible())
   assert.equal(downloads.length,2)
   assert.equal(writes.length,1)
-})
+}
 
 test('DN-187: after an explicit rejection a long record edit submits only the revised draft on demand',
   t => checkLongRecordReadback(t, false))
