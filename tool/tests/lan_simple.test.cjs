@@ -4482,6 +4482,67 @@ test('DN-187: second rich diary save updates the created ID with the first phone
   assert.ok(await save.isDisabled())
 })
 
+test('DN-187: saving a diary that leaves search results never retargets its same-title sibling', async t => {
+  const title = '周报', date = '2027-01-01'
+  const target = {id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e2',title,date,preview:'待核对乙'}
+  const sibling = {...target,id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e3',preview:'待核对甲'}
+  const path = '/api/rich/diaries/'+target.id
+  const reads = [], writes = []
+  const revisions = ['a','b','c'].map(c => c.repeat(64))
+  const page = await workbench(t,{
+    diaries:[sibling,target],
+    async handle(route,req,url) {
+      // Any request for the sibling or a new record is unexpected.
+      if (url !== path) return false
+      if (req.method() === 'GET') reads.push(url)
+      else if (req.method() === 'PUT') {
+        const payload = req.postDataJSON()
+        writes.push({url,payload})
+        target.preview = payload.document.content[0].content[0].text
+      } else return false
+      await route.fulfill({json:{id:target.id,title,editable:true,
+        revision:revisions[writes.length],document:richDocument(target.preview)}})
+      return true
+    },
+  })
+  const search = page.getByLabel('搜索当前日记列表')
+  const cards = page.locator('.note')
+  const selected = page.locator('.note.selected small')
+  const body = page.locator('.ProseMirror[contenteditable=true]')
+  await search.fill('待核对')
+  await cards.filter({hasText:'待核对乙'}).press('Enter')
+  await body.getByText('待核对乙',{exact:true}).waitFor()
+  assert.equal(await selected.innerText(),'待核对乙')
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  const save = page.getByRole('button',{name:'保存到手机',exact:true})
+  const saved = page.locator('.save-state').filter({hasText:'已保存到手机'})
+  await body.click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText('已核对乙')
+  await save.click()
+  await saved.waitFor()
+  await cards.filter({hasText:'待核对乙'}).waitFor({state:'detached'})
+  assert.equal(await search.inputValue(),'待核对')
+  assert.deepEqual(await cards.locator('small').allTextContents(),['待核对甲'])
+  assert.equal(await selected.count(),0)
+  assert.equal(await body.innerText(),'已核对乙')
+
+  await body.click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('完成')
+  await save.click()
+  await saved.waitFor()
+  await search.fill('')
+  await selected.filter({hasText:'已核对乙完成'}).waitFor()
+  assert.equal(await selected.innerText(),'已核对乙完成')
+  await page.clock.runFor(5000)
+  assert.deepEqual(reads,[path])
+  assert.deepEqual(writes,['已核对乙','已核对乙完成'].map((text,i) => ({
+    url:path,payload:{title,revision:revisions[i],document:richDocument(text)},
+  })))
+})
+
 test('DN-187: reopening a newly created rich diary reads its latest phone document and revision by ID', async t => {
   const path = '/api/rich/diaries', title = '同名', date = '2026-01-02'
   const sibling = {id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e2',title,date,preview:'另一篇'}
