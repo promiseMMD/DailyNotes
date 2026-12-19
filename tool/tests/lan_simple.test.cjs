@@ -3663,3 +3663,69 @@ test('DN-187: cancelling long record discard keeps the original revision and loc
   assert.deepEqual(reads.slice(-2),[base+topicId+'/'+next,base+other+'/'+next])
   assert.equal(writes.length,1)
 })
+
+test('DN-187: concurrent first monthly summary keeps the draft until the user reloads the phone summary', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
+  const path = '/api/v3/months/'+topicId+'/'+monthKey
+  const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
+  const time = Date.parse('2025-09-12T08:00:00Z')
+  const phone = {topicId,monthKey,kind:'summary',dayKey:null,deleted:false,
+    blockId:'phone-summary',revisionId:'phone-revision',parentRevisionId:null,
+    createdAtMs:time,occurredAtMs:time,editedAtMs:time,document:richDocument('手机先写的总结')}
+  const entry = {...phone,kind:'entry',dayKey:monthKey+'-12',blockId:'entry-original',
+    revisionId:'entry-revision',document:richDocument('当月记录')}
+  const blocks = [entry], writes = []
+  let reads = 0
+  const page = await workbench(t, {
+    topics,
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
+        if (url === path) reads++
+        await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),
+          syncState:'local_only',blocks:url === path ? blocks : []}})
+      } else if (req.method() === 'POST' && url === path+'/revisions' && blocks.includes(phone)) {
+        writes.push(req.postDataJSON())
+        await route.fulfill({status:409,json:{error:'summary_already_exists'}})
+      } else return false
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  await button('长期记录').click()
+  await page.locator('.month-empty').waitFor()
+  await button(monthKey).click()
+  await page.getByText('当月记录',{exact:true}).waitFor()
+  await button('添加本月总结').click()
+  const dialog = page.getByRole('dialog',{name:'编辑本月总结'})
+  const body = dialog.locator('.ProseMirror')
+  await body.click()
+  await page.keyboard.insertText('电脑总结草稿')
+  blocks.push(phone)
+  await page.clock.install()
+  await button('保存到手机').click()
+  await dialog.getByRole('status').filter({hasText:'本月已有总结'}).waitFor()
+  await page.clock.fastForward(5000)
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].kind,'summary')
+  assert.equal(writes[0].dayKey,null)
+  assert.equal(writes[0].parentRevisionId,null)
+  assert.notEqual(writes[0].blockId,phone.blockId)
+  assert.deepEqual(writes[0].document,richDocument('电脑总结草稿'))
+  for (const discard of [false,true]) {
+    assert.equal(await body.innerText(),'电脑总结草稿')
+    assert.equal(await button('保存到手机').count(),0)
+    assert.equal(reads,1)
+    assert.equal(writes.length,1)
+    page.once('dialog',prompt => discard ? prompt.accept() : prompt.dismiss())
+    await button('重新读取手机版本').click()
+  }
+  await dialog.waitFor({state:'detached'})
+  await page.locator('.month-summary summary').click()
+  assert.equal(await page.locator('.month-summary .rich-preview').innerText(),'手机先写的总结')
+  assert.equal(await button('添加本月总结').count(),0)
+  assert.equal(await page.getByLabel('选择月份').inputValue(),monthKey)
+  await button('编辑总结').click()
+  assert.equal(await body.innerText(),'手机先写的总结')
+  assert.equal(reads,2)
+  assert.equal(writes.length,1)
+})
