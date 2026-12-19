@@ -1271,8 +1271,12 @@ async function saveEntry(manual=false){
  const input=draftValues();
  if(existing)input.revision=openedRevision;else input.id=id;
  updateEditor('正在保存到手机…');
+ // Match LanClient's 30s deadline. Aborting the wait cannot undo a phone commit.
+ const controller=new AbortController();
+ const deadline=setTimeout(()=>controller.abort(),30000);
  try{
   const result=await api('/api/diaries'+(existing?'/'+encodeURIComponent(id):''),{
+   signal:controller.signal,
    method:existing?'PUT':'POST',headers:{'content-type':'application/json','x-moodiary-csrf':saveSession},
    body:JSON.stringify(input),
   });
@@ -1302,8 +1306,10 @@ async function saveEntry(manual=false){
  }catch(e){
   if(editorReadOnly)return;
   dirty=true; // Unacknowledged edits remain unsaved.
-  if(e instanceof TypeError || e instanceof SyntaxError ||
+  if(controller.signal.aborted || e instanceof TypeError || e instanceof SyntaxError ||
      e.name==='TimeoutError' || e.name==='AbortError'){
+    // Do not replay input queued while the timed-out write was in flight.
+    if(controller.signal.aborted)clearTimeout(autoSaveTimer);
     updateEditor('仅本浏览器未提交草稿 · 手机保存结果未确认，请勿刷新或关闭页面');
     return;
   }
@@ -1328,6 +1334,7 @@ async function saveEntry(manual=false){
     pauseForConflict();
   }else updateEditor('保存失败，当前内容仍在网页中：'+e.message);
  }finally{
+  clearTimeout(deadline);
   writeBusy=false;q('saveEntry').disabled=editorReadOnly;
   // A queued event may be our own write or a later phone edit, even with no new draft.
   const ws=updateDuringSave;updateDuringSave=null;

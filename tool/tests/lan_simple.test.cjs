@@ -286,6 +286,83 @@ for (const mode of ['normal','delayed','timeout-before','timeout-after','reject'
   })
 }
 
+for (const method of ['POST','PUT']) {
+  test('DN-187: a stalled '+method+' releases manual retry without replaying the draft', {timeout:15000}, async t => {
+    const creating = method === 'POST'
+    const original = {id:'a',title:'日记',text:'原文',revision:'a'.repeat(64),editable:true}
+    const endpoint = creating ? '/api/diaries' : '/api/diaries/a'
+    const writes = []
+    let release, finished
+    const gate = new Promise(resolve => { release = resolve })
+    const late = new Promise(resolve => { finished = resolve })
+    const page = await fixture(t, {
+      diaries:[{id:'a',title:'日记',preview:'原文',date:'2027-01-01'}],
+      async handle(route,req,path) {
+        if (path === '/api/diaries/a' && req.method() === 'GET') {
+          await route.fulfill({json:original})
+          return true
+        }
+        if (req.method() !== method || path !== endpoint) return false
+        const input = req.postDataJSON()
+        const attempt = writes.push(input)
+        // The phone committed. Hold the response; do not simulate a network error.
+        const ack = {id:creating ? input.id : original.id, revision:'b'.repeat(64)}
+        if (attempt === 1) {
+          await gate
+          await route.fulfill({json:ack})
+          finished()
+        } else if (creating) {
+          await route.fulfill({json:ack})
+        } else {
+          await route.fulfill({status:409,json:{error:'stale_revision'}})
+        }
+        return true
+      },
+    })
+    const save = page.locator('#saveEntry'), status = page.locator('#editStatus')
+    const body = page.locator('#editText')
+    if (creating) await page.locator('#newEntry').click()
+    else {
+      await page.locator('[data-diary-id=a]').click()
+      await status.filter({hasText:'已载入'}).waitFor()
+    }
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    await body.fill('首稿')
+    const pending = page.waitForRequest(req => req.method() === method && new URL(req.url()).pathname === endpoint)
+    if (creating) await page.clock.runFor(2000)
+    else await save.click()
+    await pending
+    const latest = creating ? '首稿' : '等待期间的新输入'
+    try {
+      if (!creating) await body.fill(latest)
+      await page.clock.fastForward(29999)
+      assert.ok(await save.isDisabled())
+      assert.equal(writes.length,1)
+      await page.clock.runFor(5001)
+      assert.ok(await save.isEnabled(), 'manual retry still blocked: '+await status.innerText())
+      assert.match(await status.innerText(),/仅本浏览器未提交草稿.*未确认/)
+      assert.equal(await body.inputValue(),latest)
+      assert.equal(writes.length,1)
+      await save.click()
+      await status.filter({hasText:creating ? '已保存至手机' : '编辑冲突'}).waitFor()
+    } finally { release() }
+    await late
+    await page.clock.runFor(5000)
+    assert.equal(await body.inputValue(),latest)
+    assert.equal(writes.length,2)
+    if (creating) {
+      assert.ok(writes[0].id && writes[0].id !== original.id)
+      assert.equal(writes[0].text,latest)
+      assert.deepEqual(writes[1],writes[0])
+      assert.match(await status.innerText(),/已保存至手机/)
+    } else {
+      assert.deepEqual(writes.map(w => [w.text,w.revision]),[['首稿',original.revision],[latest,original.revision]])
+      assert.match(await status.innerText(),/编辑冲突/)
+    }
+  })
+}
+
 test('DN-015: jump to an available preview day within the chosen long record', async t => {
   let reads = 0
   const topic = (id, suffix = '') => ({
