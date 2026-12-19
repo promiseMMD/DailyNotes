@@ -3368,3 +3368,62 @@ async function checkRichDiaryConflict(t, reconnect) {
     }}])
   }
 }
+
+for (const committed of [false,true]) {
+  test('DN-187: first rich diary save loses connection '+(committed?'after':'before')+' phone insert', async t => {
+    const rows = new Map(), requests = []
+    const revision = 'a'.repeat(64)
+    const page = await workbench(t, {
+      diaries: [],
+      async handle(route,req,path) {
+        if (path !== '/api/rich/diaries' || req.method() !== 'POST') return false
+        const payload = req.postDataJSON()
+        requests.push(payload)
+        // ModLanRichWriter.create reuses an identical record with the same ID.
+        if (requests.length === 1 && !committed) {
+          await route.abort('connectionreset')
+          return true
+        }
+        const previous = rows.get(payload.id)
+        if (previous && (previous.title !== payload.title ||
+            JSON.stringify(previous.document) !== JSON.stringify(payload.document))) {
+          await route.fulfill({status:409,json:{error:'id_collision'}})
+          return true
+        }
+        if (!previous) rows.set(payload.id,{...payload,editable:true,revision})
+        if (requests.length === 1) await route.abort('connectionreset')
+        else await route.fulfill({json:rows.get(payload.id)})
+        return true
+      },
+    })
+    await page.getByRole('button',{name:'新建富文本日记'}).click()
+    const title = page.getByLabel('日记标题')
+    const body = page.locator('.ProseMirror[contenteditable=true]')
+    const status = page.locator('.save-state')
+    const save = page.getByRole('button',{name:'保存到手机',exact:true})
+    await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+    await title.fill('首次保存')
+    await body.click()
+    await page.keyboard.insertText('本地草稿')
+    await save.click()
+    await status.filter({hasText:'尚未确认保存'}).waitFor()
+    assert.doesNotMatch(await status.innerText(),/已保存到手机/)
+    assert.equal(await title.inputValue(),'首次保存')
+    assert.equal(await body.innerText(),'本地草稿')
+    assert.equal(rows.size,committed ? 1 : 0)
+    assert.equal(requests.length,1)
+    const {id} = requests[0]
+    assert.match(id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    assert.deepEqual(requests[0],{id,title:'首次保存',document:richDocument('本地草稿')})
+
+    if (committed) await save.click()
+    else await page.clock.runFor(2500)
+    await status.filter({hasText:'已保存到手机'}).waitFor()
+    await page.clock.runFor(5000)
+    assert.deepEqual(requests,[requests[0],requests[0]])
+    assert.deepEqual([...rows.keys()],[id])
+    assert.equal(await body.innerText(),'本地草稿')
+    assert.ok(await save.isDisabled())
+  })
+}
