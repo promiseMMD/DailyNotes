@@ -917,6 +917,44 @@ test('DN-184: open a distant diary into view and return without stealing focus o
   assert.deepEqual(reads, ['entry-197','entry-198','entry-199'])
 })
 
+test('DN-184: follow the activated diary across a live list rebuild during keyboard opening', async t => {
+  const diaries = Array.from({length:60}, (_, i) => ({
+    id:'entry-'+i, title:'同名', preview:'相同摘要', date:'2027-01-01',
+  }))
+  let socket, release
+  const gate = new Promise(resolve => { release = resolve })
+  let reads = 0
+  const page = await fixture(t, {
+    diaries, onSocket: ws => { socket = ws },
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/entry-59') return false
+      reads++
+      await gate
+      await route.fulfill({json:{id:'entry-59',title:'同名',text:'目标正文',revision:'a'.repeat(64),editable:false}})
+      return true
+    },
+  })
+  const row = page.locator('[data-diary-id="entry-59"]')
+  const body = page.locator('#editText')
+  await row.focus()
+  const pending = page.waitForRequest('**/api/diaries/entry-59')
+  await page.keyboard.press('Enter')
+  await pending
+  diaries[0].preview = '手机已更新'
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,
+    kind:'updated',id:'entry-0',source:'local'}))
+  await page.locator('#records').getByText('手机已更新').waitFor()
+  assert.ok(await row.evaluate(el => el === document.activeElement))
+  assert.ok((await body.boundingBox()).y < 0)
+  release()
+  await page.locator('#editStatus').filter({hasText:'禁止编辑'}).waitFor()
+  assert.equal(await body.inputValue(), '目标正文')
+  assert.equal(await page.locator(':focus').getAttribute('id'), 'editHeading')
+  const box = await body.boundingBox()
+  assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height)
+  assert.equal(reads, 1)
+})
+
 test('DN-187: history cache return rechecks session before restoring one live channel', async t => {
   const diaries = [{id:'a', title:'首次', date:'2027-01-01', preview:'合成'}]
   const sockets = []

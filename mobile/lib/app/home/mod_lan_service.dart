@@ -1151,8 +1151,10 @@ async function openEntry(id,discardConfirmed=false,source=null){
     return;
   }
   bindDiary(d);
-  // Only follow an explicit list activation while the user is still on that row.
-  if(source===document.activeElement && editorZone.getBoundingClientRect().bottom<=0){
+  // A live refresh can replace the focused button while its detail is loading.
+  const focused=document.activeElement;
+  if(source && records.contains(focused) && focused.dataset.diaryId===id &&
+     editorZone.getBoundingClientRect().bottom<=0){
     const heading=q('editHeading');
     heading.tabIndex=-1;
     heading.focus({preventScroll:true});
