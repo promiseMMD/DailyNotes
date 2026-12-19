@@ -2231,7 +2231,7 @@ for (const mode of ['updated','draft','deleted','unrelated']) {
 }
 
 // Exercise the shipped workbench through the LAN landing page, without a phone.
-async function workbench(t, {diaries, topics = [], handle}) {
+async function workbench(t, {diaries, topics = [], handle, onSocket}) {
   const bundle = new Map([
     ['/lan-editor/',['index.html','text/html']],
     ['/lan-editor/lan.js',['lan.js','application/javascript']],
@@ -2239,7 +2239,10 @@ async function workbench(t, {diaries, topics = [], handle}) {
   ])
   const page = await fixture(t, {
     diaries,
-    onSocket: ws => ws.send(JSON.stringify({type:'welcome',epoch:'fixture',sequence:0})),
+    onSocket: ws => {
+      ws.send(JSON.stringify({type:'welcome',epoch:'fixture',sequence:0}))
+      onSocket?.(ws)
+    },
     async handle(route, req, path) {
       if (req.method() === 'GET' && bundle.has(path)) {
         const [file,contentType] = bundle.get(path)
@@ -2848,4 +2851,58 @@ test('DN-026/DN-187: only acknowledged deletion and restoration move the origina
   }
   assert.equal(await target.locator('time').innerText(),originalClock)
   assert.deepEqual(await rows.locator('.rich-preview').allInnerTexts(),['相同正文','相同正文'])
+})
+
+test('DN-186: phone updates refresh a long record but wait for explicit draft discard while typing', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
+  const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
+  const path = '/api/v3/months/'+topicId+'/'+monthKey
+  const dayKey = monthKey+'-12', time = Date.parse(dayKey+'T08:00:00Z')
+  let socket, reads = 0, version = 0
+  const page = await workbench(t, {
+    topics,
+    onSocket: ws => { socket = ws },
+    async handle(route,req,url) {
+      if (req.method() !== 'GET' || !url.startsWith('/api/v3/months/'+topicId+'/')) return false
+      if (url === path) reads++
+      const block = {topicId,monthKey,dayKey,kind:'entry',deleted:false,blockId:'block-original',
+        revisionId:'revision-phone-'+version,parentRevisionId:version ? 'revision-phone-'+(version-1) : null,
+        createdAtMs:time,occurredAtMs:time,editedAtMs:time+version*60000,document:richDocument('手机版本'+version)}
+      await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),
+        syncState:'local_only',blocks:url === path ? [block] : []}})
+      return true
+    },
+  })
+  function phoneUpdate() {
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:++version,
+      kind:'updated',id:topicId,source:'local'}))
+  }
+  const row = page.locator('[data-block-id="block-original"] .rich-preview')
+  await page.getByRole('button',{name:'长期记录',exact:true}).click()
+  await page.locator('.month-empty').waitFor()
+  await page.getByRole('button',{name:monthKey,exact:true}).click()
+  await row.filter({hasText:'手机版本0'}).waitFor()
+  phoneUpdate()
+  await row.filter({hasText:'手机版本1'}).waitFor()
+  const before = reads
+  await page.getByRole('button',{name:'＋ 追加记录'}).click()
+  const dialog = page.getByRole('dialog',{name:'追加记录'})
+  const body = dialog.locator('.ProseMirror')
+  await body.click()
+  await page.keyboard.insertText('未提交的合成追加')
+  const day = await dialog.getByLabel('事件日期').inputValue()
+  phoneUpdate()
+  await dialog.getByText('手机记录有更新，当前编辑内容已保留。',{exact:true}).waitFor()
+  for (const discard of [false,true]) {
+    assert.equal(await body.innerText(),'未提交的合成追加')
+    assert.equal(await dialog.getByLabel('事件日期').inputValue(),day)
+    assert.equal(await row.innerText(),'手机版本1')
+    assert.equal(reads,before)
+    page.once('dialog',prompt => discard ? prompt.accept() : prompt.dismiss())
+    await dialog.getByRole('button',{name:'关闭'}).click()
+  }
+  await dialog.waitFor({state:'detached'})
+  await row.filter({hasText:'手机版本2'}).waitFor()
+  assert.equal(await page.getByLabel('选择月份').inputValue(),monthKey)
+  assert.equal(reads,before+1)
 })
