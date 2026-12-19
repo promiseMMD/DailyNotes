@@ -4149,7 +4149,7 @@ test('DN-187: cross-month edit waits for phone ACK and reopens the same block in
   assert.deepEqual(writes,[revision])
 })
 
-async function openMonthDeletion(t, kind, {deleted = false} = {}) {
+async function openMonthDeletion(t, kind, {deleted = false, deletedSibling = false} = {}) {
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
   const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
   const path = '/api/v3/months/'+topicId+'/'+monthKey
@@ -4158,6 +4158,11 @@ async function openMonthDeletion(t, kind, {deleted = false} = {}) {
     revisionId:'revision-original',parentRevisionId:null,createdAtMs:time,occurredAtMs:time,
     editedAtMs:time,document:richDocument('相同正文')}
   const sibling = {...original,kind:'entry',dayKey,blockId:'block-sibling',revisionId:'revision-sibling',occurredAtMs:time+60000}
+  if (deletedSibling) {
+    const nextDay = monthKey+'-13', nextTime = Date.parse(nextDay+'T08:00:00Z')
+    Object.assign(sibling,{dayKey:nextDay,occurredAtMs:nextTime,createdAtMs:nextTime,
+      editedAtMs:nextTime+60000,deleted:true,parentRevisionId:sibling.revisionId,revisionId:'deleted-sibling'})
+  }
   const writes = []
   let current = deleted ? {...original,deleted:true,revisionId:'revision-deletion',
     parentRevisionId:original.revisionId,editedAtMs:time+60000} : original
@@ -4234,6 +4239,40 @@ test('DN-026/DN-011: restoring one matching entry returns it between its neighbo
   assert.deepEqual(await order(),[first,before.blockId,target.blockId,after.blockId,next,adjacent.blockId])
   assert.deepEqual(await timeline.locator('.rich-preview').allInnerTexts(),['观察 1','相同正文','相同正文','次日原文'])
   assert.deepEqual(await items.locator('p').allTextContents(),[next+' · 相同正文'])
+})
+
+test('DN-026/DN-011: a stale trash row cannot restore a phone-restored entry or its same-text sibling', async t => {
+  const fixture = await openMonthDeletion(t,'entry',{deleted:true,deletedSibling:true})
+  const {page,trash,dialog,button,rows,writes,current:deleted,sibling} = fixture
+  await trash.locator('summary').click()
+  const items = trash.locator('article')
+  assert.equal(await items.count(),2)
+  fixture.restoreOnPhone(richDocument('手机已恢复原条目'))
+  const phone = fixture.current
+  await items.filter({hasText:deleted.dayKey}).getByRole('button',{name:'恢复记录'}).click()
+  assert.equal(await dialog.getByLabel('事件日期').inputValue(),deleted.dayKey)
+  assert.equal(writes.length,0)
+  await page.clock.install()
+  await button('恢复到手机').click()
+  await dialog.getByRole('alert').filter({hasText:'版本冲突'}).waitFor()
+  await page.clock.fastForward(5000)
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].blockId,deleted.blockId)
+  assert.equal(writes[0].parentRevisionId,deleted.revisionId)
+  assert.equal(writes[0].deleted,false)
+  assert.equal(await button('恢复到手机').count(),0)
+  assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+  assert.equal(fixture.reads,1)
+
+  page.once('dialog',prompt => prompt.accept())
+  await button('重新读取手机版本').click()
+  await rows.getByText('手机已恢复原条目',{exact:true}).waitFor()
+  assert.equal(await rows.getAttribute('data-block-id'),deleted.blockId)
+  assert.deepEqual(await page.locator('.day-heading').allInnerTexts(),[deleted.dayKey])
+  assert.deepEqual(await items.locator('p').allTextContents(),[sibling.dayKey+' · 相同正文'])
+  assert.equal(fixture.current,phone)
+  assert.equal(fixture.reads,2)
+  assert.equal(writes.length,1)
 })
 
 test('DN-026/DN-187: only acknowledged deletion and restoration move the original month entry', async t => {
