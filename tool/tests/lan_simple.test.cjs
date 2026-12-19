@@ -721,6 +721,46 @@ test('DN-191: retire a consumed pairing code when approval yields no session, th
   assert.equal(await state.textContent(), '')
 })
 
+test('DN-015/DN-187: a duplicate month within one topic cannot hijack a pending jump', async t => {
+  const month = (key,text) => ({month:key,days:1,count:1,
+    preview:[{time:key+'-01T08:00:00',text}]})
+  const jan = month('2027-01','一月')
+  const dec = month('2026-12','原十二月')
+  const other = {id:'a',title:'同名',months:[month('2026-12','另一主题')]}
+  let months = [jan,dec], reads = 0
+  const page = await fixture(t, {
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics:[other,{id:'b',title:'同名',months}]}})
+      return true
+    },
+  })
+  const refresh = page.locator('[data-view=months]')
+  const records = page.locator('#records')
+  const picker = records.locator('select[data-topic=b]')
+  const selected = records.locator('article:focus')
+  await refresh.click()
+  await picker.selectOption('2026-12')
+  const original = await picker.elementHandle()
+  months = [jan,month('2026-12','错误预览'),dec]
+  await refresh.click()
+  await page.waitForFunction(el => !el.isConnected || document.querySelector('#records .notice'), original)
+  await records.locator('[data-month-jump]').click()
+  assert.match(await selected.innerText(), /原十二月/)
+  assert.match(await records.locator('.notice').innerText(), /可能已过期/)
+  assert.doesNotMatch(await records.innerText(), /错误预览/)
+
+  months = [jan,month('2026-12','已更新十二月')]
+  await refresh.click()
+  await records.locator('.notice').waitFor({state:'detached'})
+  assert.equal(await selected.getAttribute('data-topic'), 'b')
+  assert.equal(await selected.getAttribute('data-month'), '2026-12')
+  assert.match(await selected.innerText(), /已更新十二月/)
+  assert.equal(await records.locator('article[data-month="2026-12"]').count(), 2)
+  assert.equal(reads, 3)
+})
+
 test('DN-015: a pending month selection survives live refresh without jumping to a replacement', async t => {
   const topic = (id, keys) => ({id, title:'同名', months:keys.map(month => ({
     month, days:1, count:1, preview:[{time:month+'-01T08:00:00', text:id+' '+month}],

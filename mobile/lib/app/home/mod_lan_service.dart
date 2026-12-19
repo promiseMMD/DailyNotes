@@ -1640,7 +1640,10 @@ async function show(which,automatic=false){
   if(which==='months'){
    // Legacy previews without a usable ID are never navigation anchors.
    const ids=new Set();
-   for(const {id} of data.topics){
+   for(const {id,months} of data.topics){
+    if(new Set(months.map(m=>m.month)).size!==months.length){
+     throw Error('同一长期记录主题中存在重复月份');
+    }
     if(typeof id!=='string' || !id.trim())continue;
     if(ids.has(id))throw Error('长期记录列表中存在重复的主题标识');
     ids.add(id);
