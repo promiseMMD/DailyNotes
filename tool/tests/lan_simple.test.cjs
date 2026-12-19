@@ -2906,3 +2906,86 @@ test('DN-186: phone updates refresh a long record but wait for explicit draft di
   assert.equal(await page.getByLabel('选择月份').inputValue(),monthKey)
   assert.equal(reads,before+1)
 })
+
+// Browser draft only. This does not exercise the phone's encrypted emergency archive.
+test('DN-187: explicit long record draft export preserves rich edits without saving or retrying', async t => {
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
+  const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
+  const path = '/api/v3/months/'+topicId+'/'+monthKey
+  const dayKey = monthKey+'-12', time = Date.parse(dayKey+'T08:00:00Z')
+  const document = richDocument('合成标题')
+  document.content[0].content[0].marks = [{type:'bold'}]
+  document.content.push(...richDocument('第二段').content)
+  const original = {topicId,monthKey,dayKey,kind:'entry',deleted:false,blockId:'block-original',
+    revisionId:'revision-original',parentRevisionId:null,createdAtMs:time,occurredAtMs:time,
+    editedAtMs:time,document}
+  const writes = [], downloads = []
+  const page = await workbench(t, {
+    topics,
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
+        await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),
+          syncState:'local_only',blocks:url === path ? [original] : []}})
+      } else if (req.method() === 'POST' && url === path+'/revisions') {
+        writes.push(req.postDataJSON())
+        await route.abort('connectionreset')
+      } else return false
+      return true
+    },
+  })
+  page.on('download',file => downloads.push(file))
+  const button = name => page.getByRole('button',{name,exact:true})
+  await button('长期记录').click()
+  await page.locator('.month-empty').waitFor()
+  await button(monthKey).click()
+  await button('编辑记录').click()
+  const dialog = page.getByRole('dialog',{name:'编辑记录'})
+  const body = dialog.locator('.ProseMirror')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('未保存🌱')
+  const expected = structuredClone(document)
+  expected.content[1].content[0].text += '未保存🌱'
+  const status = dialog.getByRole('status')
+  await status.filter({hasText:'未保存的编辑'}).waitFor()
+
+  async function exportCurrent() {
+    const before = await status.innerText()
+    const pending = page.waitForEvent('download')
+    await button('导出当前草稿').click()
+    const file = await pending
+    try {
+      const data = JSON.parse(fs.readFileSync(await file.path(),'utf8'))
+      assert.equal(data.topicId,topicId)
+      assert.equal(data.monthKey,monthKey)
+      assert.equal(await status.innerText(),before)
+      assert.equal(await page.getByText('已保存到手机',{exact:true}).count(),0)
+      assert.match(await body.innerText(),/第二段未保存🌱/)
+      return data
+    } finally {
+      await file.delete()
+    }
+  }
+
+  assert.equal(downloads.length,0)
+  const {draft} = await exportCurrent()
+  assert.equal(draft.dirty,true)
+  assert.equal(draft.previous.blockId,original.blockId)
+  assert.equal(draft.previous.revisionId,original.revisionId)
+  assert.deepEqual(draft.document,expected)
+  assert.equal(writes.length,0)
+
+  await button('保存到手机').click()
+  const uncertain = dialog.getByRole('alert').filter({hasText:'保存结果尚未确认'})
+  await uncertain.waitFor()
+  assert.equal(downloads.length,1)
+  assert.equal(writes.length,1)
+  const {request} = await exportCurrent()
+  assert.deepEqual(request,writes[0])
+  assert.equal(request.blockId,original.blockId)
+  assert.equal(request.parentRevisionId,original.revisionId)
+  assert.deepEqual(request.document,expected)
+  assert.ok(await uncertain.isVisible())
+  assert.equal(downloads.length,2)
+  assert.equal(writes.length,1)
+})
