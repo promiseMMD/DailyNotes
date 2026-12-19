@@ -2126,6 +2126,53 @@ test('DN-020: a pending phone read for the previous diary cannot stall new diary
   assert.equal(reads,2)
 })
 
+for (const [kind,reply,notice] of [
+  ['unrelated JSON',{json:{error:'route_not_found'}},'保存失败'],
+  ['HTML',{contentType:'text/html',body:'<h1>Not Found</h1>'},'手机保存结果未确认'],
+]) {
+  test('DN-187: manual diary update remains retryable after a non-diary 404 - '+kind, async t => {
+    const diary = {id:'a',title:'原题',text:'原文',revision:'a'.repeat(64),editable:true}
+    const writes = []
+    const page = await fixture(t, {
+      diaries:[{id:diary.id,title:diary.title,preview:diary.text,date:'2027-01-01'}],
+      async handle(route,req,path) {
+        if (path !== '/api/diaries/a') return false
+        if (req.method() === 'GET') await route.fulfill({json:diary})
+        else if (req.method() === 'PUT') {
+          writes.push(req.postDataJSON())
+          if (writes.length === 1) await route.fulfill({status:404,...reply})
+          else await route.fulfill({json:{id:diary.id,revision:'b'.repeat(64)}})
+        } else return false
+        return true
+      },
+    })
+    const status = page.locator('#editStatus'), save = page.locator('#saveEntry')
+    const title = page.locator('#editTitle'), body = page.locator('#editText')
+    await page.locator('[data-diary-id=a]').click()
+    await status.filter({hasText:'已载入'}).waitFor()
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    await title.fill('新标题')
+    await body.fill('未提交正文')
+    await save.click()
+    await status.filter({hasText:notice}).waitFor()
+    await page.clock.runFor(5000)
+    assert.doesNotMatch(await status.innerText(),/已保存|已删除|已停止保存|原日记不可用/)
+    assert.equal(await title.inputValue(),'新标题')
+    assert.equal(await body.inputValue(),'未提交正文')
+    assert.ok(await title.isEditable())
+    assert.ok(await body.isEditable())
+    assert.ok(await save.isEnabled())
+    const first = {title:'新标题',text:'未提交正文',revision:diary.revision}
+    assert.deepEqual(writes,[first])
+    await body.fill('继续编辑后重试')
+    await save.click()
+    await status.filter({hasText:'已保存至手机'}).waitFor()
+    await page.clock.runFor(5000)
+    assert.deepEqual(writes,[first,{...first,text:'继续编辑后重试'}])
+  })
+}
+
 for (const scenario of ['confirmed absence','temporary detail failure','temporary detail failure then save conflict',
   'temporary detail failure then missing on save']) {
   test('DN-187: simple diary reconnect with omitted row and '+scenario, async t => {
