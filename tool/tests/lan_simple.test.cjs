@@ -2784,7 +2784,7 @@ test('DN-187: cross-month edit waits for phone ACK and reopens the same block in
   assert.deepEqual(writes,[revision])
 })
 
-async function openMonthDeletion(t, kind) {
+async function openMonthDeletion(t, kind, {deleted = false} = {}) {
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
   const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
   const path = '/api/v3/months/'+topicId+'/'+monthKey
@@ -2794,7 +2794,9 @@ async function openMonthDeletion(t, kind) {
     editedAtMs:time,document:richDocument('相同正文')}
   const sibling = {...original,kind:'entry',dayKey,blockId:'block-sibling',revisionId:'revision-sibling',occurredAtMs:time+60000}
   const writes = []
-  let current = original, gate
+  let current = deleted ? {...original,deleted:true,revisionId:'revision-deletion',
+    parentRevisionId:original.revisionId,editedAtMs:time+60000} : original
+  let gate
   const page = await workbench(t, {
     topics,
     async handle(route,req,url) {
@@ -2933,6 +2935,59 @@ test('DN-187: monthly summary deletion requires confirmation and explicit retry 
   assert.equal(await rows.locator('.rich-preview').innerText(),'相同正文')
   await trash.locator('summary').click()
   assert.deepEqual(await trash.locator('article p').allInnerTexts(),['本月总结 · 相同正文'])
+})
+
+test('DN-187: rejected monthly summary restore keeps edits and retries the deleted block only', async t => {
+  const fixture = await openMonthDeletion(t,'summary',{deleted:true})
+  const {page,button,rows,trash,dialog,sibling,writes,current:deleted} = fixture
+  const restore = button('恢复到手机')
+  const success = page.getByText('已保存到手机',{exact:true})
+  const body = dialog.locator('.ProseMirror')
+  await button('恢复并编辑本月总结').click()
+  assert.equal(await body.innerText(),'相同正文')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('补充')
+  await page.clock.install()
+  assert.deepEqual(writes,[])
+  await restore.click()
+  await dialog.getByRole('status').filter({hasText:'未完成操作'}).waitFor()
+  await page.clock.fastForward(5000)
+  assert.equal(writes.length,1)
+  assert.equal(await body.innerText(),'相同正文补充')
+  assert.ok(await restore.isEnabled())
+  assert.equal(await success.count(),0)
+  assert.equal(await trash.locator('article p').textContent(),'本月总结 · 相同正文')
+
+  let release
+  fixture.gate = new Promise(resolve => { release = resolve })
+  const sent = page.waitForRequest(req => req.method() === 'POST')
+  await restore.click()
+  await sent
+  assert.ok(await button('保存中…').isDisabled())
+  assert.equal(await success.count(),0)
+  assert.equal(await trash.locator('article').count(),1)
+  release()
+  await success.waitFor()
+  await page.locator('.month-summary summary').click()
+  assert.deepEqual(await page.locator('.month-summary .rich-preview').allInnerTexts(),['相同正文补充'])
+  assert.equal(await trash.count(),0)
+  assert.equal(await button('添加本月总结').count(),0)
+  assert.equal(await page.getByLabel('选择月份').inputValue(),deleted.monthKey)
+  assert.equal(await rows.getAttribute('data-block-id'),sibling.blockId)
+  assert.equal(await rows.locator('.rich-preview').innerText(),'相同正文')
+  await button('编辑总结').click()
+  assert.equal(await body.innerText(),'相同正文补充')
+  assert.equal(writes.length,2)
+  for (const revision of writes) {
+    assert.equal(revision.kind,'summary')
+    assert.equal(revision.blockId,deleted.blockId)
+    assert.equal(revision.parentRevisionId,deleted.revisionId)
+    assert.equal(revision.deleted,false)
+    assert.equal(revision.dayKey,null)
+    assert.equal(revision.occurredAtMs,deleted.occurredAtMs)
+    assert.deepEqual(revision.document,richDocument('相同正文补充'))
+  }
 })
 
 test('DN-186: phone updates refresh a long record but wait for explicit draft discard while typing', async t => {
