@@ -548,3 +548,41 @@ test('DN-184: keyboard navigation reaches a namesake long record without month o
   assert.equal(await index.count(), 0)
   assert.equal(reads, 2)
 })
+
+test('DN-013: hiding times keeps confirmed dates in a mixed long record preview', async t => {
+  const preview = [
+    {time:'2028-02-27T08:10:00.000', text:'甲'},
+    {time:'2028-02-28T09:00:00.000Z', text:'乙'},
+    {time:'2028-02-29T10:20:00.123456', text:'丙'},
+  ]
+  let reads = 0
+  const page = await fixture(t, {
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics:[{id:'a', title:'观察', months:[
+        {month:'2028-02', days:3, count:3, preview},
+      ]}]}})
+      return true
+    },
+  })
+  const months = page.locator('[data-view=months]')
+  const toggle = page.locator('#toggleAppendTime')
+  const lines = page.locator('#records article p')
+  const full = preview.map(p => p.time+' '+p.text)
+  const dates = ['2028-02-27 甲', '乙', '2028-02-29 丙']
+  await months.click()
+  await lines.last().waitFor()
+  assert.deepEqual(await lines.allInnerTexts(), full)
+  await toggle.click()
+  assert.deepEqual(await lines.allInnerTexts(), dates)
+  assert.equal(await page.locator('#records h3').count(), 0)
+  assert.equal(reads, 1)
+  await page.locator('[data-view=diaries]').click()
+  await months.click()
+  await lines.last().waitFor()
+  assert.deepEqual(await lines.allInnerTexts(), dates)
+  await toggle.click()
+  assert.deepEqual(await lines.allInnerTexts(), full)
+  assert.equal(reads, 2)
+})

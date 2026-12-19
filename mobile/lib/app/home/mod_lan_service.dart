@@ -912,6 +912,7 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <script src="/app.js" defer></script></body></html>''';
 
 const _css = '''*{box-sizing:border-box}body{margin:0;background:#f6f7f8;color:#1b2734;font:16px system-ui,-apple-system,sans-serif}main{max-width:1000px;margin:4vh auto;padding:24px}header{display:flex;gap:24px;align-items:center;justify-content:space-between}h1{margin:0}section{background:white;border:1px solid #e2e7eb;border-radius:16px;padding:22px;margin:18px 0}button{border:1px solid #ccd5db;background:white;border-radius:10px;padding:12px 18px;font:inherit;cursor:pointer;margin:4px}button:hover{background:#edf5ff}.notice,small{color:#63727d;font-size:13px}.entry{padding:16px;border-bottom:1px solid #eee}.entry strong{display:block;margin-bottom:5px}.entry p{white-space:pre-wrap;word-break:break-word;color:#3c4b58}.entry time{color:#7a8893;font-size:12px}nav{margin:10px 0}#pairState{white-space:pre-wrap}label{display:block;margin:10px 0}input,textarea{display:block;width:100%;padding:10px;margin-top:5px;border:1px solid #ccd5db;border-radius:8px;font:inherit}#editZone[hidden]{display:none}button:disabled{opacity:.5;cursor:not-allowed}
+.entry time:not([hidden]) + .preview-day{display:none}
 #workspace:not(:has(#records button[aria-current=true]:not([inert]))) #locateDiary{display:none}
 button.entry{display:block;width:100%;margin:0;border-width:0 0 1px;border-radius:0;text-align:start;color:inherit;overflow-wrap:anywhere}
 button.entry span{display:block;white-space:pre-wrap;margin:1em 0;color:#3c4b58}''';
@@ -1381,6 +1382,10 @@ async function show(which){
       const line=paragraph('',row);
       const time=paragraph(p.time+' ',line,'time');
       time.hidden=!showAppendTime;
+      // In mixed previews a shared heading could misdate an adjacent UTC entry.
+      if(!groupDays && hasPhoneDay(p.time,m.month)){
+       paragraph(day+' ',line,'span').className='preview-day';
+      }
       line.append(p.text);
      }
      if(typeof t.id==='string' && t.id.trim()){
