@@ -3446,6 +3446,86 @@ async function checkSameDayAppends(t,rejectSecond) {
   for (const key of ['blockId','revisionId']) assert.equal(new Set(blocks.map(b => b[key])).size,3)
 }
 
+test('DN-187: cancelling browser reload keeps a long record append on its selected topic and date', async t => {
+  const monthKey = '2025-09', dayKey = monthKey+'-12'
+  const topics = ['2','3'].map(end => ({id:'aac26e25-4a1d-4b4c-b256-9b0c347d36e'+end,
+    title:'同名主题',months:[monthKey],legacyCount:0}))
+  const topicId = topics[1].id, path = '/api/v3/months/'+topicId+'/'+monthKey
+  const prompts = [], writes = [], blocks = []
+  const page = await workbench(t,{
+    topics,
+    async handle(route,req,url) {
+      if (req.method() === 'GET' && url.startsWith('/api/v3/months/')) {
+        const [id,month] = url.split('/').slice(-2)
+        await route.fulfill({json:{schemaVersion:1,topicId:id,monthKey:month,
+          syncState:'local_only',blocks:url === path ? blocks : []}})
+      } else if (req.method() === 'POST' && url === path+'/revisions') {
+        const payload = req.postDataJSON()
+        writes.push(payload)
+        const {operationId,...revision} = payload
+        const block = {...revision,topicId,monthKey,createdAtMs:payload.occurredAtMs,
+          editedAtMs:payload.occurredAtMs}
+        blocks.push(block)
+        await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block}})
+      } else return false
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  await page.clock.setFixedTime(new Date(monthKey+'-20T12:00:00Z'))
+  await button('长期记录').click()
+  await page.locator('.month-empty').waitFor()
+  const target = page.locator('.topic-list .note').nth(1)
+  const selected = page.waitForResponse(r => new URL(r.url()).pathname === path)
+  await target.click()
+  await selected
+  await button('＋ 追加记录').click()
+  const dialog = page.getByRole('dialog',{name:'追加记录'})
+  const body = dialog.locator('.ProseMirror')
+  await dialog.getByLabel('事件日期').fill(dayKey)
+  await dialog.getByLabel('事件时间').fill('09:35')
+  await body.click()
+  await page.keyboard.insertText('刷新前')
+  // A cancelled reload has no new load event. Wait for the browser dialog instead.
+  const prompt = page.waitForEvent('dialog')
+  const refresh = page.evaluate(() => window.location.reload())
+  const confirmation = await prompt
+  prompts.push(confirmation.type())
+  await confirmation.dismiss()
+  await refresh
+  assert.deepEqual(prompts,['beforeunload'])
+  assert.equal(await body.innerText(),'刷新前')
+  assert.equal(await dialog.getByLabel('事件日期').inputValue(),dayKey)
+  assert.equal(await dialog.getByLabel('事件时间').inputValue(),'09:35')
+  assert.ok(await target.evaluate(el => el.classList.contains('selected')))
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('继续编辑')
+  assert.deepEqual(writes,[])
+  await dialog.getByRole('button',{name:'保存到手机'}).click()
+  await dialog.waitFor({state:'detached'})
+  await page.getByText('已保存到手机',{exact:true}).waitFor()
+  const row = page.locator('.month-block')
+  await row.waitFor()
+  assert.equal(writes.length,1)
+  const [saved] = writes
+  assert.equal(saved.kind,'entry')
+  assert.equal(saved.parentRevisionId,null)
+  assert.equal(saved.deleted,false)
+  assert.equal(saved.dayKey,dayKey)
+  assert.equal(saved.occurredAtMs,await page.evaluate(day => Date.parse(day+'T09:35:00'),dayKey))
+  assert.deepEqual(saved.document,richDocument('刷新前继续编辑'))
+  assert.equal(await row.getAttribute('data-block-id'),saved.blockId)
+  assert.equal(await row.locator('.rich-preview').innerText(),'刷新前继续编辑')
+  page.once('dialog',async prompt => {
+    prompts.push(prompt.type())
+    await prompt.accept()
+  })
+  await page.reload()
+  assert.deepEqual(prompts,['beforeunload'])
+  assert.equal(writes.length,1)
+})
+
 for (const uncertain of [false,true]) {
   test('DN-187: delayed long record append double-click with '+(uncertain?'missing ACK and explicit retry':'phone ACK'), async t => {
     const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
