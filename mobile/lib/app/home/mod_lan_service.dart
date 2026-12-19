@@ -927,15 +927,20 @@ function makeUuid(){
  // This is an idempotency identifier, never an authentication token.
  return pieces.replace(/[xy]/g,c=>{const r=random();return(c==='x'?r:((r&3)|8)).toString(16)});
 }
-async function openEntry(id){
+async function openEntry(id,discardConfirmed=false){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再切换日记');return}
  const load=++openSerial, draftAtOpen=draftSerial;
  try{
-  const previous=openedId;
   const d=await api('/api/diaries/'+encodeURIComponent(id));
   // A switch cannot discard input made after the user requested it.
   if(load!==openSerial || draftAtOpen!==draftSerial)return;
-  if((previous===id || openedId===id) && dirty){
+  if(!d || typeof id!=='string' || !id.trim() || d.id!==id ||
+     typeof d.revision!=='string' || !/^[0-9a-f]{64}$/.test(d.revision) ||
+     typeof d.title!=='string' || typeof d.text!=='string' || typeof d.editable!=='boolean'){
+    updateEditor('打开失败：手机返回的日记与请求不符或内容不完整');
+    return;
+  }
+  if(dirty && !discardConfirmed){
     updateEditor('另一端可能已更改此日记，当前草稿仍保留，请比较后保存');
     return;
   }
@@ -958,6 +963,7 @@ function newEntry(){
 async function saveEntry(){
  if(writeBusy || !loaded || editorReadOnly)return;
  clearTimeout(autoSaveTimer);
+ ++openSerial; // A pending read must not replace the entry being saved.
  const savingSerial=draftSerial;
  writeBusy=true;q('saveEntry').disabled=true;
  const existing=!!openedId;const id=openedId||(pendingCreateId||(pendingCreateId=makeUuid()));
@@ -1098,7 +1104,7 @@ async function show(which){
   if(token!==generation)return;
   clear(records);
   if(which==='diaries'){
-   for(const d of data.items){const div=document.createElement('article');div.className='entry';paragraph(d.title||'无标题',div,'strong');paragraph(d.preview||'',div);paragraph(d.date||'',div,'time');div.style.cursor='pointer';div.addEventListener('click',()=>{if(writeBusy){updateEditor('正在保存，请先完成保存后再切换');return}if(dirty&&!confirm('有未保存的编辑，确定放弃吗？'))return;dirty=false;openEntry(d.id)});records.append(div)}
+   for(const d of data.items){const div=document.createElement('article');div.className='entry';paragraph(d.title||'无标题',div,'strong');paragraph(d.preview||'',div);paragraph(d.date||'',div,'time');div.style.cursor='pointer';div.addEventListener('click',()=>{if(writeBusy){updateEditor('正在保存，请先完成保存后再切换');return}if(dirty&&!confirm('有未保存的编辑，确定放弃吗？'))return;clearTimeout(autoSaveTimer);openEntry(d.id,dirty)});records.append(div)}
   }else{
    for(const t of data.topics){const top=document.createElement('section');paragraph(t.title,top,'h2');for(const m of t.months){const row=document.createElement('article');row.className='entry';paragraph(m.month+' · '+m.days+'天 · '+m.count+'条',row,'strong');for(const p of m.preview)paragraph(p.time+' '+p.text,row);top.append(row)}records.append(top)}
   }
