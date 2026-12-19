@@ -2129,6 +2129,65 @@ test('DN-184: live reorder keeps a pending long record jump by ID until Enter', 
   assert.equal(reads,3)
 })
 
+test('DN-187: deletion of an open diary supersedes its delayed successful PUT and queued refresh', async t => {
+  const original = {id:'a',title:'同名',text:'原文',editable:true,revision:'a'.repeat(64)}
+  const diaries = ['a','b'].map(id => ({id,title:original.title,preview:id,date:'2027-01-01'}))
+  const writes = []
+  let socket, release, reads = 0
+  const gate = new Promise(resolve => { release = resolve })
+  const page = await fixture(t, {
+    diaries, onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (path !== '/api/diaries/a') return false
+      if (req.method() === 'GET') {
+        reads++
+        await route.fulfill({json:original})
+      } else if (req.method() === 'PUT') {
+        writes.push(req.postDataJSON())
+        await gate
+        await route.fulfill({json:{id:original.id,revision:'b'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  const body = page.locator('#editText'), title = page.locator('#editTitle')
+  const status = page.locator('#editStatus'), save = page.locator('#saveEntry')
+  await page.locator('[data-diary-id=a]').click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await body.fill('已提交的版本')
+  const pending = page.waitForRequest(r => r.method() === 'PUT')
+  await save.click()
+  const put = await pending
+  await title.fill('后改标题')
+  await body.fill('尚未提交的补写')
+  // The phone committed the PUT, then deleted A before the HTTP response arrived.
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
+  diaries.shift()
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:2,id:'a',kind:'deleted'}))
+  await status.filter({hasText:'已在手机端删除'}).waitFor()
+  const ack = page.waitForResponse(r => r.request() === put)
+  release()
+  const response = await ack
+  assert.equal(response.status(),200)
+  await response.finished()
+  await page.clock.runFor(300)
+  await page.locator('[data-diary-id=a]').waitFor({state:'detached'})
+  await page.keyboard.press('Control+s')
+  await page.clock.runFor(3000)
+  assert.match(await status.innerText(), /已在手机端删除.*已停止保存/)
+  assert.doesNotMatch(await status.innerText(), /已保存/)
+  assert.equal(await title.inputValue(),'后改标题')
+  assert.equal(await body.inputValue(),'尚未提交的补写')
+  assert.equal(await title.isEditable(),false)
+  assert.equal(await body.isEditable(),false)
+  assert.ok(await save.isDisabled())
+  assert.equal(await page.locator('[data-diary-id=b]').getAttribute('aria-current'),null)
+  assert.equal(reads,1)
+  assert.deepEqual(writes,[{title:original.title,text:'已提交的版本',revision:original.revision}])
+})
+
 for (const mode of ['newer phone edit','own update','newer phone edit with draft']) {
   test('DN-187: live update before the save ACK - '+mode, async t => {
     const original = {id:'a',title:'合成日记',text:'原文',editable:true,revision:'a'.repeat(64)}
