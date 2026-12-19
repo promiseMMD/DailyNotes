@@ -3299,7 +3299,13 @@ async function checkLongRecordReadback(t, incompleteReadback) {
   assert.equal(writes.length,2)
 }
 
-test('DN-187: cancelling a rich diary switch keeps the selection and saves only the original ID', async t => {
+test('DN-187: cancelling a rich diary switch keeps the selection and saves only the original ID',
+  t => checkCancelledDiarySwitch(t,false))
+
+test('DN-187: cancelling a switch from a new rich diary keeps its selection and creates a distinct record',
+  t => checkCancelledDiarySwitch(t,true))
+
+async function checkCancelledDiarySwitch(t, creating) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', revision = 'a'.repeat(64)
   const diaries = ['甲','乙'].map((preview,i) => ({
     id:i ? id.slice(0,-1)+'3' : id,title:'同名',date:'2026-01-02',preview,
@@ -3308,6 +3314,13 @@ test('DN-187: cancelling a rich diary switch keeps the selection and saves only 
   const page = await workbench(t, {
     diaries,
     async handle(route,req,path) {
+      if (creating) {
+        if (path !== '/api/rich/diaries' || req.method() !== 'POST') return false
+        const payload = req.postDataJSON()
+        writes.push(payload)
+        await route.fulfill({json:{...payload,editable:true,revision}})
+        return true
+      }
       if (path !== '/api/rich/diaries/'+id) return false
       if (req.method() === 'GET') {
         reads.push(path)
@@ -3320,14 +3333,17 @@ test('DN-187: cancelling a rich diary switch keeps the selection and saves only 
     },
   })
   const card = preview => page.locator('.note').filter({hasText:preview})
-  await card('甲').click()
+  if (creating) await page.getByRole('button',{name:'新建富文本日记'}).click()
+  else await card('甲').click()
   const body = page.locator('.ProseMirror[contenteditable=true]')
   const original = await body.elementHandle()
   await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
   await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  if (creating) await page.getByLabel('日记标题').fill('同名')
+  const text = creating ? '新建草稿' : '原文草稿'
   await body.click()
   await page.keyboard.press('Control+End')
-  await page.keyboard.insertText('草稿')
+  await page.keyboard.insertText(creating ? text : '草稿')
   await page.keyboard.press('Shift+ArrowLeft')
   await page.keyboard.press('Shift+ArrowLeft')
   const selection = () => page.evaluate(() => window.getSelection().toString())
@@ -3339,17 +3355,27 @@ test('DN-187: cancelling a rich diary switch keeps the selection and saves only 
   })
   await card('乙').click()
   assert.match(prompt,/放弃本地草稿/)
-  assert.equal(await page.locator('.note.selected small').innerText(),'甲')
+  assert.equal(await page.getByLabel('日记标题').inputValue(),'同名')
+  if (creating) assert.equal(await page.locator('.note.selected').count(),0)
+  else assert.equal(await page.locator('.note.selected small').innerText(),'甲')
   assert.ok(await body.evaluate((el,previous) => el === previous,original))
-  assert.equal(await body.innerText(),'原文草稿')
+  assert.equal(await body.innerText(),text)
   assert.equal(await selection(),'草稿')
   assert.match(await page.locator('.save-state').innerText(),/未保存/)
   assert.deepEqual(writes,[])
   await page.getByRole('button',{name:'保存到手机',exact:true}).click()
   await page.locator('.save-state').filter({hasText:'已保存到手机'}).waitFor()
-  assert.deepEqual(writes,[{title:'同名',document:richDocument('原文草稿'),revision}])
+  if (creating) {
+    assert.equal(writes.length,1)
+    const created = writes[0].id
+    assert.match(created,/^[0-9a-f-]{36}$/)
+    assert.ok(diaries.every(item => item.id !== created))
+    assert.deepEqual(writes,[{id:created,title:'同名',document:richDocument(text)}])
+    return
+  }
+  assert.deepEqual(writes,[{title:'同名',document:richDocument(text),revision}])
   assert.deepEqual(reads,['/api/rich/diaries/'+id])
-})
+}
 
 async function editRichDiaryDuringSave(t, {conflict = false, holdReload} = {}) {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
