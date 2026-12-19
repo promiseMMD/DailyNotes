@@ -773,3 +773,54 @@ test('DN-187: read-only diary stays locked and keeps its viewport across phone u
   assert.ok(await page.locator('#saveEntry').isDisabled())
   assert.deepEqual(reads, Array(5).fill('/api/diaries/a'))
 })
+
+for (const source of ['month', 'quarter', 'day']) {
+  test('DN-184: Shift+Tab returns to the original '+source+' index after a preview jump', async t => {
+    const topic = id => ({id, title:'同名', months:['2027-01','2026-12','2026-11'].map(month => ({
+      month, days:2, count:2, preview:[1,2].map(day => ({
+        time:month+'-0'+day+'T08:00:00', text:id+' '+month+' '+day,
+      })),
+    }))})
+    const topics = [topic('A'), topic('B')]
+    let reads = 0
+    const page = await fixture(t, {
+      async handle(route, req, path) {
+        if (req.method() !== 'GET' || path !== '/api/months') return false
+        reads++
+        await route.fulfill({json:{topics}})
+        return true
+      },
+    })
+    const refresh = page.locator('[data-view=months]')
+    await refresh.click()
+    const section = page.locator('#records section').filter({hasText:'B 2026-12'})
+    const row = section.locator('article[data-month="2026-12"]')
+    let origin
+    if (source === 'month') {
+      await section.locator('select').selectOption('2026-12')
+      origin = section.getByRole('button', {name:'跳转',exact:true})
+    } else if (source === 'quarter') {
+      await section.getByText('2026 年 · 季度索引').click()
+      await section.getByText('第 4 季度').click()
+      origin = section.getByRole('button', {name:'2026-12 预览'})
+    } else {
+      await row.locator('summary').click()
+      origin = row.getByRole('button', {name:'2026-12-01'})
+    }
+    await origin.focus()
+    await page.keyboard.press('Enter')
+    const target = section.locator(source === 'day' ? 'h3:focus' : 'article:focus')
+    assert.match(await target.innerText(), /2026-12/)
+    await page.keyboard.press('Shift+Tab')
+    assert.ok(await origin.evaluate(el => el === document.activeElement), await page.locator(':focus').innerText())
+    assert.equal(reads, 1)
+    await page.keyboard.press('Enter')
+    topics.reverse()
+    await refresh.click()
+    await page.locator('#records section').first().getByText(/B 2026-12 1/).waitFor()
+    assert.match(await target.innerText(), /2026-12/)
+    await page.keyboard.press('Shift+Tab')
+    assert.ok(await origin.evaluate(el => el === document.activeElement))
+    assert.equal(reads, 2)
+  })
+}

@@ -1311,7 +1311,8 @@ function addQuarterIndex(top,months,goTo,topicId,state){
   if(!quarters.has(key))quarters.set(key,group(years.get(year),'第 '+quarter+' 季度',key));
   const preview=paragraph(month+' 预览',quarters.get(key),'button');
   identify(preview,month);
-  preview.addEventListener('click',()=>goTo(index));
+  preview.dataset.previewMonth=month;
+  preview.addEventListener('click',()=>goTo(index,'quarter'));
  });
 }
 function enableMonthJump(picker){
@@ -1329,9 +1330,28 @@ function pendingMonths(){
  }
  return pending;
 }
-function jumpToPreview(target){
+// Only reverse the jump while focus is still on its landing point.
+records.addEventListener('keydown',e=>{
+ if(e.key!=='Tab'||!e.shiftKey||e.ctrlKey||e.altKey||e.metaKey)return;
+ const target=e.target;
+ if(!target.hasAttribute('data-jumped'))return;
+ const row=target.closest('article'),section=row.closest('section');
+ let origin;
+ if(target.dataset.jumped==='day'){
+  origin=[...row.querySelectorAll('[data-preview-day]')].find(b=>b.dataset.previewDay===target.dataset.day);
+ }else if(target.dataset.jumped==='quarter'){
+  origin=[...section.querySelectorAll('[data-preview-month]')].find(b=>b.dataset.previewMonth===row.dataset.month);
+ }else origin=section.querySelector('[data-month-jump]');
+ if(!origin || origin.disabled)return;
+ for(let p=origin.parentElement;p!==section;p=p.parentElement){
+  if(p.matches('details'))p.open=true;
+ }
+ origin.focus();
+ if(document.activeElement===origin)e.preventDefault();
+});
+function jumpToPreview(target,source='month'){
  records.querySelector('[data-jumped]')?.removeAttribute('data-jumped');
- target.dataset.jumped='';
+ target.dataset.jumped=source;
  const section=target.closest('section');
  const picker=section.querySelector('select');
  if(picker){
@@ -1443,10 +1463,10 @@ async function show(which){
       }
       if(selection.focus)quarters.targets.push(selection.focus==='jump'&&!jump.disabled?jump:picker);
      }
-     function goTo(index){
+     function goTo(index,source){
       const row=rows[index];
       if(!row)return;
-      jumpToPreview(row);
+      jumpToPreview(row,source);
      }
      jump.addEventListener('click',()=>goTo(picker.selectedIndex));
      if(t.months.length>1)addQuarterIndex(top,t.months,goTo,t.id,quarters);
@@ -1487,7 +1507,9 @@ async function show(which){
       const index=document.createElement('details');
       paragraph('按预览日期跳转',index,'summary');
       for(const [day,heading] of headings){
-       paragraph(day,index,'button').addEventListener('click',()=>jumpToPreview(heading));
+       const button=paragraph(day,index,'button');
+       button.dataset.previewDay=day;
+       button.addEventListener('click',()=>jumpToPreview(heading,'day'));
       }
       row.querySelector('strong').after(index);
      }
@@ -1500,7 +1522,7 @@ async function show(which){
    toggleAppendTime.hidden=!records.querySelector('time');
    if(quarters.targets.length===1)quarters.targets[0].focus();
    if(restore){
-    if(matches.length===1 && matches[0])jumpToPreview(matches[0]);
+    if(matches.length===1 && matches[0])jumpToPreview(matches[0],previous.dataset.jumped);
     else{
      q('lastSync').textContent='已刷新，原位置不在当前预览中，请重新选择。';
      document.querySelector('[data-view=months]').focus();
