@@ -2627,28 +2627,36 @@ for (const uncertain of [false,true]) {
   })
 }
 
-test('DN-187: a long record conflict keeps the draft until confirmed phone reload', async t => {
+test('DN-187: a long record conflict keeps the draft until confirmed phone reload',
+  t => checkMonthConflict(t, 'entry'))
+
+test('DN-186: live monthly summary update preserves the draft and stops writes on revision conflict',
+  t => checkMonthConflict(t, 'summary'))
+
+async function checkMonthConflict(t, kind) {
+  const summary = kind === 'summary'
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
   const path = '/api/v3/months/'+topicId+'/'+monthKey
   const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
   const dayKey = monthKey+'-12', time = Date.parse(dayKey+'T08:00:00Z')
-  const original = {topicId,monthKey,dayKey,kind:'entry',deleted:false,blockId:'block-original',
+  const original = {topicId,monthKey,dayKey:summary ? null : dayKey,kind,deleted:false,blockId:'block-original',
     revisionId:'revision-original',parentRevisionId:null,createdAtMs:time,occurredAtMs:time,
     editedAtMs:time,document:richDocument('相同原文')}
-  const sibling = {...original,blockId:'block-sibling',revisionId:'revision-sibling'}
+  const sibling = {...original,kind:'entry',dayKey,blockId:'block-sibling',revisionId:'revision-sibling'}
   const phone = {...original,revisionId:'revision-phone',parentRevisionId:original.revisionId,
     editedAtMs:time+60000,document:richDocument('手机新版本')}
   const writes = []
-  let reads = 0
+  let reads = 0, socket, changed = false
   const page = await workbench(t, {
-    topics,
+    topics, onSocket: ws => { socket = ws },
     async handle(route,req,url) {
       if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
         if (url === path) reads++
         await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),
-          syncState:'local_only',blocks:url === path ? [sibling,writes.length ? phone : original] : []}})
+          syncState:'local_only',blocks:url === path ? [sibling,changed ? phone : original] : []}})
       } else if (req.method() === 'POST' && url === path+'/revisions') {
         writes.push(req.postDataJSON())
+        changed = true
         await route.fulfill({status:409,json:{error:'stale_revision'}})
       } else return false
       return true
@@ -2659,15 +2667,31 @@ test('DN-187: a long record conflict keeps the draft until confirmed phone reloa
   await page.locator('.month-empty').waitFor()
   await button(monthKey).click()
   const row = block => page.locator('[data-block-id="'+block.blockId+'"]')
-  await row(original).getByRole('button',{name:'编辑记录'}).click()
-  const dialog = page.getByRole('dialog',{name:'编辑记录'})
+  const target = summary ? page.locator('.month-summary') : row(original)
+  if (summary) await target.locator('summary').click()
+  await target.getByRole('button',{name:summary ? '编辑总结' : '编辑记录'}).click()
+  const dialog = page.getByRole('dialog',{name:summary ? '编辑本月总结' : '编辑记录'})
   const body = dialog.locator('.ProseMirror')
   await body.click()
   await page.keyboard.press('Control+End')
   await page.keyboard.insertText('电脑草稿')
+  if (summary) {
+    await page.clock.install()
+    changed = true
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,
+      kind:'updated',id:topicId,source:'local'}))
+    await dialog.getByText('手机记录有更新，当前编辑内容已保留。',{exact:true}).waitFor()
+    await page.clock.fastForward(5000)
+    assert.equal(await body.innerText(),'相同原文电脑草稿')
+    assert.equal(reads,1)
+    assert.deepEqual(writes,[])
+  }
   await button('保存到手机').click()
   await dialog.getByRole('alert').filter({hasText:'版本冲突'}).waitFor()
+  if (summary) await page.clock.fastForward(5000)
   assert.equal(writes.length,1)
+  assert.equal(writes[0].kind,kind)
+  assert.equal(writes[0].dayKey,original.dayKey)
   assert.equal(writes[0].blockId,original.blockId)
   assert.equal(writes[0].parentRevisionId,original.revisionId)
   assert.deepEqual(writes[0].document,richDocument('相同原文电脑草稿'))
@@ -2681,12 +2705,12 @@ test('DN-187: a long record conflict keeps the draft until confirmed phone reloa
     await reload.click()
   }
   await dialog.waitFor({state:'detached'})
-  await row(original).getByText('手机新版本',{exact:true}).waitFor()
+  await target.getByText('手机新版本',{exact:true}).waitFor()
   assert.equal(await row(sibling).locator('.rich-preview').innerText(),'相同原文')
   assert.equal(await page.getByLabel('选择月份').inputValue(),monthKey)
   assert.equal(reads,2)
   assert.equal(writes.length,1)
-})
+}
 
 test('DN-187: cross-month edit waits for phone ACK and reopens the same block in its destination', async t => {
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
