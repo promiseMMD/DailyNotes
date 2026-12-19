@@ -1137,6 +1137,62 @@ for (const source of ['month', 'quarter', 'day']) {
   })
 }
 
+test('DN-184/DN-187: keyboard New starts at the title and saves one distinct diary after ACK', async t => {
+  const original = {id:'a',title:'同名',text:'原正文',editable:true,revision:'a'.repeat(64)}
+  const items = [{id:'a',title:original.title,preview:original.text,date:'2027-01-01'}]
+  const posts = []
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const page = await fixture(t, {
+    diaries:items,
+    async handle(route,req,path) {
+      if (path === '/api/diaries/a' && req.method() === 'GET') {
+        await route.fulfill({json:original})
+      } else if (path === '/api/diaries' && req.method() === 'POST') {
+        const draft = req.postDataJSON()
+        posts.push(draft)
+        await gate
+        items.unshift({id:draft.id,title:draft.title,preview:draft.text,date:'2027-01-02'})
+        await route.fulfill({json:{id:draft.id,revision:'b'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  const press = key => page.keyboard.press(key)
+  async function tabTo(target,key='Tab') {
+    await target.waitFor()
+    for (let i=0; i<12; i++) {
+      if (await target.evaluate(el => el === document.activeElement)) return
+      await press(key)
+    }
+    assert.fail('Keyboard could not reach '+target)
+  }
+  const originalRow = page.locator('[data-diary-id=a]')
+  await tabTo(originalRow)
+  await press('Enter')
+  await page.locator('[data-diary-id=a][aria-current=true]').waitFor()
+  await tabTo(page.locator('#newEntry'),'Shift+Tab')
+  await press('Enter')
+  assert.equal(await page.locator(':focus').getAttribute('id'),'editTitle')
+  await page.keyboard.insertText('同名')
+  await press('Tab')
+  assert.equal(await page.locator(':focus').getAttribute('id'),'editText')
+  await page.keyboard.insertText('新正文')
+  await press('Control+s')
+  const status = page.locator('#editStatus')
+  await status.filter({hasText:'正在保存'}).waitFor()
+  assert.equal(await page.locator('#records [aria-current=true]').count(),0)
+  release()
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  const current = page.locator('#records [aria-current=true]')
+  await current.waitFor()
+  const id = await current.getAttribute('data-diary-id')
+  assert.ok(id && id !== original.id)
+  assert.deepEqual(posts,[{id,title:'同名',text:'新正文'}])
+  assert.match(await originalRow.innerText(),/原正文/)
+  assert.match(await current.innerText(),/新正文/)
+})
+
 test('DN-184/DN-187: a failed manual refresh at a distant diary offers keyboard recovery by ID', async t => {
   const items = Array.from({length:200}, (_,i) => ({
     id:'entry-'+i,title:'同名',preview:'相同摘要',date:'2027-01-01',

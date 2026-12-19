@@ -1192,7 +1192,7 @@ async function openEntry(id,discardConfirmed=false,source=null){
   }
  }
 }
-function newEntry(){
+function newEntry(focusTitle=false){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再新建');return}
  invalidateOpen();clearTimeout(autoSaveTimer);
  ++bindingSerial; // A pending phone check belongs to the previous diary.
@@ -1204,6 +1204,7 @@ function newEntry(){
  editTitle=freshField(editTitle,'');
  editText=freshField(editText,'');
  updateEditor(newEntryNotice);
+ if(focusTitle)editTitle.focus();
 }
 async function saveEntry(){
  if(!authorized || composition || writeBusy || !loaded || editorReadOnly)return;
@@ -1332,7 +1333,7 @@ function listenToField(field){
   }
  });
 }
-q('newEntry').addEventListener('click',()=>{if(dirty&&!confirm('有未保存的修改，确定放弃吗？'))return;newEntry()});
+q('newEntry').addEventListener('click',()=>{if(dirty&&!confirm('有未保存的修改，确定放弃吗？'))return;newEntry(true)});
 q('saveEntry').addEventListener('click',saveEntry);
 window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){
  e.preventDefault();
