@@ -1571,7 +1571,9 @@ function validTopic(t){
  return typeof t?.title==='string' && Array.isArray(t.months) && t.months.every(m=>
   typeof m?.month==='string' && m.month.trim() &&
   Number.isInteger(m.days) && m.days>=0 && Number.isInteger(m.count) && m.count>=0 &&
-  Array.isArray(m.preview) && m.preview.every(p=>
+  // latestPreview always includes an entry for a nonempty month.
+  Array.isArray(m.preview) && (m.count===0 || m.preview.length>0) &&
+  m.preview.every(p=>
    typeof p?.time==='string' && typeof p.text==='string'));
 }
 // Preview entries have no block ID. Only follow a unique, unchanged paragraph

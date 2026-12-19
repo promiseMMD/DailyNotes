@@ -324,6 +324,52 @@ test('DN-015: jump to an available preview day within the chosen long record', a
   assert.equal(reads, 1)
 })
 
+test('DN-015/DN-186: only a valid empty topic clears the last month and its day index', async t => {
+  const month = {month:'2027-01',days:2,count:2,preview:[
+    {time:'2027-01-01T09:00:00.000',text:'月初'},
+    {time:'2027-01-02T09:00:00.000',text:'可信正文'},
+  ]}
+  const replies = [[month],null,[{...month,preview:[]}],[]]
+  let socket, reads = 0
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      const months = replies[reads++]
+      await route.fulfill(months ? {json:{topics:[{id:'a',title:'原主题',months}]}} :
+        {status:503,json:{error:'offline'}})
+      return true
+    },
+  })
+  const list = page.locator('#records')
+  const day = list.locator('[data-preview-day="2027-01-02"]')
+  const toggle = page.locator('#toggleAppendTime')
+  await page.locator('[data-view=months]').click()
+  await list.locator('summary').click()
+  await day.click()
+  const notify = () => socket.send(JSON.stringify({
+    type:'invalidate',epoch:'fixture',sequence:reads,id:'a',kind:'updated',
+  }))
+  for (let i=0;i<2;i++) {
+    const notice = list.locator('.notice')
+    const previous = i && await notice.elementHandle()
+    notify()
+    if (previous) await previous.waitForElementState('hidden')
+    else await notice.waitFor()
+    assert.match(await list.innerText(),/可信正文/)
+    assert.match(await page.locator('#lastSync').innerText(),/刷新失败/)
+    assert.match(await notice.innerText(),/可能已过期/)
+    assert.equal(await day.count(),1)
+    assert.ok(await toggle.isVisible())
+  }
+  notify()
+  await list.locator('article').waitFor({state:'detached'})
+  assert.equal(await list.innerText(),'原主题')
+  assert.equal(await list.locator('details,[data-preview-day],.notice').count(),0)
+  assert.ok(await toggle.isHidden())
+  assert.equal(reads,4)
+})
+
 test('DN-015: refresh follows the original topic and day, never its namesake', async t => {
   const month = (key, label) => ({
     month: key, days: 2, count: 2, preview: [
