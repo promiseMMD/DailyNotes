@@ -3070,3 +3070,55 @@ test('DN-187: after an explicit rejection a long record edit submits only the re
   assert.equal(await body.innerText(),'修改后的定稿')
   assert.equal(writes.length,2)
 })
+
+test('DN-187: cancelling a rich diary switch keeps the selection and saves only the original ID', async t => {
+  const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', revision = 'a'.repeat(64)
+  const diaries = ['甲','乙'].map((preview,i) => ({
+    id:i ? id.slice(0,-1)+'3' : id,title:'同名',date:'2026-01-02',preview,
+  }))
+  const writes = [], reads = []
+  const page = await workbench(t, {
+    diaries,
+    async handle(route,req,path) {
+      if (path !== '/api/rich/diaries/'+id) return false
+      if (req.method() === 'GET') {
+        reads.push(path)
+        await route.fulfill({json:{id,title:'同名',revision,editable:true,document:richDocument('原文')}})
+      } else if (req.method() === 'PUT') {
+        writes.push(req.postDataJSON())
+        await route.fulfill({json:{...writes[0],id,editable:true,revision:'b'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  const card = preview => page.locator('.note').filter({hasText:preview})
+  await card('甲').click()
+  const body = page.locator('.ProseMirror[contenteditable=true]')
+  const original = await body.elementHandle()
+  await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('草稿')
+  await page.keyboard.press('Shift+ArrowLeft')
+  await page.keyboard.press('Shift+ArrowLeft')
+  const selection = () => page.evaluate(() => window.getSelection().toString())
+  assert.equal(await selection(),'草稿')
+  let prompt
+  page.once('dialog',async dialog => {
+    prompt = dialog.message()
+    await dialog.dismiss()
+  })
+  await card('乙').click()
+  assert.match(prompt,/放弃本地草稿/)
+  assert.equal(await page.locator('.note.selected small').innerText(),'甲')
+  assert.ok(await body.evaluate((el,previous) => el === previous,original))
+  assert.equal(await body.innerText(),'原文草稿')
+  assert.equal(await selection(),'草稿')
+  assert.match(await page.locator('.save-state').innerText(),/未保存/)
+  assert.deepEqual(writes,[])
+  await page.getByRole('button',{name:'保存到手机',exact:true}).click()
+  await page.locator('.save-state').filter({hasText:'已保存到手机'}).waitFor()
+  assert.deepEqual(writes,[{title:'同名',document:richDocument('原文草稿'),revision}])
+  assert.deepEqual(reads,['/api/rich/diaries/'+id])
+})
