@@ -948,6 +948,15 @@ function matchesConfirmed(){
  return confirmed.id===openedId && confirmed.revision===openedRevision &&
   confirmed.title===title && confirmed.text===text;
 }
+function matchesSavedContent(result,input){
+ // Compact ACKs carry only the ID and revision. Check any returned snapshot
+ // against the submitted values, never against edits made while awaiting it.
+ if(result.title!==undefined && result.title!==input.title)return false;
+ if(result.text===undefined || result.text===input.text)return true;
+ // TiptapContent.wrapPlainText uses Dart LineSplitter; plainText joins
+ // paragraphs with LF and strips MediaMarkup's reserved characters.
+ return result.text===input.text.replace(/\r\n?/g,'\n').replace(/\n$/,'').replace(/[\uFDD0-\uFDEF]/g,'');
+}
 const newEntryNotice='请输入内容，然后保存到手机';
 const composingNotice='正在组字，确认后再保存';
 const conflictNotice='编辑冲突：自动保存已暂停。当前电脑输入仍保留，请复制草稿或重新打开；不会覆盖手机内容。';
@@ -1286,6 +1295,15 @@ async function saveEntry(manual=false){
     dirty=true;
     updateEditor('仅本浏览器未提交草稿 · 手机回执无效，保存结果未确认，请勿刷新或关闭页面');
     return;
+  }
+  // The writer rereads after committing. Never adopt a later phone
+  // revision as the base for an unrelated local draft.
+  if(result.editable===false || !matchesSavedContent(result,input)){
+   dirty=true;
+   if(result.editable===false)lockReadOnlyDraft('此日记在简易编辑器中已变为只读');
+   else pauseForConflict();
+   scheduleRefresh();
+   return;
   }
   ++bindingSerial;
   openedId=result.id;openedRevision=result.revision;pendingCreateId=null;

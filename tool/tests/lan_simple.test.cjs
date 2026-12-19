@@ -286,6 +286,97 @@ for (const mode of ['normal','delayed','timeout-before','timeout-after','reject'
   })
 }
 
+for (const outcome of ['new diary retitled','body changed','became read-only','normalized line ending']) {
+  test('DN-187: phone snapshot on save retry - '+outcome, async t => {
+    const creating = outcome === 'new diary retitled'
+    const original = {id:'11111111-2222-4333-8444-555555555555',title:'原题',text:'原文',
+      revision:'a'.repeat(64),editable:true}
+    const method = creating ? 'POST' : 'PUT'
+    const endpoint = creating ? '/api/diaries' : '/api/diaries/'+original.id
+    const writes = []
+    let phone = creating ? null : original
+    const page = await fixture(t, {
+      diaries:route => route.fulfill({json:{items:phone ? [
+        {id:phone.id,title:phone.title,preview:phone.text,date:'2027-01-01'},
+      ] : []}}),
+      async handle(route,req,path) {
+        if (req.method() === 'GET' && path === '/api/months') {
+          await route.fulfill({json:{topics:[]}})
+        } else if (phone && req.method() === 'GET' && path === '/api/diaries/'+phone.id) {
+          await route.fulfill({json:phone})
+        } else if (req.method() === method && path === endpoint) {
+          const input = req.postDataJSON()
+          writes.push(input)
+          if (writes.length === 1) {
+            await route.abort('internetdisconnected')
+            return true
+          }
+          // The writer reads the canonical record again after committing the transaction.
+          phone = {id:creating ? input.id : original.id,revision:'b'.repeat(64),
+            title:creating ? '手机新标题' : input.title,editable:outcome !== 'became read-only',
+            text:outcome === 'body changed' ? '手机新正文' :
+              outcome === 'normalized line ending' ? '电脑正文\n' : input.text}
+          await route.fulfill({json:phone})
+        } else return false
+        return true
+      },
+    })
+    const title = page.locator('#editTitle'), body = page.locator('#editText')
+    const save = page.locator('#saveEntry'), status = page.locator('#editStatus')
+    const text = outcome === 'normalized line ending' ? '电脑正文\n\n' : '电脑正文'
+    if (creating) await page.locator('#newEntry').click()
+    else {
+      await page.locator('[data-diary-id]').click()
+      await status.filter({hasText:'已载入'}).waitFor()
+    }
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    await title.fill('电脑标题')
+    await body.fill(text)
+    await save.click()
+    await status.filter({hasText:'未确认'}).waitFor()
+    await page.locator('[data-view=months]').click()
+    await page.locator('#lastSync').filter({hasText:'长期记录列表已刷新'}).waitFor()
+    await page.locator('[data-view=diaries]').click()
+    await page.locator('#lastSync').filter({hasText:'普通日记列表已刷新'}).waitFor()
+    assert.equal(await body.inputValue(),text)
+    assert.match(await status.innerText(),/未确认/)
+    await save.click()
+    await status.filter({hasText:/已保存|编辑冲突|只读/}).waitFor()
+    if (creating) assert.ok(writes[0].id)
+    const submitted = {title:'电脑标题',text,...(creating ? {id:writes[0].id} : {revision:original.revision})}
+    assert.deepEqual(writes,[submitted,submitted])
+    if (outcome === 'normalized line ending') {
+      assert.match(await status.innerText(),/已保存至手机/)
+      assert.equal(await body.inputValue(),text)
+      return
+    }
+    const message = await status.innerText()
+    assert.equal(await title.inputValue(),'电脑标题')
+    assert.equal(await body.inputValue(),text)
+    if (outcome === 'became read-only') {
+      assert.ok(await save.isDisabled())
+      assert.ok(!await body.isEditable())
+    } else {
+      await body.fill('继续编辑的草稿')
+      await page.clock.runFor(5000)
+      assert.equal(writes.length,2,'must not autosave against a different phone snapshot')
+      const row = page.locator('[data-diary-id="'+phone.id+'"]')
+      page.once('dialog',dialog => dialog.dismiss())
+      await row.click()
+      assert.equal(await body.inputValue(),'继续编辑的草稿')
+      page.once('dialog',dialog => dialog.accept())
+      await row.click()
+      await status.filter({hasText:'已载入'}).waitFor()
+      assert.equal(await body.inputValue(),phone.text)
+      assert.equal(await title.inputValue(),phone.title)
+    }
+    assert.doesNotMatch(message,/已保存/)
+    assert.match(message,/编辑冲突|只读/)
+    assert.equal(writes.length,2)
+  })
+}
+
 for (const method of ['POST','PUT']) {
   test('DN-187: a stalled '+method+' releases manual retry without replaying the draft', {timeout:15000}, async t => {
     const creating = method === 'POST'
