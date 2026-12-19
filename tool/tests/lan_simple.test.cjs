@@ -316,3 +316,63 @@ test('DN-015: jump to an available preview day within the chosen long record', a
   assert.equal(await target.locator('time:visible').count(), 0)
   assert.equal(reads, 1)
 })
+
+test('DN-015: refresh follows the original topic and day, never its namesake', async t => {
+  const month = (key, label) => ({
+    month: key, days: 2, count: 2, preview: [
+      {time: key+'-01T08:00:00', text: '正文\n'.repeat(60)},
+      {time: key+'-02T08:00:00', text: label},
+    ],
+  })
+  const a = {id:'a', title:'同名', months:[month('2026-12', '甲')]}
+  const b = {id:'b', title:'同名', months:[month('2027-01', '一月'), month('2026-12', '乙')]}
+  let topics = [a, b], socket, reads = 0
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill(topics ? {json:{topics}} : {status:503, json:{error:'offline'}})
+      return true
+    },
+  })
+  const refresh = page.locator('[data-view=months]')
+  await refresh.click()
+  const original = page.locator('#records section').nth(1)
+  await original.locator('article').last().locator('summary').click()
+  await original.getByRole('button', {name:'2026-12-02', exact:true}).click()
+  const target = page.locator('#records h3:focus + p')
+  assert.match(await target.innerText(), /乙/)
+  topics = [b, a]
+  socket.send(JSON.stringify({type:'welcome', epoch:'fixture', sequence:0}))
+  const first = page.locator('#records section').first()
+  await first.getByText('一月', {exact:false}).last().waitFor()
+  assert.equal(await target.count(), 1)
+  assert.match(await target.innerText(), /乙/)
+  assert.equal(await first.locator('select').inputValue(), '2026-12')
+  const box = await target.boundingBox()
+  assert.ok(box.y >= 0 && box.y < page.viewportSize().height)
+  topics = null
+  await refresh.click()
+  await page.locator('#records .notice').waitFor()
+  assert.match(await first.innerText(), /乙/)
+  topics = [{...b, months:[b.months[1]]}, a]
+  await refresh.click()
+  await page.locator('#records .notice').waitFor({state:'detached'})
+  assert.match(await target.innerText(), /乙/)
+  topics = [{...b, months:[b.months[0]]}, a]
+  await refresh.click()
+  await page.getByText(/原位置不在当前预览/).waitFor()
+  assert.ok(await refresh.evaluate(el => el === document.activeElement))
+  assert.equal(await target.count(), 0)
+  const picker = first.locator('select')
+  topics = [b, a]
+  await refresh.click()
+  await picker.selectOption('2026-12')
+  await first.getByRole('button', {name:'跳转', exact:true}).click()
+  topics = [a, b]
+  await refresh.click()
+  await original.locator('article:focus').waitFor()
+  assert.match(await original.locator('article:focus').innerText(), /乙/)
+  assert.equal(reads, 7)
+})

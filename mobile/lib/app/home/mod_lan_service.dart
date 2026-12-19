@@ -1242,6 +1242,16 @@ function addQuarterIndex(top,months,goTo){
   preview.addEventListener('click',()=>goTo(index));
  });
 }
+function jumpToPreview(target){
+ records.querySelector('[data-jumped]')?.removeAttribute('data-jumped');
+ target.dataset.jumped='';
+ const section=target.closest('section');
+ const picker=section.querySelector('select');
+ if(picker)picker.value=target.closest('article').dataset.month;
+ target.tabIndex=-1;
+ target.focus({preventScroll:true});
+ target.scrollIntoView({block:'start'});
+}
 function validTopic(t){
  return typeof t?.title==='string' && Array.isArray(t.months) && t.months.every(m=>
   typeof m?.month==='string' && m.month.trim() &&
@@ -1269,6 +1279,11 @@ async function show(which){
   if(which==='months' && (!Array.isArray(data?.topics) || !data.topics.every(validTopic))){
    throw Error('长期记录列表不完整');
   }
+  const previous=records.querySelector('[data-jumped]');
+  const bounds=previous?.getBoundingClientRect();
+  const restore=previous && (document.activeElement.matches('[data-view=months]') ||
+   (document.activeElement===previous && bounds.bottom>0 && bounds.top<innerHeight));
+  const anchor=restore?previous.closest('article').dataset:null;
   const focusedId=records.contains(document.activeElement)?document.activeElement.dataset.diaryId:null;
   clear(records);
   if(which==='diaries'){
@@ -1291,6 +1306,7 @@ async function show(which){
    }
    markOpenDiary();
   }else{
+   const matches=[];
    for(const t of data.topics){
     const top=document.createElement('section');
     paragraph(t.title,top,'h2');
@@ -1304,9 +1320,7 @@ async function show(which){
      function goTo(index){
       const row=rows[index];
       if(!row)return;
-      picker.selectedIndex=index;
-      row.focus({preventScroll:true});
-      row.scrollIntoView({block:'start'});
+      jumpToPreview(row);
      }
      jump.addEventListener('click',()=>goTo(picker.selectedIndex));
      addQuarterIndex(top,t.months,goTo);
@@ -1315,6 +1329,7 @@ async function show(which){
      const row=document.createElement('article');
      row.className='entry';
      paragraph(m.month+' · '+m.days+'天 · '+m.count+'条 · 预览 '+m.preview.length+' 条',row,'strong');
+     row.dataset.month=m.month;
      const groupDays=m.preview.every(p=>hasPhoneDay(p.time,m.month));
      const headings=new Map();
      let previousDay='';
@@ -1322,6 +1337,7 @@ async function show(which){
       const day=p.time.slice(0,10);
       if(groupDays && day!==previousDay){
        const heading=paragraph(day,row,'h3');
+       heading.dataset.day=day;
        if(!headings.has(day))headings.set(day,heading);
       }
       previousDay=day;
@@ -1330,15 +1346,18 @@ async function show(which){
       time.hidden=!showAppendTime;
       line.append(p.text);
      }
+     if(typeof t.id==='string' && t.id.trim()){
+      row.dataset.topic=t.id;
+      if(anchor?.topic===t.id && anchor.month===m.month){
+       const day=previous.dataset.day;
+       matches.push(day?headings.get(day):row);
+      }
+     }
      if(headings.size>1){
       const index=document.createElement('details');
       paragraph('按预览日期跳转',index,'summary');
       for(const [day,heading] of headings){
-       heading.tabIndex=-1;
-       paragraph(day,index,'button').addEventListener('click',()=>{
-        heading.focus({preventScroll:true});
-        heading.scrollIntoView({block:'start'});
-       });
+       paragraph(day,index,'button').addEventListener('click',()=>jumpToPreview(heading));
       }
       row.querySelector('strong').after(index);
      }
@@ -1349,6 +1368,14 @@ async function show(which){
     records.append(top);
    }
    toggleAppendTime.hidden=!records.querySelector('time');
+   if(restore){
+    if(matches.length===1 && matches[0])jumpToPreview(matches[0]);
+    else{
+     q('lastSync').textContent='已刷新，原位置不在当前预览中，请重新选择。';
+     document.querySelector('[data-view=months]').focus();
+     return;
+    }
+   }
   }
   q('lastSync').textContent='已连接手机 · 内容已刷新 '+new Date().toLocaleTimeString();
  }catch(e){
