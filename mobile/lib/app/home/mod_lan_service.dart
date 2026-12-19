@@ -922,6 +922,8 @@ button.entry span{display:block;white-space:pre-wrap;margin:1em 0;color:#3c4b58}
 const _script = r'''(() => {
 const q = id => document.getElementById(id);
 const records = q('records');
+// Retain detached list rows only for failed reads in this authorized page session.
+const previousLists=new Map();
 let currentView='diaries', generation=0, authorized=false;
 let socket=null, reconnectTimer=null, heartbeat=null, retryDelay=1000;
 let epoch=null, cursor=0, refreshTimer=null;
@@ -1380,7 +1382,7 @@ async function api(url,opts){const r=await fetch(url,{cache:'no-store',credentia
 function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>show(currentView,true),150)}
 function resetListSession(){
  ++generation;invalidateOpen();authorized=false;
- toggleAppendTime.hidden=true;clear(records);closeConnection();
+ toggleAppendTime.hidden=true;previousLists.clear();clear(records);closeConnection();
  q('workspace').hidden=true;q('pair').hidden=false;
  q('pairState').textContent='请重新连接手机';
 }
@@ -1410,7 +1412,7 @@ async function status(afterApproval=false,restoring=false){
    connectEvents();
    await initialList;
   }
-  else {++generation;clear(records);closeConnection()}
+  else {++generation;previousLists.clear();clear(records);closeConnection()}
  }catch(e){if(cycle===pageCycle)q('pairState').textContent='连接失败：'+e.message}
 }
 async function pair(){
@@ -1715,7 +1717,11 @@ async function show(which,automatic=false){
  if(which!==currentView){
   toggleAppendTime.hidden=true;
   invalidateOpen(); // Ignore diary reads started before the category switch.
+  if(records.querySelector(currentView==='months'?'section':'button.entry')){
+   previousLists.set(currentView,Array.from(records.children));
+  }
   clear(records);
+  q('lastSync').textContent=which==='months'?'正在读取长期记录列表…':'正在读取普通日记列表…';
  }
  currentView=which;editorZone.hidden=(which!=='diaries');
  const token=++generation;
@@ -1745,6 +1751,7 @@ async function show(which,automatic=false){
     ids.add(id);
    }
   }
+  previousLists.delete(which);
   const livePreview=automatic && which==='months';
   const reading=livePreview?previewReadingPosition():null;
   const focusedTopic=livePreview && records.contains(document.activeElement)
@@ -1942,6 +1949,12 @@ async function show(which,automatic=false){
   const monthly=which==='months';
   const label=monthly?'长期记录':'普通日记';
   q('lastSync').textContent=label+'列表刷新失败';
+  if(previousLists.has(which)){
+   records.replaceChildren(...previousLists.get(which));
+   previousLists.delete(which);
+   if(monthly)toggleAppendTime.hidden=!records.querySelector('time');
+   else markOpenDiary();
+  }
   if(records.querySelector(monthly?'section':'.entry')){
    records.querySelector('.notice')?.remove();
    const notice=paragraph('刷新失败，以下为上次读取的'+label+'，可能已过期。请点「'+label+'」刷新。',records);

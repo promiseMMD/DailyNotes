@@ -1813,6 +1813,81 @@ test('DN-187: history cache return rechecks session before restoring one live ch
   assert.deepEqual([checks, sockets.length, reads], [3,2,2])
 })
 
+for (const monthly of [false,true]) {
+  test('DN-324: returning after a list failure restores only that category until retry, monthly='+monthly, async t => {
+    const diaries = [{id:'a',title:'普通标题',preview:'普通摘要',date:'2027-01-01'}]
+    const entry = {time:'2027-01-01T12:00:00',text:'长期预览'}
+    const topics = [{id:'a',title:'长期主题',months:[{month:'2027-01',days:1,count:1,preview:[entry]}]}]
+    const page = await fixture(t, {
+      diaries,
+      async handle(route,req,path) {
+        if (req.method() !== 'GET' || path !== '/api/months') return false
+        await route.fulfill({json:{topics}})
+        return true
+      },
+    })
+    await page.getByText('普通标题').waitFor()
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    const body = page.locator('#editText'), list = page.locator('#records')
+    await body.fill('尚未提交的输入')
+    const diaryTab = page.locator('[data-view=diaries]'), monthTab = page.locator('[data-view=months]')
+    const current = monthly ? monthTab : diaryTab, other = monthly ? diaryTab : monthTab
+    const expected = monthly ? '长期预览' : '普通摘要', foreign = monthly ? '普通摘要' : '长期预览'
+    if (monthly) await current.click()
+    await list.getByText(expected).waitFor()
+    await page.route(monthly ? '**/api/months' : '**/api/diaries', route => route.abort('connectionreset'), {times:2})
+    await current.click()
+    await list.locator('.notice').waitFor()
+    await other.click()
+    await list.getByText(foreign).waitFor()
+    await current.click()
+    await page.locator('#lastSync').filter({hasText:'刷新失败'}).waitFor()
+    assert.ok((await list.innerText()).includes(expected))
+    assert.ok(!(await list.innerText()).includes(foreign))
+    assert.match(await list.locator('.notice').innerText(),monthly ? /可能已过期.*「长期记录」刷新/ : /可能已过期.*「普通日记」刷新/)
+    if (monthly) assert.ok(await body.isHidden())
+    else assert.equal(await list.locator('button.entry[inert]').count(),1)
+    if (monthly) entry.text = '最新预览'
+    else diaries[0].preview = '最新预览'
+    await current.click()
+    await list.getByText('最新预览').waitFor()
+    assert.equal(await list.locator('.notice,[inert]').count(),0)
+    if (monthly) await diaryTab.click()
+    await body.waitFor()
+    assert.equal(await body.inputValue(),'尚未提交的输入')
+  })
+}
+
+test('DN-324/DN-191: reapproval cannot recover a previous session’s inactive category', async t => {
+  let denied = false
+  const page = await fixture(t, {
+    diaries:route => route.fulfill(denied ? {status:403,json:{error:'pairing_required'}} : {json:{items:[]}}),
+    async handle(route,req,path) {
+      if (path === '/api/months' && req.method() === 'GET') {
+        await route.fulfill({json:{topics:[{id:'a',title:'之前的主题',months:[]}]}})
+      } else if (path === '/api/pair/request' && req.method() === 'POST') {
+        await route.fulfill({status:202,json:{id:'pair',code:'123456'}})
+      } else if (path === '/api/pair/status' && req.method() === 'GET') {
+        denied = false
+        await route.fulfill({json:{state:'approved'}})
+      } else return false
+      return true
+    },
+  })
+  const months = page.locator('[data-view=months]')
+  await months.click()
+  await page.getByText('之前的主题').waitFor()
+  denied = true
+  await page.locator('[data-view=diaries]').click()
+  await page.locator('#pairButton').click()
+  await page.locator('#lastSync').filter({hasText:'普通日记列表已刷新'}).waitFor()
+  await page.route('**/api/months',route => route.abort('connectionreset'),{times:1})
+  await months.click()
+  await page.locator('#lastSync').filter({hasText:'长期记录列表刷新失败'}).waitFor()
+  assert.doesNotMatch(await page.locator('#records').textContent(),/之前的主题/)
+})
+
 test('DN-187: manual list recovery keeps the draft and reports the live channel independently', async t => {
   const sockets = []
   const diaries = [{id:'a', title:'原列表', preview:'合成', date:'2027-01-01'}]
