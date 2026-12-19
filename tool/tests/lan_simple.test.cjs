@@ -2630,6 +2630,73 @@ test('DN-042: after an archive conflict only explicit reselection can tag the re
   assert.equal(await tag.inputValue(),'')
 })
 
+test('DN-042: a delayed tag ACK cannot clear a new selection after phone invalidation', async t => {
+  const a = {id:'note-a',title:'同名',folderPath:'甲',revision:7}
+  const b = {id:'note-b',title:'同名',folderPath:'乙',revision:9}
+  const posts = []
+  let socket, release, reads = 0, rows = [a,b]
+  const delayed = new Promise(resolve => { release = resolve })
+  const page = await workbench(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (path !== '/api/note-tags') return false
+      if (req.method() === 'GET') {
+        reads++
+        if (!rows) await route.fulfill({status:403,json:{error:'note_tags_disabled'}})
+        else await route.fulfill({json:rows})
+      } else if (req.method() === 'POST') {
+        posts.push(req.postDataJSON())
+        if (posts.length === 1) await delayed
+        await route.fulfill({json:{changed:true}})
+      } else return false
+      return true
+    },
+  })
+  await page.getByRole('button',{name:'给笔记加标签'}).click()
+  const panel = page.getByRole('dialog',{name:'给笔记加标签'})
+  const picker = panel.getByLabel('选择笔记'), tag = panel.getByLabel('新增标签')
+  const submit = panel.getByRole('button',{name:'添加标签',exact:true})
+  const status = panel.getByRole('status')
+  await status.filter({hasText:'请选择笔记'}).waitFor()
+  await picker.selectOption({label:'同名 · 甲'})
+  await tag.fill('第一项')
+  const ack = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/note-tags'))
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/note-tags'))
+  await submit.click()
+  await sent
+  assert.ok(await picker.isDisabled())
+  // A was accepted before revocation. Only its response is still in flight.
+  rows = null
+  socket.send(JSON.stringify({type:'note-tags-invalidated'}))
+  await status.filter({hasText:'如曾提交，请在手机核对'}).waitFor()
+  assert.equal(await picker.inputValue(),'')
+  assert.equal(await tag.inputValue(),'')
+  assert.ok(await submit.isDisabled())
+  assert.equal(reads,1)
+
+  // Simulate renewed phone authorization, then explicitly fetch the current list.
+  rows = [b]
+  await panel.getByRole('button',{name:'重新读取'}).click()
+  await status.filter({hasText:'请选择笔记'}).waitFor()
+  await picker.selectOption({label:'同名 · 乙'})
+  await tag.fill('第二项')
+  const before = await status.innerText()
+  release()
+  const response = await ack
+  assert.deepEqual(await response.json(),{changed:true})
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await status.innerText(),before)
+  assert.equal(await picker.inputValue(),b.id)
+  assert.equal(await tag.inputValue(),'第二项')
+  assert.ok(await submit.isEnabled())
+  const first = {id:a.id,revision:a.revision,tag:'第一项'}
+  assert.deepEqual(posts,[first])
+  await submit.click()
+  await status.filter({hasText:'已添加，请重新读取'}).waitFor()
+  assert.deepEqual(posts,[first,{id:b.id,revision:b.revision,tag:'第二项'}])
+  assert.equal(reads,2)
+})
+
 const richDocument = text => ({type:'doc',attrs:{v:2},
   content:[{type:'paragraph',content:[{type:'text',text}]}]})
 
