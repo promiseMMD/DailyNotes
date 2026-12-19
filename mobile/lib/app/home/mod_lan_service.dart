@@ -972,7 +972,7 @@ async function saveEntry(){
   openedId=result.id;openedRevision=result.revision;pendingCreateId=null;
   const newerInput=draftSerial!==savingSerial;
   dirty=newerInput;loaded=true;
-  updateEditor(newerInput?'已保存此前内容；保存期间的新输入仍待保存':'已保存至手机 · WebDAV 将独立同步');
+  updateEditor(newerInput?'已保存此前内容；保存期间的新输入仍待保存':'已保存至手机 · WebDAV 同步需在手机上手动发起');
   if(newerInput)queueAutoSave();
   scheduleRefresh();
  }catch(e){
