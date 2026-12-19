@@ -3522,6 +3522,63 @@ test('DN-187: typing during a confirmed rich diary reload protects the newer dra
   assert.deepEqual(writes,[first])
 })
 
+test('DN-187: phone deletion during rich diary editing keeps the draft without updating or recreating it', async t => {
+  const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2'
+  const target = {id,title:'同名',date:'2026-01-02',preview:'原记录'}
+  const diaries = [target,{...target,id:id.slice(0,-1)+'3',preview:'另一篇'}]
+  const writes = []
+  let socket
+  const page = await workbench(t, {
+    diaries,
+    onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/rich/diaries/'+id) return false
+      if (diaries.includes(target)) {
+        await route.fulfill({json:{id,title:target.title,revision:'a'.repeat(64),
+          editable:true,text:'原文',document:richDocument('原文')}})
+      } else {
+        await route.fulfill({status:404,json:{error:'diary_not_found'}})
+      }
+      return true
+    },
+  })
+  page.on('request',req => {
+    if (req.method() !== 'GET') writes.push([req.method(),new URL(req.url()).pathname])
+  })
+  await page.locator('.note').filter({hasText:target.preview}).click()
+  const body = page.locator('.ProseMirror[contenteditable=true]')
+  const title = page.getByLabel('日记标题')
+  const save = page.getByRole('button',{name:'保存到手机',exact:true})
+  const status = page.locator('.save-state')
+  await body.filter({hasText:'原文'}).waitFor()
+  await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  await title.fill('本地标题')
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('草稿')
+  assert.ok(await save.isEnabled())
+
+  diaries.shift()
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,kind:'deleted',id,source:'local'}))
+  await status.filter({hasText:'本地草稿已保留，需先处理版本冲突'}).waitFor()
+  await page.clock.runFor(5000)
+  assert.deepEqual(await page.locator('.note small').allTextContents(),['另一篇'])
+  assert.equal(await page.locator('.note.selected').count(),0)
+  assert.equal(await body.innerText(),'原文草稿')
+  assert.ok(await save.isDisabled())
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('补充')
+  await page.keyboard.press('Control+s')
+  await page.clock.runFor(5000)
+  assert.equal(await title.inputValue(),'本地标题')
+  assert.equal(await body.innerText(),'原文草稿补充')
+  assert.ok(await save.isDisabled())
+  assert.doesNotMatch(await status.innerText(),/已保存到手机/)
+  assert.deepEqual(writes,[])
+})
+
 test('DN-186: rich diary live updates refresh clean text but protect a newer local draft',
   t => checkRichDiaryConflict(t))
 
