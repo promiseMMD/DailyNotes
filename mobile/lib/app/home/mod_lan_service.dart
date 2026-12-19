@@ -1215,7 +1215,7 @@ async function api(url,opts){const r=await fetch(url,{cache:'no-store',credentia
   throw Object.assign(Error('请重新连接手机'),{accessDenied:true});
  }
  const j=await r.json();if(!r.ok)throw Object.assign(Error(j.error||String(r.status)),{status:r.status,code:j.error});return j}
-function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>show(currentView),150)}
+function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>show(currentView,true),150)}
 function resetListSession(){
  ++generation;invalidateOpen();authorized=false;
  toggleAppendTime.hidden=true;clear(records);closeConnection();
@@ -1425,7 +1425,7 @@ records.addEventListener('keydown',e=>{
  origin.focus();
  if(document.activeElement===origin)e.preventDefault();
 });
-function jumpToPreview(target,source='month'){
+function jumpToPreview(target,source='month',scroll=true){
  records.querySelector('[data-jumped]')?.removeAttribute('data-jumped');
  target.dataset.jumped=source;
  const section=target.closest('section');
@@ -1437,7 +1437,7 @@ function jumpToPreview(target,source='month'){
  }
  target.tabIndex=-1;
  target.focus({preventScroll:true});
- target.scrollIntoView({block:'start'});
+ if(scroll)target.scrollIntoView({block:'start'});
 }
 function validTopic(t){
  return typeof t?.title==='string' && Array.isArray(t.months) && t.months.every(m=>
@@ -1446,7 +1446,27 @@ function validTopic(t){
   Array.isArray(m.preview) && m.preview.every(p=>
    typeof p?.time==='string' && typeof p.text==='string'));
 }
-async function show(which){
+// Preview entries have no block ID. Only follow a unique, unchanged paragraph
+// (including its phone timestamp) in the same topic and month across one redraw.
+function previewReadingPosition(){
+ const line=document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('article[data-topic] > p');
+ if(!line || !records.contains(line) || !line.querySelector('time').textContent.trim())return null;
+ const {topic,month}=line.parentElement.dataset;
+ function match(){
+  const rows=[...records.querySelectorAll('article[data-topic]')].filter(row=>
+   row.dataset.topic===topic && row.dataset.month===month);
+  if(rows.length!==1)return null;
+  const lines=[...rows[0].querySelectorAll('p')].filter(p=>p.isEqualNode(line));
+  return lines.length===1?lines[0]:null;
+ }
+ if(!match())return null;
+ const top=line.getBoundingClientRect().top;
+ return ()=>{
+  const current=match();
+  if(current)window.scrollBy(0,current.getBoundingClientRect().top-top);
+ };
+}
+async function show(which,automatic=false){
  if(!authorized)return;
  if(which!==currentView){
   toggleAppendTime.hidden=true;
@@ -1466,9 +1486,10 @@ async function show(which){
   if(which==='months' && (!Array.isArray(data?.topics) || !data.topics.every(validTopic))){
    throw Error('长期记录列表不完整');
   }
+  const reading=automatic && which==='months'?previewReadingPosition():null;
   const previous=records.querySelector('[data-jumped]');
   const bounds=previous?.getBoundingClientRect();
-  const restore=previous && (document.activeElement.matches('[data-view=months]') ||
+  const restore=previous && ((!reading && document.activeElement.matches('[data-view=months]')) ||
    (document.activeElement===previous && bounds.bottom>0 && bounds.top<innerHeight));
   const anchor=restore?previous.closest('article').dataset:null;
   const focusedId=records.contains(document.activeElement)?document.activeElement.dataset.diaryId:null;
@@ -1603,8 +1624,10 @@ async function show(which){
    }
    toggleAppendTime.hidden=!records.querySelector('time');
    if(quarters.targets.length===1)quarters.targets[0].focus();
+   const keepReading=reading && !quarters.targets.length && (!restore || bounds.top<0);
+   if(keepReading)reading();
    if(restore){
-    if(matches.length===1 && matches[0])jumpToPreview(matches[0],previous.dataset.jumped);
+    if(matches.length===1 && matches[0])jumpToPreview(matches[0],previous.dataset.jumped,!keepReading);
     else{
      q('lastSync').textContent='已刷新，原位置不在当前预览中，请重新选择。';
      document.querySelector('[data-view=months]').focus();

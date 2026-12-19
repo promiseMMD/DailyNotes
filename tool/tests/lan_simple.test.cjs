@@ -1128,3 +1128,49 @@ for (const scenario of ['updated','deleted','missing','draft','target update','t
     assert.deepEqual(reads, deleted ? ['a','b'] : ['a','b',target?'b':'a'])
   })
 }
+
+test('DN-015: a live append keeps the visible preview paragraph at its reading offset', async t => {
+  const entry = (hour, text) => ({time:'2027-01-01T'+hour+':00:00.000', text})
+  const reading = entry('10', '阅读中\n'+'长段落\n'.repeat(80))
+  const topic = (id, preview) => ({id,title:'同名',months:[{
+    month:'2027-01',days:1,count:preview.length,preview,
+  }]})
+  const tail = entry('11','后文\n'.repeat(60))
+  const a = topic('a',[entry('09','前文\n'.repeat(50)),reading,tail])
+  const b = topic('b',[reading])
+  let socket, reads = 0
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics:[a,b]}})
+      return true
+    },
+  })
+  await page.locator('[data-view=months]').click()
+  const line = page.locator('article[data-topic=a] p').filter({hasText:'阅读中'})
+  await line.waitFor()
+  await page.mouse.wheel(0, Math.round((await line.boundingBox()).y + 450))
+  await page.waitForFunction(() => document.elementFromPoint(innerWidth/2,innerHeight/2)
+    ?.closest('p')?.textContent.includes('阅读中'))
+  const before = (await line.boundingBox()).y
+  assert.ok(before < -400)
+  async function append(hour) {
+    const month = a.months[0]
+    month.preview.shift()
+    month.preview.push(entry(hour,'新增'+hour))
+    month.count++
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:reads,id:'a',kind:'updated'}))
+    await page.getByText('新增'+hour,{exact:false}).last().waitFor()
+  }
+  await append('12')
+  const after = (await line.boundingBox()).y
+  assert.ok(Math.abs(after-before) <= 1, 'paragraph moved from '+before+' to '+after)
+  const scroll = await page.evaluate(() => scrollY)
+  await append('13')
+  assert.equal(await line.count(), 0)
+  assert.equal(await page.evaluate(() => scrollY), scroll)
+  assert.ok((await page.locator('article[data-topic=b] p').boundingBox()).y > page.viewportSize().height)
+  assert.equal(reads, 3)
+})
