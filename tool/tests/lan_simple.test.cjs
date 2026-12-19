@@ -1183,7 +1183,20 @@ test('DN-184: open a distant diary into view and return without stealing focus o
   await page.waitForFunction(() => document.querySelector('#editText').value === '正文 entry-199')
   assert.ok((await body.boundingBox()).y >= 0)
   assert.ok(await body.isEditable())
-  assert.deepEqual(reads, ['entry-197','entry-198','entry-199'])
+  // At the start of the list the save controls can remain visible above
+  // the first row even though the entire diary body has scrolled away.
+  await page.locator('#newEntry').evaluate(el => el.scrollIntoView({block:'start'}))
+  assert.ok(await body.evaluate(el => el.getBoundingClientRect().bottom <= 0))
+  assert.ok(await page.locator('#saveEntry').evaluate(el => el.getBoundingClientRect().bottom > 0))
+  await rows.first().click()
+  await page.waitForFunction(() => document.querySelector('#editText').value === '正文 entry-0')
+  const first = await body.boundingBox()
+  assert.ok(first.y >= 0 && first.y + first.height <= page.viewportSize().height)
+  assert.equal(await page.locator(':focus').getAttribute('id'),'editHeading')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  assert.ok(await rows.first().evaluate(el => el === document.activeElement))
+  assert.deepEqual(reads, ['entry-197','entry-198','entry-199','entry-0'])
 })
 
 test('DN-184: follow the activated diary across a live list rebuild during keyboard opening', async t => {

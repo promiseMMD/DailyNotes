@@ -1169,7 +1169,7 @@ async function openEntry(id,discardConfirmed=false,source=null){
   // A live refresh can replace the focused button while its detail is loading.
   const focused=document.activeElement;
   if(source && records.contains(focused) && focused.dataset.diaryId===id &&
-     editorZone.getBoundingClientRect().bottom<=0){
+     editText.getBoundingClientRect().bottom<=0){
     const heading=q('editHeading');
     heading.tabIndex=-1;
     heading.focus({preventScroll:true});
