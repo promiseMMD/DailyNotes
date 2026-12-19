@@ -1018,8 +1018,18 @@ window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){
 
 function clear(node){while(node.firstChild)node.removeChild(node.firstChild)}
 function paragraph(text,parent,tag='p'){const el=document.createElement(tag);el.textContent=String(text??'');parent.append(el);return el}
-async function api(url,opts){const r=await fetch(url,{cache:'no-store',credentials:'same-origin',...opts});const j=await r.json();if(!r.ok)throw Error(j.error||String(r.status));return j}
+async function api(url,opts){const r=await fetch(url,{cache:'no-store',credentials:'same-origin',...opts});
+ if((url==='/api/diaries'||url==='/api/months')&&!opts&&(r.status===401||r.status===403)){
+  throw Object.assign(Error('请重新连接手机'),{accessDenied:true});
+ }
+ const j=await r.json();if(!r.ok)throw Error(j.error||String(r.status));return j}
 function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>show(currentView),150)}
+function resetListSession(){
+ ++generation;++openSerial;authorized=false;
+ clear(records);closeConnection();
+ q('workspace').hidden=true;q('pair').hidden=false;
+ q('pairState').textContent='请重新连接手机';
+}
 function closeConnection(){
   clearTimeout(autoSaveTimer);
   if(socket){const s=socket;socket=null;s.onclose=null;s.close()}
@@ -1030,7 +1040,7 @@ async function status(){
   const s=await api('/api/session');authorized=!!s.authorized;csrf=s.csrf||'';
   q('pair').hidden=authorized;q('workspace').hidden=!authorized;
   if(authorized){await show(currentView);if(!socket)connectEvents()}
-  else closeConnection();
+  else {++generation;clear(records);closeConnection()}
  }catch(e){q('pairState').textContent='连接失败：'+e.message}
 }
 async function pair(){
@@ -1089,7 +1099,7 @@ function connectEvents(){
   q('lastSync').textContent='实时连接中断，正在尝试重新连接…';
   try{
    const session=await api('/api/session');
-   if(!session.authorized){authorized=false;q('pair').hidden=false;q('workspace').hidden=true;return}
+   if(!session.authorized){resetListSession();return}
   }catch(e){}
   reconnectTimer=setTimeout(connectEvents,retryDelay);
   retryDelay=Math.min(retryDelay*2,10000);
@@ -1097,11 +1107,18 @@ function connectEvents(){
  ws.onerror=()=>{ws.close()};
 }
 async function show(which){
+ if(!authorized)return;
+ if(which!==currentView)clear(records);
  currentView=which;editorZone.hidden=(which!=='diaries');
  const token=++generation;
  try{
   const data=await api(which==='months'?'/api/months':'/api/diaries');
   if(token!==generation)return;
+  if(which==='diaries' && (!Array.isArray(data?.items) || !data.items.every(d=>
+    typeof d?.id==='string' && d.id.trim() && typeof d.title==='string' &&
+    typeof d.preview==='string' && typeof d.date==='string'))){
+   throw Error('日记列表不完整');
+  }
   clear(records);
   if(which==='diaries'){
    for(const d of data.items){const div=document.createElement('article');div.className='entry';paragraph(d.title||'无标题',div,'strong');paragraph(d.preview||'',div);paragraph(d.date||'',div,'time');div.style.cursor='pointer';div.addEventListener('click',()=>{if(writeBusy){updateEditor('正在保存，请先完成保存后再切换');return}if(dirty&&!confirm('有未保存的编辑，确定放弃吗？'))return;clearTimeout(autoSaveTimer);openEntry(d.id,dirty)});records.append(div)}
@@ -1109,7 +1126,21 @@ async function show(which){
    for(const t of data.topics){const top=document.createElement('section');paragraph(t.title,top,'h2');for(const m of t.months){const row=document.createElement('article');row.className='entry';paragraph(m.month+' · '+m.days+'天 · '+m.count+'条',row,'strong');for(const p of m.preview)paragraph(p.time+' '+p.text,row);top.append(row)}records.append(top)}
   }
   q('lastSync').textContent='已连接手机 · 内容已刷新 '+new Date().toLocaleTimeString();
- }catch(e){if(token===generation){clear(records);paragraph('读取失败：'+e.message,records)}}
+ }catch(e){
+  if(token!==generation)return;
+  if(e.accessDenied){resetListSession();return}
+  if(which==='diaries'){
+   q('lastSync').textContent='日记列表刷新失败';
+   if(records.querySelector('.entry')){
+    records.querySelector('.notice')?.remove();
+    const notice=paragraph('刷新失败，以下为上次读取的日记，可能已过期。请点「普通日记」刷新。',records);
+    notice.className='notice';records.prepend(notice);
+    for(const row of records.querySelectorAll('.entry'))row.inert=true;
+    return;
+   }
+  }
+  clear(records);paragraph('读取失败：'+e.message,records);
+ }
 }
 q('pairButton').addEventListener('click',pair);newEntry();
 for(const b of document.querySelectorAll('button[data-view]'))b.addEventListener('click',()=>show(b.dataset.view));
