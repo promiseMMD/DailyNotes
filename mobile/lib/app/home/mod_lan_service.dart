@@ -1412,9 +1412,11 @@ function connectEvents(){
      }
      return;
    }
-   if(openedId && openedId===payload.id && payload.kind==='deleted'){
+   // The phone can publish changes to the client-supplied ID before POST returns.
+   const activeId=openedId || (writeBusy?pendingCreateId:null);
+   if(activeId && activeId===payload.id && payload.kind==='deleted'){
      stopUnavailableEntry('此日记已在手机端删除');
-   }else if(openedId && openedId===payload.id && payload.kind==='updated' && writeBusy){
+   }else if(activeId && activeId===payload.id && payload.kind==='updated' && writeBusy){
      updateDuringSave=ws;
    }else if(openedId===payload.id && !writeBusy){
      if(editorReadOnly){

@@ -2172,3 +2172,60 @@ test('DN-184: a deleted diary leaves unsaved fields keyboard-selectable without 
   assert.ok(await body.isEditable())
   assert.equal(await body.inputValue(),'')
 })
+
+for (const mode of ['updated','draft','deleted','unrelated']) {
+  test('DN-186: phone change before a new diary ACK - '+mode, async t => {
+    let socket, release, reads = 0
+    const gate = new Promise(resolve => { release = resolve })
+    const creates = []
+    const page = await fixture(t, {
+      onSocket: ws => { socket = ws },
+      async handle(route, req, path) {
+        if (req.method() === 'POST' && path === '/api/diaries') {
+          const input = req.postDataJSON()
+          creates.push(input)
+          await gate
+          await route.fulfill({json:{...input,revision:'a'.repeat(64),editable:true}})
+          return true
+        }
+        if (req.method() !== 'GET' || !creates.length || path !== '/api/diaries/'+creates[0].id) return false
+        reads++
+        await route.fulfill({json:{...creates[0],text:'手机修改',revision:'b'.repeat(64),editable:true}})
+        return true
+      },
+    })
+    const body = page.locator('#editText'), status = page.locator('#editStatus')
+    const save = page.locator('#saveEntry')
+    await page.getByText('已连接实时同步通道',{exact:true}).waitFor()
+    await page.locator('#newEntry').click()
+    await body.fill('电脑初稿')
+    const request = page.waitForRequest(r => r.method() === 'POST')
+    await save.click()
+    const {id} = (await request).postDataJSON()
+    assert.ok(id)
+    const editing = mode === 'draft' || mode === 'deleted'
+    if (editing) await body.fill('电脑继续写')
+    const refresh = page.waitForResponse('**/api/diaries')
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,
+      id:mode === 'unrelated' ? 'another' : id,kind:mode === 'deleted' ? 'deleted' : 'updated'}))
+    await refresh
+    assert.equal(reads,0)
+    const ack = page.waitForResponse(r => r.request().method() === 'POST')
+    release()
+    await (await ack).finished()
+    await status.filter({hasText:/已保存|已载入|编辑冲突|已停止保存/}).waitFor()
+    if (mode === 'updated') await page.waitForFunction(() => document.querySelector('#editText').value === '手机修改')
+    if (mode === 'draft') await status.filter({hasText:'编辑冲突'}).waitFor()
+    if (mode === 'deleted') {
+      assert.match(await status.innerText(),/已停止保存/)
+      assert.ok(await save.isDisabled())
+      await page.keyboard.press('Control+s')
+    }
+    if (editing) assert.doesNotMatch(await status.innerText(),/已保存/)
+    if (mode === 'unrelated') assert.match(await status.innerText(),/已保存至手机/)
+    if (editing) await page.waitForTimeout(2200)
+    assert.equal(await body.inputValue(),editing ? '电脑继续写' : mode === 'updated' ? '手机修改' : '电脑初稿')
+    assert.equal(reads,mode === 'updated' || mode === 'draft' ? 1 : 0)
+    assert.deepEqual(creates,[{id,title:'',text:'电脑初稿'}])
+  })
+}
