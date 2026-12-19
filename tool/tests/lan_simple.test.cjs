@@ -1174,3 +1174,64 @@ test('DN-015: a live append keeps the visible preview paragraph at its reading o
   assert.ok((await page.locator('article[data-topic=b] p').boundingBox()).y > page.viewportSize().height)
   assert.equal(reads, 3)
 })
+
+test('DN-187: failed reopen keeps the draft and conflict visible until a valid phone read', async t => {
+  const original = {id:'a',title:'同名',text:'原文',editable:true,revision:'a'.repeat(64)}
+  const latest = {...original,text:'手机新版本',revision:'b'.repeat(64)}
+  const reads = [
+    {json:original},
+    {status:503,json:{error:'offline'}},
+    {json:{...latest,id:'b'}},
+    {json:latest},
+  ]
+  const writes = []
+  const page = await fixture(t, {
+    diaries:[{id:'a',title:original.title,preview:original.text,date:'2027-01-01'}],
+    async handle(route, req, path) {
+      if (path !== '/api/diaries/a') return false
+      if (req.method() === 'GET' && reads.length) {
+        await route.fulfill(reads.shift())
+      } else if (req.method() === 'PUT') {
+        writes.push(req.postDataJSON())
+        await route.fulfill(writes.length === 1
+          ? {status:409,json:{error:'stale_revision'}}
+          : {json:{id:'a',revision:'c'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  const row = page.locator('[data-diary-id=a]')
+  const status = page.locator('#editStatus')
+  const body = page.locator('#editText')
+  const title = page.locator('#editTitle')
+  await row.click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await body.fill('待保存')
+  await page.locator('#saveEntry').click()
+  await status.filter({hasText:'编辑冲突'}).waitFor()
+  for (const reason of ['offline','与请求不符']) {
+    await title.fill('草稿标题')
+    await body.fill('最新草稿 '+reason)
+    page.once('dialog', d => d.accept())
+    await row.click()
+    await status.filter({hasText:reason}).waitFor()
+    assert.match(await status.innerText(), /编辑冲突.*自动保存已暂停/)
+    assert.match(await row.innerText(), /重试/)
+    assert.equal(await title.inputValue(), '草稿标题')
+    assert.equal(await body.inputValue(), '最新草稿 '+reason)
+    await body.fill('继续输入')
+    await page.clock.runFor(3000)
+    assert.equal(writes.length, 1)
+  }
+  page.once('dialog', d => d.accept())
+  await row.click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  assert.equal(await body.inputValue(), latest.text)
+  await body.fill('新版本上的修改')
+  await page.clock.runFor(2200)
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  assert.equal(writes.length, 2)
+  assert.deepEqual(writes[1], {title:latest.title,text:'新版本上的修改',revision:latest.revision})
+})

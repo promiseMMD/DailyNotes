@@ -1076,6 +1076,9 @@ function makeUuid(){
  // This is an idempotency identifier, never an authentication token.
  return pieces.replace(/[xy]/g,c=>{const r=random();return(c==='x'?r:((r&3)|8)).toString(16)});
 }
+function reportOpenFailure(reason){
+ updateEditor('打开失败：'+reason+(revisionConflict?'。'+conflictNotice:''));
+}
 async function openEntry(id,discardConfirmed=false,source=null){
  if(writeBusy){updateEditor('正在保存，请先完成保存后再切换日记');return}
  const load=++openSerial, draftAtOpen=draftSerial;
@@ -1088,7 +1091,7 @@ async function openEntry(id,discardConfirmed=false,source=null){
   if(load!==openSerial || draftAtOpen!==draftSerial)return;
   if(!validDiary(d,id)){
     failed=true;
-    updateEditor('打开失败：手机返回的日记与请求不符或内容不完整');
+    reportOpenFailure('手机返回的日记与请求不符或内容不完整');
     return;
   }
   if(dirty && !discardConfirmed){
@@ -1108,7 +1111,7 @@ async function openEntry(id,discardConfirmed=false,source=null){
   if(id===openedId && missingDiary(e))stopUnavailableEntry('手机端原日记不可用');
   else if(draftAtOpen===draftSerial){
    failed=true;
-   updateEditor('打开失败：'+e.message);
+   reportOpenFailure(e.message);
   }
  }finally{
   if(load===openSerial && entryRead){
@@ -1299,7 +1302,7 @@ function connectEvents(){
    if(entryRead && !entryRead.failed && entryRead.id===payload.id && openedId!==payload.id){
      if(payload.kind==='deleted'){
        invalidateOpen();
-       updateEditor('打开失败：所选日记已在手机端删除，当前内容不变'+(revisionConflict?'。'+conflictNotice:''));
+       reportOpenFailure('所选日记已在手机端删除，当前内容不变');
      }else if(payload.kind==='updated'){
        openEntry(payload.id,entryRead.discardConfirmed,entryRead.source);
      }
