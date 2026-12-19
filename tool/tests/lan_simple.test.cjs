@@ -2251,6 +2251,57 @@ for (const mode of ['newer phone edit','own update','newer phone edit with draft
   })
 }
 
+test('DN-184/DN-187: multiline plain-text paste replaces only the selected line and survives reload', async t => {
+  const mixed = '中文与 English 👩🏽‍💻\n\n  第二段 📝\n末行🚀'
+  const expected = '前文\n'+mixed+'\n后文'
+  const source = {id:'11111111-2222-4333-8444-555555555551',title:'同名',text:mixed,
+    editable:false,revision:'a'.repeat(64)}
+  const target = {...source,id:'11111111-2222-4333-8444-555555555552',text:'前文\n要替换\n后文',
+    editable:true,revision:'b'.repeat(64)}
+  const reads = [], writes = []
+  let saved = target
+  const page = await fixture(t, {
+    diaries:[source,target].map(({id,title}) => ({id,title,preview:'摘要',date:'2027-01-01'})),
+    async handle(route,req,path) {
+      if (req.method() === 'GET') {
+        const diary = [source,saved].find(d => path === '/api/diaries/'+d.id)
+        if (!diary) return false
+        reads.push([diary.id,diary.revision])
+        await route.fulfill({json:diary})
+      } else if (req.method() === 'PUT' && path === '/api/diaries/'+target.id) {
+        const data = req.postDataJSON()
+        writes.push(data)
+        saved = {...target,text:data.text,title:data.title,revision:'c'.repeat(64)}
+        await route.fulfill({json:{id:saved.id,revision:saved.revision}})
+      } else return false
+      return true
+    },
+  })
+  const row = id => page.locator('[data-diary-id="'+id+'"]')
+  const body = page.locator('#editText')
+  const status = page.locator('#editStatus')
+  await row(source.id).click()
+  await status.filter({hasText:'禁止编辑'}).waitFor()
+  await body.press('Control+a')
+  await page.keyboard.press('Control+c')
+  await row(target.id).click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  await body.press('Control+Home')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Shift+End')
+  await page.keyboard.press('Control+v')
+  assert.equal(await body.inputValue(),expected)
+  await page.keyboard.press('Control+s')
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  await page.reload()
+  await row(target.id).click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  assert.equal(await row(target.id).getAttribute('aria-current'),'true')
+  assert.equal(await body.inputValue(),expected)
+  assert.deepEqual(reads,[[source.id,source.revision],[target.id,target.revision],[target.id,saved.revision]])
+  assert.deepEqual(writes,[{title:target.title,text:expected,revision:target.revision}])
+})
+
 for (const field of ['title','text']) {
   test('DN-187: editing '+field+' preserves phone line breaks in the untouched field on retry', async t => {
     const diary = {id:'a',title:'甲\r\n乙',text:'一\r\n二\r三',revision:'a'.repeat(64),editable:true}
