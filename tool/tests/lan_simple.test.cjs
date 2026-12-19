@@ -667,3 +667,53 @@ test('DN-191: retire a consumed pairing code when approval yields no session, th
   assert.deepEqual([requests, polls, checks, reads], [2,2,3,1])
   assert.equal(await state.textContent(), '')
 })
+
+test('DN-015: a pending month selection survives live refresh without jumping to a replacement', async t => {
+  const topic = (id, keys) => ({id, title:'同名', months:keys.map(month => ({
+    month, days:1, count:1, preview:[{time:month+'-01T08:00:00', text:id+' '+month}],
+  }))})
+  const a = topic('A', ['2027-01','2026-12'])
+  let topics = [a, topic('B', ['2027-01','2026-12'])], reads = 0, socket
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics}})
+      return true
+    },
+  })
+  await page.locator('[data-view=months]').click()
+  const sections = page.locator('#records section')
+  await sections.nth(1).locator('select').focus()
+  await page.keyboard.press('End')
+  assert.equal(await sections.nth(1).locator('select').inputValue(), '2026-12')
+  topics = [topic('B', ['2027-02','2027-01','2026-12']), a]
+  socket.send(JSON.stringify({type:'welcome', epoch:'fixture', sequence:0}))
+  const first = sections.first()
+  const picker = first.locator('select')
+  const jump = first.getByRole('button', {name:'跳转', exact:true})
+  await first.getByText(/B 2027-02/).waitFor()
+  assert.equal(await picker.inputValue(), '2026-12')
+  assert.ok(await picker.evaluate(el => el === document.activeElement))
+  assert.equal(await sections.nth(1).locator('select').inputValue(), '2027-01')
+  await page.keyboard.press('Tab')
+  topics = [topic('B', ['2027-03','2027-02','2027-01','2026-12']), a]
+  socket.send(JSON.stringify({type:'invalidate', epoch:'fixture', sequence:1}))
+  await first.getByText(/B 2027-03/).waitFor()
+  assert.ok(await jump.evaluate(el => el === document.activeElement))
+  await page.keyboard.press('Enter')
+  assert.match(await first.locator('article:focus').innerText(), /B 2026-12/)
+  await picker.selectOption('2027-02')
+  await jump.focus()
+  topics = [topic('B', ['2027-04','2027-03','2027-01']), a]
+  socket.send(JSON.stringify({type:'invalidate', epoch:'fixture', sequence:2}))
+  await first.getByText(/B 2027-04/).waitFor()
+  assert.equal(await picker.inputValue(), '')
+  assert.ok(await picker.evaluate(el => el === document.activeElement))
+  assert.ok(await jump.isDisabled())
+  await picker.selectOption('2027-01')
+  await jump.click()
+  assert.match(await first.locator('article:focus').innerText(), /B 2027-01/)
+  assert.equal(reads, 4)
+})

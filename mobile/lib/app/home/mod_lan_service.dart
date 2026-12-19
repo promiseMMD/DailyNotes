@@ -1288,12 +1288,31 @@ function addQuarterIndex(top,months,goTo,topicId,state){
   preview.addEventListener('click',()=>goTo(index));
  });
 }
+function enableMonthJump(picker){
+ picker.querySelector('option:disabled')?.remove();
+ picker.closest('section').querySelector('[data-month-jump]').disabled=false;
+}
+function pendingMonths(){
+ const pending=new Map();
+ for(const picker of records.querySelectorAll('select[data-topic]')){
+  const focus=picker===document.activeElement?'picker':
+   picker.closest('section').querySelector('[data-month-jump]')===document.activeElement?'jump':null;
+  if(focus || picker.hasAttribute('data-pending')){
+   pending.set(picker.dataset.topic,{month:picker.value,focus});
+  }
+ }
+ return pending;
+}
 function jumpToPreview(target){
  records.querySelector('[data-jumped]')?.removeAttribute('data-jumped');
  target.dataset.jumped='';
  const section=target.closest('section');
  const picker=section.querySelector('select');
- if(picker)picker.value=target.closest('article').dataset.month;
+ if(picker){
+  picker.value=target.closest('article').dataset.month;
+  delete picker.dataset.pending;
+  enableMonthJump(picker);
+ }
  target.tabIndex=-1;
  target.focus({preventScroll:true});
  target.scrollIntoView({block:'start'});
@@ -1332,6 +1351,7 @@ async function show(which){
   const anchor=restore?previous.closest('article').dataset:null;
   const focusedId=records.contains(document.activeElement)?document.activeElement.dataset.diaryId:null;
   const quarters=which==='months'?quarterIndexState():null;
+  const selections=which==='months'?pendingMonths():null;
   clear(records);
   if(which==='diaries'){
    for(const d of data.items){
@@ -1372,19 +1392,38 @@ async function show(which){
      });
     }
     const rows=[];
-    if(t.months.length>1){
+    const selection=selections.get(t.id);
+    if(t.months.length>1 || (selection && t.months.length===1)){
      const picker=document.createElement('select');
      picker.setAttribute('aria-label',t.title+' · 选择月份');
      for(const m of t.months)picker.add(new Option(m.month));
      top.append(picker);
      const jump=paragraph('跳转',top,'button');
+     jump.dataset.monthJump='';
+     if(typeof t.id==='string' && t.id.trim())picker.dataset.topic=t.id;
+     picker.addEventListener('change',()=>{
+      records.querySelector('[data-jumped]')?.removeAttribute('data-jumped');
+      picker.dataset.pending='';
+      enableMonthJump(picker);
+     });
+     if(selection){
+      picker.dataset.pending='';
+      picker.value=selection.month;
+      if(picker.selectedIndex<0){
+       const missing=new Option('原月份不可用，请重新选择','',false,true);
+       missing.disabled=true;
+       picker.add(missing);
+       jump.disabled=true;
+      }
+      if(selection.focus)quarters.targets.push(selection.focus==='jump'&&!jump.disabled?jump:picker);
+     }
      function goTo(index){
       const row=rows[index];
       if(!row)return;
       jumpToPreview(row);
      }
      jump.addEventListener('click',()=>goTo(picker.selectedIndex));
-     addQuarterIndex(top,t.months,goTo,t.id,quarters);
+     if(t.months.length>1)addQuarterIndex(top,t.months,goTo,t.id,quarters);
     }
     for(const m of t.months){
      const row=document.createElement('article');
