@@ -1081,8 +1081,8 @@ async function saveEntry(){
     stopUnavailableEntry('手机端原日记不可用');
     return;
   }
-  // Input during the request may have queued a save against this stale revision.
-  if(e.message==='stale_revision'){
+  // A create retry can conflict with a phone copy whose ACK was lost.
+  if(e.message==='stale_revision' || (!existing && e.status===409 && e.code==='id_collision')){
     pauseForConflict();
   }else updateEditor('保存失败，当前内容仍在网页中：'+e.message);
  }finally{
