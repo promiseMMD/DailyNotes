@@ -2990,7 +2990,13 @@ test('DN-187: explicit long record draft export preserves rich edits without sav
   assert.equal(writes.length,1)
 })
 
-test('DN-187: after an explicit rejection a long record edit submits only the revised draft on demand', async t => {
+test('DN-187: after an explicit rejection a long record edit submits only the revised draft on demand',
+  t => checkLongRecordReadback(t, false))
+
+test('DN-187: incomplete month readback after ACK locks the old preview until manual refresh',
+  t => checkLongRecordReadback(t, true))
+
+async function checkLongRecordReadback(t, incompleteReadback) {
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
   const topics = [{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}]
   const path = '/api/v3/months/'+topicId+'/'+monthKey
@@ -2999,12 +3005,17 @@ test('DN-187: after an explicit rejection a long record edit submits only the re
     revisionId:'revision-original',parentRevisionId:null,createdAtMs:time,occurredAtMs:time,
     editedAtMs:time,document:richDocument('原文')}
   const writes = []
-  let saved, release
+  let saved, release, readbacks = 0
   const gate = new Promise(resolve => { release = resolve })
   const page = await workbench(t, {
     topics,
     async handle(route,req,url) {
       if (req.method() === 'GET' && url.startsWith('/api/v3/months/'+topicId+'/')) {
+        if (saved && url === path && ++readbacks === 1 && incompleteReadback) {
+          // An omitted blocks array is not an authoritative empty month.
+          await route.fulfill({json:{schemaVersion:1,topicId,monthKey,syncState:'local_only'}})
+          return true
+        }
         await route.fulfill({json:{schemaVersion:1,topicId,monthKey:url.split('/').pop(),
           syncState:'local_only',blocks:url === path ? [saved ?? original] : []}})
       } else if (req.method() === 'POST' && url === path+'/revisions') {
@@ -3076,12 +3087,32 @@ test('DN-187: after an explicit rejection a long record edit submits only the re
   await page.getByText('已保存到手机',{exact:true}).waitFor()
   assert.ok(await row.getByRole('button',{name:'编辑记录'}).isDisabled())
   releaseTopics()
+  if (incompleteReadback) {
+    const warning = page.getByRole('alert').filter({hasText:'当前内容仅供查看'})
+    await warning.waitFor()
+    assert.equal(await row.locator('.rich-preview').innerText(),'原文')
+    assert.equal(await button(monthKey).getAttribute('aria-pressed'),'true')
+    assert.ok(await row.getByRole('button',{name:'编辑记录'}).isDisabled())
+    assert.ok(await row.getByRole('button',{name:'删除记录'}).isDisabled())
+    assert.ok(await button('＋ 追加记录').isDisabled())
+    assert.equal(readbacks,1)
+    assert.equal(writes.length,2)
+    const message = await page.locator('.month-layout .save-state').innerText()
+    assert.match(message,/读取到的数据不完整/)
+    assert.doesNotMatch(message,/尚未确认保存|重试同一次保存/)
+    await button('刷新主题与记录').click()
+    await warning.waitFor({state:'hidden'})
+    await row.locator('.rich-preview').filter({hasText:'修改后的定稿'}).waitFor()
+    assert.equal(readbacks,2)
+    assert.equal(await button(monthKey).getAttribute('aria-pressed'),'true')
+    assert.equal(writes.length,2)
+  }
   await row.locator('.rich-preview').filter({hasText:'修改后的定稿'}).waitFor()
   assert.equal(await row.locator('.rich-preview').innerText(),'修改后的定稿')
   await row.getByRole('button',{name:'编辑记录'}).click()
   assert.equal(await body.innerText(),'修改后的定稿')
   assert.equal(writes.length,2)
-})
+}
 
 test('DN-187: cancelling a rich diary switch keeps the selection and saves only the original ID', async t => {
   const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', revision = 'a'.repeat(64)
