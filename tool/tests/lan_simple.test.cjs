@@ -627,6 +627,68 @@ test('DN-015/DN-186: only a valid empty topic clears the last month and its day 
   assert.equal(reads,4)
 })
 
+test('DN-015/DN-186: reconnect restores an interrupted monthly preview without another phone event', async t => {
+  const sockets = []
+  let reads = 0, release
+  const gate = new Promise(resolve => { release = resolve })
+  const topic = count => ({id:'a',title:'观察',months:[{
+    month:'2027-01',days:count,count,
+    preview:[count-2,count-1,count].map(day => ({
+      time:'2027-01-0'+day+'T09:00:00.000',text:'追加'+day,
+    })),
+  }]})
+  const page = await fixture(t, {
+    onSocket: ws => sockets.push(ws),
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      const attempt = ++reads
+      if (attempt === 2) await gate
+      if (attempt === 3) await route.abort('internetdisconnected')
+      else await route.fulfill({json:{topics:[topic(attempt === 1 ? 3 : attempt === 2 ? 4 : 5)]}})
+      return true
+    },
+  })
+  const article = page.locator('article[data-topic=a][data-month="2027-01"]')
+  const lines = () => article.locator('p').evaluateAll(nodes => nodes.map(n=>n.lastChild.nodeValue))
+  const notice = page.locator('#records .notice')
+  const connection = page.locator('#conn')
+  await connection.filter({hasText:'已连接实时同步通道'}).waitFor()
+  await page.locator('[data-view=months]').click()
+  await article.waitFor()
+  const notify = sequence => sockets[0].send(JSON.stringify({
+    type:'invalidate',epoch:'fixture',sequence,id:'a',kind:'updated',
+  }))
+  const started = page.waitForRequest('**/api/months')
+  notify(1)
+  const older = await started
+  notify(2)
+  await notice.filter({hasText:'可能已过期'}).waitFor()
+  assert.deepEqual(await lines(),['追加1','追加2','追加3'])
+  const session = page.waitForResponse('**/api/session')
+  await sockets[0].close({code:1000})
+  await (await session).finished()
+  await connection.filter({hasText:'已连接实时同步通道'}).waitFor()
+  assert.equal(sockets.length,2)
+  // The phone has no events left to replay. A welcome is the only message.
+  const cursor = new URL(sockets[1].url()).searchParams
+  assert.equal(cursor.get('epoch'),'fixture')
+  assert.equal(cursor.get('since'),'2')
+  sockets[1].send(JSON.stringify({type:'welcome',epoch:'fixture',sequence:2}))
+  try {
+    await article.getByText(/追加5/).waitFor()
+  } finally {
+    const finished = page.waitForEvent('requestfinished',req => req === older)
+    release()
+    await finished
+  }
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.deepEqual(await lines(),['追加3','追加4','追加5'])
+  assert.deepEqual(await article.locator('[data-preview-day]').allTextContents(),
+    ['2027-01-03','2027-01-04','2027-01-05'])
+  assert.equal(await notice.count(),0)
+  assert.equal(reads,4)
+})
+
 test('DN-015: refresh follows the original topic and day, never its namesake', async t => {
   const month = (key, label) => ({
     month: key, days: 2, count: 2, preview: [

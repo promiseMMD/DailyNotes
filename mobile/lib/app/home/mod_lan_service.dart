@@ -925,6 +925,7 @@ const records = q('records');
 // Retain detached list rows only for failed reads in this authorized page session.
 const previousLists=new Map();
 let currentView='diaries', generation=0, authorized=false;
+let monthPreviewUnverified=false;
 let socket=null, reconnectTimer=null, heartbeat=null, retryDelay=1000;
 let epoch=null, cursor=0, refreshTimer=null;
 let csrf='', openedId=null, openedRevision=null, pendingCreateId=null, loaded=false, dirty=false, writeBusy=false;
@@ -1496,7 +1497,7 @@ async function pair(){
   q('pairState').textContent=poll.signal.aborted?'等待手机确认超时，请重新请求连接。':'配对未完成：'+e.message;
  }finally{clearTimeout(deadline);q('pairButton').disabled=false}
 }
-function connectEvents(){
+function connectEvents(resumeGeneration=null){
  if(!authorized||socket)return;
  // The cursor counts notifications, not completed reads. HTTP can fail
  // before or after the socket closes, including on history cache return.
@@ -1519,6 +1520,11 @@ function connectEvents(){
   try{payload=JSON.parse(event.data)}catch{return}
   if(payload.type==='welcome'){
    if(epoch!==payload.epoch){epoch=payload.epoch;cursor=Number(payload.sequence)||0;scheduleRefresh()}
+   // An up-to-date cursor gets no replay. The corresponding monthly GET
+   // may still be pending or have failed before the socket reconnected.
+   else if(resumeGeneration===generation && monthPreviewUnverified && payload.sequence===cursor){
+    show('months',true);
+   }
   }else if(payload.type==='reset'){
    if(writeBusy && openedId && !editorReadOnly){
      // A reset can include our own PUT. Compare against the acknowledged revision.
@@ -1580,7 +1586,7 @@ function connectEvents(){
    if(!session.authorized){resetListSession();return}
   }catch(e){}
   if(cycle!==pageCycle)return;
-  reconnectTimer=setTimeout(connectEvents,retryDelay);
+  reconnectTimer=setTimeout(()=>connectEvents(generation),retryDelay);
   retryDelay=Math.min(retryDelay*2,10000);
  };
  ws.onerror=()=>{ws.close()};
@@ -1786,6 +1792,7 @@ async function show(which,automatic=false){
  }
  currentView=which;editorZone.hidden=(which!=='diaries');
  const token=++generation;
+ monthPreviewUnverified=which==='months';
  try{
   const data=await api(which==='months'?'/api/months':'/api/diaries');
   if(token!==generation)return;
@@ -1811,6 +1818,7 @@ async function show(which,automatic=false){
     if(ids.has(id))throw Error('长期记录列表中存在重复的主题标识');
     ids.add(id);
    }
+   monthPreviewUnverified=false;
   }
   previousLists.delete(which);
   const livePreview=automatic && which==='months';
