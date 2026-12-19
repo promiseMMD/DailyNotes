@@ -3982,6 +3982,84 @@ async function checkLongRecordReadback(t, incompleteReadback) {
   assert.equal(writes.length,2)
 }
 
+test('DN-187: switching to long records keeps a cancelled diary draft and drops only confirmed edits', async t => {
+  const id = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', revision = 'a'.repeat(64)
+  const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e3', monthKey = '2025-09'
+  const dayKey = monthKey+'-08', time = Date.parse(dayKey+'T08:00:00Z')
+  const block = {topicId,monthKey,blockId:'block-actual-01',revisionId:'revision-actual-01',
+    parentRevisionId:null,kind:'entry',dayKey,deleted:false,createdAtMs:time,
+    occurredAtMs:time,editedAtMs:time,document:richDocument('长期记录原文')}
+  const row = {id,title:'日记原题',date:dayKey,preview:'原文'}
+  let phone = {id,title:row.title,revision,editable:true,document:richDocument(row.preview)}
+  const reads = [], writes = [], prompts = []
+  const page = await workbench(t,{
+    diaries:[row],topics:[{id:topicId,title:'合成主题',months:[monthKey],legacyCount:0}],
+    async handle(route,req,path) {
+      if (path === '/api/v3/months/'+topicId+'/'+monthKey && req.method() === 'GET') {
+        await route.fulfill({json:{schemaVersion:1,topicId,monthKey,syncState:'local_only',blocks:[block]}})
+        return true
+      }
+      if (path !== '/api/rich/diaries/'+id) return false
+      if (req.method() === 'GET') reads.push(phone.revision)
+      else if (req.method() === 'PUT') {
+        const payload = req.postDataJSON()
+        writes.push(payload)
+        phone = {...phone,...payload,revision:'b'.repeat(64)}
+        row.title = payload.title
+      } else return false
+      await route.fulfill({json:phone})
+      return true
+    },
+  })
+  const button = name => page.getByRole('button',{name,exact:true})
+  const body = page.locator('.ProseMirror[contenteditable=true]')
+  const heading = page.getByLabel('日记标题')
+  async function switchToRecords(discard) {
+    page.once('dialog',dialog => {
+      prompts.push(dialog.message())
+      return discard ? dialog.accept() : dialog.dismiss()
+    })
+    await button('长期记录').click()
+    assert.match(prompts.at(-1),/放弃本地草稿/)
+  }
+  await page.locator('.note').click()
+  await body.getByText('原文',{exact:true}).waitFor()
+  await page.clock.install({time:new Date('2025-09-08T08:00:00Z')})
+  await page.clock.pauseAt(new Date('2025-09-08T08:00:01Z'))
+  await heading.fill('保留的标题')
+  await body.click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('保留')
+  await switchToRecords(false)
+  assert.equal(await button('普通日记').getAttribute('aria-pressed'),'true')
+  assert.equal(await heading.inputValue(),'保留的标题')
+  assert.equal(await body.innerText(),'原文保留')
+  assert.deepEqual(writes,[])
+  await button('保存到手机').click()
+  await page.locator('.save-state').filter({hasText:'已保存到手机'}).waitFor()
+  const expected = [{title:'保留的标题',revision,document:richDocument('原文保留')}]
+  assert.deepEqual(writes,expected)
+
+  await heading.fill('放弃的标题')
+  await body.click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('不要保存')
+  assert.equal(await body.innerText(),'原文保留不要保存')
+  await switchToRecords(true)
+  assert.equal(prompts.length,2)
+  await page.locator('[data-block-id="block-actual-01"]').filter({hasText:'长期记录原文'}).waitFor()
+  await page.clock.runFor(5000)
+  await button('普通日记').click()
+  assert.equal(await body.count(),0)
+  assert.equal(await page.locator('.note.selected').count(),0)
+  await page.locator('.note').click()
+  await body.getByText('原文保留',{exact:true}).waitFor()
+  assert.equal(await heading.inputValue(),'保留的标题')
+  assert.deepEqual(reads,[revision,'b'.repeat(64)])
+  await page.clock.runFor(5000)
+  assert.deepEqual(writes,expected)
+})
+
 test('DN-187: cancelling a rich diary switch keeps the selection and saves only the original ID',
   t => checkCancelledDiarySwitch(t,false))
 
