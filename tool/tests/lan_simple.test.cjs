@@ -2441,6 +2441,64 @@ async function workbench(t, {diaries, topics = [], handle, onSocket, epoch = () 
   return page
 }
 
+test('DN-042: correct multi-tag input and add two tags separately using fresh note revisions', async t => {
+  const note = {id:'note-a',title:'项目记录',folderPath:'研究',revision:7}
+  const posts = []
+  let reads = 0
+  const page = await workbench(t, {
+    async handle(route,req,path) {
+      if (path !== '/api/note-tags') return false
+      if (req.method() === 'GET') {
+        reads++
+        await route.fulfill({json:[note]})
+      } else if (req.method() === 'POST') {
+        const input = req.postDataJSON()
+        posts.push(input)
+        if (input.id !== note.id || input.revision !== note.revision) {
+          await route.fulfill({status:409,json:{error:'note_unavailable_or_changed'}})
+        } else {
+          note.revision++
+          await route.fulfill({json:{changed:true}})
+        }
+      } else return false
+      return true
+    },
+  })
+  await page.getByRole('button',{name:'给笔记加标签'}).click()
+  const panel = page.getByRole('dialog',{name:'给笔记加标签'})
+  const picker = panel.getByLabel('选择笔记'), tag = panel.getByLabel('新增标签')
+  const submit = panel.getByRole('button',{name:'添加标签',exact:true})
+  const message = text => panel.getByRole('status').filter({hasText:text}).waitFor()
+  const choose = () => picker.selectOption({label:'项目记录 · 研究'})
+  await message('请选择笔记')
+  await choose()
+  for (const invalid of ['   ','研究，项目 A','研究,项目 A']) {
+    await tag.fill(invalid)
+    assert.ok(await submit.isDisabled())
+    await tag.press('Enter')
+    assert.equal(await tag.inputValue(),invalid)
+    assert.equal(await picker.inputValue(),note.id)
+    assert.deepEqual(posts,[])
+  }
+  await tag.fill(' 研究 ')
+  await submit.click()
+  await message('已添加，请重新读取')
+  assert.equal(await tag.inputValue(),'')
+  assert.equal(await picker.inputValue(),'')
+  assert.ok(await submit.isDisabled())
+  assert.equal(reads,1)
+  const first = {id:note.id,revision:7,tag:'研究'}
+  assert.deepEqual(posts,[first])
+  await panel.getByRole('button',{name:'重新读取'}).click()
+  await message('请选择笔记')
+  await choose()
+  await tag.fill(' 项目 A ')
+  await submit.click()
+  await message('已添加，请重新读取')
+  assert.deepEqual(posts,[first,{id:note.id,revision:8,tag:'项目 A'}])
+  assert.equal(reads,2)
+})
+
 test('DN-042: filter, compose and explicitly add a tag after a failed list reload', async t => {
   const target = {id:'note-a',title:'同名',folderPath:'甲 / 研究 / 项目',revision:7}
   const sibling = {id:'note-b',title:'同名',folderPath:'乙 / 研究 / 项目',revision:9}
