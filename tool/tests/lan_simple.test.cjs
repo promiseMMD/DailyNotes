@@ -1091,6 +1091,43 @@ test('DN-187: distinguish the phone diary page limit from proof of more history'
   assert.equal(reads, 4)
 })
 
+test('DN-187: duplicate diary IDs cannot redirect the current marker to a different preview', async t => {
+  const a = {id:'a',title:'同名',preview:'原文甲',date:'2027-01-01'}
+  const b = {...a,id:'b',preview:'原文乙'}
+  const diaries = [a,b]
+  const reads = []
+  const page = await fixture(t, {
+    diaries,
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/a') return false
+      reads.push(path)
+      await route.fulfill({json:{id:a.id,title:a.title,text:a.preview,revision:'a'.repeat(64),editable:false}})
+      return true
+    },
+  })
+  const refresh = page.locator('[data-view=diaries]')
+  const current = page.locator('#records [aria-current=true]')
+  await page.locator('[data-diary-id=a]').click()
+  await current.waitFor()
+  const original = await current.elementHandle()
+  diaries.splice(0,2,{...b,id:'a'},a)
+  await refresh.click()
+  await page.waitForFunction(row => !row.isConnected || row.inert, original)
+  assert.match(await current.innerText(), /原文甲/)
+  assert.equal(await page.locator('#editText').inputValue(), a.preview)
+  await page.locator('#records .notice').waitFor()
+  assert.equal(await page.locator('#records .entry:not([inert])').count(), 0)
+  assert.ok(await page.locator('#locateDiary').isHidden())
+
+  diaries.splice(0,2,b,a)
+  await refresh.click()
+  await page.locator('#records .notice').waitFor({state:'detached'})
+  await page.locator('#locateDiary').click()
+  assert.equal(await page.locator(':focus').getAttribute('data-diary-id'), 'a')
+  assert.match(await current.innerText(), /原文甲/)
+  assert.deepEqual(reads, ['/api/diaries/a'])
+})
+
 test('DN-184: pending diary opens coalesce and failed reads retry on the same row', async t => {
   const diaries = ['a','b'].map(id => ({id,title:'同名',preview:'摘要',date:'2027-01-01'}))
   const reads = []

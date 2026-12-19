@@ -1631,6 +1631,9 @@ async function show(which,automatic=false){
     typeof d.preview==='string' && typeof d.date==='string'))){
    throw Error('日记列表不完整');
   }
+  if(which==='diaries' && new Set(data.items.map(d=>d.id)).size!==data.items.length){
+   throw Error('日记列表中存在重复的记录标识');
+  }
   if(which==='months' && (!Array.isArray(data?.topics) || !data.topics.every(validTopic))){
    throw Error('长期记录列表不完整');
   }
