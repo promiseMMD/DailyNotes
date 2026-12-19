@@ -3623,6 +3623,58 @@ async function checkRichDiaryConflict(t, reconnect) {
   }
 }
 
+test('DN-187: second rich diary save updates the created ID with the first phone revision', async t => {
+  const path = '/api/rich/diaries', title = '合成日记'
+  const revision = '7b'.repeat(32), writes = []
+  let acknowledge
+  const firstAck = new Promise(resolve => { acknowledge = resolve })
+  const page = await workbench(t, {
+    async handle(route,req,url) {
+      const method = req.method()
+      if (!(method === 'POST' && url === path) &&
+          !(method === 'PUT' && url.startsWith(path+'/'))) return false
+      const payload = req.postDataJSON()
+      writes.push({method,url,payload})
+      if (method === 'POST') {
+        await firstAck
+        await route.fulfill({json:{...payload,editable:true,revision}})
+      } else {
+        await route.fulfill({json:{...payload,id:url.split('/').pop(),editable:true,revision:'c'.repeat(64)}})
+      }
+      return true
+    },
+  })
+  await page.getByRole('button',{name:'新建富文本日记'}).click()
+  const body = page.locator('.ProseMirror[contenteditable=true]')
+  const save = page.getByRole('button',{name:'保存到手机',exact:true})
+  const saved = page.locator('.save-state').filter({hasText:'已保存到手机'})
+  await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  await page.getByLabel('日记标题').fill(title)
+  await body.click()
+  await page.keyboard.insertText('初稿')
+  const sent = page.waitForRequest(req => req.method() === 'POST')
+  await save.click()
+  const {id} = (await sent).postDataJSON()
+  assert.match(id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  assert.equal(await saved.count(),0)
+  acknowledge()
+  await saved.waitFor()
+  await body.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('补充')
+  assert.equal(await saved.count(),0)
+  await save.click()
+  await saved.waitFor()
+  await page.clock.runFor(5000)
+  assert.deepEqual(writes,[
+    {method:'POST',url:path,payload:{id,title,document:richDocument('初稿')}},
+    {method:'PUT',url:path+'/'+id,payload:{title,document:richDocument('初稿补充'),revision}},
+  ])
+  assert.equal(await body.innerText(),'初稿补充')
+  assert.ok(await save.isDisabled())
+})
+
 for (const scenario of ['before phone insert','after phone insert','after phone insert with subsequent edits']) {
   test('DN-187: first rich diary save loses connection '+scenario, async t => {
     const committed = scenario !== 'before phone insert'
