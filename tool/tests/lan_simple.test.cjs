@@ -3149,7 +3149,7 @@ test('DN-329: long record layouts keep the selected month and visible block with
   assert.deepEqual(requests,[])
 })
 
-test('DN-011: monthly search and show more preserve one ordered day across the first 50 entries', async t => {
+async function monthSearchFixture(t,onEdit) {
   const topicId = 'aac26e25-4a1d-4b4c-b256-9b0c347d36e2', monthKey = '2025-09'
   const first = monthKey+'-08', next = monthKey+'-09'
   const blocks = Array.from({length:52},(_,i) => {
@@ -3164,7 +3164,12 @@ test('DN-011: monthly search and show more preserve one ordered day across the f
   const page = await workbench(t,{
     topics:[{id:topicId,title:'日常观察',months:[monthKey],legacyCount:0}],
     async handle(route,req,path) {
-      if (req.method() !== 'GET' || path !== '/api/v3/months/'+topicId+'/'+monthKey) return false
+      const monthPath = '/api/v3/months/'+topicId+'/'+monthKey
+      if (onEdit && req.method() === 'POST' && path === monthPath+'/revisions') {
+        await onEdit(route,req.postDataJSON())
+        return true
+      }
+      if (req.method() !== 'GET' || path !== monthPath) return false
       reads++
       await route.fulfill({json:{schemaVersion:1,topicId,monthKey,syncState:'local_only',
         blocks:[...blocks].reverse()}})
@@ -3178,8 +3183,13 @@ test('DN-011: monthly search and show more preserve one ordered day across the f
   const timeline = page.locator('.month-timeline')
   const order = () => timeline.locator('.day-heading, [data-block-id]').evaluateAll(nodes =>
     nodes.map(node => node.dataset.blockId ?? node.textContent))
-  const ids = blocks.map(b => b.blockId)
   await more.waitFor()
+  return {page,search,timeline,more,order,blocks,first,next,readCount:() => reads}
+}
+
+test('DN-011: monthly search and show more preserve one ordered day across the first 50 entries', async t => {
+  const {page,search,timeline,more,order,blocks,first,next,readCount} = await monthSearchFixture(t)
+  const ids = blocks.map(b => b.blockId)
   assert.deepEqual(await order(),[first,...ids.slice(0,50)])
   await search.fill('复查')
   await more.waitFor({state:'hidden'})
@@ -3192,7 +3202,54 @@ test('DN-011: monthly search and show more preserve one ordered day across the f
   await more.press('Enter')
   await more.waitFor({state:'hidden'})
   assert.deepEqual(await order(),[first,...ids.slice(0,51),next,ids[51]])
-  assert.equal(reads,1)
+  assert.equal(readCount(),1)
+})
+
+test('DN-011/DN-187: editing the 51st entry after changing search preserves its identity and day', async t => {
+  const writes = []
+  const {page,search,timeline,more,order,blocks,first,next,readCount} = await monthSearchFixture(t,async (route,payload) => {
+    writes.push(payload)
+    const index = blocks.findIndex(b => b.blockId === payload.blockId)
+    const saved = {...blocks[index],...payload,editedAtMs:blocks[index].editedAtMs+60000}
+    blocks[index] = saved
+    await route.fulfill({json:{state:'saved_on_phone',syncState:'local_only',block:saved}})
+  })
+  const original = blocks[50], ids = blocks.map(b => b.blockId)
+  const row = i => timeline.locator('[data-block-id="'+ids[i]+'"]')
+  await search.fill('复查 50')
+  await row(49).waitFor()
+  await search.fill('复查 51')
+  await row(50).waitFor()
+  assert.deepEqual(await order(),[first,original.blockId])
+  await timeline.getByRole('button',{name:'编辑记录'}).click()
+  const dialog = page.getByRole('dialog',{name:'编辑记录'})
+  const editor = dialog.locator('.ProseMirror')
+  await editor.getByText('复查 51',{exact:true}).waitFor()
+  await editor.click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText('核实完成')
+  assert.deepEqual(writes,[])
+  await dialog.getByRole('button',{name:'保存到手机',exact:true}).click()
+  await dialog.waitFor({state:'hidden'})
+  await page.getByText('本月没有匹配的记录。',{exact:true}).waitFor()
+  assert.equal(await search.inputValue(),'复查 51')
+  assert.equal(readCount(),2)
+  assert.equal(writes.length,1)
+  const [sent] = writes
+  assert.equal(sent.blockId,original.blockId)
+  assert.equal(sent.parentRevisionId,original.revisionId)
+  assert.equal(sent.dayKey,first)
+  assert.equal(sent.occurredAtMs,original.occurredAtMs)
+  assert.equal(sent.deleted,false)
+  assert.deepEqual(sent.document,richDocument('核实完成'))
+  await search.fill('')
+  await more.click()
+  await row(50).getByText('核实完成',{exact:true}).waitFor()
+  assert.deepEqual(await order(),[first,...ids.slice(0,51),next,ids[51]])
+  assert.equal(await row(49).locator('.rich-preview').innerText(),'复查 50')
+  assert.equal(await row(51).locator('.rich-preview').innerText(),'复查 52')
+  assert.equal(readCount(),2)
+  assert.equal(writes.length,1)
 })
 
 test('DN-014/DN-015: only the latest month and topic read can supply the workbench content', {timeout:20000}, async t => {
