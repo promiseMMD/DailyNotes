@@ -1194,10 +1194,11 @@ function connectEvents(){
    }
   }
  };
- ws.onclose=async()=>{
+ ws.onclose=async event=>{
   clearInterval(heartbeat);
   if(socket!==ws)return;
   socket=null;
+  if(event.code===1008 && event.reason==='session revoked'){resetListSession();return}
   q('lastSync').textContent='实时连接中断，正在尝试重新连接…';
   try{
    const session=await api('/api/session');

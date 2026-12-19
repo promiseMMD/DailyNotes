@@ -1,0 +1,275 @@
+// Run from the repository root with an existing Playwright and Chromium:
+// node --test tool/tests/lan_simple.test.cjs
+// All HTTP and WebSocket traffic is synthetic. No phone or server is required.
+const {test, before, after} = require('node:test')
+const {chromium} = require('playwright')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const source = fs.readFileSync('mobile/lib/app/home/mod_lan_service.dart', 'utf8')
+const assets={}
+for(const [path,name,type] of [['/','page','text/html'],['/app.js','script','application/javascript'],['/style.css','css','text/css']]){
+  const body=source.match(new RegExp("const _"+name+" = r?'''([\\s\\S]*?)''';"))[1]
+  assets[path]={contentType:type+'; charset=utf-8',body}
+}
+
+let browser
+before(async () => {
+  browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium'})
+})
+after(async () => { await browser?.close() })
+
+async function fixture(t, {diaries = [], handle, onSocket = () => {}, session} = {}) {
+  const page = await browser.newPage()
+  const errors = []
+  t.after(async () => {
+    await page.close()
+    assert.deepEqual(errors, [])
+  })
+  page.setDefaultTimeout(4000)
+  page.on('pageerror', e => errors.push(e.message))
+  await page.routeWebSocket('**/*', onSocket)
+  await page.route('**/*', async route => {
+    const req = route.request()
+    const {origin, pathname: path} = new URL(req.url())
+    if (origin === 'http://fixture.invalid') {
+      if (req.method() === 'GET') {
+        if (assets[path]) return route.fulfill(assets[path])
+        if (path === '/api/session') {
+          return route.fulfill({json: session ? await session() : {authorized:true, csrf:'fixture'}})
+        }
+        if (path === '/api/diaries') return route.fulfill({json:{items:diaries}})
+      }
+      if (handle && await handle(route, req, path)) return
+    }
+    errors.push(req.method() + ' ' + path)
+    await route.abort()
+  })
+  await page.goto('http://fixture.invalid/')
+  return page
+}
+
+test('revocation clears visible previews before session lookup and ignores a late refresh', async t => {
+  const topic = title => ({title, months:[{month:'2026-12', days:1, count:1,
+    preview:[{time:'2026-12-01T00:00:00', text:title+' preview'}]}]})
+  let socket, refresh, pending = false, checks = 0
+  const gate = new Promise(resolve => { refresh = resolve })
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    session: () => ++checks === 1 ? {authorized:true, csrf:'fixture'} : gate.then(() => ({authorized:false})),
+    async handle(route, req, path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      if (pending) await gate
+      await route.fulfill({json:{topics:[topic(pending ? 'Late' : 'Alpha')]}})
+      return true
+    },
+  })
+  const months = page.locator('[data-view=months]')
+  await months.click()
+  await page.getByText('Alpha preview').waitFor()
+  pending = true
+  const started = page.waitForRequest('**/api/months')
+  const finished = page.waitForResponse('**/api/months')
+  await months.click()
+  await started
+  await socket.close({code:1008, reason:'session revoked'})
+  const list = page.locator('#records')
+  try {
+    await page.waitForFunction(() => document.querySelector('#workspace').hidden ||
+      document.querySelector('#lastSync').textContent.includes('中断'))
+    assert.equal(await list.textContent(), '')
+    assert.ok(await page.locator('#pair').isVisible())
+  } finally {
+    refresh()
+    await (await finished).finished()
+  }
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await list.textContent(), '')
+  assert.ok(await page.locator('#workspace').isHidden())
+  assert.equal(checks, 1)
+})
+
+test('ordinary disconnect still checks the phone session', async t => {
+  let socket, checks = 0
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    session: () => ++checks === 1 ? {authorized:true, csrf:'fixture'} : {authorized:false},
+    diaries: [{id:'test', title:'Alpha', preview:'Test', date:'2026-01-01'}],
+  })
+  await page.getByText('Alpha').waitFor()
+  await socket.close({code:1000})
+  await page.locator('#pair').waitFor()
+  assert.equal(checks, 2)
+  assert.equal(await page.locator('#records').textContent(), '')
+})
+
+test('R412: only matching ID and revision acknowledge a create or update', async t => {
+  const writes = []
+  let reply, id
+  const rev='a'.repeat(64), next='b'.repeat(64)
+  const page = await fixture(t, {
+    async handle(route, req, path) {
+      if (!['POST','PUT'].includes(req.method())) return false
+      const data = req.postDataJSON()
+      id ??= data.id
+      writes.push([req.method(), path, data])
+      await route.fulfill(reply(id))
+      return true
+    },
+  })
+  const body=page.locator('#editText'),title=page.locator('#editTitle'),status=page.locator('#editStatus'),save=page.locator('#saveEntry')
+  await title.fill('Fixture')
+  for(const method of ['POST','PUT']){
+    const text=method+' draft',revision=method==='POST'?rev:next
+    await body.fill(text)
+      const cases=[
+      [()=>({json:{revision}})], [id=>({json:{id}})], [()=>({json:{id:7,revision}})],
+      [id=>({json:{id:id+'x',revision}})], [id=>({json:{id,revision:7}})],
+      [id=>({json:{id,revision:'x'.repeat(64)}})], [()=>({body:'null',contentType:'application/json'})],
+      [()=>({status:403,json:{error:'session_revoked'}}),/保存失败/],
+      [()=>({status:409,json:{error:'stale_revision'}}),/编辑冲突/],
+    [id=>({json:{id,revision}}),/已保存至手机/]]
+      for(const [response,expected=/仅本浏览器未提交草稿.*未确认/] of cases){
+      reply=response
+      const count=writes.length
+      await save.click()
+      await page.waitForFunction(()=>!document.querySelector('#saveEntry').disabled)
+      const msg=await status.innerText()
+      assert.match(msg,expected)
+      if(response!==cases.at(-1)[0])assert.doesNotMatch(msg,/已保存/)
+      assert.equal(await body.inputValue(),text);assert.equal(await title.inputValue(),'Fixture')
+      assert.equal(writes.length,count+1)
+      assert.ok(id)
+      assert.deepEqual(writes.at(-1),[method,method==='POST'?'/api/diaries':'/api/diaries/'+id,{title:'Fixture',text,...(method==='POST'?{id}:{revision:rev})}])
+    }
+  }
+  await page.waitForTimeout(2200)
+  assert.equal(writes.length,20)
+})
+
+for (const mode of ['ok','fail','conflict']) {
+  test('R418: edits during update - '+mode, async t => {
+    const writes = []
+    const a={id:'a',revision:'a'.repeat(64),title:'Alpha',text:'Original',editable:true}
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const page = await fixture(t, {
+      diaries: [{...a, preview:a.text, date:'2026-01-01'}],
+      async handle(route, req, path) {
+        if (path !== '/api/diaries/a') return false
+        if (req.method() === 'GET') {
+          await route.fulfill({json:a})
+          return true
+        }
+        if (req.method() !== 'PUT') return false
+        writes.push(req.postDataJSON())
+        if (writes.length === 1) await gate
+        if (mode === 'conflict') await route.fulfill({status:409,json:{error:'stale_revision'}})
+        else if (mode === 'fail' && writes.length === 1) await route.fulfill({status:500,json:{error:'write_failed_no_ack'}})
+        else await route.fulfill({json:{id:'a',revision:(writes.length===1?'b':'c').repeat(64)}})
+        return true
+      },
+    })
+    await page.getByText('Alpha',{exact:true}).click()
+    await page.waitForFunction(()=>document.querySelector('#editText').value==='Original')
+    await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+    const body=page.locator('#editText'),status=page.locator('#editStatus'),save=page.locator('#saveEntry')
+    await body.fill('First')
+    await save.dblclick()
+    await page.keyboard.press('Control+s');await page.keyboard.press('Meta+s')
+    assert.ok(await save.isDisabled())
+    await body.fill('Latest')
+    await page.keyboard.press('Control+s')
+    await page.clock.runFor(2200);await page.waitForTimeout(80)
+    assert.equal(writes.length,1)
+    assert.equal(writes[0].text,'First')
+    assert.doesNotMatch(await status.innerText(),/已保存/)
+    release()
+    await status.filter({hasText:mode==='ok'?'新输入仍待保存':mode==='fail'?'保存失败':'编辑冲突'}).waitFor()
+    assert.equal(await body.inputValue(),'Latest')
+    assert.doesNotMatch(await status.innerText(),/已保存至手机/)
+    if(mode==='fail')await page.keyboard.press('Meta+s')
+    await page.clock.runFor(2200);await page.waitForTimeout(120)
+    if(mode==='conflict'){
+      assert.equal(writes.length,1,'no queued write against known stale revision')
+      assert.match(await status.innerText(),/编辑冲突/)
+    }else{
+      assert.equal(writes.length,2)
+      assert.equal(writes[1].revision,mode==='ok'?'b'.repeat(64):a.revision)
+      assert.equal(writes[1].text,'Latest')
+      assert.match(await status.innerText(),/已保存至手机/)
+    }
+    assert.equal(await body.inputValue(),'Latest')
+  })
+}
+
+for (const mode of ['normal','delayed','timeout-before','timeout-after','reject','failure','changed']) {
+  test('R440: create and retry - '+mode, async t => {
+    const posts = [], saved = new Map()
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const page = await fixture(t, {
+      async handle(route, req, path) {
+        if (path !== '/api/diaries' || req.method() !== 'POST') return false
+        const data = req.postDataJSON()
+        posts.push(data)
+        const first = posts.length === 1
+        if (mode === 'reject') await route.fulfill({status:403,json:{error:'csrf_required'}})
+        else if (mode === 'failure') await route.fulfill({status:422,json:{error:'invalid_payload'}})
+        else if (mode === 'timeout-before' && first) await route.abort('timedout')
+        else {
+          const prev = saved.get(data.id)
+          if (!prev) saved.set(data.id, data)
+          if (mode === 'delayed') await gate
+          if (prev && (prev.text !== data.text || prev.title !== data.title)) {
+            await route.fulfill({status:409,json:{error:'id_collision'}})
+          } else if (['timeout-after','changed'].includes(mode) && first) {
+            await route.abort('timedout')
+          } else {
+            await route.fulfill({json:{id:data.id,revision:'a'.repeat(64)}})
+          }
+        }
+        return true
+      },
+    })
+    const body=page.locator('#editText'),status=page.locator('#editStatus'),save=page.locator('#saveEntry')
+    await page.locator('#newEntry').click()
+    await body.fill('初稿')
+    const wait=async re=>status.filter({hasText:re}).waitFor()
+    if(mode==='delayed'){
+      await save.dblclick()
+      await page.keyboard.press('Control+s');await page.keyboard.press('Meta+s')
+      await page.waitForTimeout(2200)
+      assert.equal(posts.length,1);assert.ok(await save.isDisabled())
+      assert.doesNotMatch(await status.innerText(),/已保存/);release()
+    }else await save.click()
+    if(mode.startsWith('timeout')||mode==='changed'){
+      await wait(/未确认/)
+      assert.doesNotMatch(await status.innerText(),/已保存|保存失败/)
+      assert.equal(await body.inputValue(),'初稿')
+      assert.equal(saved.size,mode==='timeout-before'?0:1)
+      if(mode==='changed')await body.fill('修订')
+      await save.click()
+    }
+    if(mode==='changed'){
+      await wait(/冲突|id_collision/)
+      await body.fill('最新输入')
+      await page.waitForTimeout(2300)
+      assert.equal(posts.length,2,'must not automatically resubmit after collision')
+      assert.match(await status.innerText(),/冲突.*暂停/)
+      assert.equal(await body.inputValue(),'最新输入')
+      assert.equal(saved.get(posts[0].id).text,'初稿')
+      await body.fill('初稿');await save.click();await wait(/已保存至手机/)
+      assert.equal(posts.length,3)
+    }else if(['failure','reject'].includes(mode)){
+      await wait(/保存失败/)
+      assert.equal(await body.inputValue(),'初稿');assert.equal(saved.size,0)
+      assert.equal(posts.length,1)
+    }else{
+      await wait(/已保存至手机/)
+      assert.equal(posts.length,mode.startsWith('timeout')?2:1)
+      assert.equal(saved.size,1)
+    }
+    assert.ok(posts[0].id);assert.equal(new Set(posts.map(p=>p.id)).size,1)
+  })
+}
