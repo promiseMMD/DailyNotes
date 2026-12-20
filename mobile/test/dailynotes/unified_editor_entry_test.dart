@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -26,6 +27,56 @@ import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
+
+class _HeldDiaryWrites extends DiaryRepository {
+  _HeldDiaryWrites(super.database);
+  final insert = Completer<void>();
+  final update = Completer<void>();
+  int inserts = 0;
+  int updates = 0;
+
+  @override
+  Future<bool> insertADiaryIfAbsent(Diary diary) async {
+    inserts++;
+    await insert.future;
+    return super.insertADiaryIfAbsent(diary);
+  }
+
+  @override
+  Future<bool> updateADiaryIfCurrent({
+    required Diary newDiary,
+    required Diary expectedSnapshot,
+    IndexMode index = .inline,
+  }) async {
+    updates++;
+    await update.future;
+    return super.updateADiaryIfCurrent(
+      newDiary: newDiary,
+      expectedSnapshot: expectedSnapshot,
+      index: index,
+    );
+  }
+}
+
+class _ChangedBeforeReadback extends DiaryRepository {
+  _ChangedBeforeReadback(super.database);
+
+  @override
+  Future<bool> insertADiaryIfAbsent(Diary diary) async {
+    final inserted = await super.insertADiaryIfAbsent(diary);
+    if (inserted) {
+      final other = af.EditorState.blank(withInitialText: true);
+      await other.insertText(0, '另一份正文', path: [0]);
+      await insertADiary(
+        diary.copyWith(
+          content: DailyNotesDocumentEnvelope.encode(other.document),
+        ),
+      );
+      other.dispose();
+    }
+    return inserted;
+  }
+}
 
 class _ReadbackFailureRepository extends DiaryRepository {
   _ReadbackFailureRepository(super.database);
@@ -367,6 +418,13 @@ void main() {
     );
     expect(getIt<OpenDiaryRegistry>().snapshot(), hasLength(1));
     expect(getIt<OpenDiaryRegistry>().editingSnapshot(), hasLength(1));
+    final t = l10n.dailynotes;
+    await tester.tap(find.byTooltip(t.unsaved));
+    await tester.pumpAndSettle();
+    expect(find.text(t.diarySaveEmptyHint), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(await getIt<DiaryRepository>().getAllDiaries(), isEmpty);
     await canvasEditor.editorState.insertText(0, '路由测试', path: [0]);
     canvasEditor.editorState.selection = af.Selection.single(
       path: [0],
@@ -809,6 +867,134 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('DN-240 diary details track the latest edit and preserve focus', (
+    tester,
+  ) async {
+    await phone(tester);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final repository = _HeldDiaryWrites(db);
+    addTearDown(() async {
+      if (!repository.insert.isCompleted) repository.insert.complete();
+      if (!repository.update.isCompleted) repository.update.complete();
+      await db.close();
+    });
+    await tester.pumpWidget(app(RichDiaryPage(repository: repository)));
+    await tester.pumpAndSettle();
+    final canvas = tester.widget<DailyNotesDocumentCanvas>(
+      find.byType(DailyNotesDocumentCanvas),
+    );
+    final editor = canvas.editor;
+    final t = l10n.dailynotes;
+    canvas.focusNode.requestFocus();
+    await tester.pumpAndSettle();
+    await editor.insertText(0, '甲', path: [0]);
+    editor.selection = af.Selection.single(path: [0], startOffset: 1);
+    await tester.pump();
+    expect(canvas.focusNode.hasFocus, isTrue);
+    final cursor = editor.selection;
+    await tester.tap(find.byIcon(LucideIcons.clock));
+    await tester.pump();
+    expect(find.text(t.diarySaveQueuedHint), findsOneWidget);
+    expect(repository.inserts, 0);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.text(t.diarySaveWritingHint), findsOneWidget);
+    expect(repository.inserts, 1);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(canvas.focusNode.hasFocus, isTrue);
+    expect(editor.selection, cursor);
+    expect(DailyNotesDocumentEnvelope.plainText(editor.document), '甲');
+
+    await editor.insertText(1, '乙', path: [0]);
+    await tester.pump();
+    await tester.tap(find.byTooltip(t.saving));
+    await tester.pumpAndSettle();
+    repository.insert.complete();
+    await tester.pumpAndSettle();
+    expect(repository.updates, 1);
+    expect(find.text(t.diarySaveWritingHint), findsOneWidget);
+    expect(find.text(t.savedLocally), findsNothing);
+    final first = (await repository.getAllDiaries()).single;
+    expect(first.contentText, '甲');
+    repository.update.complete();
+    await tester.pumpAndSettle();
+    expect(find.text(t.diarySaveConfirmedHint), findsOneWidget);
+    expect(find.text(t.diarySaveScope), findsOneWidget);
+    final saved = (await repository.getAllDiaries()).single;
+    expect(saved.id, first.id);
+    expect(saved.contentText, '甲乙');
+    await tester.tap(find.text(l10n.common.close));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(t.savedLocally), findsOneWidget);
+    expect(canvas.focusNode.hasFocus, isTrue);
+    expect(repository.inserts, 1);
+    expect(repository.updates, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      app(
+        DailyNotesDiaryEntryGateway(
+          repository: repository,
+          diaryId: saved.id,
+          legacy: (_) => const Text('legacy'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(t.savedLocally));
+    await tester.pumpAndSettle();
+    expect(find.text(t.diarySaveConfirmedHint), findsOneWidget);
+    await tester.tap(find.text(l10n.common.close));
+    await tester.pumpAndSettle();
+    final reopened = tester.widget<DailyNotesDocumentCanvas>(
+      find.byType(DailyNotesDocumentCanvas),
+    );
+    expect(reopened.editor.editable, isFalse);
+    expect(reopened.focusNode.hasFocus, isFalse);
+    expect(
+      DailyNotesDocumentEnvelope.plainText(reopened.editor.document),
+      '甲乙',
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'DN-240 a different body on readback cannot confirm a diary save',
+    (tester) async {
+      await phone(tester);
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = _ChangedBeforeReadback(db);
+      await tester.pumpWidget(app(RichDiaryPage(repository: repository)));
+      await tester.pumpAndSettle();
+      final editor = tester
+          .widget<DailyNotesDocumentCanvas>(
+            find.byType(DailyNotesDocumentCanvas),
+          )
+          .editor;
+      final t = l10n.dailynotes;
+      await editor.insertText(0, '当前草稿', path: [0]);
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect((await repository.getAllDiaries()).single.contentText, '另一份正文');
+      expect(find.byTooltip(t.savedLocally), findsNothing);
+      expect(find.text(t.diarySaveUnconfirmed), findsOneWidget);
+      await tester.tap(find.byTooltip(t.diarySaveUnconfirmed));
+      await tester.pumpAndSettle();
+      expect(find.text(t.diarySaveUnconfirmedHint), findsOneWidget);
+      await tester.tap(find.text(l10n.common.close));
+      await tester.pumpAndSettle();
+      expect(find.text(t.diarySaveUnconfirmed), findsOneWidget);
+      await tester.tap(find.text(t.retry));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(t.savedLocally), findsNothing);
+      expect(DailyNotesDocumentEnvelope.plainText(editor.document), '当前草稿');
+      expect((await repository.getAllDiaries()).single.contentText, '另一份正文');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('diary reconciles a committed write after readback fails', (
     tester,
   ) async {
@@ -823,7 +1009,8 @@ void main() {
     await editor.insertText(0, '甲', path: [0]);
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpAndSettle();
-    expect(find.text(l10n.dailynotes.saveFailed), findsOneWidget);
+    expect(find.text(l10n.dailynotes.diarySaveUnconfirmed), findsOneWidget);
+    expect(find.byTooltip(l10n.dailynotes.savedLocally), findsNothing);
     await editor.insertText(1, '乙', path: [0]);
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpAndSettle();
@@ -831,6 +1018,8 @@ void main() {
     expect(diaries, hasLength(1));
     expect(diaries.single.contentText, '甲乙');
     expect(find.text(l10n.dailynotes.saveFailed), findsNothing);
+    expect(find.text(l10n.dailynotes.diarySaveUnconfirmed), findsNothing);
+    expect(find.byTooltip(l10n.dailynotes.savedLocally), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await db.close();
   });

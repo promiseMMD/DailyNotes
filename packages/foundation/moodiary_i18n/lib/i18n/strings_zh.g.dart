@@ -1878,6 +1878,33 @@ class Translations$dailynotes$zh {
 	/// zh: '保存失败，请重试'
 	String get saveFailed => '保存失败，请重试';
 
+	/// zh: '这篇新日记还没有写入本机。输入标题或正文后会自动保存。'
+	String get diarySaveEmptyHint => '这篇新日记还没有写入本机。输入标题或正文后会自动保存。';
+
+	/// zh: '最新修改还在编辑器中，稍后会自动写入本机。'
+	String get diarySaveQueuedHint => '最新修改还在编辑器中，稍后会自动写入本机。';
+
+	/// zh: '正在写入或核对本机记录，最新修改尚未确认。'
+	String get diarySaveWritingHint => '正在写入或核对本机记录，最新修改尚未确认。';
+
+	/// zh: '当前标题和正文已在本机确认保存。'
+	String get diarySaveConfirmedHint => '当前标题和正文已在本机确认保存。';
+
+	/// zh: '最新修改仍在编辑器中。请返回重试或导出，关闭应用可能丢失修改。'
+	String get diarySaveFailedHint => '最新修改仍在编辑器中。请返回重试或导出，关闭应用可能丢失修改。';
+
+	/// zh: '本机保存结果未确认'
+	String get diarySaveUnconfirmed => '本机保存结果未确认';
+
+	/// zh: '未能从本机核实这次保存。请保留当前页面，返回后可重试核对或导出内容。'
+	String get diarySaveUnconfirmedHint => '未能从本机核实这次保存。请保留当前页面，返回后可重试核对或导出内容。';
+
+	/// zh: '上次确认的本机版本修改于 {time}'
+	String diarySaveModified({required Object time}) => '上次确认的本机版本修改于 ${time}';
+
+	/// zh: '这里只显示本机日记状态，WebDAV 同步需另行手动操作。'
+	String get diarySaveScope => '这里只显示本机日记状态，WebDAV 同步需另行手动操作。';
+
 	/// zh: '笔记已在其他位置修改，当前内容未保存。请先复制或导出，再关闭并重新打开。'
 	String get noteRevisionConflict => '笔记已在其他位置修改，当前内容未保存。请先复制或导出，再关闭并重新打开。';
 

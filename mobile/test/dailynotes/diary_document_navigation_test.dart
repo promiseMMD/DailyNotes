@@ -304,6 +304,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(l10n.dailynotes.saveFailed), findsOneWidget);
     final before = jsonEncode(editor.document.toJson());
+    await tester.tap(find.byTooltip(l10n.dailynotes.saveFailed));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.dailynotes.diarySaveFailedHint), findsOneWidget);
+    await tester.tap(find.text(l10n.common.close));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.dailynotes.saveFailed), findsOneWidget);
+    expect(await repository.getAllDiaries(), isEmpty);
+    expect(jsonEncode(editor.document.toJson()), before);
     final heading = editor.document.root.children.first;
     await tester.tap(
       find.byKey(const ValueKey('diary-document-outline-button')),

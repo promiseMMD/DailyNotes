@@ -78,6 +78,27 @@ class RichDiaryPage extends StatefulWidget {
   State<RichDiaryPage> createState() => _RichDiaryPageState();
 }
 
+enum _DiarySaveStage {
+  empty,
+  queued,
+  writing,
+  saved,
+  failed,
+  unconfirmed;
+
+  String label(BuildContext context) {
+    final t = context.l10n.dailynotes;
+    return switch (this) {
+      empty => t.unsaved,
+      queued => t.saveQueued,
+      writing => t.saving,
+      saved => t.savedLocally,
+      failed => t.saveFailed,
+      unconfirmed => t.diarySaveUnconfirmed,
+    };
+  }
+}
+
 enum _DiaryDocumentAction {
   cursor,
   outline,
@@ -104,7 +125,9 @@ class _RichDiaryPageState extends State<RichDiaryPage>
   Future<void>? _pending;
   int _revision = 0;
   int _savedRevision = 0;
-  bool _failed = false;
+  _DiarySaveStage? _saveProblem;
+  bool get _failed => _saveProblem != null;
+  late final _saveDetails = ValueNotifier(_saveSnapshot);
   bool _allowPop = false;
   bool _leaving = false;
   bool _registered = false;
@@ -190,12 +213,91 @@ class _RichDiaryPageState extends State<RichDiaryPage>
     }
   }
 
+  _DiarySaveStage get _saveStage {
+    if (_pending != null) return .writing;
+    if (_saveProblem case final problem?) return problem;
+    if (_revision != _savedRevision) return .queued;
+    return _saved == null ? .empty : .saved;
+  }
+
+  ({_DiarySaveStage stage, DateTime? modified}) get _saveSnapshot =>
+      (stage: _saveStage, modified: _saved?.lastModified);
+
+  void _refreshSaveStatus() {
+    if (!mounted) return;
+    // The separate dialog route must follow the same autosave as the toolbar.
+    _saveDetails.value = _saveSnapshot;
+    setState(() {});
+  }
+
+  Future<void> _showSaveDetails() => showDialog<void>(
+    context: context,
+    requestFocus: false,
+    builder: (dialog) => ValueListenableBuilder(
+      valueListenable: _saveDetails,
+      builder: (context, snapshot, _) {
+        final t = context.l10n.dailynotes;
+        final hint = switch (snapshot.stage) {
+          _DiarySaveStage.empty => t.diarySaveEmptyHint,
+          _DiarySaveStage.queued => t.diarySaveQueuedHint,
+          _DiarySaveStage.writing => t.diarySaveWritingHint,
+          _DiarySaveStage.saved => t.diarySaveConfirmedHint,
+          _DiarySaveStage.failed => t.diarySaveFailedHint,
+          _DiarySaveStage.unconfirmed => t.diarySaveUnconfirmedHint,
+        };
+        final local = MaterialLocalizations.of(context);
+        return AlertDialog(
+          scrollable: true,
+          title: Semantics(
+            liveRegion: true,
+            child: Text(snapshot.stage.label(context)),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(hint),
+              if (snapshot.modified?.toLocal() case final time?) ...[
+                const SizedBox(height: 12),
+                Text(
+                  t.diarySaveModified(
+                    time: [
+                      local.formatShortDate(time),
+                      local.formatTimeOfDay(
+                        TimeOfDay.fromDateTime(time),
+                        alwaysUse24HourFormat:
+                            MediaQuery.alwaysUse24HourFormatOf(context),
+                      ),
+                    ].join(' '),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Text(t.diarySaveScope),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(context.l10n.common.close),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
   void _changed() {
     _revision++;
     _timer?.cancel();
     _timer = Timer(const Duration(milliseconds: 500), () => unawaited(_save()));
-    if (mounted) setState(() {});
+    _refreshSaveStatus();
   }
+
+  // The repository derives the search text. The ID, revision, rich document
+  // and all other persisted fields must still match the attempted write.
+  bool _matchesWrite(Diary stored, Diary attempted) =>
+      stored.copyWith(contentText: attempted.contentText) == attempted;
 
   Future<void> _save() async {
     final editor = _editor;
@@ -209,27 +311,23 @@ class _RichDiaryPageState extends State<RichDiaryPage>
     final revision = _revision;
     final done = Completer<void>();
     _pending = done.future;
-    if (mounted) setState(() {});
+    _refreshSaveStatus();
     var succeeded = false;
+    var checking = _unconfirmed != null;
     try {
       final pendingWrite = _unconfirmed;
       if (pendingWrite != null) {
         final observed = await widget.repository.getDiaryByBusinessId(
           pendingWrite.id,
         );
-        if (observed != null &&
-            observed.copyWith(
-                  lastModified: pendingWrite.lastModified,
-                  contentText: pendingWrite.contentText,
-                ) ==
-                pendingWrite) {
+        if (observed != null && _matchesWrite(observed, pendingWrite)) {
           _saved = observed;
           _base = observed;
           _savedRevision = _unconfirmedRevision!;
           _unconfirmed = null;
           _unconfirmedRevision = null;
           if (_revision == _savedRevision) {
-            _failed = false;
+            _saveProblem = null;
             return;
           }
         } else if ((_saved == null && observed == null) ||
@@ -242,6 +340,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
           throw StateError('diary_conflict');
         }
       }
+      checking = false;
       final title = _title.text;
       final content = DailyNotesDocumentEnvelope.encode(editor.document);
       final text = DailyNotesDocumentEnvelope.plainText(editor.document);
@@ -265,21 +364,24 @@ class _RichDiaryPageState extends State<RichDiaryPage>
               expectedSnapshot: previous,
             );
       if (!written) throw StateError('diary_conflict');
+      checking = true;
       final stored = await widget.repository.getDiaryByBusinessId(next.id);
-      if (stored == null) throw StateError('diary_not_readable');
+      if (stored == null || !_matchesWrite(stored, next)) {
+        throw StateError('diary_write_unconfirmed');
+      }
       _saved = stored;
       _base = stored;
       _savedRevision = revision;
       _unconfirmed = null;
       _unconfirmedRevision = null;
       succeeded = true;
-      if (_revision == revision) _failed = false;
+      if (_revision == revision) _saveProblem = null;
     } catch (_) {
-      _failed = true;
+      _saveProblem = checking ? .unconfirmed : .failed;
     } finally {
       _pending = null;
       done.complete();
-      if (mounted) setState(() {});
+      _refreshSaveStatus();
     }
     if (_revision != _savedRevision && succeeded) await _save();
   }
@@ -572,9 +674,8 @@ class _RichDiaryPageState extends State<RichDiaryPage>
         }
         FocusScope.of(context).unfocus();
         if (!_readingPositionSaved) {
-          final t = context.l10n.dailynotes;
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(_failed ? t.saveFailed : t.saving)),
+            SnackBar(content: Text(_saveStage.label(context))),
           );
           return;
         }
@@ -589,10 +690,9 @@ class _RichDiaryPageState extends State<RichDiaryPage>
           ),
         );
         if (!mounted || updated == null || !identical(current, _saved)) return;
-        setState(() {
-          _base = updated;
-          _saved = updated;
-        });
+        _base = updated;
+        _saved = updated;
+        _refreshSaveStatus();
       case _DiaryDocumentAction.archive:
       case _DiaryDocumentAction.unarchive:
         if (!mounted ||
@@ -697,6 +797,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _outlineNavigation.dispose();
+    _saveDetails.dispose();
     _timer?.cancel();
     _changes?.cancel();
     _title.dispose();
@@ -715,13 +816,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
     final t = context.l10n.dailynotes;
     final editor = _editor;
     final actionsEnabled = !_leaving && !_allowPop;
-    final status = _failed
-        ? t.saveFailed
-        : _pending != null || _revision != _savedRevision
-        ? context.l10n.diary.saving
-        : _saved == null
-        ? t.unsaved
-        : t.savedLocally;
+    final status = _saveStage;
     return PopScope(
       canPop: _allowPop,
       onPopInvokedWithResult: (didPop, _) {
@@ -748,19 +843,17 @@ class _RichDiaryPageState extends State<RichDiaryPage>
               ),
             if (editor != null)
               IconButton(
-                tooltip: status,
-                icon: Icon(
-                  _failed
-                      ? LucideIcons.circleAlert
-                      : _pending != null || _revision != _savedRevision
-                      ? LucideIcons.clock
-                      : _saved == null
-                      ? LucideIcons.circle
-                      : LucideIcons.circleCheck,
-                ),
-                onPressed: () =>
-                    ScaffoldMessenger.of(context)
-                        .showSnackBar(SnackBar(content: Text(status))),
+                key: const ValueKey('diary-save-status'),
+                tooltip: status.label(context),
+                icon: Icon(switch (status) {
+                  _DiarySaveStage.failed ||
+                  _DiarySaveStage.unconfirmed => LucideIcons.circleAlert,
+                  _DiarySaveStage.writing ||
+                  _DiarySaveStage.queued => LucideIcons.clock,
+                  _DiarySaveStage.empty => LucideIcons.circle,
+                  _DiarySaveStage.saved => LucideIcons.circleCheck,
+                }),
+                onPressed: actionsEnabled ? _showSaveDetails : null,
               ),
             if (editor != null)
               IconButton(
@@ -814,7 +907,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                         padding: const EdgeInsets.all(8),
                         child: Row(
                           children: [
-                            Expanded(child: Text(t.saveFailed)),
+                            Expanded(child: Text(_saveProblem!.label(context))),
                             TextButton(onPressed: _save, child: Text(t.retry)),
                             IconButton(
                               key: const ValueKey('diary-emergency-export'),

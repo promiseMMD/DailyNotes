@@ -683,6 +683,15 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get saving => 'Saving…';
 	@override String get savedLocally => 'Saved locally';
 	@override String get saveFailed => 'Could not save. Please retry.';
+	@override String get diarySaveEmptyHint => 'This new diary entry is not on this device yet. Enter a title or body to start autosaving.';
+	@override String get diarySaveQueuedHint => 'Your latest changes are in the editor and queued for autosave.';
+	@override String get diarySaveWritingHint => 'Writing or checking the local entry. Your latest changes are not yet confirmed.';
+	@override String get diarySaveConfirmedHint => 'The current title and body have been confirmed on this device.';
+	@override String get diarySaveFailedHint => 'Your edits are still in the editor. Go back to retry or export them before closing the app.';
+	@override String get diarySaveUnconfirmed => 'Local save unconfirmed';
+	@override String get diarySaveUnconfirmedHint => 'The local copy could not be verified. Keep this entry open and go back to retry verification or export your edits.';
+	@override String diarySaveModified({required Object time}) => 'Last confirmed local version modified ${time}';
+	@override String get diarySaveScope => 'This status covers the local entry only. WebDAV sync is a separate manual action.';
 	@override String get noteRevisionConflict => 'This note changed elsewhere. Your current changes are not saved. Copy or export them before closing and reopening the note.';
 	@override String get noteDeleteConflict => 'This note changed elsewhere, so it was not deleted. Reopen it to review the changes.';
 	@override String get noteDeletedWithDraft => 'The note was moved to the trash, but edits made during deletion are not saved. Copy or export the current content first.';
