@@ -356,6 +356,158 @@ void main() {
     await expectTabAndUnmount(tester, 0, action);
   });
 
+  testWidgets(
+    'DN-004 classify a saved ordinary diary and find its tags after reopening',
+    (tester) async {
+      final categories = getIt<CategoryRepository>();
+      final field = Category.create(categoryName: '野外记录');
+      final other = Category.create(categoryName: '暂用分类');
+      await tester.runAsync(() async {
+        await categories.insertACategory(field);
+        await categories.insertACategory(other);
+      });
+      await mount(tester, size: const Size(360, 780));
+      final labels = l10n.dailynotes;
+      const title = '河岸观测';
+      final more = find.byKey(const ValueKey('diary-document-more'));
+      final category = find.byKey(
+        const ValueKey('diary-classification-category'),
+      );
+      final tag = find.byKey(const ValueKey('diary-classification-tag'));
+      final save = find.byKey(const ValueKey('diary-classification-save'));
+      final diaryTitle = find.descendant(
+        of: find.byKey(const ValueKey('diary-document-header')),
+        matching: find.byType(TextField),
+      );
+      Future<void> waitFor(Finder target) async {
+        for (var i = 0; i < 60 && target.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(target, findsOneWidget);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> organize() async {
+        await tap(more);
+        final entry = find.widgetWithText(SimpleDialogOption, '分类与标签');
+        expect(entry, findsOneWidget);
+        await tap(entry);
+        await waitFor(category);
+      }
+
+      Future<void> addTag(String value) async {
+        await tester.enterText(tag, value);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+      }
+
+      Future<Diary> read() async =>
+          (await tester.runAsync(diaries.getAllDiaries))!.single;
+
+      await tapAction(tester, l10n.app.homePageAddDiaryButton);
+      await tester.enterText(diaryTitle, title);
+      final editor = tester.widget<af.AppFlowyEditor>(
+        find.byType(af.AppFlowyEditor),
+      );
+      await editor.editorState.insertText(0, '雨后的水位', path: [0]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await waitFor(find.byTooltip(labels.savedLocally));
+      final before = await read();
+      expect(before.categoryId, isNull);
+      await organize();
+      await tap(category);
+      await waitFor(find.text(field.categoryName));
+      await tap(find.text(field.categoryName));
+      await addTag('__moodiary_mod_topic_v1');
+      expect(find.text(labels.diaryClassificationReserved), findsOneWidget);
+      await addTag('水位');
+      await addTag('水位');
+      expect(find.text(labels.diaryClassificationDuplicate), findsOneWidget);
+      await addTag('雨后');
+      await tester.binding.handlePopRoute();
+      await waitFor(find.text(labels.keepEditing));
+      await tap(find.text(labels.keepEditing));
+      expect(await read(), before);
+      expect(find.text('水位'), findsOneWidget);
+      await tap(save);
+      await waitFor(more);
+      final classified = await read();
+      expect(
+        classified,
+        before.copyWith(
+          categoryId: field.id,
+          tags: ['水位', '雨后'],
+          lastModified: classified.lastModified,
+        ),
+      );
+      expect(classified.lastModified.isAfter(before.lastModified), isTrue);
+
+      // The open document must now save against the new snapshot.
+      await tester.enterText(diaryTitle, '河岸观测二');
+      await tester.pump(const Duration(milliseconds: 600));
+      await waitFor(find.byTooltip(labels.savedLocally));
+      await tester.binding.handlePopRoute();
+      await waitFor(find.text('河岸观测二'));
+      await tap(find.text('河岸观测二'));
+      await waitFor(more);
+      expect(
+        tester.widget<RichDiaryPage>(find.byType(RichDiaryPage)).diary!.id,
+        before.id,
+      );
+      await organize();
+      expect(find.text(field.categoryName), findsOneWidget);
+      expect(find.text('水位'), findsOneWidget);
+      expect(find.text('雨后'), findsOneWidget);
+      expect(tag, findsNothing);
+      expect(save, findsNothing);
+      await tester.binding.handlePopRoute();
+      await waitFor(more);
+      await tap(find.byTooltip(labels.unlockEditing));
+      await organize();
+      await tap(category);
+      await waitFor(find.text(other.categoryName));
+      await tap(find.text(other.categoryName));
+      await tap(find.byKey(const ValueKey('diary-classification-remove-0')));
+      final prior = await read();
+      expect(
+        await tester.runAsync(() => categories.deleteACategory(other.id)),
+        isTrue,
+      );
+      await tap(save);
+      await waitFor(find.byKey(const ValueKey('diary-classification-error')));
+      expect(await read(), prior);
+      expect(find.text('雨后'), findsOneWidget);
+      expect(find.text('水位'), findsNothing);
+      await tap(category);
+      await waitFor(find.text(l10n.editor.noCategory));
+      await tap(find.text(l10n.editor.noCategory));
+      await tap(save);
+      await waitFor(more);
+      final after = await read();
+      expect(
+        after,
+        prior.copyWith(
+          categoryId: null,
+          tags: ['雨后'],
+          lastModified: after.lastModified,
+        ),
+      );
+      expect(after.id, before.id);
+      expect(after.content, before.content);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('diary search drops a saved non-match and keeps its date filter', (
     tester,
   ) async {

@@ -614,6 +614,14 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get newNote => 'New note';
 	@override String get noteTitle => 'Title (optional)';
 	@override String get noteBodyHint => 'Start writing here…';
+	@override String get diaryClassification => 'Category and tags';
+	@override String get diaryPrimaryCategory => 'Primary category';
+	@override String get diaryClassificationLocked => 'Go back to the diary and unlock editing to make changes.';
+	@override String get diaryClassificationNoTags => 'No tags';
+	@override String get diaryClassificationStale => 'Not saved. The diary has changed or the category is unavailable. Check your selection.';
+	@override String diaryClassificationRemoveTag({required Object tag}) => 'Remove tag “${tag}”';
+	@override String get diaryClassificationReserved => 'This name is reserved. Choose a different tag.';
+	@override String get diaryClassificationDuplicate => 'This tag already exists.';
 	@override String get noteTags => 'Tags';
 	@override String get tagsHint => 'Separate tags with commas';
 	@override String get noNotes => 'No notes yet';

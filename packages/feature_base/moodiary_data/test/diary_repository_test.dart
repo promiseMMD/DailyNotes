@@ -722,6 +722,62 @@ void main() {
       expect([...page1, ...page2].map((d) => d.id), fromDb.map((d) => d.id));
     });
 
+    test(
+      'DN-004 stale classification cannot overwrite the current diary',
+      () async {
+        const pin = '__moodiary_mod_pin_v1';
+        await repo.insertADiary(makeDiary('one', '正文', tags: [pin, '原标签']));
+        final before = (await repo.getDiaryByBusinessId('one'))!;
+        final edited = await repo.classifyOrdinaryDiary(
+          expected: before,
+          categoryId: null,
+          tags: [pin, '已更改'],
+        );
+        expect(edited!.tags, [pin, '已更改']);
+        expect(
+          await repo.classifyOrdinaryDiary(
+            expected: before,
+            categoryId: null,
+            tags: [pin, '迟到的更改'],
+          ),
+          isNull,
+        );
+        await expectLater(
+          repo.classifyOrdinaryDiary(
+            expected: edited,
+            categoryId: null,
+            tags: ['已更改'],
+          ),
+          throwsArgumentError,
+        );
+        expect(await repo.getDiaryByBusinessId('one'), edited);
+      },
+    );
+
+    test('DN-019 a failed tag insert rolls back the category change', () async {
+      final category = Category.create(categoryName: '观测');
+      await CategoryRepository(db).insertACategory(category);
+      await repo.insertADiary(makeDiary('one', '正文', tags: ['原标签']));
+      final before = (await repo.getDiaryByBusinessId('one'))!;
+      await db.customStatement(
+        "CREATE TEMP TRIGGER reject_tag BEFORE INSERT ON diary_tags "
+        "WHEN NEW.tag = '拒绝' BEGIN SELECT RAISE(ABORT, 'test'); END",
+      );
+      try {
+        await expectLater(
+          repo.classifyOrdinaryDiary(
+            expected: before,
+            categoryId: category.id,
+            tags: ['部分', '拒绝'],
+          ),
+          throwsA(isA<Exception>()),
+        );
+        expect(await repo.getDiaryByBusinessId('one'), before);
+      } finally {
+        await db.customStatement('DROP TRIGGER reject_tag');
+      }
+    });
+
     test('未分类过滤与分类计数', () async {
       await repo.insertDiaries([
         makeDiary('a', '一', categoryId: 'c1'),

@@ -1671,6 +1671,30 @@ class Translations$dailynotes$zh {
 	/// zh: '从这里开始记录……'
 	String get noteBodyHint => '从这里开始记录……';
 
+	/// zh: '分类与标签'
+	String get diaryClassification => '分类与标签';
+
+	/// zh: '主分类'
+	String get diaryPrimaryCategory => '主分类';
+
+	/// zh: '如需更改，请返回日记并解锁编辑。'
+	String get diaryClassificationLocked => '如需更改，请返回日记并解锁编辑。';
+
+	/// zh: '暂无标签'
+	String get diaryClassificationNoTags => '暂无标签';
+
+	/// zh: '未保存。日记已变更或所选分类已不可用，请重新核对。'
+	String get diaryClassificationStale => '未保存。日记已变更或所选分类已不可用，请重新核对。';
+
+	/// zh: '移除标签“{tag}”'
+	String diaryClassificationRemoveTag({required Object tag}) => '移除标签“${tag}”';
+
+	/// zh: '该名称由系统保留，请换一个标签名。'
+	String get diaryClassificationReserved => '该名称由系统保留，请换一个标签名。';
+
+	/// zh: '已有这个标签。'
+	String get diaryClassificationDuplicate => '已有这个标签。';
+
 	/// zh: '标签'
 	String get noteTags => '标签';
 

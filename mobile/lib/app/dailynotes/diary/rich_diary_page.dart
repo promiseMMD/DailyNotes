@@ -11,6 +11,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
+import '../../home/mod_continuous.dart' show ModDiary;
 import '../editor/document_canvas.dart';
 import '../editor/document_editor_back_controller.dart';
 import '../editor/document_envelope.dart';
@@ -24,6 +25,7 @@ import '../notes/rich_note_outline.dart';
 import '../recovery/emergency_document_exporter.dart';
 import '../recovery/emergency_note_export.dart';
 import 'diary_archive_action.dart';
+import 'diary_classification_page.dart';
 
 String _cursorKey(Diary diary) => 'dailynotes.diaryCursor.v1.${diary.id}';
 
@@ -76,7 +78,14 @@ class RichDiaryPage extends StatefulWidget {
   State<RichDiaryPage> createState() => _RichDiaryPageState();
 }
 
-enum _DiaryDocumentAction { cursor, outline, bookmarks, archive, unarchive }
+enum _DiaryDocumentAction {
+  cursor,
+  outline,
+  bookmarks,
+  classification,
+  archive,
+  unarchive,
+}
 
 class _RichDiaryPageState extends State<RichDiaryPage>
     with WidgetsBindingObserver {
@@ -491,6 +500,14 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                 Navigator.pop(dialog, _DiaryDocumentAction.bookmarks),
             child: Text(context.l10n.dailynotes.documentBookmarks),
           ),
+          if (diary != null &&
+              diary.show &&
+              !ModDiary.hideFromOrdinaryList(diary))
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.pop(dialog, _DiaryDocumentAction.classification),
+              child: Text(context.l10n.dailynotes.diaryClassification),
+            ),
           if (cursorCheck != null)
             FutureBuilder<bool>(
               future: cursorCheck,
@@ -544,6 +561,38 @@ class _RichDiaryPageState extends State<RichDiaryPage>
         await _openOutline(editor);
       case _DiaryDocumentAction.bookmarks:
         await _openBookmarks(editor);
+      case _DiaryDocumentAction.classification:
+        if (!mounted ||
+            _leaving ||
+            _allowPop ||
+            _archiving ||
+            editor.isDisposed ||
+            ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
+        FocusScope.of(context).unfocus();
+        if (!_readingPositionSaved) {
+          final t = context.l10n.dailynotes;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(_failed ? t.saveFailed : t.saving)),
+          );
+          return;
+        }
+        final current = _saved!;
+        final updated = await Navigator.of(context).push<Diary>(
+          MaterialPageRoute(
+            builder: (_) => DiaryClassificationPage(
+              diary: current,
+              repository: widget.repository,
+              editable: _editing && editor.editable,
+            ),
+          ),
+        );
+        if (!mounted || updated == null || !identical(current, _saved)) return;
+        setState(() {
+          _base = updated;
+          _saved = updated;
+        });
       case _DiaryDocumentAction.archive:
       case _DiaryDocumentAction.unarchive:
         if (!mounted ||

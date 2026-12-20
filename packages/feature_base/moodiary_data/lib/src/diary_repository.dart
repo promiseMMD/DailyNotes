@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
 import 'package:drift/extensions/fts5.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:injectable/injectable.dart';
 import 'package:moodiary_files/moodiary_files.dart';
 import 'package:moodiary_models/moodiary_models.dart';
@@ -174,12 +175,14 @@ class DiaryRepository {
               name: Value(mediaNames[names[i]]),
             ),
       ]);
-      b.insertAll(_db.diaryTags, [
-        for (var i = 0; i < d.tags.length; i++)
-          DiaryTagsCompanion.insert(diaryId: d.id, seq: i, tag: d.tags[i]),
-      ]);
+      b.insertAll(_db.diaryTags, _tagRows(d));
     });
   }
+
+  static List<DiaryTagsCompanion> _tagRows(Diary d) => [
+    for (var i = 0; i < d.tags.length; i++)
+      DiaryTagsCompanion.insert(diaryId: d.id, seq: i, tag: d.tags[i]),
+  ];
 
   Future<void> _applyLinks(String id, List<String> links) async {
     await (_db.delete(_db.diaryLinks)..where((l) => l.srcId.equals(id))).go();
@@ -584,6 +587,59 @@ class DiaryRepository {
     ).get())
       row.read<String>('diary_id'),
   };
+
+  static bool isInternalTag(String tag) => tag.startsWith('__moodiary_mod_');
+
+  /// Only change classification. A body save would re-encode old documents
+  /// and replace unrelated media and derived data.
+  Future<Diary?> classifyOrdinaryDiary({
+    required Diary expected,
+    required String? categoryId,
+    required List<String> tags,
+  }) async {
+    final next = expected.copyWith(
+      categoryId: categoryId,
+      tags: List<String>.unmodifiable(tags),
+    );
+    // Internal markers carry record identity and ordering, not user labels.
+    if (!listEquals(
+      expected.tags.where(isInternalTag).toList(),
+      next.tags.where(isInternalTag).toList(),
+    )) {
+      throw ArgumentError('reserved_diary_tag');
+    }
+    final saved = await _db.transaction<Diary?>(() async {
+      final row =
+          await (_visible()..where((d) => d.id.equals(expected.id) & _ordinary))
+              .getSingleOrNull();
+      if (await _assembleOne(row) != expected) return null;
+      if (categoryId != null) {
+        final target = await (_db.select(
+          _db.categories,
+        )..where((c) => c.id.equals(categoryId))).getSingleOrNull();
+        if (target == null) return null;
+      }
+      if (next == expected) return expected;
+      final updated = touched(next);
+      await (_db.update(
+        _db.diaries,
+      )..where((d) => d.id.equals(updated.id))).write(
+        DiariesCompanion(
+          categoryId: Value(categoryId),
+          lastModified: Value(dbTime(updated.lastModified)),
+        ),
+      );
+      if (!listEquals(expected.tags, next.tags)) {
+        await (_db.delete(
+          _db.diaryTags,
+        )..where((t) => t.diaryId.equals(updated.id))).go();
+        await _db.batch((b) => b.insertAll(_db.diaryTags, _tagRows(updated)));
+      }
+      return updated;
+    });
+    if (saved != null && saved != expected) _events.add(DiaryUpdated(saved));
+    return saved;
+  }
 
   /// This is an organization change. The diary and its sync metadata are left
   /// untouched, and the archive timestamp is deliberately absent.
