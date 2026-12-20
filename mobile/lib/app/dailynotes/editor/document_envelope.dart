@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 
 import '../data/rich_document_guard.dart';
+import 'document_limits.dart';
 
 /// Stores the complete AppFlowy document as the authority inside a versioned
 /// Tiptap-compatible container. The Tiptap paragraphs are a search/list
@@ -11,9 +12,9 @@ class DailyNotesDocumentEnvelope {
   static const nativeKey = 'dailyNotesAppFlowy';
   // This is a local storage guard, independent from the smaller LAN request
   // limit. The envelope includes both the native document and search text.
-  static const maxBytes = 2 * 1024 * 1024;
-  static const maxNodes = 4000;
-  static const maxDepth = 64;
+  static const maxBytes = DocumentLimits.maxBytes;
+  static const maxNodes = DocumentLimits.maxNodes;
+  static const maxDepth = DocumentLimits.maxDepth;
 
   static List<Map<String, Object?>> _projection(af.Document document) {
     final result = <Map<String, Object?>>[];
@@ -49,31 +50,9 @@ class DailyNotesDocumentEnvelope {
           })
           .join('\n');
 
-  static void _limit(Object? value, [int depth = 0, List<int>? counter]) {
-    final count = counter ?? [0];
-    if (depth > maxDepth || ++count[0] > maxNodes * 12) {
-      throw const FormatException('document_too_complex');
-    }
-    if (value is Map) {
-      for (final entry in value.entries) {
-        if (entry.key is! String) throw const FormatException('invalid_key');
-        _limit(entry.value, depth + 1, count);
-      }
-    } else if (value is List) {
-      for (final item in value) {
-        _limit(item, depth + 1, count);
-      }
-    } else if (value != null &&
-        value is! String &&
-        value is! num &&
-        value is! bool) {
-      throw const FormatException('invalid_value');
-    }
-  }
-
   static String encode(af.Document document) {
     final native = document.toJson();
-    _limit(native);
+    DocumentLimits.check(native);
     validateRichDocument(jsonEncode(native));
     final encoded = jsonEncode({
       'type': 'doc',
@@ -107,7 +86,7 @@ class DailyNotesDocumentEnvelope {
       throw const FormatException('document_too_large');
     }
     final root = jsonDecode(raw);
-    _limit(root);
+    DocumentLimits.check(root);
     if (root is! Map<String, dynamic> || root['type'] != 'doc') {
       throw const FormatException('invalid_document');
     }

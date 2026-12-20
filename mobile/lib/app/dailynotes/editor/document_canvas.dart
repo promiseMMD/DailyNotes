@@ -51,7 +51,7 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
     this.readingPositionCanStore,
     this.metadataSaveController,
     this.outlineNavigation,
-    this.enableSimpleTablePreview = false,
+    this.tableMode = DocumentTableMode.disabled,
     this.enableClipboardPreview = false,
     this.enableSelectionPaste = false,
     this.preserveAaLinkKeyboard = false,
@@ -79,8 +79,8 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
   final DocumentMetadataSaveController? metadataSaveController;
   final DocumentOutlineNavigation? outlineNavigation;
 
-  /// Enables an experimental, non-persistent table in the isolated preview.
-  final bool enableSimpleTablePreview;
+  /// Formal notes edit cell text only. Structural actions are preview-only.
+  final DocumentTableMode tableMode;
 
   /// Enables experimental clipboard controls only on a disposable canvas.
   final bool enableClipboardPreview;
@@ -127,7 +127,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
   @override
   void didUpdateWidget(covariant DailyNotesDocumentCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.enableSimpleTablePreview != widget.enableSimpleTablePreview) {
+    if (oldWidget.tableMode != widget.tableMode) {
       _detachKeyboardGuard();
     }
     if (!identical(oldWidget.editor, widget.editor)) {
@@ -258,7 +258,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       _detachKeyboardGuard();
       keyboard?.registerInterceptor(_toggleEditGuard);
       keyboard?.registerInterceptor(_leafGuard);
-      if (widget.enableSimpleTablePreview) {
+      if (widget.tableMode.enabled) {
         keyboard?.registerInterceptor(_tablePreviewGuard);
       }
       _guardedKeyboard = keyboard;
@@ -423,7 +423,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       editor: widget.editor,
       focusNode: widget.focusNode,
       editable: widget.editable,
-      enableSimpleTablePreview: widget.enableSimpleTablePreview,
+      tableMode: widget.tableMode,
       enableClipboardPreview: widget.enableClipboardPreview,
       enableSelectionPaste: widget.enableSelectionPaste,
       preserveAaLinkKeyboard: widget.preserveAaLinkKeyboard,
@@ -443,19 +443,20 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
         },
         child: af.AppFlowyEditor(
           // The upstream renderer is created in initState. Recreate it when
-          // this preview-only builder set changes for the same editor state.
-          key: ValueKey(widget.enableSimpleTablePreview),
+          // the table builder set changes for the same editor state.
+          key: ValueKey(widget.tableMode),
           editorState: widget.editor,
           blockComponentBuilders: {
             ...af.standardBlockComponentBuilderMap,
             DocumentToggleKeys.type: DocumentToggleBuilder(_folds),
             DocumentCalloutKeys.type: DocumentCalloutBuilder(),
             DocumentCodeKeys.type: DocumentCodeBuilder(),
-            if (widget.enableSimpleTablePreview)
-              ...simpleTablePreviewBuilders(
+            if (widget.tableMode.enabled)
+              ...simpleTableBuilders(
                 context,
                 widget.editor,
                 _showTableActionFailed,
+                allowStructure: widget.tableMode == DocumentTableMode.preview,
                 focusNode: widget.focusNode,
               ),
           },
@@ -470,7 +471,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
                 ),
               ),
             ])
-              if (widget.enableSimpleTablePreview)
+              if (widget.tableMode.enabled)
                 _tablePreviewGuard.protectCharacterShortcut(
                   _leafGuard.protectCharacterShortcut(shortcut),
                 )
@@ -478,7 +479,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
                 _leafGuard.protectCharacterShortcut(shortcut),
           ],
           commandShortcutEvents: [
-            if (widget.enableSimpleTablePreview)
+            if (widget.tableMode.enabled)
               ..._tablePreviewGuard.shortcuts(),
             ..._leafGuard.shortcuts(),
             documentToggleHeadingBackspace,
@@ -487,12 +488,12 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
             documentVisibleCopyShortcut(
               folds: _folds,
               onFailure: _showCopyFailed,
-              allowSimpleTableCell: widget.enableSimpleTablePreview,
+              allowSimpleTableCell: widget.tableMode.enabled,
             ),
             ...documentVisibleStyleShortcuts(
               folds: _folds,
               onBlocked: _showToggleEditBlocked,
-              allowSimpleTableCell: widget.enableSimpleTablePreview,
+              allowSimpleTableCell: widget.tableMode.enabled,
             ),
             documentSafeConvertToParagraph,
             ...af.standardCommandShortcutEvents,

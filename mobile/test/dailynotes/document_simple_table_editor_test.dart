@@ -10,12 +10,15 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/data/rich_document_guard.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_canvas.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_recovery_view.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_simple_table.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_simple_table_preview_guard.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_visible_text.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/appflowy_preview_page.dart';
+import 'package:moodiary_mobile/app/dailynotes/notes/rich_note_editor_page.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
@@ -57,6 +60,234 @@ void main() {
     await tester.drag(find.byType(ListView).last, const Offset(0, -650));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('DN-200 note table cells survive two saves and locked reopens', (
+    tester,
+  ) async {
+    await phone(tester);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var store = DailyNotesStore(db);
+    await store.open();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    DailyNotesDocumentCanvas canvas() =>
+        tester.widget(find.byType(DailyNotesDocumentCanvas));
+    af.Node table() => canvas().editor.document.root.children.first;
+    af.Node cell(int row, int column) => table().children[row].children[column];
+    String text(int row, int column) =>
+        cell(row, column).children.single.delta!.toPlainText();
+
+    Future<void> enter(int row, int column, String message) async {
+      await tester.tap(find.byKey(cell(row, column).key));
+      await tester.pumpAndSettle();
+      expect(canvas().editor.selection!.start.path, [0, row, column, 0]);
+      expect(tester.testTextInput.isRegistered, isTrue);
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: ' $message',
+          selection: TextSelection.collapsed(offset: message.length + 1),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pumpAndSettle();
+      expect(text(row, column), message);
+    }
+
+    Future<void> reopen(String id) async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      store = DailyNotesStore(db);
+      await store.open();
+      final note = store.notes.single;
+      expect(note.id, id);
+      expect(note.body, contains('早餐'));
+      expect(note.body, contains('苹果🍎'));
+      await tester.pumpWidget(
+        app(RichNoteEditorPage(store: store, note: note)),
+      );
+      await tester.pumpAndSettle();
+      expect(canvas().editable, isFalse);
+      expect(find.byKey(const ValueKey('rich-toolbar-insert')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('simple-table-preview-add-row')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('simple-table-preview-add-column')),
+        findsNothing,
+      );
+      expect(inspectDocumentSimpleTable(table()), (rows: 2, columns: 2));
+      expect(text(0, 0), '早餐');
+      expect(text(0, 1), '苹果🍎');
+      expect(find.byKey(cell(0, 1).key), findsOneWidget);
+      expect(
+        canvas().editor.document.root.children.last.type,
+        af.ParagraphBlockKeys.type,
+      );
+      final revision = note.storageRevision;
+      await tester.tap(find.byKey(cell(0, 0).key));
+      await tester.pumpAndSettle();
+      expect(canvas().editor.editable, isFalse);
+      expect(store.notes.single.storageRevision, revision);
+    }
+
+    await tester.pumpWidget(app(RichNoteEditorPage(store: store)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-insert')));
+    await tester.pumpAndSettle();
+    final item = find.byKey(const ValueKey('rich-insert-simpleTable'));
+    expect(item, findsOneWidget);
+    expect(
+      find.descendant(of: item, matching: find.text('表格')),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(item);
+    await tester.pumpAndSettle();
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    expect(canvas().editor.selection!.start.path, [0, 0, 0, 0]);
+    await enter(0, 0, '早餐');
+    await enter(0, 1, '苹果🍎');
+    expect(
+      find.byKey(const ValueKey('simple-table-preview-row-menu-0')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('simple-table-preview-add-row')),
+      findsNothing,
+    );
+    final saved = store.notes.single;
+    await reopen(saved.id);
+    await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+    await tester.pumpAndSettle();
+    await enter(1, 1, '茶');
+    expect(
+      store.notes.single.storageRevision,
+      greaterThan(saved.storageRevision!),
+    );
+    await reopen(saved.id);
+    expect(text(1, 0), '');
+    expect(text(1, 1), '茶');
+  });
+
+  test(
+    'only native note grids with intact text and supported cells can be saved',
+    () {
+      final table = createDocumentSimpleTable();
+      table.children.first.children.first.children.single.updateAttributes({
+        af.blockComponentDelta:
+            (af.Delta()..insert(
+                  '甲',
+                  attributes: {af.AppFlowyRichTextKeys.bold: true},
+                ))
+                .toJson(),
+      });
+      final document = af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(text: '前文'),
+            table,
+            af.paragraphNode(text: '后文'),
+          ],
+        ),
+      );
+      addTearDown(document.dispose);
+      final raw = jsonEncode(document.toJson());
+      const text = '前文\n甲\n\n\n\n后文';
+      expect(validateRichNoteDocument(raw, text), jsonDecode(raw));
+      expect(() => validateRichNoteDocument(raw, '旧摘要'), throwsFormatException);
+      expect(() => validateRichDocument(raw), throwsFormatException);
+      expect(
+        () => DailyNotesDocumentEnvelope.encode(document),
+        throwsFormatException,
+      );
+
+      void rejected(void Function(Map grid) change) {
+        final copy = jsonDecode(raw);
+        change(copy['document']['children'][1] as Map);
+        expect(
+          () => validateRichNoteDocument(jsonEncode(copy), text),
+          throwsFormatException,
+        );
+      }
+
+      rejected((grid) => grid['children'].removeLast());
+      rejected(
+        (grid) => grid['data'][DocumentSimpleTableKeys.headerColumn] = true,
+      );
+      rejected((grid) => grid['children'][0]['future'] = true);
+      rejected(
+        (grid) => grid['children'][0]['children'][1]['children'].clear(),
+      );
+      rejected((grid) {
+        final cell = grid['children'][0]['children'][0];
+        cell['children'][0]['data']['delta'][0]['attributes']['future'] = true;
+      });
+      final huge = jsonDecode(raw);
+      huge['document']['children'].addAll(
+        List.filled(DailyNotesDocumentEnvelope.maxNodes, {'type': 'divider'}),
+      );
+      expect(
+        () => validateRichNoteDocument(jsonEncode(huge), text),
+        throwsFormatException,
+      );
+    },
+  );
+
+  testWidgets(
+    'unsupported table metadata stays in note recovery with the original bytes',
+    (tester) async {
+      await phone(tester);
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      await store.open();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        store.dispose();
+        await db.close();
+      });
+      final grid = createDocumentSimpleTable();
+      grid.updateAttributes({'future': '保留原文'});
+      final document = af.Document(
+        root: af.pageNode(
+          children: [
+            grid,
+            af.paragraphNode(text: '后文'),
+          ],
+        ),
+      );
+      addTearDown(document.dispose);
+      final raw = jsonEncode(document.toJson());
+      final note = DailyNote(
+        id: 'unsupported',
+        title: '原笔记',
+        body: DailyNotesDocumentEnvelope.plainText(document),
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+        documentVersion: 1,
+        documentJson: raw,
+        storageRevision: 1,
+      );
+      await tester.pumpWidget(
+        app(RichNoteEditorPage(store: store, note: note)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<UnsupportedDocumentRecoveryView>(
+              find.byType(UnsupportedDocumentRecoveryView),
+            )
+            .raw,
+        raw,
+      );
+      expect(find.byType(DailyNotesDocumentCanvas), findsNothing);
+      expect(find.byKey(const ValueKey('rich-toolbar-insert')), findsNothing);
+      expect(store.pendingOperationCount, 0);
+    },
+  );
 
   testWidgets('preview inserts a document table with tappable cells', (
     tester,
@@ -366,7 +597,9 @@ void main() {
           focusNode: focus,
           scrollController: scroll,
           editable: true,
-          enableSimpleTablePreview: preview,
+          tableMode: preview
+              ? DocumentTableMode.preview
+              : DocumentTableMode.disabled,
         ),
       ),
     );

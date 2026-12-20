@@ -20,6 +20,7 @@ import '../editor/document_history_actions.dart';
 import '../editor/document_outline_navigation.dart';
 import '../editor/document_reading_position.dart';
 import '../editor/document_recovery_view.dart';
+import '../editor/document_simple_table.dart';
 import '../navigation/recent_visits.dart';
 import '../recovery/emergency_document_exporter.dart';
 import '../recovery/emergency_note_export.dart';
@@ -160,7 +161,9 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                         ),
                       ))
           : EditorState(
-              document: Document.fromJson(validateRichDocument(json)),
+              document: Document.fromJson(
+                validateRichNoteDocument(json, widget.note!.body),
+              ),
             );
       _editor!.editable = _editing;
       _scrollController = EditorScrollController(editorState: _editor!);
@@ -268,8 +271,8 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         );
       } else {
         final doc = jsonEncode(_editor!.document.toJson());
-        validateRichDocument(doc);
         final body = _text();
+        validateRichNoteDocument(doc, body);
         if (saved == null && title.trim().isEmpty && body.trim().isEmpty) {
           _savedRevision = revision;
           return;
@@ -1266,6 +1269,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                         onPointerCancel: (_) => _cursorTap = null,
                         onPointerUp: _finishCursorTap,
                         child: DailyNotesDocumentCanvas(
+                        tableMode: DocumentTableMode.note,
                         backController: _editorBack,
                         outlineNavigation: _outlineNavigation,
                         editor: editor,

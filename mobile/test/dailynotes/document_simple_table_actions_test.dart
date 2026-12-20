@@ -94,7 +94,7 @@ void main() {
             scrollController: scroll,
             editable: true,
             autoFocus: true,
-            enableSimpleTablePreview: true,
+            tableMode: DocumentTableMode.preview,
             showHistoryActionsInToolbar: false,
           ),
         ),

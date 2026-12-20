@@ -8,14 +8,13 @@ import 'document_simple_table.dart';
 import 'document_simple_table_palette.dart';
 import 'document_visible_text.dart';
 
-/// Experimental simple-table rendering for the isolated, unsaved preview.
-/// Persisted documents must not use these builders until cell editing and
-/// every supported operation can be validated without losing data.
-Map<String, af.BlockComponentBuilder> simpleTablePreviewBuilders(
+/// Share the grid renderer without exposing preview-only row/column actions.
+Map<String, af.BlockComponentBuilder> simpleTableBuilders(
   BuildContext context,
   af.EditorState editor,
   ValueChanged<DocumentSimpleTableEditResult> onFailure, {
   required FocusNode focusNode,
+  required bool allowStructure,
 }) {
   final paragraph =
       af.standardBlockComponentBuilderMap[af.ParagraphBlockKeys.type]!
@@ -46,8 +45,13 @@ Map<String, af.BlockComponentBuilder> simpleTablePreviewBuilders(
   return {
     // The override is installed only on the unsaved table preview canvas.
     // Other paragraphs keep the SDK's original configuration and behavior.
-    af.ParagraphBlockKeys.type: previewParagraph,
-    DocumentSimpleTableKeys.type: _TableBuilder(editor, onFailure, focusNode),
+    if (allowStructure) af.ParagraphBlockKeys.type: previewParagraph,
+    DocumentSimpleTableKeys.type: _TableBuilder(
+      editor,
+      onFailure,
+      focusNode,
+      allowStructure,
+    ),
     DocumentSimpleTableKeys.row: _RowBuilder(editor),
     DocumentSimpleTableKeys.cell: _CellBuilder(editor),
   };
@@ -75,10 +79,16 @@ bool _isHeaderCell(af.Node node) {
 }
 
 class _TableBuilder extends af.BlockComponentBuilder {
-  _TableBuilder(this.editor, this.onFailure, this.focusNode);
+  _TableBuilder(
+    this.editor,
+    this.onFailure,
+    this.focusNode,
+    this.allowStructure,
+  );
   final af.EditorState editor;
   final ValueChanged<DocumentSimpleTableEditResult> onFailure;
   final FocusNode focusNode;
+  final bool allowStructure;
 
   @override
   af.BlockComponentWidget build(af.BlockComponentContext context) =>
@@ -89,6 +99,7 @@ class _TableBuilder extends af.BlockComponentBuilder {
         editor: editor,
         onFailure: onFailure,
         focusNode: focusNode,
+        allowStructure: allowStructure,
       );
 
   @override
@@ -104,10 +115,12 @@ class _TableWidget extends af.BlockComponentStatefulWidget {
     required this.editor,
     required this.onFailure,
     required this.focusNode,
+    required this.allowStructure,
   });
   final af.EditorState editor;
   final ValueChanged<DocumentSimpleTableEditResult> onFailure;
   final FocusNode focusNode;
+  final bool allowStructure;
 
   @override
   State<_TableWidget> createState() => _TableWidgetState();
@@ -618,6 +631,15 @@ class _TableWidgetState extends State<_TableWidget>
         child: ValueListenableBuilder<af.Selection?>(
           valueListenable: widget.editor.selectionNotifier,
           builder: (context, _, _) {
+            if (!widget.allowStructure) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final row in node.children)
+                    widget.editor.renderer.build(context, row),
+                ],
+              );
+            }
             final selected = _selectedCell();
             final columns = node.children.first.children.length;
             return Column(

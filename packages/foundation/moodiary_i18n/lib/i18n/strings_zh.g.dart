@@ -2142,14 +2142,14 @@ class Translations$dailynotes$zh {
 	/// zh: '表格至少需要保留一行和一列。'
 	String get editorTablePreviewMinimum => '表格至少需要保留一行和一列。';
 
-	/// zh: '表格体验暂不支持换行、跨单元格操作或在边界处删除。'
-	String get editorTablePreviewGuard => '表格体验暂不支持换行、跨单元格操作或在边界处删除。';
+	/// zh: '请在单个单元格内编辑。暂不支持换行、跨格操作或在单元格边界删除。'
+	String get editorTablePreviewGuard => '请在单个单元格内编辑。暂不支持换行、跨格操作或在单元格边界删除。';
 
 	/// zh: '请结束输入并将光标放在表格单元格中，再尝试行列操作。'
 	String get editorTablePreviewActionUnavailable => '请结束输入并将光标放在表格单元格中，再尝试行列操作。';
 
-	/// zh: '表格已达到体验页面的大小上限。'
-	String get editorTablePreviewTooLarge => '表格已达到体验页面的大小上限。';
+	/// zh: '操作会超出文档大小限制，表格未更改。'
+	String get editorTablePreviewTooLarge => '操作会超出文档大小限制，表格未更改。';
 
 	/// zh: '表格包含暂不支持此操作的复杂内容。'
 	String get editorTablePreviewUnsupportedCopy => '表格包含暂不支持此操作的复杂内容。';

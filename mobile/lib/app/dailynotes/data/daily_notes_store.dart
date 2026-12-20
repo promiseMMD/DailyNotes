@@ -1063,7 +1063,7 @@ class DailyNotesStore extends ChangeNotifier {
     DailyFolderPathSnapshot? expectedFolderPath,
   }) => _commit((state, now) {
     if (documentVersion != 1) throw StateError('unsupported_document_version');
-    validateRichDocument(documentJson);
+    validateRichNoteDocument(documentJson, plainText);
     if (title.trim().isEmpty && plainText.trim().isEmpty) {
       throw StateError('empty_note');
     }
@@ -1087,7 +1087,10 @@ class DailyNotesStore extends ChangeNotifier {
       if (old['documentVersion'] != 1) {
         throw StateError('unsupported_document_version');
       }
-      validateRichDocument(old['documentJson'] as String);
+      validateRichNoteDocument(
+        old['documentJson'] as String,
+        old['body'] as String,
+      );
     }
     final note = DailyNote(
       id: id ?? _id(),

@@ -10,6 +10,7 @@ import 'package:mui/mui.dart';
 import '../editor/document_callout_model.dart';
 import '../editor/document_code_model.dart';
 import '../editor/document_editor_back_controller.dart';
+import '../editor/document_limits.dart';
 import '../editor/document_simple_table.dart';
 import '../editor/document_toggle_block.dart';
 import '../editor/document_toggle_model.dart';
@@ -31,7 +32,7 @@ class RichEditorToolbar extends StatefulWidget {
     this.showHistoryActionsInToolbar = true,
     this.backController,
     this.toggleNesting,
-    this.enableSimpleTablePreview = false,
+    this.tableMode = DocumentTableMode.disabled,
     this.enableClipboardPreview = false,
     this.enableSelectionPaste = false,
     this.preserveAaLinkKeyboard = false,
@@ -44,7 +45,7 @@ class RichEditorToolbar extends StatefulWidget {
   final bool showHistoryActionsInToolbar;
   final DocumentEditorBackController? backController;
   final DocumentToggleNesting? toggleNesting;
-  final bool enableSimpleTablePreview;
+  final DocumentTableMode tableMode;
   final bool enableClipboardPreview;
   final bool enableSelectionPaste;
   final bool preserveAaLinkKeyboard;
@@ -763,8 +764,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
   List<DocumentTextSpan>? _linkSpansFor(af.Selection selection) =>
       _linkSpans(widget.editor, selection, nesting: widget.toggleNesting);
 
-  bool _isPreviewTableCell(af.Selection selection) =>
-      widget.enableSimpleTablePreview &&
+  bool _isSimpleTableCell(af.Selection selection) =>
+      widget.tableMode.enabled &&
       simpleTableCellTextSpan(widget.editor, selection) != null;
 
   bool _canUsePreviewClipboard(af.Selection selection) =>
@@ -775,7 +776,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       _editable &&
       selection.isSingle &&
       widget.editor.selectionType != af.SelectionType.block &&
-      !_isPreviewTableCell(selection) &&
+      !_isSimpleTableCell(selection) &&
       _canFormatText(selection);
 
   bool get _floatingEligible {
@@ -844,7 +845,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       final editable = _editable;
       final baseItemCount = !editable || !_canFormatText(session.selection)
           ? 2
-          : _isPreviewTableCell(session.selection)
+          : _isSimpleTableCell(session.selection)
           ? 4
           : _linkSpansFor(session.selection) != null
           ? 6
@@ -949,7 +950,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                 children: [
                   if (_editable &&
                       _canFormatText(floating.session.selection) &&
-                      !_isPreviewTableCell(floating.session.selection))
+                      !_isSimpleTableCell(floating.session.selection))
                     SizedBox(
                       width: 42,
                       height: 44,
@@ -1186,7 +1187,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           folds: widget.toggleNesting?.folds,
           allowBlockSelection: true,
           allowCodeBlock: true,
-          allowSimpleTableCell: widget.enableSimpleTablePreview,
+          allowSimpleTableCell: widget.tableMode.enabled,
         ) !=
         null;
   }
@@ -1200,7 +1201,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         editor,
         selection,
         folds: widget.toggleNesting?.folds,
-        allowSimpleTableCell: widget.enableSimpleTablePreview,
+        allowSimpleTableCell: widget.tableMode.enabled,
       ).catchError((Object error, StackTrace stack) {
         logger.e(
           'Unable to copy selected text',
@@ -1348,12 +1349,12 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
             widget.editor,
             selection,
             folds: widget.toggleNesting?.folds,
-            allowSimpleTableCell: widget.enableSimpleTablePreview,
+            allowSimpleTableCell: widget.tableMode.enabled,
           ) !=
           null;
 
   bool _canConvert(af.Selection selection) {
-    if (!_textOnly(selection) || _isPreviewTableCell(selection)) return false;
+    if (!_textOnly(selection) || _isSimpleTableCell(selection)) return false;
     final nodes = widget.editor.getNodesInSelection(selection);
     // AppFlowy's conversion replaces each selected node. Never replace an
     // ancestor and descendant in the same transaction.
@@ -1372,7 +1373,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         selection,
         key,
         folds: widget.toggleNesting?.folds,
-        allowSimpleTableCell: widget.enableSimpleTablePreview,
+        allowSimpleTableCell: widget.tableMode.enabled,
       );
 
   Future<void> _convert(
@@ -1514,7 +1515,9 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       showDragHandle: true,
       useSafeArea: true,
       builder: (sheet) => _InsertSheet(
-        enableSimpleTablePreview: widget.enableSimpleTablePreview,
+        tableMode: session.selection.end.path.length == 1
+            ? widget.tableMode
+            : DocumentTableMode.disabled,
         onSelect: (item) => Navigator.pop(sheet, item),
       ),
     );
@@ -1534,10 +1537,10 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       throw StateError('invalid_selection');
     }
     if (item == _InsertBlock.simpleTable) {
-      if (!widget.enableSimpleTablePreview ||
+      if (!widget.tableMode.enabled ||
           path.length != 1 ||
           !(widget.editor.service.keyboardService?.isInputSettled ?? true)) {
-        throw StateError('invalid_table_preview_context');
+        throw StateError('invalid_table_context');
       }
       final emptyParagraph =
           current.type == af.ParagraphBlockKeys.type &&
@@ -1546,11 +1549,35 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           current.attributes.keys.every((key) => key == af.blockComponentDelta);
       final nextPath = [...path]..last += 1;
       final tablePath = emptyParagraph ? path : nextPath;
+      final blocks = [
+        createDocumentSimpleTable(),
+        if (current.next == null) af.paragraphNode(),
+      ];
+      if (widget.tableMode == DocumentTableMode.note) {
+        // An older note can already be near the limit. Don't leave an
+        // unsavable table in it when the user presses +.
+        final root = widget.editor.document.root.toJson();
+        final children = List.of(root['children'] as List);
+        children.replaceRange(
+          tablePath.last,
+          tablePath.last + (emptyParagraph ? 1 : 0),
+          blocks.map((block) => block.toJson()),
+        );
+        try {
+          DocumentLimits.checkWithTables({
+            'document': {...root, 'children': children},
+          });
+        } on FormatException {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(
+              content: Text(context.l10n.dailynotes.editorTablePreviewTooLarge),
+            ),
+          );
+          return;
+        }
+      }
       final transaction = widget.editor.transaction
-        ..insertNodes(nextPath, [
-          createDocumentSimpleTable(),
-          if (current.next == null) af.paragraphNode(),
-        ]);
+        ..insertNodes(nextPath, blocks);
       if (emptyParagraph) transaction.deleteNode(current);
       transaction.afterSelection = af.Selection.collapsed(
         af.Position(path: [...tablePath, 0, 0, 0]),
@@ -2497,8 +2524,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         !_busy &&
         _canFormatText(selected) &&
         (_formatSession == null || _formatValid(_formatSession!));
-    final inPreviewTableCell = _isPreviewTableCell(selected);
-    final canAdvancedText = canText && !inPreviewTableCell;
+    final inSimpleTableCell = _isSimpleTableCell(selected);
+    final canAdvancedText = canText && !inSimpleTableCell;
     final canBlock = canAdvancedText && selected.isSingle;
     final canConvertBlock = canBlock && _canConvert(selected);
     final canClipboard = !_busy && _canUsePreviewClipboard(selected);
@@ -2584,7 +2611,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
             selected,
             attribute,
             folds: widget.toggleNesting?.folds,
-            allowSimpleTableCell: widget.enableSimpleTablePreview,
+            allowSimpleTableCell: widget.tableMode.enabled,
           ),
         ),
       _ToolbarAction(
@@ -2599,7 +2626,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           selected,
           af.AppFlowyRichTextKeys.code,
           folds: widget.toggleNesting?.folds,
-          allowSimpleTableCell: widget.enableSimpleTablePreview,
+          allowSimpleTableCell: widget.tableMode.enabled,
         ),
       ),
       _ToolbarAction(
@@ -3166,10 +3193,10 @@ class _QuickColorSheetState extends State<_QuickColorSheet> {
 class _InsertSheet extends StatelessWidget {
   const _InsertSheet({
     required this.onSelect,
-    required this.enableSimpleTablePreview,
+    required this.tableMode,
   });
   final ValueChanged<_InsertBlock> onSelect;
-  final bool enableSimpleTablePreview;
+  final DocumentTableMode tableMode;
   @override
   Widget build(BuildContext context) {
     final e = context.l10n.editor.toolbar;
@@ -3180,6 +3207,8 @@ class _InsertSheet extends StatelessWidget {
       (_InsertBlock.h3, t.editorHeading3, LucideIcons.heading3),
       (_InsertBlock.paragraph, e.paragraph, LucideIcons.type),
       (_InsertBlock.todo, e.taskList, LucideIcons.listTodo),
+      if (tableMode == DocumentTableMode.note)
+        (_InsertBlock.simpleTable, e.table, LucideIcons.table),
       (_InsertBlock.quote, e.quote, LucideIcons.quote),
       (_InsertBlock.bullet, e.bulletList, LucideIcons.list),
       (_InsertBlock.numbered, e.orderedList, LucideIcons.listOrdered),
@@ -3190,7 +3219,7 @@ class _InsertSheet extends StatelessWidget {
       (_InsertBlock.divider, e.divider, LucideIcons.minus),
       (_InsertBlock.callout, t.editorCallout, LucideIcons.pin),
       (_InsertBlock.code, t.editorCodeBlock, LucideIcons.code),
-      if (enableSimpleTablePreview)
+      if (tableMode == DocumentTableMode.preview)
         (
           _InsertBlock.simpleTable,
           t.editorSimpleTablePreview,

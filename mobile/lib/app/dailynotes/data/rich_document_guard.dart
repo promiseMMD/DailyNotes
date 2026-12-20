@@ -4,6 +4,8 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 
 import '../editor/document_callout_model.dart';
 import '../editor/document_code_model.dart';
+import '../editor/document_limits.dart';
+import '../editor/document_simple_table.dart';
 import '../editor/document_text_safety.dart';
 import '../editor/document_toggle_model.dart';
 
@@ -89,16 +91,115 @@ void _validateLegacyTable(Object? rawData, Object? rawChildren) {
   }
 }
 
+/// Accept only the exact top-level 2 x 2 variant produced by the note
+/// menu. Never rebuild a table from preview text or from legacy coordinates.
+/// Check raw fields before the SDK has a chance to drop them.
+void _validateNoteTable(Map<String, dynamic> table) {
+  Never invalid() => throw const FormatException('unsupported_note_table');
+
+  List children(Object? node, String type, int count) {
+    if (node is! Map ||
+        node['type'] != type ||
+        node.length != 2 ||
+        node['children'] is! List ||
+        (node['children'] as List).length != count) {
+      invalid();
+    }
+    return node['children'] as List;
+  }
+
+  final data = table['data'];
+  final rows = table['children'];
+  if (data is! Map ||
+      data.length != 2 ||
+      data[DocumentSimpleTableKeys.headerRow] != false ||
+      data[DocumentSimpleTableKeys.headerColumn] != false ||
+      rows is! List ||
+      rows.length != 2) {
+    invalid();
+  }
+  for (final row in rows) {
+    for (final cell in children(row, DocumentSimpleTableKeys.row, 2)) {
+      final paragraph = children(cell, DocumentSimpleTableKeys.cell, 1).single;
+      if (paragraph is! Map ||
+          paragraph.length != 2 ||
+          paragraph['type'] != ParagraphBlockKeys.type ||
+          paragraph['data'] is! Map ||
+          (paragraph['data'] as Map).length != 1) {
+        invalid();
+      }
+      final delta = paragraph['data'][blockComponentDelta];
+      if (delta is! List) invalid();
+      for (final op in delta) {
+        if (op is! Map ||
+            op.keys.any((k) => k != 'insert' && k != 'attributes')) {
+          invalid();
+        }
+        final text = op['insert'];
+        if (text is! String ||
+            !isWellFormedDocumentText(text) ||
+            text.contains(RegExp(r'[\r\n\u2028\u2029]'))) {
+          invalid();
+        }
+        if (!op.containsKey('attributes')) continue;
+        final styles = op['attributes'];
+        if (styles is! Map) invalid();
+        for (final style in styles.entries) {
+          if (style.key == AppFlowyRichTextKeys.backgroundColor) {
+            if (style.value != '0x60ffce00') invalid();
+          } else if (style.value is! bool ||
+              !const {
+                'bold',
+                'italic',
+                'underline',
+                'strikethrough',
+                'code',
+              }.contains(style.key)) {
+            invalid();
+          }
+        }
+      }
+    }
+  }
+}
+
 /// Reject structures the current editor would ignore or cannot render.
 /// The caller keeps the original serialized bytes for recovery.
-Map<String, dynamic> validateRichDocument(String raw) {
+Map<String, dynamic> validateRichDocument(String raw) =>
+    _validateRichDocument(raw, null);
+
+/// Only ordinary notes have a renderer and save path for simple tables.
+/// The stored text is checked against the entire native document, never
+/// used to reconstruct it.
+Map<String, dynamic> validateRichNoteDocument(String raw, String plainText) =>
+    _validateRichDocument(raw, plainText);
+
+Map<String, dynamic> _validateRichDocument(String raw, String? noteText) {
   final decoded = jsonDecode(raw);
   if (decoded is! Map<String, dynamic> ||
       decoded.length != 1 ||
       decoded['document'] is! Map<String, dynamic>) {
     throw const FormatException('unsupported_document');
   }
-  void validateNode(Object? value, {String? parentType}) {
+  final root = decoded['document'] as Map<String, dynamic>;
+  final children = root['children'];
+  final hasNoteTables =
+      noteText != null &&
+      root['type'] == PageBlockKeys.type &&
+      children is List &&
+      children.any(
+        (child) =>
+            child is Map && child['type'] == DocumentSimpleTableKeys.type,
+      );
+  if (hasNoteTables) {
+    DocumentLimits.checkWithTables(decoded, serialized: raw);
+  }
+
+  void validateNode(
+    Object? value, {
+    String? parentType,
+    bool topLevel = false,
+  }) {
     if (value is! Map<String, dynamic> ||
         value.keys.any(
           (key) => !const {'type', 'data', 'children'}.contains(key),
@@ -106,6 +207,10 @@ Map<String, dynamic> validateRichDocument(String raw) {
       throw const FormatException('unsupported_node_fields');
     }
     final type = value['type'];
+    if (hasNoteTables && topLevel && type == DocumentSimpleTableKeys.type) {
+      _validateNoteTable(value);
+      return;
+    }
     if (type is! String ||
         (!standardBlockComponentBuilderMap.containsKey(type) &&
             type != DocumentToggleKeys.type &&
@@ -187,11 +292,30 @@ Map<String, dynamic> validateRichDocument(String raw) {
         throw const FormatException('unsupported_children');
       }
       for (final child in children) {
-        validateNode(child, parentType: type);
+        validateNode(child, parentType: type, topLevel: identical(value, root));
       }
     }
   }
 
-  validateNode(decoded['document']);
+  validateNode(root);
+  if (hasNoteTables) {
+    // Match the editor's pre-order text projection, including empty cells,
+    // without constructing a second live editor document on every save.
+    final lines = <String>[];
+    void collect(Map node) {
+      final delta = node['data']?[blockComponentDelta];
+      if (delta is List) {
+        lines.add(delta.map((op) => op['insert'] as String).join());
+      }
+      for (final child in node['children'] ?? const []) {
+        collect(child as Map);
+      }
+    }
+
+    collect(root);
+    if (lines.join('\n') != noteText) {
+      throw const FormatException('invalid_note_table_projection');
+    }
+  }
   return decoded;
 }

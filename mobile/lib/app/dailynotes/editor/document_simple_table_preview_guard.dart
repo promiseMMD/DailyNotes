@@ -4,8 +4,8 @@ import 'package:mui/mui.dart';
 
 import 'document_simple_table.dart';
 
-/// Conservative input protection for the unsaved table preview. It does not
-/// establish the stronger IME and transaction guarantees needed for storage.
+/// Shared cell input boundaries. Note persistence also validates the full
+/// document and its text projection independently of keyboard handling.
 class DocumentSimpleTablePreviewGuard
     extends af.AppFlowyKeyboardServiceInterceptor {
   DocumentSimpleTablePreviewGuard({required this.onBlocked});

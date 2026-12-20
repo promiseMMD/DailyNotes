@@ -1,8 +1,18 @@
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 
-import 'document_envelope.dart';
+import 'document_limits.dart';
 import 'document_text_safety.dart';
 import 'document_toggle_model.dart';
+
+/// Only the disposable preview offers structural actions. The note editor
+/// persists the default grid and single-paragraph cell text.
+enum DocumentTableMode {
+  disabled,
+  note,
+  preview;
+
+  bool get enabled => this != disabled;
+}
 
 /// Node and attribute names used by AppFlowy 0.15.1's simple table.
 abstract final class DocumentSimpleTableKeys {
@@ -52,7 +62,7 @@ const _focusableTextTypes = {
 };
 
 bool _fitsTableBudget(int rows, int columns) {
-  const limit = DailyNotesDocumentEnvelope.maxNodes;
+  const limit = DocumentLimits.maxNodes;
   if (rows < 1 || columns < 1 || rows > limit || columns > limit) return false;
   // Check before multiplying so pathological dimensions cannot overflow.
   return rows <= (limit - 1) ~/ (1 + 2 * columns);
@@ -67,7 +77,7 @@ af.Node _row(int columns) => af.Node(
 );
 
 /// Creates the same basic 2 x 2 table as AppFlowy's mobile insert menu.
-/// It is rendered only in the unsaved preview; persistence is not enabled.
+/// The ordinary note editor and the disposable preview share this shape.
 af.Node createDocumentSimpleTable({int rows = 2, int columns = 2}) {
   if (!_fitsTableBudget(rows, columns)) {
     throw ArgumentError('invalid_table_size');
@@ -801,7 +811,7 @@ class DocumentSimpleTableEditor {
 }
 
 bool _fitsDocumentNodeBudget(af.Node root, int additionalNodes) {
-  var remaining = DailyNotesDocumentEnvelope.maxNodes - additionalNodes;
+  var remaining = DocumentLimits.maxNodes - additionalNodes;
   if (remaining < 1) return false;
   final pending = <af.Node>[root];
   while (pending.isNotEmpty) {

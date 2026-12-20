@@ -771,9 +771,9 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get editorTableHeaderRow => 'Header row';
 	@override String get editorTableHeaderColumn => 'Header column';
 	@override String get editorTablePreviewMinimum => 'The table must keep at least one row and one column.';
-	@override String get editorTablePreviewGuard => 'Line breaks, cross-cell actions and deletion at cell boundaries are not available in the table preview yet.';
+	@override String get editorTablePreviewGuard => 'Edit one cell at a time. Line breaks, cross-cell actions and deletion at cell boundaries are not supported.';
 	@override String get editorTablePreviewActionUnavailable => 'Finish typing and place the cursor in a table cell before editing rows or columns.';
-	@override String get editorTablePreviewTooLarge => 'The table has reached the preview size limit.';
+	@override String get editorTablePreviewTooLarge => 'This would exceed the document size limit. The table was not changed.';
 	@override String get editorTablePreviewUnsupportedCopy => 'This table contains content that this action does not support yet.';
 	@override String get editorTablePreviewResultUncertain => 'The result is uncertain. Check the table before continuing.';
 	@override String get discardUnsavedAction => 'Discard unsaved changes';
