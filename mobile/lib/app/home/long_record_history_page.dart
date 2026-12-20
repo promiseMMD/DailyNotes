@@ -14,10 +14,12 @@ class LongRecordHistoryPage extends StatefulWidget {
     super.key,
     required this.topic,
     required this.repository,
+    this.topicCode,
   });
 
   final Diary topic;
   final ModNativeMonthRepository repository;
+  final String? topicCode;
 
   @override
   State<LongRecordHistoryPage> createState() => _LongRecordHistoryPageState();
@@ -51,6 +53,11 @@ class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
   @override
   Widget build(BuildContext context) {
     final text = context.l10n.month;
+    final name = widget.topic.title.trim().isEmpty
+        ? context.l10n.common.untitled
+        : widget.topic.title.trim();
+    final code = widget.topicCode;
+    final label = code == null ? name : '$name · #$code';
     return Scaffold(
       appBar: AppBar(title: Text(text.revisionHistory)),
       body: FutureBuilder<List<ModTopicRevision>>(
@@ -65,11 +72,7 @@ class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
             itemBuilder: (context, index) {
               if (index == 0) {
                 return ListTile(
-                  title: Text(
-                    widget.topic.title.isEmpty
-                        ? context.l10n.common.untitled
-                        : widget.topic.title,
-                  ),
+                  title: Text(label),
                   subtitle: Text(text.revisionScope),
                 );
               }
@@ -120,6 +123,7 @@ class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
                   MaterialPageRoute(
                     builder: (_) => _VersionPage(
                       title: '$title · $date',
+                      topicLabel: label,
                       load: () => widget.repository.readTopicRevision(
                         widget.topic.id,
                         revision,
@@ -137,9 +141,14 @@ class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
 }
 
 class _VersionPage extends StatefulWidget {
-  const _VersionPage({required this.title, required this.load});
+  const _VersionPage({
+    required this.title,
+    required this.topicLabel,
+    required this.load,
+  });
 
   final String title;
+  final String topicLabel;
   final Future<ModStoredBlock> Function() load;
 
   @override
@@ -186,6 +195,11 @@ class _VersionPageState extends State<_VersionPage> {
           return ListView(
             padding: const .all(16),
             children: [
+              Text(
+                widget.topicLabel,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
               Text(text.month.revisionPreviewScope),
               const SizedBox(height: 12),
               SelectableText(body.isEmpty ? text.month.empty : body),

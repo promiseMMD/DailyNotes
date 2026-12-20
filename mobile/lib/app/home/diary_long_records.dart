@@ -146,9 +146,14 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     return bTime.compareTo(aTime);
   }
 
+  bool _inThisView(String id) =>
+      (widget.store?.isLongRecordArchived(id) ?? false) == widget.archivedOnly;
+
   Future<void> _open(Diary topic, {required bool append, String? code}) async {
-    if (_opening || _unavailable || !_records.any((d) => d.id == topic.id)) return;
-    if (append && (widget.store?.isLongRecordArchived(topic.id) ?? false)) return;
+    if (_opening || _unavailable || !_records.any((d) => d.id == topic.id)) {
+      return;
+    }
+    if (!_inThisView(topic.id) || (append && widget.archivedOnly)) return;
     _opening = true;
     try {
       final target = append
@@ -170,16 +175,16 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     }
   }
 
-  void _openHistory(Diary topic) {
-    if (_unavailable || (widget.store?.isLongRecordArchived(topic.id) ?? false)) {
-      return;
-    }
-    final current = _records.where((record) => record.id == topic.id).firstOrNull;
+  void _openHistory(Diary topic, String? code) {
+    final current = _records
+        .where((record) => record.id == topic.id)
+        .firstOrNull;
     if (current == null) return;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => LongRecordHistoryPage(
           topic: current,
+          topicCode: code,
           repository: ModNativeMonthRepository(
             store: ModMonthStore(getIt<MoodiaryDatabase>()),
             diaries: ModDiary.repo,
@@ -280,10 +285,17 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
               tooltip: l10n.common.more,
               enabled: !_unavailable && !_archiving.contains(topic.id),
               onSelected: (action) {
-                if (!mounted || _unavailable || request != _request) return;
+                // A popup can outlive the row that opened it, even before
+                // the next frame reflects a change in archive membership.
+                if (!mounted ||
+                    _unavailable ||
+                    request != _request ||
+                    !_inThisView(topic.id)) {
+                  return;
+                }
                 switch (action) {
                   case .history:
-                    _openHistory(topic);
+                    _openHistory(topic, code);
                   case .archive:
                     _archive(topic, archived: !archived);
                   case .read:
@@ -292,17 +304,18 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
                 }
               },
               itemBuilder: (_) => [
+                if (archived && code != null)
+                  PopupMenuItem(enabled: false, child: Text('$name · #$code')),
                 PopupMenuItem(
                   value: .read,
                   child: Text(l10n.dailynotes.diaryLongRecordRead),
                 ),
                 if (!archived)
                   PopupMenuItem(value: .append, child: Text(l10n.month.append)),
-                if (!archived)
-                  PopupMenuItem(
-                    value: .history,
-                    child: Text(l10n.month.revisionHistory),
-                  ),
+                PopupMenuItem(
+                  value: .history,
+                  child: Text(l10n.month.revisionHistory),
+                ),
                 if (widget.store != null)
                   PopupMenuItem(
                     value: .archive,
@@ -329,20 +342,11 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
 
   Widget _buildLists(BuildContext context, Widget? child) {
     final t = context.l10n.dailynotes;
-    final sorted =
-        _records
-            .where(
-              (d) =>
-                  (widget.store?.isLongRecordArchived(d.id) ?? false) ==
-                  widget.archivedOnly,
-            )
-            .toList()
-          ..sort(_compare);
+    final sorted = _records.where((d) => _inThisView(d.id)).toList()
+      ..sort(_compare);
     // Resolve names before limiting the home preview. A duplicate may be
     // outside the first three. Only the full topic ID is used for operations.
-    final codes = widget.archivedOnly
-        ? const <String, String>{}
-        : topicDisplayCodes({for (final d in sorted) d.id: _name(d)});
+    final codes = topicDisplayCodes({for (final d in sorted) d.id: _name(d)});
     final failure = ListTile(
       title: Text(t.diaryLongRecordsLoadFailed),
       trailing: TextButton(

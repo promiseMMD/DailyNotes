@@ -16,6 +16,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/dailynotes/diary/rich_diary_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
+import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_archive_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_style_theme.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/recent_visits.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/theme_style_preference.dart';
@@ -4238,6 +4239,146 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'DN-271 archived namesakes open their own read-only revisions directly',
+    (tester) async {
+      final day = DateTime(2026, 9, 12, 10);
+      Diary topic(String id) => Diary.empty(type: DiaryType.tiptap).copyWith(
+        id: id,
+        title: '散步',
+        time: day.toUtc(),
+        tags: [longRecordTopicTag],
+      );
+      // Same title, creation time and short display code.
+      final north = topic('walk-north-123456');
+      final south = topic('walk-south-123456');
+      final native = ModMonthStore(database);
+      Future<void> seed(Diary item, String text) async {
+        final doc = af.Document(
+          root: af.pageNode(children: [af.paragraphNode(text: text)]),
+        );
+        final body = DailyNotesDocumentEnvelope.encode(doc);
+        doc.dispose();
+        await native.appendRevision(
+          operationId: 'op-${item.id}',
+          blockId: 'block-${item.id}',
+          revisionId: 'revision-${item.id}',
+          parentRevisionId: null,
+          topicId: item.id,
+          monthKey: modMonthKey(day),
+          kind: 'entry',
+          dayKey: modDayKey(day),
+          occurredAtMs: day.millisecondsSinceEpoch,
+          tiptapJson: body,
+        );
+      }
+
+      await tester.runAsync(() async {
+        final store = DailyNotesStore(database);
+        try {
+          await store.open();
+          await diaries.insertDiaries([north, south], index: .skip);
+          await seed(north, '北岸观鸟');
+          await seed(south, '南岸听雨');
+          for (final item in [north, south]) {
+            await store.setLongRecordArchived(item.id, archived: true);
+          }
+        } finally {
+          store.dispose();
+        }
+      });
+      await mount(tester, size: const Size(360, 820));
+      final nav = l10n.dailynotesNavigation;
+      Finder row(Diary item) =>
+          find.byKey(ValueKey('long-record-${item.id}-all'));
+      Finder marker(Diary item) => find.textContaining('#${item.id}');
+      Finder more(Diary item) => find.descendant(
+        of: row(item),
+        matching: find.byTooltip(l10n.common.more),
+      );
+      Future<void> waitFor(Finder finder) async {
+        for (var i = 0; i < 60 && finder.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await tester.pumpAndSettle();
+        expect(finder, findsOneWidget);
+      }
+
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> back() async {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+
+      Future<int> changes() async =>
+          (await database
+                  .customSelect('SELECT total_changes() AS n')
+                  .getSingle())
+              .read<int>('n');
+
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(nav.archive));
+      await tap(find.widgetWithText(Tab, nav.archiveLongRecords));
+      await waitFor(row(south));
+      final store = tester
+          .widget<DailyNotesArchivePage>(find.byType(DailyNotesArchivePage))
+          .store;
+      final before = await changes();
+      final history = find.text(l10n.month.revisionHistory);
+      await tap(more(south));
+      expect(history.hitTestable(), findsOneWidget);
+      expect(find.text('散步 · #${south.id}'), findsOneWidget);
+      expect(find.text(l10n.month.append), findsNothing);
+      for (final item in [north, south]) {
+        expect(
+          find.descendant(of: row(item), matching: marker(item)),
+          findsOneWidget,
+        );
+      }
+      await tap(history);
+      final revision = find.byKey(ValueKey('revision-${south.id}'));
+      await waitFor(revision);
+      expect(marker(south), findsOneWidget);
+      expect(find.byKey(ValueKey('revision-${north.id}')), findsNothing);
+      expect(find.byType(ModMonthPage), findsNothing);
+      await tap(revision);
+      await waitFor(find.text('南岸听雨'));
+      expect(find.text('北岸观鸟'), findsNothing);
+      expect(marker(south), findsOneWidget);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).readOnly,
+        isTrue,
+      );
+      await back();
+      await back();
+      expect(row(south), findsOneWidget);
+      expect(await changes(), before);
+      expect(store.isLongRecordArchived(south.id), isTrue);
+      expect(store.isLongRecordArchived(north.id), isTrue);
+
+      // An outstanding menu must not act on a row which has left this tab.
+      await tap(more(north));
+      await tester.runAsync(
+        () => store.setLongRecordArchived(north.id, archived: false),
+      );
+      await tap(history);
+      expect(history, findsNothing);
+      expect(row(north), findsNothing);
+      expect(row(south), findsOneWidget);
+      expect(store.isLongRecordArchived(south.id), isTrue);
+      expect(store.pendingOperationCount, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
 
   testWidgets(
     'DN-266 read the same topic revisions from home and archive without unarchiving',

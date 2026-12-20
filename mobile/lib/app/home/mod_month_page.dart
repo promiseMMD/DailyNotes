@@ -536,6 +536,7 @@ class _ModMonthPageState extends State<ModMonthPage>
           MaterialPageRoute(
             builder: (_) => LongRecordHistoryPage(
               topic: topic,
+              topicCode: widget.topicCode,
               repository: widget.repository,
             ),
           ),
