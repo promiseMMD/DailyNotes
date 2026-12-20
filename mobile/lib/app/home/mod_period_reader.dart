@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
@@ -6,6 +7,7 @@ import 'package:mui/mui.dart';
 
 import '../dailynotes/editor/document_envelope.dart';
 import 'mod_month_native.dart';
+import 'mod_month_updates.dart';
 
 enum ModReadingScale { month, quarter, year }
 
@@ -22,6 +24,113 @@ String _period(DateTime date, ModReadingScale scale) {
 }
 
 DateTime _date(String month) => DateTime.parse('$month-01');
+
+Widget _periodSelector(
+  Iterable<String> options,
+  String selected,
+  ValueChanged<String> onSelected,
+) => DropdownButton<String>(
+  key: const ValueKey('long-record-period-select'),
+  isExpanded: true,
+  value: selected,
+  items: [
+    for (final option in options.toList()..sort((a, b) => b.compareTo(a)))
+      DropdownMenuItem(value: option, child: Text(option)),
+  ],
+  onChanged: (value) {
+    if (value != null && value != selected) onSelected(value);
+  },
+);
+
+/// Read submitted entries without accessing the suspended editor, its local
+/// drafts or its pending request. A matching entry is not a save receipt.
+class ModCommittedMonthPage extends StatefulWidget {
+  const ModCommittedMonthPage({
+    super.key,
+    required this.repository,
+    required this.topicId,
+    required this.anchorMonth,
+  });
+
+  final ModNativeMonthRepository repository;
+  final String topicId;
+  final String anchorMonth;
+
+  @override
+  State<ModCommittedMonthPage> createState() => _ModCommittedMonthPageState();
+}
+
+class _ModCommittedMonthPageState extends State<ModCommittedMonthPage>
+    with WidgetsBindingObserver {
+  late String _month = widget.anchorMonth;
+  int _generation = 0;
+  late final StreamSubscription<String> _changes;
+  late final StreamSubscription<Object?> _diaries;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _changes = ModMonthUpdates.changes.listen((id) {
+      if (id == widget.topicId) _reload();
+    });
+    _diaries = widget.repository.diaries.diaryEvents.listen((_) => _reload());
+  }
+
+  void _reload() {
+    if (mounted) setState(() => _generation++);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reload();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _diaries.cancel();
+    _changes.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.l10n;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(t.month.readCommitted),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(t.dailynotes.returnToNoteDraft),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Text(t.month.committedHint),
+            ),
+            Expanded(
+              child: _PeriodMonthEntries(
+                key: ValueKey((_month, _generation)),
+                topicId: widget.topicId,
+                month: _month,
+                repository: widget.repository,
+                initial: null,
+                showTimes: true,
+                selectMonth: (month) => setState(() => _month = month),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// A read-only view over the original records. Year uses only the month
 /// index; quarter loads a month's entries when that month is expanded.
@@ -105,26 +214,14 @@ class _ModPeriodReaderState extends State<ModPeriodReader> {
     final date = _date(_anchor);
     final selected = _period(date, widget.scale);
     final isYear = widget.scale == ModReadingScale.year;
-    final periodOptions = _options.keys.toList()
-      ..sort((a, b) => b.compareTo(a));
     final isMonth = widget.scale == ModReadingScale.month;
-    final selector = DropdownButton<String>(
-      key: const ValueKey('long-record-period-select'),
-      isExpanded: true,
-      value: selected,
-      items: [
-        for (final option in periodOptions)
-          DropdownMenuItem(value: option, child: Text(option)),
-      ],
-      onChanged: (value) {
-        if (value == null || value == selected) return;
-        setState(() {
-          _anchor = _options[value]!;
-          _target = null;
-          _resetExpansion();
-        });
-      },
-    );
+    final selector = _periodSelector(_options.keys, selected, (value) {
+      setState(() {
+        _anchor = _options[value]!;
+        _target = null;
+        _resetExpansion();
+      });
+    });
     final appBar = AppBar(
       title: isMonth ? selector : Text(isYear ? t.yearView : t.quarterView),
       actions: [
@@ -247,6 +344,7 @@ class _PeriodMonthEntries extends StatefulWidget {
     required this.initial,
     required this.showTimes,
     this.openMonth,
+    this.selectMonth,
     this.target,
   });
 
@@ -259,6 +357,7 @@ class _PeriodMonthEntries extends StatefulWidget {
   // Quarter sections link back to the workspace. In the standalone month
   // reader the same entries instead have an index and a scrollable timeline.
   final VoidCallback? openMonth;
+  final ValueChanged<String>? selectMonth;
 
   @override
   State<_PeriodMonthEntries> createState() => _PeriodMonthEntriesState();
@@ -416,12 +515,27 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
         }
 
         if (widget.openMonth == null) {
-          return _MonthTimeline(
+          final timeline = _MonthTimeline(
             initialIndex: restoredIndex ?? 0,
             title: snapshot.topic.title,
             headings: headings,
             count: count,
             entry: entry,
+          );
+          final selectMonth = widget.selectMonth;
+          if (selectMonth == null) return timeline;
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _periodSelector(
+                  {...snapshot.readingMonths, widget.month},
+                  widget.month,
+                  selectMonth,
+                ),
+              ),
+              Expanded(child: timeline),
+            ],
           );
         }
         return Padding(

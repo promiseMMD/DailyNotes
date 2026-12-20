@@ -12,6 +12,8 @@
   "refresh": "刷新",
   "readingScale": "阅读尺度",
   "monthView": "月度阅读",
+  "readCommitted": "只读查阅已提交内容",
+  "committedHint": "这里只显示本机已提交的内容。原稿仍在编辑器中，查阅不会确认或重试提交。",
   "dayIndex": "日期导航",
   "quarterView": "季度阅读",
   "yearView": "年度阅读",

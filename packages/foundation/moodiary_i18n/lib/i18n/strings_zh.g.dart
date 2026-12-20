@@ -4643,6 +4643,12 @@ class Translations$month$zh {
 	/// zh: '月度阅读'
 	String get monthView => '月度阅读';
 
+	/// zh: '只读查阅已提交内容'
+	String get readCommitted => '只读查阅已提交内容';
+
+	/// zh: '这里只显示本机已提交的内容。原稿仍在编辑器中，查阅不会确认或重试提交。'
+	String get committedHint => '这里只显示本机已提交的内容。原稿仍在编辑器中，查阅不会确认或重试提交。';
+
 	/// zh: '日期导航'
 	String get dayIndex => '日期导航';
 

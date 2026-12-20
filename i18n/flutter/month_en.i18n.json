@@ -12,6 +12,8 @@
   "refresh": "Refresh",
   "readingScale": "Reading scale",
   "monthView": "Month view",
+  "readCommitted": "View submitted records",
+  "committedHint": "Read-only view of entries submitted on this device. Your draft stays in the editor. Viewing does not confirm or retry a submission.",
   "dayIndex": "Jump to date",
   "quarterView": "Quarter view",
   "yearView": "Year view",

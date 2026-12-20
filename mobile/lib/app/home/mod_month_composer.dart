@@ -28,6 +28,7 @@ import 'mod_month_document.dart';
 import 'mod_month_native.dart';
 import 'mod_month_order.dart';
 import 'mod_month_store.dart';
+import 'mod_period_reader.dart';
 
 const _emptyBody =
     '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph"}]}';
@@ -612,6 +613,32 @@ class _ModMonthComposerState extends State<ModMonthComposer>
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
     }
+  }
+
+  void _readCommitted() {
+    if (_busy ||
+        _leaving ||
+        _allowExit ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    // An edited entry still belongs to its original stored month. For a
+    // new append start with the chosen day, including backdated drafts.
+    final day = _day;
+    final month =
+        widget.block?.monthKey ??
+        (day != null && modValidArchiveDay(day)
+            ? day.substring(0, 7)
+            : widget.monthKey);
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ModCommittedMonthPage(
+          repository: widget.repository,
+          topicId: widget.topicId,
+          anchorMonth: month,
+        ),
+      ),
+    );
   }
 
   Future<void> _details(String message) => showDialog<void>(
@@ -1323,6 +1350,16 @@ class _ModMonthComposerState extends State<ModMonthComposer>
                       ),
                     ],
                   ),
+                ),
+              if (_editing &&
+                  (_draftWriteFailed ||
+                      (_attempt != null && !_busy) ||
+                      _error != null))
+                TextButton.icon(
+                  key: const ValueKey('long-read-committed'),
+                  onPressed: _busy || _leaving ? null : _readCommitted,
+                  icon: const Icon(LucideIcons.bookOpen),
+                  label: Text(l10n.month.readCommitted),
                 ),
               Expanded(
                 child: _editing

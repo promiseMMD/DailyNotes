@@ -1667,6 +1667,8 @@ class _Translations$month$en extends Translations$month$zh {
 	@override String get refresh => 'Refresh';
 	@override String get readingScale => 'Reading scale';
 	@override String get monthView => 'Month view';
+	@override String get readCommitted => 'View submitted records';
+	@override String get committedHint => 'Read-only view of entries submitted on this device. Your draft stays in the editor. Viewing does not confirm or retry a submission.';
 	@override String get dayIndex => 'Jump to date';
 	@override String get quarterView => 'Quarter view';
 	@override String get yearView => 'Year view';

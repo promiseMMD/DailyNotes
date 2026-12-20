@@ -118,6 +118,178 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  group('DN-237 long record references', () {
+    Future<void> tap(WidgetTester tester, Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    af.EditorState editor(WidgetTester tester) => tester
+        .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+        .editorState;
+
+    Future<int> changes() async =>
+        (await db.customSelect('SELECT total_changes() AS n').getSingle())
+            .read<int>('n');
+
+    Future<List<ModStoredBlock>> entries(String month) =>
+        ModMonthStore(db)
+            .readMonth(topicId: repository.topic.id, monthKey: month);
+
+    final read = find.byKey(const ValueKey('long-read-committed'));
+
+    testWidgets('failed autosave keeps the editor while reading this topic', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      final month = modMonthKey(now);
+      final previous = DateTime(now.year, now.month - 1, 10);
+      final topic = repository.topic;
+      final t = l10n.month;
+      const draft = '尚未提交的饮食记录';
+      const addition = '，继续补充';
+      const original = '本月已提交';
+      final saved = await ModMonthStore(db).appendRevision(
+        operationId: 'committed-operation',
+        blockId: 'committed-block',
+        revisionId: 'committed-revision',
+        parentRevisionId: null,
+        topicId: topic.id,
+        monthKey: month,
+        kind: 'entry',
+        dayKey: modDayKey(now),
+        occurredAtMs: now.millisecondsSinceEpoch,
+        tiptapJson: DailyNotesDocumentEnvelope.encode(
+          af.Document(
+            root: af.pageNode(children: [af.paragraphNode(text: original)]),
+          ),
+        ),
+      );
+      Diary legacy(String text, DateTime time, String parent) =>
+          Diary.empty(type: DiaryType.tiptap).copyWith(
+            id: text,
+            contentText: text,
+            time: time,
+            tags: ['${ModDiary.entryPrefix}$parent'],
+          );
+      repository.records.addAll([
+        legacy('上月已提交', previous, topic.id),
+        legacy('别的主题', now, 'unrelated-topic'),
+        legacy('已移入回收站', now, topic.id).copyWith(show: false),
+      ]);
+      await mountHome(tester);
+      await tap(tester, find.byTooltip(t.append));
+      expect(read, findsNothing);
+      final input = editor(tester);
+      await db.customStatement('''
+        CREATE TEMP TRIGGER fail_local_draft BEFORE INSERT ON dn_metadata
+        WHEN NEW.key LIKE 'draft:long-record:%'
+        BEGIN SELECT RAISE(ABORT, 'synthetic draft failure'); END
+      ''');
+      await input.insertText(0, draft, path: [0]);
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.text(t.draftAutosaveFailed), findsOneWidget);
+      expect(read, findsOneWidget);
+      expect(find.text(t.readCommitted), findsOneWidget);
+      final before = await changes();
+      await tap(tester, read);
+      expect(find.text(t.committedHint), findsOneWidget);
+      expect(find.text(original), findsOneWidget);
+      expect(find.text('别的主题'), findsNothing);
+      expect(find.text('已移入回收站'), findsNothing);
+      expect(find.text(draft), findsNothing);
+      expect(find.byType(af.AppFlowyEditor), findsNothing);
+      expect(
+        find.byType(ModMonthComposer, skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.common.save), findsNothing);
+      // Losing the original topic must not keep stale text or follow a
+      // namesake. Refresh can only reload the ID owned by this draft.
+      repository.records[0] = topic.copyWith(id: 'unrelated-topic');
+      ModMonthUpdates.publish(topic.id);
+      await tester.pumpAndSettle();
+      expect(find.text(t.recoveryFailed), findsOneWidget);
+      expect(find.text(original), findsNothing);
+      expect(find.text('别的主题'), findsNothing);
+      repository.records[0] = topic;
+      await tap(tester, find.text(t.refresh));
+      expect(find.text(original), findsOneWidget);
+      await tap(
+        tester,
+        find.byKey(const ValueKey('long-record-period-select')),
+      );
+      await tap(tester, find.text(modMonthKey(previous)));
+      expect(find.text('上月已提交'), findsOneWidget);
+      expect(find.text(original), findsNothing);
+      await tap(tester, find.text(l10n.dailynotes.returnToNoteDraft));
+      expect(await changes(), before);
+      expect(editor(tester), same(input));
+      expect(DailyNotesDocumentEnvelope.plainText(input.document), draft);
+      expect(find.text(t.draftAutosaveFailed), findsOneWidget);
+      expect((await entries(month)).single.revisionId, saved.revisionId);
+      await db.customStatement('DROP TRIGGER fail_local_draft');
+      await tap(tester, find.text(l10n.common.retry));
+      expect(find.byTooltip(t.draftAutosaved), findsOneWidget);
+      expect((await entries(month)).single.revisionId, saved.revisionId);
+      await input.insertText(draft.length, addition, path: [0]);
+      await tester.pumpAndSettle();
+      await tap(tester, find.widgetWithText(FilledButton, l10n.common.save));
+      final result = await entries(month);
+      expect(result, hasLength(2));
+      expect(
+        modBlockText(
+          result.singleWhere((b) => b.blockId != saved.blockId).tiptapJson,
+        ),
+        draft + addition,
+      );
+    });
+
+    testWidgets('a readable commit does not acknowledge a pending request', (
+      tester,
+    ) async {
+      final t = l10n.month;
+      const text = '回执待确认的追加';
+      await mountHome(tester);
+      await tap(tester, find.byTooltip(t.append));
+      final input = editor(tester);
+      final composer = tester.widget<ModMonthComposer>(
+        find.byType(ModMonthComposer),
+      );
+      await input.insertText(0, text, path: [0]);
+      await tester.pumpAndSettle();
+      // Commit succeeds, but clearing the write-ahead request fails.
+      await db.customStatement('''
+        CREATE TEMP TRIGGER fail_cleanup BEFORE DELETE ON dn_metadata
+        WHEN OLD.key LIKE 'draft:long-record:%'
+        BEGIN SELECT RAISE(ABORT, 'synthetic cleanup failure'); END
+      ''');
+      await tap(tester, find.widgetWithText(FilledButton, l10n.common.save));
+      final saved = (await entries(composer.monthKey)).single;
+      expect(find.text(t.uncertain), findsOneWidget);
+      final pending = composer.draftStore!.draft(composer.draftKey!)!;
+      expect((pending['attempt'] as Map)['blockId'], saved.blockId);
+      final before = await changes();
+      await tap(tester, read);
+      expect(find.text(text), findsOneWidget);
+      expect(find.text(t.savedLocal), findsNothing);
+      expect(find.byType(af.AppFlowyEditor), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(await changes(), before);
+      expect(editor(tester), same(input));
+      expect(composer.draftStore!.draft(composer.draftKey!), pending);
+      expect(find.text(t.uncertain), findsOneWidget);
+      await db.customStatement('DROP TRIGGER fail_cleanup');
+      await tap(tester, find.widgetWithText(FilledButton, t.retrySame));
+      expect(find.byType(ModMonthComposer), findsNothing);
+      final after = (await entries(composer.monthKey)).single;
+      expect(after.blockId, saved.blockId);
+      expect(after.revisionId, saved.revisionId);
+    });
+  });
+
   testWidgets(
     'DN-012 manually submitted free text keeps its layout when reopened for reading',
     (tester) async {
