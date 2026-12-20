@@ -3141,6 +3141,15 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '请先恢复所属长期记录。'
 	String get longRecycleNeedsParent => '请先恢复所属长期记录。';
 
+	/// zh: '查看所属记录'
+	String get longRecycleViewParent => '查看所属记录';
+
+	/// zh: '恢复所属记录'
+	String get longRecycleRestoreParent => '恢复所属记录';
+
+	/// zh: '只恢复这条长期记录。已删除的追加仍留在回收站，需要单独恢复。'
+	String get longRecycleParentScope => '只恢复这条长期记录。已删除的追加仍留在回收站，需要单独恢复。';
+
 	/// zh: '找不到所属长期记录。'
 	String get longRecycleMissingParent => '找不到所属长期记录。';
 

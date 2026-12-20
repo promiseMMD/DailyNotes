@@ -15,6 +15,207 @@ import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
 
 void main() {
+  testWidgets('DN-028 resolve the exact parent then resume the blocked entry', (
+    tester,
+  ) async {
+    await LocaleSettings.setLocale(AppLocale.zh);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final diaries = DiaryRepository(db);
+    final store = DailyNotesStore(db);
+    final repo = ModNativeMonthRepository(
+      store: ModMonthStore(db),
+      diaries: diaries,
+    );
+    getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
+    getIt.registerSingleton<DiaryRepository>(diaries);
+    await tester.binding.setSurfaceSize(const Size(360, 720));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.binding.setSurfaceSize(null);
+      await getIt.reset();
+      store.dispose();
+      await db.close();
+    });
+    final day = DateTime(2026, 11, 7, 12);
+    final parent = Diary.empty(type: DiaryType.tiptap)
+        .copyWith(id: 'north-123456', title: '骑行', tags: [ModDiary.topicTag]);
+    final twin = parent.copyWith(id: 'south-123456', show: false);
+    final legacy = Diary.empty(type: DiaryType.tiptap).copyWith(
+      id: 'old-entry',
+      title: '桥边',
+      time: day.toUtc(),
+      tags: ['${ModDiary.entryPrefix}${twin.id}'],
+      show: false,
+    );
+    const id = 'native-entry';
+    await tester.runAsync(() async {
+      await store.open();
+      await diaries.insertDiaries([
+        parent,
+        twin,
+        legacy,
+        legacy.copyWith(id: 'orphan', tags: ['${ModDiary.entryPrefix}missing']),
+        for (var i = 1; i <= 8; i++)
+          legacy.copyWith(
+            id: 'later-$i',
+            time: day.add(Duration(days: i)).toUtc(),
+          ),
+      ], index: .skip);
+      final block = await repo.commit(
+        ModMonthMutation(
+          operationId: 'create-entry',
+          revisionId: 'original-entry',
+          blockId: id,
+          topicId: parent.id,
+          monthKey: '2026-11',
+          kind: 'entry',
+          parentRevisionId: null,
+          dayKey: '2026-11-07',
+          occurredAtMs: day.millisecondsSinceEpoch,
+          tiptapJson: '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph","content":[{"type":"text","text":"北岸"}]}]}',
+        ),
+      );
+      await repo.commit(
+        ModMonthMutation.fromBlock(
+          block,
+          operationId: 'trash-entry',
+          revisionId: 'hidden-entry',
+          deleted: true,
+        ),
+      );
+      await diaries.setVisibility(parent, show: false);
+    });
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesRecyclePage(store: store),
+        ),
+      ),
+    );
+    final text = l10n.dailynotesNavigation;
+    Finder row(String key) => find.byKey(ValueKey(key));
+    Finder link(String key) =>
+        find.descendant(of: row(key), matching: find.text('查看所属记录'));
+    Future<void> tap(Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> reveal(String key) async {
+      await tester.scrollUntilVisible(
+        row(key),
+        240,
+        scrollable: find.byType(Scrollable),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    // Start and await the SQLite work in the same real async zone.
+    Future<void> openAndWait(Finder target, Finder finder) async {
+      await tester.runAsync(() async {
+        await tap(target);
+        for (var i = 0; i < 40 && finder.evaluate().isEmpty; i++) {
+          await diaries.getRecycleBinDiaries().timeout(
+            const Duration(seconds: 5),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(finder, findsOneWidget);
+    }
+
+    Future<int> changes() async => (await tester.runAsync(
+      () async =>
+          (await db.customSelect('SELECT total_changes() AS n').getSingle())
+              .read<int>('n'),
+    ))!;
+    await openAndWait(find.text(text.longRecycle), row(parent.id));
+    await reveal(id);
+    expect(link(id), findsOneWidget);
+    final before = await changes();
+    await tap(link(id));
+    final dialog = find.byType(AlertDialog);
+    Finder label(String code) =>
+        find.descendant(of: dialog, matching: find.textContaining('#$code'));
+    expect(label(parent.id), findsOneWidget);
+    expect(label(twin.id), findsNothing);
+    await tap(find.text(l10n.common.cancel));
+    expect(await changes(), before);
+    expect(link(id).hitTestable(), findsOneWidget);
+    await reveal('orphan');
+    expect(link('orphan'), findsNothing);
+    expect(find.textContaining(text.longRecycleMissingParent), findsOneWidget);
+    await reveal(legacy.id);
+    await tap(link(legacy.id));
+    expect(label(twin.id), findsOneWidget);
+    expect(label(parent.id), findsNothing);
+    await tap(find.text(l10n.common.cancel));
+    expect(await changes(), before);
+    await tester.ensureVisible(row(id));
+    await tester.pumpAndSettle();
+    await tap(link(id));
+    final restore = find.descendant(
+      of: row(id),
+      matching: find.widgetWithText(TextButton, text.restore),
+    );
+    await openAndWait(find.text('恢复所属记录'), restore.hitTestable());
+    expect(tester.widget<TextButton>(restore).onPressed, isNotNull);
+    await tester.runAsync(() async {
+      expect((await diaries.getDiaryByBusinessId(parent.id))!.show, isTrue);
+      expect((await diaries.getDiaryByBusinessId(twin.id))!.show, isFalse);
+      expect((await diaries.getDiaryByBusinessId(legacy.id))!.show, isFalse);
+      expect(
+        (await repo.listTrashedAppends()).single.revisionId,
+        'hidden-entry',
+      );
+    });
+    await openAndWait(restore, find.text(l10n.month.openDay));
+    await openAndWait(
+      find.text(l10n.month.openDay),
+      find.byType(ModPeriodReader),
+    );
+    expect(
+      tester.widget<ModPeriodReader>(find.byType(ModPeriodReader)).topicId,
+      parent.id,
+    );
+    expect(find.text('北岸'), findsOneWidget);
+
+    // If the link changes during review, neither the stale parent nor the
+    // new one is a substitute for the selection the user inspected.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await reveal(legacy.id);
+    await tap(link(legacy.id));
+    expect(label(twin.id), findsOneWidget);
+    await tester.runAsync(() async {
+      final old = (await diaries.getDiaryByBusinessId(legacy.id))!;
+      expect(
+        await diaries.updateADiaryIfCurrent(
+          expectedSnapshot: old,
+          newDiary: old.copyWith(tags: ['${ModDiary.entryPrefix}${parent.id}']),
+          index: .skip,
+        ),
+        isTrue,
+      );
+    });
+    final afterChange = await changes();
+    await openAndWait(
+      find.text('恢复所属记录'),
+      find.text(text.recycleRevisionConflict),
+    );
+    expect(await changes(), afterChange);
+    await tester.runAsync(() async {
+      expect((await diaries.getDiaryByBusinessId(twin.id))!.show, isFalse);
+      expect((await diaries.getDiaryByBusinessId(legacy.id))!.show, isFalse);
+    });
+  });
+
   testWidgets('day restore previews the scope and preserves a conflicting append', (
     tester,
   ) async {

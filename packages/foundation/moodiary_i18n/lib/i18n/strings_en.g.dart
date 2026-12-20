@@ -1110,6 +1110,9 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get longRecycleTopics => 'Deleted long records';
 	@override String get longRecycleAppends => 'Deleted entries';
 	@override String get longRecycleNeedsParent => 'Restore the parent long record first.';
+	@override String get longRecycleViewParent => 'View parent';
+	@override String get longRecycleRestoreParent => 'Restore parent';
+	@override String get longRecycleParentScope => 'Only the parent long record will be restored. Deleted entries stay in the recycle bin until you restore them separately.';
 	@override String get longRecycleMissingParent => 'The parent long record could not be found.';
 	@override String get longRecycleEmpty => 'No deleted long records or entries are available.';
 	@override String get longRecycleLoadFailed => 'Could not load the long record recycle bin. Refresh to try again.';

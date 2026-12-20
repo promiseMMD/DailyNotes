@@ -11,6 +11,7 @@ import '../../home/mod_month_order.dart' show modValidArchiveDay;
 import '../../home/mod_month_store.dart';
 import '../../home/mod_period_reader.dart';
 import '../data/daily_notes_store.dart';
+import '../notes/knowledge_topic_path.dart' show topicDisplayCodes;
 
 class LongRecordRecyclePage extends StatefulWidget {
   final ModNativeMonthRepository repository;
@@ -37,9 +38,13 @@ typedef _RecycleDay = ({
   List<Diary> legacyAppends,
 });
 
+// Recheck and locate a blocked entry by its original snapshot.
+typedef _BlockedEntry = ({ModTrashedAppend? native, Diary? legacy});
+
 class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
   late Future<_LongRecycleSnapshot> _snapshot = _load();
   var _restoring = false;
+  _BlockedEntry? _resume;
 
   Future<_LongRecycleSnapshot> _load() {
     final repository = widget.repository;
@@ -68,6 +73,7 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
 
   void _refresh() {
     setState(() {
+      _resume = null;
       _snapshot = _load();
     });
   }
@@ -82,8 +88,9 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     };
   }
 
-  void _reloadAfterRestore() {
+  void _reloadAfterRestore({_BlockedEntry? resume}) {
     setState(() {
+      _resume = resume;
       _restoring = false;
       _snapshot = _load();
     });
@@ -295,6 +302,7 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     Diary? topic,
     String? day,
     ModAppendIdentity? entry,
+    _BlockedEntry? resume,
   }) async {
     if (_restoring) return;
     setState(() => _restoring = true);
@@ -311,12 +319,14 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
       logger.e('Long record restore failed', error: error, stackTrace: stack);
     }
     if (!mounted) return;
-    _reloadAfterRestore();
+    _reloadAfterRestore(resume: failure == null ? resume : null);
     if (failure == null && topic != null && day != null && entry != null) {
       await _showResult(topic, day, {entry});
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    if (failure != null && resume != null) messenger.clearSnackBars();
+    messenger.showSnackBar(
       SnackBar(content: Text(failure ?? text.longRecycleRestored)),
     );
   }
@@ -333,33 +343,141 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     }
   }
 
-  Widget _legacyRow(Diary append, Map<String, Diary> topics) {
+  Future<void> _restoreTopic(Diary parent, {_BlockedEntry? from}) =>
+      _restore(() async {
+        final repository = widget.repository;
+        // An entry may have changed or left the bin while the dialog was open.
+        if (from != null) {
+          final native = from.native;
+          final legacy = from.legacy;
+          final matches = native != null
+              ? native.topicId == parent.id &&
+                    (await repository.listTrashedAppends()).contains(native)
+              : legacy != null &&
+                    ModNativeMonthRepository.legacyAppendParentId(legacy) ==
+                        parent.id &&
+                    await repository.diaries.getDiaryByBusinessId(legacy.id) ==
+                        legacy;
+          if (!matches) throw const ModMonthStoreException('stale_revision');
+        }
+        if (!await repository.restoreTopic(parent)) {
+          throw const ModMonthStoreException('stale_revision');
+        }
+      }, resume: from);
+
+  Future<void> _viewParent(
+    Diary parent,
+    String label,
+    String entryLabel,
+    _BlockedEntry entry,
+  ) async {
+    if (_restoring || parent.show) return;
+    final snapshot = _snapshot;
+    final t = context.l10n;
+    final text = t.dailynotesNavigation;
+    final restore = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(text.longRecycleViewParent),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: context.theme.typography.titleMedium.onSurface,
+              ),
+              Text(entryLabel),
+              const SizedBox(height: 12),
+              Text(text.longRecycleParentScope),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: Text(t.common.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(text.longRecycleRestoreParent),
+          ),
+        ],
+      ),
+    );
+    if (restore != true ||
+        !mounted ||
+        snapshot != _snapshot ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    await _restoreTopic(parent, from: entry);
+  }
+
+  ListTile _entryRow(Diary? parent, String label, _BlockedEntry entry) {
     final text = context.l10n.dailynotesNavigation;
-    final parent =
-        topics[ModNativeMonthRepository.legacyAppendParentId(append)];
+    final native = entry.native;
+    final legacy = entry.legacy;
+    final id = native?.blockId ?? legacy!.id;
+    final title = legacy == null
+        ? label
+        : legacy.title.isEmpty
+        ? text.untitled
+        : legacy.title;
+    final time = native == null
+        ? TimeFormat.listDateTime(legacy!.time)
+        : _when(native.occurredAtMs, native.dayKey ?? native.monthKey);
+    final blocked = parent != null && !parent.show;
     return ListTile(
-      key: ValueKey(append.id),
+      key: ValueKey(id),
+      selected: _resume == entry && parent?.show == true,
       dense: true,
-      title: Text(append.title.isEmpty ? text.untitled : append.title),
+      onTap: blocked && !_restoring
+          ? () => _viewParent(
+              parent,
+              label,
+              legacy == null ? time : '$title · $time',
+              entry,
+            )
+          : null,
+      title: blocked
+          ? Wrap(
+              spacing: 10,
+              children: [
+                Text(title),
+                Text(
+                  text.longRecycleViewParent,
+                  style: TextStyle(color: context.theme.colors.primary),
+                ),
+              ],
+            )
+          : Text(title),
       subtitle: Text(
         [
-          TimeFormat.listDateTime(append.time),
+          if (legacy != null && parent != null) '$time · $label' else time,
           if (parent == null)
             text.longRecycleMissingParent
-          else if (!parent.show)
-            text.longRecycleNeedsParent
-          else if (parent.title.isNotEmpty)
-            parent.title,
+          else if (blocked)
+            text.longRecycleNeedsParent,
         ].join('\n'),
       ),
       trailing: TextButton(
         onPressed: _restoring || parent?.show != true
             ? null
             : () => _restore(
-                () => widget.repository.restoreLegacyAppend(append),
+                () async {
+                  if (native != null) {
+                    await widget.repository.restoreAppend(native);
+                  } else {
+                    await widget.repository.restoreLegacyAppend(legacy!);
+                  }
+                },
                 topic: parent,
-                day: ModNativeMonthRepository.legacyAppendDay(append),
-                entry: (id: append.id, legacy: true),
+                day: native == null
+                    ? ModNativeMonthRepository.legacyAppendDay(legacy!)
+                    : native.dayKey,
+                entry: (id: id, legacy: legacy != null),
               ),
         child: Text(text.restore),
       ),
@@ -369,7 +487,6 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
   @override
   Widget build(BuildContext context) {
     final text = context.l10n.dailynotesNavigation;
-    final repository = widget.repository;
     String title(Diary? topic) =>
         topic == null || topic.title.isEmpty ? text.untitled : topic.title;
     return Scaffold(
@@ -415,92 +532,92 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
                   ? (a.key.$1 ?? '').compareTo(b.key.$1 ?? '')
                   : byDay;
             });
-          return ListView(
-            padding: const .all(12),
-            children: [
-              if (topics.isEmpty &&
-                  data.appends.isEmpty &&
-                  data.legacyAppends.isEmpty)
-                ListTile(title: Text(text.longRecycleEmpty)),
-              if (topics.isNotEmpty) ...[
-                ListTile(title: Text(text.longRecycleTopics)),
-                for (final topic in topics)
+          // A restored namesake can leave the bin between two selections.
+          // Keep the same display codes while both records exist.
+          final codes = topicDisplayCodes({
+            for (final topic in data.topics.values) topic.id: title(topic),
+          });
+          String label(Diary? topic) {
+            final code = codes[topic?.id];
+            return code == null ? title(topic) : '${title(topic)} · #$code';
+          }
+
+          final rows = <ListTile>[
+            if (topics.isEmpty &&
+                data.appends.isEmpty &&
+                data.legacyAppends.isEmpty)
+              ListTile(title: Text(text.longRecycleEmpty)),
+            if (topics.isNotEmpty) ...[
+              ListTile(title: Text(text.longRecycleTopics)),
+              for (final topic in topics)
+                ListTile(
+                  key: ValueKey(topic.id),
+                  dense: true,
+                  title: Text(label(topic)),
+                  trailing: TextButton(
+                    onPressed: _restoring ? null : () => _restoreTopic(topic),
+                    child: Text(text.restore),
+                  ),
+                ),
+            ],
+            if (orderedDays.isNotEmpty) ...[
+              ListTile(title: Text(text.longRecycleAppends)),
+              for (final group in orderedDays) ...[
+                if (group.key.$2 case final day?)
                   ListTile(
-                    key: ValueKey(topic.id),
                     dense: true,
-                    title: Text(title(topic)),
+                    title: Text(day),
+                    subtitle: Text(label(data.topics[group.key.$1])),
                     trailing: TextButton(
-                      onPressed: _restoring
+                      onPressed:
+                          _restoring || data.topics[group.key.$1]?.show != true
                           ? null
-                          : () => _restore(() async {
-                              if (!await repository.restoreTopic(topic)) {
-                                throw const ModMonthStoreException(
-                                  'stale_revision',
-                                );
-                              }
-                            }),
-                      child: Text(text.restore),
+                          : () => _restoreDay(
+                              data.topics[group.key.$1]!,
+                              day,
+                              group.value,
+                            ),
+                      child: Text(text.longRecycleRestoreDay),
                     ),
                   ),
+                for (final append in group.value.appends)
+                  _entryRow(
+                    data.topics[append.topicId],
+                    label(data.topics[append.topicId]),
+                    (native: append, legacy: null),
+                  ),
+                for (final append in group.value.legacyAppends)
+                  _entryRow(
+                    data.topics[group.key.$1],
+                    label(data.topics[group.key.$1]),
+                    (native: null, legacy: append),
+                  ),
               ],
-              if (orderedDays.isNotEmpty) ...[
-                ListTile(title: Text(text.longRecycleAppends)),
-                for (final group in orderedDays) ...[
-                  if (group.key.$2 case final day?)
-                    ListTile(
-                      dense: true,
-                      title: Text(day),
-                      subtitle: Text(title(data.topics[group.key.$1])),
-                      trailing: TextButton(
-                        onPressed:
-                            _restoring ||
-                                data.topics[group.key.$1]?.show != true
-                            ? null
-                            : () => _restoreDay(
-                                data.topics[group.key.$1]!,
-                                day,
-                                group.value,
-                              ),
-                        child: Text(text.longRecycleRestoreDay),
-                      ),
-                    ),
-                  for (final append in group.value.appends)
-                    ListTile(
-                      key: ValueKey(append.blockId),
-                      dense: true,
-                      title: Text(title(data.topics[append.topicId])),
-                      subtitle: Text(
-                        [
-                          _when(
-                            append.occurredAtMs,
-                            append.dayKey ?? append.monthKey,
-                          ),
-                          if (data.topics[append.topicId]?.show == false)
-                            text.longRecycleNeedsParent,
-                          if (!data.topics.containsKey(append.topicId))
-                            text.longRecycleMissingParent,
-                        ].join('\n'),
-                      ),
-                      trailing: TextButton(
-                        onPressed:
-                            _restoring ||
-                                data.topics[append.topicId]?.show != true
-                            ? null
-                            : () => _restore(
-                                () async {
-                                  await repository.restoreAppend(append);
-                                },
-                                topic: data.topics[append.topicId],
-                                day: append.dayKey,
-                                entry: (id: append.blockId, legacy: false),
-                              ),
-                        child: Text(text.restore),
-                      ),
-                    ),
-                  for (final append in group.value.legacyAppends)
-                    _legacyRow(append, data.topics),
-                ],
-              ],
+            ],
+          ];
+          final index = rows.indexWhere((row) => row.selected);
+          if (index < 0) {
+            return ListView(padding: const .all(12), children: rows);
+          }
+          // Anchor the refreshed, variable-height list at the exact entry.
+          // Earlier rows remain accessible by scrolling up in the same order.
+          const start = ValueKey('resume-append');
+          return CustomScrollView(
+            center: start,
+            anchor: 0.25,
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                sliver: SliverList.builder(
+                  itemCount: index,
+                  itemBuilder: (_, i) => rows[index - i - 1],
+                ),
+              ),
+              SliverPadding(
+                key: start,
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                sliver: SliverList.list(children: rows.sublist(index)),
+              ),
             ],
           );
         },
