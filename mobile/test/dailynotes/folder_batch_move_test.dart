@@ -119,6 +119,7 @@ void main() {
       'stale path',
       'edited note',
       'retry one',
+      'retry same-title notes',
       'retry after external edit',
     ]) {
       testWidgets('$width folder batch move: $scenario', (tester) async {
@@ -136,6 +137,7 @@ void main() {
         final right = await store.createFolder('Right');
         final wrong = await store.createFolder('Leaf', parentId: left.id);
         final target = await store.createFolder('Leaf', parentId: right.id);
+        final sameTitle = scenario == 'retry same-title notes';
         final plain = await store.saveNote(
           title: 'Plain',
           body: 'Body A',
@@ -145,7 +147,7 @@ void main() {
         const doc =
             '{"document":{"type":"page","children":[{"type":"paragraph","data":{"delta":[{"insert":"Body B"}]}}]}}';
         final rich = await store.saveRichNote(
-          title: 'Rich',
+          title: sameTitle ? plain.title : 'Rich',
           plainText: 'Body B',
           documentJson: doc,
           documentVersion: 1,
@@ -153,7 +155,7 @@ void main() {
           tags: ['B'],
         );
         final retryStale = scenario == 'retry after external edit';
-        final retryCase = scenario == 'retry one' || retryStale;
+        final retryCase = scenario == 'retry one' || sameTitle || retryStale;
         final third = retryCase
             ? await store.saveNote(
                 title: 'Third',
@@ -162,6 +164,8 @@ void main() {
               )
             : null;
         final originals = [plain, rich, ?third];
+        String label(DailyNote note) =>
+            sameTitle && note.title == plain.title ? note.body : note.title;
         if (retryCase) store.failOnce.addAll([plain.id, rich.id]);
         await writer.open();
         tester.view.physicalSize = Size(width, 850);
@@ -191,7 +195,7 @@ void main() {
         await tap(find.widgetWithText(ActionChip, 'Source'));
         await tap(find.widgetWithText(TextButton, t.manage));
         for (final n in originals) {
-          await tap(find.widgetWithText(CheckboxListTile, n.title));
+          await tap(find.widgetWithText(CheckboxListTile, label(n)));
         }
         await tap(find.widgetWithText(TextButton, t.moveNote));
         expect(find.widgetWithText(ListTile, 'Source'), findsNothing);
@@ -208,7 +212,7 @@ void main() {
           findsOneWidget,
         );
         for (final n in originals) {
-          expect(inside(find.text(n.title)), findsOneWidget);
+          expect(inside(find.text(label(n))), findsOneWidget);
         }
         if (scenario == 'stale path') {
           await writer.renameFolder(right.id, 'Changed path');
@@ -263,12 +267,12 @@ void main() {
                 : retryCase
                 ? t.batchMoveWriteFailed
                 : t.batchMoveNoteChanged;
-            expect(inside(find.text(plain.title)), findsNothing);
+            expect(inside(find.text(label(plain))), findsNothing);
             expect(inside(find.text(expectedReason)), findsNothing);
             await tap(detail);
-            expect(inside(find.text(plain.title)), findsOneWidget);
+            expect(inside(find.text(label(plain))), findsOneWidget);
             expect(
-              inside(find.text(rich.title)),
+              inside(find.text(label(rich))),
               scenario == 'stale path' || retryCase
                   ? findsOneWidget
                   : findsNothing,
@@ -282,12 +286,19 @@ void main() {
                 find.widgetWithText(TextButton, t.batchMoveRetrySelected),
               );
               expect(tester.widget<TextButton>(retry).onPressed, isNull);
-              final retryPlain = find.byKey(
-                ValueKey('batch-move-retry-${plain.id}'),
-              );
-              final retryRich = find.byKey(
-                ValueKey('batch-move-retry-${rich.id}'),
-              );
+              Finder retryChoice(DailyNote note) {
+                final choice = inside(
+                  find.widgetWithText(CheckboxListTile, label(note)),
+                );
+                expect(
+                  tester.widget<CheckboxListTile>(choice).key,
+                  ValueKey('batch-move-retry-${note.id}'),
+                );
+                return choice;
+              }
+
+              final retryPlain = retryChoice(plain);
+              final retryRich = retryChoice(rich);
               expect(tester.widget<CheckboxListTile>(retryRich).value, isFalse);
               await tap(retryPlain);
               expect(tester.widget<CheckboxListTile>(retryRich).value, isFalse);
@@ -315,7 +326,7 @@ void main() {
               );
               await tap(detail);
               expect(
-                inside(find.text(plain.title)),
+                inside(find.text(label(plain))),
                 retryStale ? findsOneWidget : findsNothing,
               );
               if (retryStale) {
@@ -332,7 +343,7 @@ void main() {
                   findsOneWidget,
                 );
               }
-              expect(inside(find.text(rich.title)), findsOneWidget);
+              expect(inside(find.text(label(rich))), findsOneWidget);
             } else {
               expect(inside(find.text(t.batchMoveRetrySelected)), findsNothing);
               await tap(detail);
@@ -373,7 +384,7 @@ void main() {
               'body': 'Edited after initial failure',
           });
           expect(
-            find.widgetWithText(DailyNoteCard, original.title),
+            find.widgetWithText(DailyNoteCard, label(original)),
             didMove ? findsNothing : findsOneWidget,
           );
         }

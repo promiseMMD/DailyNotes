@@ -473,7 +473,13 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                               key: ValueKey('batch-move-retry-${item.note.id}'),
                               contentPadding: EdgeInsets.zero,
                               title: Text(title(item.note)),
-                              subtitle: Text(item.reason),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  ?sameTitlePreview(item.note),
+                                  Text(item.reason),
+                                ],
+                              ),
                               value: retryIds.contains(item.note.id),
                               onChanged: (checked) => setDialogState(() {
                                 if (checked == true) {
@@ -490,6 +496,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                               subtitle: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  ?sameTitlePreview(item.note),
                                   Text(item.reason),
                                   if (!item.retryable)
                                     Text(text.batchMoveConflictReview),
