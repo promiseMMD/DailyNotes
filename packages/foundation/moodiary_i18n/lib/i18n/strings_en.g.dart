@@ -650,6 +650,14 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get batchMoveDestinationChanged => 'The destination folder or its path has changed.';
 	@override String get batchMoveWriteFailed => 'The note could not be moved.';
 	@override String get batchMoveRetrySelected => 'Retry selected';
+	@override String batchMoveShowConflicts({required Object count}) => 'Review conflicts (${count})';
+	@override String get batchMoveConflicts => 'Move conflicts';
+	@override String get batchMoveDetails => 'Conflict details';
+	@override String get batchMoveSource => 'Folder at selection';
+	@override String get batchMoveTarget => 'Intended destination';
+	@override String get batchMoveCheckLocation => 'Check current location';
+	@override String get batchMoveCurrentLocation => 'Location at last check';
+	@override String get batchMoveLocationUnknown => 'Could not verify the current location.';
 	@override String get batchMoveConflictReview => 'A conflict was detected. Review it before moving again.';
 	@override String get moveNote => 'Move note';
 	@override String get moveConfirm => 'Move this note to the selected folder? Its content and topic links will be preserved.';

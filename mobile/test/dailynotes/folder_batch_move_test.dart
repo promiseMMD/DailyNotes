@@ -13,6 +13,17 @@ class _PausedMoveStore extends DailyNotesStore {
   final release = Completer<void>();
   final calls = <String>[];
   final failOnce = <String>{};
+  bool failNextRead = false;
+
+  @override
+  Future<void> refresh() async {
+    if (failNextRead) {
+      failNextRead = false;
+      throw StateError('synthetic refresh failure');
+    }
+    await super.refresh();
+  }
+
   @override
   Future<DailyNote> moveNoteIfUnchanged(
     String id, {
@@ -111,6 +122,160 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'DN-098 inspect move conflicts by identity without losing retry selection',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = _PausedMoveStore(db);
+      final writer = DailyNotesStore(db);
+      addTearDown(() async {
+        store.dispose();
+        writer.dispose();
+        await db.close();
+      });
+      await store.open();
+      final source = await store.createFolder('收集');
+      final target = await store.createFolder('归类');
+      final elsewhere = await store.createFolder('其他');
+      final notes = [
+        for (final body in ['东门', '西门', '暂时失败', '顺利移动'])
+          await store.saveNote(title: '集合', body: body, folderId: source.id),
+      ];
+      final [east, west, transient, ok] = notes;
+      store.failOnce.add(transient.id);
+      store.release.complete();
+      await writer.open();
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            home: DailyNotesNotesPage(store: store),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      Future<void> back() async {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+
+      Finder key(String value) => find.byKey(ValueKey(value));
+      final t = l10n.dailynotes;
+      await tap(find.widgetWithText(ActionChip, source.name));
+      await tap(find.widgetWithText(TextButton, t.manage));
+      for (final note in notes) {
+        await tap(find.widgetWithText(CheckboxListTile, note.body));
+      }
+      await tap(find.widgetWithText(TextButton, t.moveNote));
+      await tap(find.widgetWithText(ListTile, target.name));
+      expect(
+        find.text(t.moveConfirmTarget(target: target.name)),
+        findsOneWidget,
+      );
+      expect(find.text('${t.selected} (4)'), findsOneWidget);
+      expect(store.calls, isEmpty);
+      for (final note in [east, west]) {
+        await writer.saveNote(
+          id: note.id,
+          title: note.title,
+          body: '${note.body}已改',
+          folderId: source.id,
+        );
+      }
+      final pending = writer.pendingOperationCount;
+      await tap(find.widgetWithText(TextButton, t.confirm));
+      expect(find.text(t.batchMoveResult(moved: 1, failed: 3)), findsOneWidget);
+      final open = key('batch-move-conflicts');
+      expect(open, findsOneWidget);
+      await tap(find.text(t.batchMoveFailureDetails));
+      final retry = key('batch-move-retry-${transient.id}');
+      await tap(retry);
+      await tap(open);
+      expect(find.text(t.batchMoveConflicts), findsOneWidget);
+      expect(find.text(t.batchMoveNoteChanged), findsNWidgets(2));
+      expect(find.text(transient.body), findsNothing);
+      expect(find.text(ok.body), findsNothing);
+      await tap(find.text(east.body));
+      expect(find.text(t.batchMoveDetails), findsOneWidget);
+      expect(find.text(east.body), findsOneWidget);
+      expect(find.text(west.body), findsNothing);
+      expect(find.text(source.name), findsOneWidget);
+      expect(find.text(target.name), findsOneWidget);
+      expect(find.text(t.batchMoveNoteChanged), findsOneWidget);
+      expect(find.text(t.batchMoveRetrySelected), findsNothing);
+      // A later move must not lead to looking up the same-titled sibling.
+      final latest = await writer.saveNote(
+        id: east.id,
+        title: '新集合点',
+        body: '东门已改',
+        folderId: elsewhere.id,
+      );
+      await tap(find.text(t.batchMoveCheckLocation));
+      expect(find.text(latest.title), findsOneWidget);
+      expect(find.text(elsewhere.name), findsOneWidget);
+      store.failNextRead = true;
+      await tap(find.text(t.batchMoveCheckLocation));
+      expect(find.text(l10n.common.loadFailed), findsOneWidget);
+      expect(find.text(elsewhere.name), findsNothing);
+      await tap(find.text(t.batchMoveCheckLocation));
+      expect(find.text(elsewhere.name), findsOneWidget);
+      expect(find.text(l10n.common.loadFailed), findsNothing);
+      await back();
+      await tap(find.text(west.body));
+      await writer.setNoteArchived(west.id, archived: true);
+      await tap(find.text(t.batchMoveCheckLocation));
+      expect(find.text(t.linkNoteUnavailable), findsOneWidget);
+      expect(find.text(latest.title), findsNothing);
+      await back();
+      await back();
+      expect(tester.widget<CheckboxListTile>(retry).value, isTrue);
+      expect(store.calls, unorderedEquals(notes.map((n) => n.id)));
+      await writer.refresh();
+      expect(writer.pendingOperationCount, pending + 2);
+      await tap(find.widgetWithText(TextButton, t.batchMoveRetrySelected));
+      expect(find.text(t.batchMoveResult(moved: 2, failed: 2)), findsOneWidget);
+      expect(open, findsOneWidget);
+      expect(find.text(t.batchMoveRetrySelected), findsNothing);
+      await tap(open);
+      expect(find.text(t.batchMoveNoteChanged), findsNWidgets(2));
+      await back();
+      await tap(find.widgetWithText(TextButton, t.confirm));
+      expect(
+        store.calls,
+        unorderedEquals([...notes.map((n) => n.id), transient.id]),
+      );
+      await writer.refresh();
+      expect(writer.pendingOperationCount, pending + 3);
+      expect(
+        writer.notes.singleWhere((n) => n.id == east.id).toJson(),
+        latest.toJson(),
+      );
+      expect(writer.archivedNotes.single.id, west.id);
+      expect(
+        writer.notes.where((n) => n.folderId == target.id).map((n) => n.id),
+        unorderedEquals([ok.id, transient.id]),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
 
   for (final width in [320.0, 360.0]) {
     for (final scenario in [
@@ -258,6 +423,23 @@ void main() {
             ),
             findsOneWidget,
           );
+          final conflicts = inside(
+            find.text(t.batchMoveShowConflicts(count: 2)),
+          );
+          if (scenario == 'stale path') {
+            await tap(conflicts);
+            expect(find.text(t.batchMoveConflicts), findsOneWidget);
+            await tap(find.text(plain.title));
+            expect(find.text(t.batchMoveDestinationChanged), findsOneWidget);
+            expect(find.text('Right / Leaf'), findsOneWidget);
+            expect(find.text('Changed path / Leaf'), findsNothing);
+            await tester.pageBack();
+            await tester.pumpAndSettle();
+            await tester.pageBack();
+            await tester.pumpAndSettle();
+          } else if (scenario != 'edited note') {
+            expect(find.byKey(const Key('batch-move-conflicts')), findsNothing);
+          }
           final detail = inside(find.text(t.batchMoveFailureDetails));
           if (scenario == 'success') {
             expect(detail, findsNothing);

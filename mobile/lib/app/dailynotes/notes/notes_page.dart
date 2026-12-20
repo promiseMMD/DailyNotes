@@ -5,6 +5,7 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 import 'appflowy_preview_page.dart';
+import 'batch_move_conflicts_page.dart';
 import 'folder_pinyin_match.dart';
 import 'rich_note_editor_page.dart';
 
@@ -282,6 +283,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final store = widget.store;
     final text = context.l10n.dailynotes;
     final source = _folderId;
+    final sourcePath = source == null
+        ? text.uncategorized
+        : store.folderPathSnapshot(source)?.path ?? text.batchMoveLocationUnknown;
     final selected = <String>{};
     String title(DailyNote note) =>
         note.title.trim().isEmpty ? text.untitledNote : note.title;
@@ -289,17 +293,20 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     for (final note in notes) {
       titleCounts.update(title(note), (count) => count + 1, ifAbsent: () => 1);
     }
-    Widget? sameTitlePreview(DailyNote note) {
+    String? sameTitleExcerpt(DailyNote note) {
       if (titleCounts[title(note)] == 1) return null;
       final body = note.body.trim();
       if (body.isEmpty) return null;
       final leading = body.characters.take(80).join();
       final preview = leading.replaceAll(RegExp(r'\s+'), ' ');
-      return Text(
-        leading.length < body.length ? '$preview…' : preview,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      );
+      return leading.length < body.length ? '$preview…' : preview;
+    }
+
+    Widget? sameTitlePreview(DailyNote note) {
+      final excerpt = sameTitleExcerpt(note);
+      return excerpt == null
+          ? null
+          : Text(excerpt, maxLines: 2, overflow: TextOverflow.ellipsis);
     }
 
     try {
@@ -451,6 +458,16 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         if (!mounted) return null;
         final canRetry =
             allowRetry && refreshed && failed.any((item) => item.retryable);
+        final conflicts = <BatchMoveConflict>[
+          for (final item in failed)
+            if (!item.retryable)
+              (
+                noteId: item.note.id,
+                title: title(item.note),
+                excerpt: sameTitleExcerpt(item.note),
+                reason: item.reason,
+              ),
+        ];
         final retryIds = <String>{};
         var retrySubmitted = false;
         return showDialog<Set<String>>(
@@ -468,6 +485,26 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                       failed: failed.length,
                     ),
                   ),
+                  if (conflicts.isNotEmpty)
+                    TextButton(
+                      key: const ValueKey('batch-move-conflicts'),
+                      onPressed: () {
+                        if (ModalRoute.of(dialog)?.isCurrent != true) return;
+                        Navigator.of(dialog).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => BatchMoveConflictsPage(
+                              store: store,
+                              items: conflicts,
+                              source: sourcePath,
+                              destination: label(target),
+                            ),
+                          ),
+                        );
+                      },
+                      child: Text(
+                        text.batchMoveShowConflicts(count: conflicts.length),
+                      ),
+                    ),
                   if (canRetry)
                     Text(text.moveConfirmTarget(target: label(target))),
                   if (failed.isNotEmpty)

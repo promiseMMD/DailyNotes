@@ -1779,6 +1779,30 @@ class Translations$dailynotes$zh {
 	/// zh: '重试所选'
 	String get batchMoveRetrySelected => '重试所选';
 
+	/// zh: '查看冲突（{count}）'
+	String batchMoveShowConflicts({required Object count}) => '查看冲突（${count}）';
+
+	/// zh: '冲突清单'
+	String get batchMoveConflicts => '冲突清单';
+
+	/// zh: '冲突详情'
+	String get batchMoveDetails => '冲突详情';
+
+	/// zh: '选择时的文件夹'
+	String get batchMoveSource => '选择时的文件夹';
+
+	/// zh: '原定目标文件夹'
+	String get batchMoveTarget => '原定目标文件夹';
+
+	/// zh: '核对当前位置'
+	String get batchMoveCheckLocation => '核对当前位置';
+
+	/// zh: '本次查询到的位置'
+	String get batchMoveCurrentLocation => '本次查询到的位置';
+
+	/// zh: '暂时无法确认当前位置。'
+	String get batchMoveLocationUnknown => '暂时无法确认当前位置。';
+
 	/// zh: '状态有冲突，请重新检查后再移动。'
 	String get batchMoveConflictReview => '状态有冲突，请重新检查后再移动。';
 
