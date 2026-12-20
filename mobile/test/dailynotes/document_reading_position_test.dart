@@ -10,6 +10,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/diary/diary_entry_gateway.dart';
 import 'package:moodiary_mobile/app/dailynotes/diary/rich_diary_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_canvas.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
@@ -541,7 +542,15 @@ void main() {
     });
     Future<DailyNotesDocumentCanvas> open() async {
       tester.testTextInput.log.clear();
-      await tester.pumpWidget(_app(RichDiaryPage(repository: repository, diary: initial)));
+      await tester.pumpWidget(
+        _app(
+          DailyNotesDiaryEntryGateway(
+            repository: repository,
+            diaryId: initial.id,
+            legacy: (_) => const SizedBox(),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
       final canvas = tester.widget<DailyNotesDocumentCanvas>(find.byType(DailyNotesDocumentCanvas));
       expect(canvas.editable, isFalse);
@@ -586,9 +595,66 @@ void main() {
       content: DailyNotesDocumentEnvelope.encode(changed),
     ), changed), isNull);
     changed.dispose();
+    final action = find.text(l10n.dailynotes.returnToLastEdit);
+    Future<void> menu() async {
+      await tester.tap(find.byKey(const ValueKey('diary-document-more')));
+      await tester.pumpAndSettle();
+    }
+
+    await menu();
+    expect(action, findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    _scroll(tester).itemScrollController.jumpTo(index: 40, alignment: 0.2);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 750));
+    final laterReading = storage.data[reading];
+    expect(laterReading, isNotNull);
+    expect(laterReading, isNot(anchor));
     await unlock(second);
+    expect(_position(tester, 40), closeTo(0.2, 0.03));
+    await menu();
+    expect(action, findsOneWidget);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 750));
+    expect(
+      find.textContaining('正文 26', findRichText: true).hitTestable(),
+      findsWidgets,
+    );
+    expect(second.editor.selection, af.Selection.collapsed(point));
+    expect(second.focusNode.hasFocus, isFalse);
+    expect(
+      tester.testTextInput.log.map((e) => e.method),
+      isNot(contains('TextInput.show')),
+    );
+    expect(storage.data[reading], laterReading);
     expect(storage.data[key], raw);
     expect(await repository.getDiaryByBusinessId(initial.id), initial);
+
+    // The saved reading anchor survives the jump. A revision changed while
+    // the menu is open must invalidate the old cursor even with identical text.
+    await tester.pumpWidget(const SizedBox());
+    final third = await open();
+    expect(_position(tester, 40), closeTo(0.2, 0.03));
+    await unlock(third);
+    await menu();
+    expect(action, findsOneWidget);
+    final newer = initial.copyWith(
+      lastModified: initial.lastModified.add(const Duration(seconds: 1)),
+    );
+    await repository.updateADiary(newDiary: newer);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.dailynotes.lastEditUnavailable), findsOneWidget);
+    expect(third.editor.selection, isNull);
+    expect(_position(tester, 40), closeTo(0.2, 0.03));
+    expect(storage.data[key], raw);
+    expect(await repository.getDiaryByBusinessId(initial.id), newer);
+    await menu();
+    expect(action, findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('a saved diary edit carries its live reading position', (

@@ -145,6 +145,36 @@ class DocumentReadingPosition with WidgetsBindingObserver {
   static const cursorJump = 'dailynotes.cursorJump';
   Object? _dragAfterJump;
 
+  /// Reveal a verified top-level caret without starting input or saving the
+  /// programmatic scroll as the reader's position.
+  static void jumpToCursor(
+    af.EditorState editor,
+    af.EditorScrollController scroll,
+    af.Position point,
+  ) {
+    if (!scroll.itemScrollController.isAttached) return;
+    // Item zero is the business header. Selection updates synchronously.
+    final index = point.path.single + 1;
+    unawaited(
+      editor.updateSelectionWithReason(
+        af.Selection.collapsed(point),
+        extraInfo: {
+          af.selectionExtraInfoDoNotAttachTextService: true,
+          af.selectionExtraInfoDisableFloatingToolbar: true,
+          cursorJump: Object(),
+        },
+      ),
+    );
+    if (!scroll.itemPositionsListener.itemPositions.value.any(
+      (item) =>
+          item.index == index &&
+          item.itemLeadingEdge >= 0 &&
+          item.itemTrailingEdge <= 1,
+    )) {
+      scroll.itemScrollController.jumpTo(index: index, alignment: 0.2);
+    }
+  }
+
   void _positionChanged() {
     if (!_active ||
         _disposed ||

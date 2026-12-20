@@ -16,6 +16,7 @@ import '../editor/document_editor_back_controller.dart';
 import '../editor/document_envelope.dart';
 import '../editor/document_history_actions.dart';
 import '../editor/document_outline_navigation.dart';
+import '../editor/document_reading_position.dart';
 import '../editor/document_recovery_view.dart';
 import '../editor/document_text_safety.dart';
 import '../notes/document_bookmarks.dart';
@@ -75,7 +76,7 @@ class RichDiaryPage extends StatefulWidget {
   State<RichDiaryPage> createState() => _RichDiaryPageState();
 }
 
-enum _DiaryDocumentAction { outline, bookmarks, archive, unarchive }
+enum _DiaryDocumentAction { cursor, outline, bookmarks, archive, unarchive }
 
 class _RichDiaryPageState extends State<RichDiaryPage>
     with WidgetsBindingObserver {
@@ -439,8 +440,36 @@ class _RichDiaryPageState extends State<RichDiaryPage>
     }
   }
 
+  af.Position? _savedCursor(af.EditorState editor) {
+    final diary = _saved;
+    if (diary == null ||
+        diary.id != widget.diary?.id ||
+        !_editing ||
+        !_readingPositionSaved ||
+        _archiving ||
+        _focus.hasFocus ||
+        editor.isDisposed ||
+        !editor.editable) {
+      return null;
+    }
+    return readDiaryCursor(diary, editor.document);
+  }
+
+  Future<bool> _matchesStoredDiary(Diary diary) async {
+    try {
+      return await widget.repository.getDiaryByBusinessId(diary.id) == diary;
+    } catch (_) {
+      // Failure to verify optional cursor metadata must not block the menu.
+      return false;
+    }
+  }
+
   Future<void> _showDocumentActions(af.EditorState editor) async {
     final diary = _saved;
+    final cursor = _savedCursor(editor);
+    final cursorCheck = diary != null && cursor != null
+        ? _matchesStoredDiary(diary)
+        : null;
     final archiveState = diary?.show == true
         ? widget.repository.isDiaryArchived(diary!.id)
         : null;
@@ -462,6 +491,18 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                 Navigator.pop(dialog, _DiaryDocumentAction.bookmarks),
             child: Text(context.l10n.dailynotes.documentBookmarks),
           ),
+          if (cursorCheck != null)
+            FutureBuilder<bool>(
+              future: cursorCheck,
+              builder: (context, snapshot) => snapshot.data == true
+                  ? SimpleDialogOption(
+                      key: const ValueKey('diary-return-to-cursor'),
+                      onPressed: () =>
+                          Navigator.pop(dialog, _DiaryDocumentAction.cursor),
+                      child: Text(context.l10n.dailynotes.returnToLastEdit),
+                    )
+                  : const SizedBox.shrink(),
+            ),
           if (archiveState != null)
             DiaryArchiveMenuOption(
               state: archiveState,
@@ -477,6 +518,28 @@ class _RichDiaryPageState extends State<RichDiaryPage>
       ),
     );
     switch (action) {
+      case _DiaryDocumentAction.cursor:
+        if (!mounted || diary == null || cursor == null) return;
+        // Another editor may have saved while the menu was open.
+        final gesture = _gesture;
+        final current = await _matchesStoredDiary(diary);
+        if (!mounted ||
+            _leaving ||
+            _allowPop ||
+            gesture != _gesture ||
+            !identical(editor, _editor) ||
+            ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
+        if (!current ||
+            !identical(diary, _saved) ||
+            _savedCursor(editor) != cursor) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.l10n.dailynotes.lastEditUnavailable)),
+          );
+          return;
+        }
+        DocumentReadingPosition.jumpToCursor(editor, _scroll!, cursor);
       case _DiaryDocumentAction.outline:
         await _openOutline(editor);
       case _DiaryDocumentAction.bookmarks:

@@ -2196,6 +2196,12 @@ class Translations$dailynotes$zh {
 	/// zh: '书签'
 	String get documentBookmarks => '书签';
 
+	/// zh: '返回上次编辑位置'
+	String get returnToLastEdit => '返回上次编辑位置';
+
+	/// zh: '无法确认上次编辑位置，请在正文中重新选择。'
+	String get lastEditUnavailable => '无法确认上次编辑位置，请在正文中重新选择。';
+
 	/// zh: '添加书签'
 	String get bookmarkAdd => '添加书签';
 

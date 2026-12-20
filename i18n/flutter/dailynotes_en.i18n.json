@@ -220,6 +220,8 @@
   "folderChangedRetry": "The folder contents changed. Review the impact and confirm again.",
   "documentOutline": "Document outline",
   "documentBookmarks": "Bookmarks",
+  "returnToLastEdit": "Return to last edit position",
+  "lastEditUnavailable": "The last edit position could not be verified. Select a position in the document.",
   "bookmarkAdd": "Add bookmark",
   "bookmarkName": "Bookmark name",
   "bookmarkDefaultName": "New bookmark",

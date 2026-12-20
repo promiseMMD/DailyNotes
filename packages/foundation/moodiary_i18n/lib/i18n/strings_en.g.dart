@@ -789,6 +789,8 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get folderChangedRetry => 'The folder contents changed. Review the impact and confirm again.';
 	@override String get documentOutline => 'Document outline';
 	@override String get documentBookmarks => 'Bookmarks';
+	@override String get returnToLastEdit => 'Return to last edit position';
+	@override String get lastEditUnavailable => 'The last edit position could not be verified. Select a position in the document.';
 	@override String get bookmarkAdd => 'Add bookmark';
 	@override String get bookmarkName => 'Bookmark name';
 	@override String get bookmarkDefaultName => 'New bookmark';

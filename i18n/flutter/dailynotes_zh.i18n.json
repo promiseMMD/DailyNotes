@@ -220,6 +220,8 @@
   "folderChangedRetry": "文件夹内容已变化，请重新查看影响范围后确认。",
   "documentOutline": "文档目录",
   "documentBookmarks": "书签",
+  "returnToLastEdit": "返回上次编辑位置",
+  "lastEditUnavailable": "无法确认上次编辑位置，请在正文中重新选择。",
   "bookmarkAdd": "添加书签",
   "bookmarkName": "书签名称",
   "bookmarkDefaultName": "新书签",
