@@ -926,7 +926,7 @@ const records = q('records');
 // Retain detached list rows only for failed reads in this authorized page session.
 const previousLists=new Map();
 let currentView='diaries', generation=0, authorized=false;
-let monthPreviewUnverified=false;
+let listUnverified=false;
 let socket=null, reconnectTimer=null, heartbeat=null, retryDelay=1000;
 let epoch=null, cursor=0, refreshTimer=null;
 let csrf='', openedId=null, openedRevision=null, pendingCreateId=null, loaded=false, dirty=false, writeBusy=false;
@@ -1563,10 +1563,10 @@ function connectEvents(resumeGeneration=null){
   try{payload=JSON.parse(event.data)}catch{return}
   if(payload.type==='welcome'){
    if(epoch!==payload.epoch){epoch=payload.epoch;cursor=Number(payload.sequence)||0;scheduleRefresh()}
-   // An up-to-date cursor gets no replay. The corresponding monthly GET
-   // may still be pending or have failed before the socket reconnected.
-   else if(resumeGeneration===generation && monthPreviewUnverified && payload.sequence===cursor){
-    show('months',true);
+   // A current cursor gets no replay, even if the active list read failed
+   // or is still pending. Never replace a newer user-initiated refresh.
+   else if(resumeGeneration===generation && listUnverified && payload.sequence===cursor){
+    show(currentView,true);
    }
   }else if(payload.type==='reset'){
    if(writeBusy && openedId && !editorReadOnly){
@@ -1840,7 +1840,7 @@ async function show(which,automatic=false){
  }
  currentView=which;editorZone.hidden=(which!=='diaries');
  const token=++generation;
- monthPreviewUnverified=which==='months';
+ listUnverified=true;
  try{
   const data=await api(which==='months'?'/api/months':'/api/diaries');
   if(token!==generation)return;
@@ -1866,8 +1866,8 @@ async function show(which,automatic=false){
     if(ids.has(id))throw Error('长期记录列表中存在重复的主题标识');
     ids.add(id);
    }
-   monthPreviewUnverified=false;
   }
+  listUnverified=false;
   previousLists.delete(which);
   const livePreview=automatic && which==='months';
   const reading=livePreview?previewReadingPosition():null;

@@ -2520,6 +2520,58 @@ test('DN-324/DN-191: reapproval cannot recover a previous session’s inactive c
   assert.doesNotMatch(await page.locator('#records').textContent(),/之前的主题/)
 })
 
+test('DN-186/DN-324: reconnect restores usable diary rows when a creation notice outlives its list read', async t => {
+  const original = {id:'a',title:'同名',preview:'原摘要',date:'2027-01-01'}
+  const created = {...original,id:'b',preview:'新增摘要',date:'2027-01-02'}
+  const sockets = [], details = []
+  let reads = 0
+  const page = await fixture(t, {
+    onSocket: ws => sockets.push(ws),
+    async diaries(route) {
+      if (++reads === 3) return route.abort('internetdisconnected')
+      return route.fulfill({json:{items:reads < 3 ? [original] : [created,original]}})
+    },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/b') return false
+      details.push(path)
+      await route.fulfill({json:{...created,text:'新增正文',editable:true,revision:'b'.repeat(64)}})
+      return true
+    },
+  })
+  const connected = page.locator('#conn').filter({hasText:'已连接实时同步通道'})
+  const rows = page.locator('#records button.entry')
+  const notice = page.locator('#records .notice')
+  await connected.waitFor()
+  const first = await rows.first().elementHandle()
+  const welcome = {type:'welcome',epoch:'fixture',sequence:0}
+  sockets[0].send(JSON.stringify(welcome))
+  sockets[0].send(JSON.stringify({...welcome,type:'reset',reason:'new_or_unknown_cursor'}))
+  await first.waitForElementState('hidden')
+  sockets[0].send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,kind:'created',id:'b',source:'local'}))
+  await notice.filter({hasText:'可能已过期'}).waitFor()
+  assert.equal(await rows.first().evaluate(el => el.inert),true)
+  const session = page.waitForResponse('**/api/session')
+  await sockets[0].close({code:1000})
+  await (await session).finished()
+  await connected.waitFor()
+  assert.equal(sockets.length,2)
+  // The phone already delivered sequence 1. No replay, reset or manual refresh follows.
+  const cursor = new URL(sockets[1].url()).searchParams
+  assert.equal(cursor.get('epoch'),'fixture')
+  assert.equal(cursor.get('since'),'1')
+  sockets[1].send(JSON.stringify({...welcome,sequence:1}))
+  await notice.waitFor({state:'detached'})
+  assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(el => [el.dataset.diaryId,el.inert])),
+    [['b',false],['a',false]])
+  assert.deepEqual(details,[])
+  await rows.filter({hasText:'新增摘要'}).click()
+  await page.locator('#editStatus').filter({hasText:'已载入'}).waitFor()
+  assert.equal(await page.locator('#editText').inputValue(),'新增正文')
+  assert.equal(await page.locator('[aria-current=true]').getAttribute('data-diary-id'),'b')
+  assert.deepEqual(details,['/api/diaries/b'])
+  assert.equal(reads,4)
+})
+
 test('DN-187: manual list recovery keeps the draft and reports the live channel independently', async t => {
   const sockets = []
   const diaries = [{id:'a', title:'原列表', preview:'合成', date:'2027-01-01'}]
