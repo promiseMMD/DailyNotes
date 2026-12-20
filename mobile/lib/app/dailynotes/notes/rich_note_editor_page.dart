@@ -87,6 +87,38 @@ class RichNoteEditorPage extends StatefulWidget {
   State<RichNoteEditorPage> createState() => _RichNoteEditorPageState();
 }
 
+enum _NoteSaveStage {
+  unsaved,
+  queued,
+  writing,
+  saved,
+  unverified,
+  failed,
+  changed,
+  moved,
+  deleted;
+
+  bool get hasDraftAtRisk => switch (this) {
+    failed || changed || moved || deleted => true,
+    _ => false,
+  };
+
+  String label(BuildContext context) {
+    final t = context.l10n.dailynotes;
+    return switch (this) {
+      unsaved => t.unsaved,
+      queued => t.saveQueued,
+      writing => t.saving,
+      saved => t.savedLocally,
+      unverified => t.noteVersionUnavailable,
+      failed => t.saveFailed,
+      changed => t.noteRevisionConflict,
+      moved => t.noteMoveSaveConflict,
+      deleted => t.noteDeletedWithDraft,
+    };
+  }
+}
+
 enum _NoteDocumentAction {
   cursor,
   outline,
@@ -114,6 +146,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
   DailyNote? _savedNote;
   String? get _id => _savedNote?.id;
   int? get _storageRevision => _savedNote?.storageRevision;
+  late final _saveDetails = ValueNotifier(_saveSnapshot);
   DailyFolderPathSnapshot? _pendingDestination;
   late String? _folderId;
   late List<String> _tags;
@@ -227,12 +260,41 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     });
   }
 
+  _NoteSaveStage get _saveStage {
+    if (_pending != null) return .writing;
+    if (_failed) {
+      if (_deletedWithDraft) return .deleted;
+      if (_revisionConflict) return .changed;
+      if (_folderConflict) return .moved;
+      return .failed;
+    }
+    if (_revision != _savedRevision) return .queued;
+    if (_savedNote == null) return .unsaved;
+    return _storageRevision == null ? .unverified : .saved;
+  }
+
+  // A local base belongs to this editor. Never label the in-memory edit
+  // counter, a newer row in another editor or an outbox item as its receipt.
+  ({_NoteSaveStage stage, int edit, int? base, DateTime? modified})
+  get _saveSnapshot => (
+    stage: _saveStage,
+    edit: _revision,
+    base: _deletedWithDraft ? null : _storageRevision,
+    modified: _savedNote?.updatedAt,
+  );
+
+  void _refreshSaveStatus() {
+    if (!mounted) return;
+    _saveDetails.value = _saveSnapshot;
+    setState(() {});
+  }
+
   void _changed({bool folderOnly = false}) {
     _revision++;
     if (!folderOnly) _lastNonMoveRevision = _revision;
     _timer?.cancel();
     _timer = Timer(const Duration(milliseconds: 500), _save);
-    if (mounted) setState(() {});
+    _refreshSaveStatus();
   }
 
   String _text() =>
@@ -261,7 +323,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     final tags = List<String>.of(_tags);
     final done = Completer<void>();
     _pending = done.future;
-    if (mounted) setState(() {});
+    _refreshSaveStatus();
     var succeeded = false;
     try {
       final saved = _savedNote;
@@ -317,7 +379,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     } finally {
       _pending = null;
       done.complete();
-      if (mounted) setState(() {});
+      _refreshSaveStatus();
     }
     if ((_revision != _savedRevision) && succeeded) await _save();
   }
@@ -372,6 +434,135 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     );
   }
 
+  Future<void> _copyDraft(EditorState editor) => Clipboard.setData(
+    ClipboardData(
+      text: jsonEncode({
+        'format': 'dailynotes-appflowy-document',
+        'version': 1,
+        'title': _title.text,
+        'document': editor.document.toJson(),
+      }),
+    ),
+  );
+
+  Future<void> _showSaveDetails() {
+    var copying = false;
+    ({int edit, bool success})? copyResult;
+    return showDialog<void>(
+      context: context,
+      requestFocus: false,
+      builder: (dialog) => ValueListenableBuilder(
+        valueListenable: _saveDetails,
+        builder: (context, snapshot, _) => StatefulBuilder(
+          builder: (context, update) {
+            final t = context.l10n.dailynotes;
+            final stage = snapshot.stage;
+            final local = MaterialLocalizations.of(context);
+            bool current() =>
+                mounted &&
+                !_leaving &&
+                !_allowPop &&
+                ModalRoute.of(dialog)?.isCurrent == true &&
+                snapshot == _saveSnapshot;
+            return AlertDialog(
+              scrollable: true,
+              title: Semantics(
+                liveRegion: true,
+                child: Text(stage.label(context)),
+              ),
+              content: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (stage == .queued) Text(t.diarySaveQueuedHint),
+                  if (stage == .writing) Text(t.diarySaveWritingHint),
+                  if (stage == .failed) Text(t.unsavedExitHint),
+                  if (snapshot.base case final revision?) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '${t.noteVersionBase} · ${t.noteVersionName(revision: revision)}',
+                    ),
+                    if (snapshot.modified?.toLocal() case final time?)
+                      Text(
+                        t.diarySaveModified(
+                          time: [
+                            local.formatShortDate(time),
+                            local.formatTimeOfDay(
+                              TimeOfDay.fromDateTime(time),
+                              alwaysUse24HourFormat:
+                                  MediaQuery.alwaysUse24HourFormatOf(context),
+                            ),
+                          ].join(' '),
+                        ),
+                      ),
+                  ],
+                  const SizedBox(height: 8),
+                  Text(t.noteSyncUnavailable),
+                  if (stage.hasDraftAtRisk && copyResult?.edit == snapshot.edit)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        copyResult!.success
+                            ? t.copied
+                            : t.editorClipboardFailed,
+                      ),
+                    ),
+                ],
+              ),
+              actions: [
+                if (stage.hasDraftAtRisk)
+                  TextButton(
+                    onPressed: copying
+                        ? null
+                        : () async {
+                            final editor = _editor;
+                            if (!current() || copying || editor == null) return;
+                            update(() {
+                              copying = true;
+                              copyResult = null;
+                            });
+                            var success = false;
+                            try {
+                              await _copyDraft(editor);
+                              success = true;
+                            } catch (_) {
+                              // Copy errors must leave the draft available.
+                            }
+                            if (!context.mounted) return;
+                            update(() {
+                              copying = false;
+                              copyResult = (
+                                edit: snapshot.edit,
+                                success: success,
+                              );
+                            });
+                          },
+                    child: Text(t.copyRichJson),
+                  ),
+                if (stage == .failed)
+                  TextButton(
+                    onPressed: copying
+                        ? null
+                        : () {
+                            if (!current() || copying) return;
+                            // Consume any queued edit in this one explicit retry.
+                            _timer?.cancel();
+                            unawaited(_save());
+                          },
+                    child: Text(t.retry),
+                  ),
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog),
+                  child: Text(stage.hasDraftAtRisk ? t.keepEditing : t.confirm),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> _leave({String? openTopicId}) async {
     if (_leaving) return;
     if (openTopicId == null && _editorBack.handleBack()) return;
@@ -422,16 +613,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                 if (editor == null || copying) return;
                 copying = true;
                 try {
-                  await Clipboard.setData(
-                    ClipboardData(
-                      text: jsonEncode({
-                        'format': 'dailynotes-appflowy-document',
-                        'version': 1,
-                        'title': _title.text,
-                        'document': editor.document.toJson(),
-                      }),
-                    ),
-                  );
+                  await _copyDraft(editor);
                 } catch (_) {
                   if (dialog.mounted) updateDialog(() => copyFailed = true);
                   return;
@@ -1169,10 +1351,9 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         await widget.store.deleteNote(id!, expectedRevision: storageRevision);
         if (!mounted) return;
         if (_revision != _savedRevision) {
-          setState(() {
-            _failed = true;
-            _deletedWithDraft = true;
-          });
+          _failed = true;
+          _deletedWithDraft = true;
+          _refreshSaveStatus();
           return;
         }
         setState(() => _allowPop = true);
@@ -1212,6 +1393,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     _outlineNavigation.dispose();
     _timer?.cancel();
     _changes?.cancel();
+    _saveDetails.dispose();
     _title.dispose();
     _scrollController?.dispose();
     _editor?.dispose();
@@ -1263,21 +1445,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     final t = context.l10n.dailynotes;
     final editor = _editor;
     final actionsEnabled = !_leaving && !_allowPop;
-    final status = _failed
-        ? (_deletedWithDraft
-              ? t.noteDeletedWithDraft
-              : _revisionConflict
-              ? t.noteRevisionConflict
-              : _folderConflict
-              ? t.noteMoveSaveConflict
-              : t.saveFailed)
-        : _pending != null
-        ? t.saving
-        : _revision != _savedRevision
-        ? t.saveQueued
-        : _id == null
-        ? t.unsaved
-        : t.savedLocally;
+    final status = _saveStage.label(context);
     // A missing destination is never the same as an explicit choice of
     // Uncategorized. Keep showing the draft's chosen path until it is saved.
     final location =
@@ -1301,29 +1469,15 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
           actions: [
             if (editor != null)
               IconButton(
+                key: const ValueKey('note-save-status'),
                 tooltip: status,
-                icon: Icon(
-                  _failed
-                      ? LucideIcons.circleAlert
-                      : _revision != _savedRevision || _pending != null
-                      ? LucideIcons.clock
-                      : _id == null
-                      ? LucideIcons.circle
-                      : LucideIcons.circleCheck,
-                ),
-                onPressed: !actionsEnabled ? null : () => showDialog<void>(
-                  context: context,
-                  builder: (dialog) => AlertDialog(
-                    title: Text(status),
-                    content: Text(t.noteSyncUnavailable),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(dialog),
-                        child: Text(t.confirm),
-                      ),
-                    ],
-                  ),
-                ),
+                icon: Icon(switch (_saveStage) {
+                  .queued || .writing => LucideIcons.clock,
+                  .unsaved => LucideIcons.circle,
+                  .saved => LucideIcons.circleCheck,
+                  _ => LucideIcons.circleAlert,
+                }),
+                onPressed: actionsEnabled ? _showSaveDetails : null,
               ),
             if (editor != null)
               DocumentHistoryActions(

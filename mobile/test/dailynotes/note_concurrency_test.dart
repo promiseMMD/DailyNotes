@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart' show PlatformException, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
@@ -37,6 +38,14 @@ Widget _app(DailyNotesStore store, DailyNote note) => TranslationProvider(
 Future<void> _unlock(WidgetTester tester) async {
   await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
   await tester.pumpAndSettle();
+}
+
+Finder _inDetails(String label) =>
+    find.descendant(of: find.byType(AlertDialog), matching: find.text(label));
+
+String _baseLabel(int revision) {
+  final t = l10n.dailynotes;
+  return '${t.noteVersionBase} · ${t.noteVersionName(revision: revision)}';
 }
 
 Future<void> _chooseFolder(WidgetTester tester, String folderId) async {
@@ -205,7 +214,20 @@ void main() {
       expectedRevision: note.storageRevision,
     );
     final events = other.pendingOperationCount;
+    final t = l10n.dailynotes;
+    await tester.pump();
+    await tester.tap(find.byTooltip(t.saveQueued));
+    await tester.pump();
+    expect(_inDetails(t.saveQueued), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    expect(_inDetails(t.noteRevisionConflict), findsOneWidget);
+    expect(_inDetails(_baseLabel(1)), findsOneWidget);
+    expect(_inDetails(_baseLabel(2)), findsNothing);
+    expect(_inDetails(t.copyRichJson), findsOneWidget);
+    expect(_inDetails(t.retry), findsNothing);
+    expect(_inDetails(t.savedLocally), findsNothing);
+    await tester.tap(_inDetails(t.keepEditing));
     await tester.pumpAndSettle();
     expect(find.text(l10n.dailynotes.noteRevisionConflict), findsOneWidget);
     expect(editor.document.toJson().toString(), contains('my draft'));
@@ -421,10 +443,130 @@ void main() {
     await tester.pump();
     expect(find.byTooltip(l10n.dailynotes.saving), findsOneWidget);
     expect(find.byTooltip(l10n.dailynotes.savedLocally), findsNothing);
+    await tester.tap(find.byTooltip(l10n.dailynotes.saving));
+    await tester.pumpAndSettle();
+    expect(_inDetails(l10n.dailynotes.saving), findsOneWidget);
+    expect(_inDetails(_baseLabel(1)), findsOneWidget);
     release.complete();
     await tester.pumpAndSettle();
     expect(store.notes.single.body, 'initial A B');
     expect(store.notes.single.storageRevision, 3);
     expect(find.byTooltip(l10n.dailynotes.savedLocally), findsOneWidget);
+    expect(_inDetails(l10n.dailynotes.savedLocally), findsOneWidget);
+    expect(_inDetails(_baseLabel(3)), findsOneWidget);
+    expect(_inDetails(_baseLabel(1)), findsNothing);
+    final dialog = tester.element(find.byType(AlertDialog));
+    final local = MaterialLocalizations.of(dialog);
+    final modified = store.notes.single.updatedAt.toLocal();
+    final date = local.formatShortDate(modified);
+    final time = local.formatTimeOfDay(
+      TimeOfDay.fromDateTime(modified),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(dialog),
+    );
+    expect(
+      _inDetails(l10n.dailynotes.diarySaveModified(time: '$date $time')),
+      findsOneWidget,
+    );
+    expect(_inDetails(l10n.dailynotes.noteSyncUnavailable), findsOneWidget);
+    await tester.tap(_inDetails(l10n.dailynotes.confirm));
+    await tester.pumpAndSettle();
+    expect(editor.document.toJson().toString(), contains('initial A B'));
+    expect(editor.editable, isTrue);
   });
+
+  testWidgets(
+    'DN-047 live save details preserve and copy a failed draft before retry',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      var fail = false;
+      var writes = 0;
+      final store = DailyNotesStore(
+        db,
+        beforeOutboxWrite: () async {
+          writes++;
+          if (fail) throw StateError('synthetic write failure');
+        },
+      );
+      await store.open();
+      final note = await store.saveRichNote(
+        title: 'Status',
+        plainText: 'First',
+        documentJson: _document('First'),
+        documentVersion: 1,
+      );
+      final events = store.pendingOperationCount;
+      final initialWrites = writes;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var copies = 0;
+      String? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method != 'Clipboard.setData') return null;
+        if (++copies == 1) throw PlatformException(code: 'clipboard_denied');
+        copied = (call.arguments as Map)['text'] as String;
+        return null;
+      });
+      await tester.binding.setSurfaceSize(const Size(360, 720));
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        await tester.pumpWidget(const SizedBox());
+        store.dispose();
+        await db.close();
+        await tester.binding.setSurfaceSize(null);
+      });
+      await tester.pumpWidget(_app(store, note));
+      await tester.pumpAndSettle();
+      await _unlock(tester);
+      final editor = tester
+          .widget<AppFlowyEditor>(find.byType(AppFlowyEditor))
+          .editorState;
+      fail = true;
+      await editor.insertText(5, ' 草稿', path: [0]);
+      await tester.pump();
+      final draft = editor.document.toJson();
+      final t = l10n.dailynotes;
+      await tester.tap(find.byTooltip(t.saveQueued));
+      await tester.pump();
+      expect(_inDetails(t.saveQueued), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(_inDetails(t.saveFailed), findsOneWidget);
+      expect(_inDetails(t.savedLocally), findsNothing);
+      expect(_inDetails(_baseLabel(1)), findsOneWidget);
+      expect(copies, 0);
+      await tester.tap(_inDetails(t.copyRichJson));
+      await tester.pumpAndSettle();
+      expect(_inDetails(t.editorClipboardFailed), findsOneWidget);
+      expect(_inDetails(t.copied), findsNothing);
+      await tester.tap(_inDetails(t.copyRichJson));
+      await tester.pumpAndSettle();
+      expect(_inDetails(t.copied), findsOneWidget);
+      expect(_inDetails(t.editorClipboardFailed), findsNothing);
+      expect(jsonDecode(copied!), {
+        'format': 'dailynotes-appflowy-document',
+        'version': 1,
+        'title': note.title,
+        'document': draft,
+      });
+      expect(writes, initialWrites + 1);
+      expect(store.pendingOperationCount, events);
+      expect(store.notes.single.body, 'First');
+      fail = false;
+      await tester.tap(_inDetails(t.retry));
+      await tester.pumpAndSettle();
+      expect(_inDetails(t.savedLocally), findsOneWidget);
+      expect(_inDetails(_baseLabel(2)), findsOneWidget);
+      expect(_inDetails(t.copyRichJson), findsNothing);
+      expect(_inDetails(t.retry), findsNothing);
+      await tester.tap(_inDetails(t.confirm));
+      await tester.pumpAndSettle();
+      expect(editor.document.toJson(), draft);
+      expect(editor.editable, isTrue);
+      await store.refresh();
+      expect(store.notes.single.id, note.id);
+      expect(store.notes.single.body, 'First 草稿');
+      expect(store.notes.single.storageRevision, 2);
+      expect(writes, initialWrites + 2);
+      expect(store.pendingOperationCount, events + 1);
+    },
+  );
 }
