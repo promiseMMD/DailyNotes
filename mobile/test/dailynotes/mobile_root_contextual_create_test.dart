@@ -1921,6 +1921,91 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets(
+    'DN-171 find a newly filed note by the visible phrase across paragraphs',
+    (tester) async {
+      const folder = '行程资料';
+      const title = '周末安排';
+      const first = '车站集合';
+      const second = '北门出发';
+      const excerpt = '$first $second';
+      final reader = DailyNotesStore(database);
+      addTearDown(reader.dispose);
+      await reader.open();
+      final other = await reader.saveNote(title: title, body: '$first，南门出发');
+      final t = l10n.dailynotes;
+      await mount(tester);
+      await tapTab(tester, t.notesTitle, 2);
+
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text(t.newFolder));
+      await tester.enterText(find.byType(TextFormField), folder);
+      await tap(find.widgetWithText(TextButton, t.confirm));
+      await tap(find.widgetWithText(ActionChip, folder));
+      await tapAction(tester, t.create);
+      final header = find.descendant(
+        of: find.byKey(const ValueKey('note-document-header')),
+        matching: find.byType(TextField),
+      );
+      af.EditorState editor() => tester
+          .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+          .editorState;
+      await tester.enterText(header, title);
+      await editor().insertText(0, first, path: [0]);
+      await editor().apply(
+        editor().transaction..insertNode([1], af.paragraphNode(text: second)),
+      );
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(t.savedLocally), findsOneWidget);
+      await tap(find.byIcon(LucideIcons.arrowLeft));
+      await reader.refresh();
+      final saved = reader.notes.singleWhere((note) => note.id != other.id);
+      final pending = reader.pendingOperationCount;
+      expect(saved.folderId, reader.folders.single.id);
+      expect(saved.title, title);
+      expect(saved.body, '$first\n$second');
+      final card = find.byKey(ValueKey(saved.id));
+      final preview = find.descendant(of: card, matching: find.text(excerpt));
+      expect(preview.hitTestable(), findsOneWidget);
+      final phrase = tester.widget<Text>(preview).data!;
+
+      await tap(find.text(t.allNotes));
+      expect(find.text(title), findsNWidgets(2));
+      await tap(find.byTooltip(t.searchNotes));
+      await tester.enterText(find.byType(TextField), phrase);
+      await tester.pumpAndSettle();
+      expect(find.text(t.noMatches), findsNothing);
+      expect(find.byKey(ValueKey(other.id)), findsNothing);
+      await tap(preview);
+      final page = tester.widget<RichNoteEditorPage>(
+        find.byType(RichNoteEditorPage),
+      );
+      expect(page.note!.id, saved.id);
+      expect(page.note!.folderId, saved.folderId);
+      expect(
+        DailyNotesDocumentEnvelope.plainText(editor().document),
+        saved.body,
+      );
+      expect(editor().editable, isFalse);
+      await tap(find.byIcon(LucideIcons.arrowLeft));
+      expect(preview.hitTestable(), findsOneWidget);
+      await reader.refresh();
+      expect(reader.pendingOperationCount, pending);
+      expect(reader.notes, hasLength(2));
+      for (final original in [saved, other]) {
+        final current = reader.notes.singleWhere((n) => n.id == original.id);
+        expect(current.toJson(), original.toJson());
+        expect(current.storageRevision, original.storageRevision);
+      }
+      await expectTabAndUnmount(tester, 2, t.create);
+    },
+  );
+
   testWidgets('nested folder note survives save, return and reopen', (
     tester,
   ) async {

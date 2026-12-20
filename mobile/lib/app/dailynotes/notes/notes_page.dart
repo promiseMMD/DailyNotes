@@ -564,12 +564,14 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     };
     final query = _noteSearchOpen ? _noteSearch.text.trim().toLowerCase() : '';
     final tagQuery = query.startsWith('#') ? query.substring(1).trim() : query;
+    final checkExcerpt = query.contains(' ');
     final notes = widget.store.unarchivedNotes.where((n) {
       if (query.isEmpty) return _allNotes || n.folderId == _folderId;
       return _cardTitle(n, l10n.dailynotes.untitledNote)
               .toLowerCase()
               .contains(query) ||
           n.body.toLowerCase().contains(query) ||
+          (checkExcerpt && _cardExcerpt(n.body).toLowerCase().contains(query)) ||
           (tagQuery.isNotEmpty &&
               n.tags.any((tag) => tag.toLowerCase().contains(tagQuery)));
     }).toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
@@ -1991,6 +1993,10 @@ class _SectionTitle extends StatelessWidget {
 String _cardTitle(DailyNote note, String untitled) =>
     note.title.trim().isEmpty ? untitled : note.title;
 
+// A phrase visible on a card can span several paragraphs in the document.
+final _cardWhitespace = RegExp(r'\s+');
+String _cardExcerpt(String body) => body.replaceAll(_cardWhitespace, ' ');
+
 class DailyNoteCard extends StatelessWidget {
   const DailyNoteCard({
     super.key,
@@ -2045,7 +2051,7 @@ class DailyNoteCard extends StatelessWidget {
               if (note.body.trim().isNotEmpty) ...[
                 const SizedBox(height: 5),
                 Text(
-                  note.body.replaceAll(RegExp(r'\s+'), ' '),
+                  _cardExcerpt(note.body),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: context.theme.typography.bodyMedium.onSurfaceVariant,
