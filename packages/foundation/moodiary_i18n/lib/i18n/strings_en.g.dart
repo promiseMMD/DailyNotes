@@ -266,6 +266,8 @@ class _Translations$assistant$en extends Translations$assistant$zh {
 	@override String get providerEntryEmpty => 'No provider yet, tap to add one';
 	@override String get copied => 'Copied';
 	@override String get copyTooltip => 'Copy';
+	@override String get readAnswer => 'Read';
+	@override String get answerReaderTitle => 'Read answer';
 	@override String get newChat => 'New chat';
 	@override String get menuCompactNow => 'Compact history';
 	@override String get menuSettings => 'Assistant settings';

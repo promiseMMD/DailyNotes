@@ -66,7 +66,13 @@ typedef AssistantNoteSource = ({String id, String title, String excerpt});
 
 class AssistantAnswerBody extends StatelessWidget {
   const AssistantAnswerBody({super.key, required this.text})
-    : sources = null,
+    : _reading = false,
+      sources = null,
+      answerId = null;
+
+  const AssistantAnswerBody._reader(this.text)
+    : _reading = true,
+      sources = null,
       answerId = null;
 
   /// Development demo. The host supplies only results still in
@@ -76,8 +82,9 @@ class AssistantAnswerBody extends StatelessWidget {
     required this.text,
     required String this.answerId,
     required Map<int, AssistantNoteSource> this.sources,
-  });
+  }) : _reading = false;
 
+  final bool _reading;
   final String text;
   final String? answerId;
   final Map<int, AssistantNoteSource>? sources;
@@ -96,8 +103,57 @@ class AssistantAnswerBody extends StatelessWidget {
     return SelectionArea(
       child: GptMarkdown(
         text,
-        style: context.theme.typography.bodyMedium.onSurface,
+        style: _reading
+            ? context.theme.typography.bodyLarge.onSurface.copyWith(height: 1.6)
+            : context.theme.typography.bodyMedium.onSurface,
         codeBuilder: _codeBlock,
+        // Reading an existing answer must not fetch resources from its URLs.
+        imageBuilder: _reading
+            ? (context, _, _, _) =>
+                  Text(context.l10n.assistant.imageMessageLabel)
+            : null,
+      ),
+    );
+  }
+}
+
+class _AnswerReaderPage extends StatelessWidget {
+  const _AnswerReaderPage({required this.text, required this.truncated});
+
+  final String text;
+  final bool truncated;
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = context.l10n.assistant;
+    return Scaffold(
+      appBar: AppBar(title: Text(labels.answerReaderTitle)),
+      body: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          key: const ValueKey('assistant-answer-scroll'),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  AssistantAnswerBody._reader(text),
+                  if (truncated)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: Text(
+                        labels.truncatedNotice,
+                        style:
+                            context.theme.typography.bodySmall.onSurfaceVariant,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1484,6 +1540,7 @@ class _AssistantPageState extends State<AssistantPage> {
       toolCalls: turn.toolCalls,
       diaryCitations: turn.diaryCitations,
       streaming: turn.streaming,
+      truncated: turn.truncated,
       showUsage: last,
       awaitingCallId: turn.streaming ? _approval?.callId : null,
       onRegenerate: (live && _hasUserTurn) ? _regenerate : null,
@@ -2435,6 +2492,7 @@ class _AssistantBubble extends StatelessWidget {
   final List<AssistantToolCall> toolCalls;
   final List<DiaryCitation> diaryCitations;
   final bool streaming;
+  final bool truncated;
   final bool showUsage;
   final VoidCallback? onRegenerate;
 
@@ -2452,6 +2510,7 @@ class _AssistantBubble extends StatelessWidget {
     required this.toolCalls,
     required this.diaryCitations,
     required this.streaming,
+    required this.truncated,
     required this.showUsage,
     this.onRegenerate,
     this.awaitingCallId,
@@ -2596,6 +2655,17 @@ class _AssistantBubble extends StatelessWidget {
                   }
                 },
               ),
+              if (dailyNotesPreview && text.trim().isNotEmpty)
+                _BubbleActionButton(
+                  icon: LucideIcons.bookOpen,
+                  label: l10n.assistant.readAnswer,
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          _AnswerReaderPage(text: text, truncated: truncated),
+                    ),
+                  ),
+                ),
               if (onRegenerate != null)
                 _BubbleActionButton(
                   icon: LucideIcons.rotateCw,

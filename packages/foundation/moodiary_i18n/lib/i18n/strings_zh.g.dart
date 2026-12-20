@@ -663,6 +663,12 @@ class Translations$assistant$zh {
 	/// zh: '复制'
 	String get copyTooltip => '复制';
 
+	/// zh: '阅读'
+	String get readAnswer => '阅读';
+
+	/// zh: '阅读回答'
+	String get answerReaderTitle => '阅读回答';
+
 	/// zh: '新对话'
 	String get newChat => '新对话';
 

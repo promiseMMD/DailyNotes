@@ -6193,6 +6193,146 @@ void main() {
     await backToTab(tester, 3, labels.newChat);
   });
 
+  testWidgets(
+    'DN-066 read a past answer and return to the same chat position and draft',
+    (tester) async {
+      final chats = ChatRepository(database);
+      final assistant = _OfflineAssistantProbe();
+      getIt.registerSingleton<ChatRepository>(chats);
+      getIt.registerSingleton<AssistantService>(assistant);
+      const id = 'synthetic-reader';
+      final now = DateTime.now();
+      await chats.upsertSession(
+        ChatSession(
+          id: id,
+          title: '调查笔记',
+          providerId: 'offline',
+          model: 'synthetic',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final answer = [
+        '# 样地概况',
+        '先核对**观测日期**。',
+        for (var i = 1; i <= 24; i++) '第 $i 组土样的观测记录。',
+        '- 北坡\n- 南坡',
+        '末段结论：两组均需复核。',
+      ].join('\n\n');
+      final messages = ['整理调查结果', answer, '下一项计划', '另一个回答'];
+      for (final (index, body) in messages.indexed) {
+        await chats.addMessage(
+          ChatMessage(
+            id: 'turn-$index',
+            sessionId: id,
+            role: index.isEven ? 'user' : 'assistant',
+            content: body,
+            reasoning: index == 1 ? '内部推理标记' : null,
+            createdAt: now.add(Duration(seconds: index)),
+          ),
+        );
+      }
+      await mount(tester, size: const Size(360, 800));
+      await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+      await tester.tap(find.byTooltip(l10n.dailynotes.assistantHistory));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey(id)));
+      await tester.pumpAndSettle();
+      const draft = '尚未发送的追问';
+      final composer = find.descendant(
+        of: find.byType(MField),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(composer, draft);
+      await tester.pumpAndSettle();
+
+      final page = find.byType(AssistantPage);
+      final conversation = tester.state(page);
+      final chat = find.descendant(
+        of: page,
+        matching: find.byType(CustomScrollView),
+      );
+      final earlier = find.byWidgetPredicate(
+        (w) => w is AssistantAnswerBody && w.text == answer,
+      );
+      final read = find.descendant(
+        of: find.ancestor(of: earlier, matching: find.byType(Column)).first,
+        matching: find.text('阅读'),
+      );
+      expect(earlier, findsOneWidget);
+      expect(read, findsOneWidget);
+      final position = Scrollable.of(tester.element(read)).position;
+      await tester.timedDrag(
+        chat,
+        const Offset(0, 100),
+        const Duration(seconds: 1),
+      );
+      await tester.pumpAndSettle();
+      expect(position.extentAfter, greaterThan(0));
+      final origin = tester.getTopLeft(read);
+      final offset = position.pixels;
+      await tester.tap(read.hitTestable());
+      await tester.pumpAndSettle();
+
+      expect(find.text('阅读回答'), findsOneWidget);
+      expect(find.byType(EditableText), findsNothing);
+      expect(find.byTooltip(l10n.assistant.send), findsNothing);
+      expect(
+        tester
+            .widget<AssistantAnswerBody>(find.byType(AssistantAnswerBody))
+            .text,
+        answer,
+      );
+      final rendered = tester
+          .widgetList<RichText>(find.byType(RichText))
+          .map((w) => w.text.toPlainText())
+          .join();
+      expect(rendered, contains('样地概况'));
+      expect(rendered, contains('观测日期'));
+      expect(rendered, contains('第 12 组土样'));
+      expect(rendered, contains('南坡'));
+      expect(rendered, isNot(contains('另一个回答')));
+      expect(rendered, isNot(contains('内部推理标记')));
+      // Markdown can use a single RenderParagraph for multiple paragraphs.
+      // Check the actual last line, not the centre of that render object.
+      final end = find.byWidgetPredicate(
+        (w) => w is RichText && w.text.toPlainText().contains('末段结论'),
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(end);
+      final start = paragraph.text.toPlainText().indexOf('末段结论');
+      Offset lastLine() {
+        final box = paragraph
+            .getBoxesForSelection(
+              TextSelection(baseOffset: start, extentOffset: start + 1),
+            )
+            .single;
+        return paragraph.localToGlobal(box.toRect().center);
+      }
+
+      final reader = find.byKey(const ValueKey('assistant-answer-scroll'));
+      final viewport = tester.getRect(reader);
+      expect(lastLine().dy, greaterThan(viewport.bottom));
+      await tester.drag(
+        reader,
+        Offset(0, -tester.getSize(find.byType(AssistantAnswerBody)).height),
+      );
+      await tester.pumpAndSettle();
+      expect(viewport.contains(lastLine()), isTrue);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(tester.state(page), same(conversation));
+      expect(position.pixels, closeTo(offset, 1));
+      expect(tester.getTopLeft(read), origin);
+      expect(tester.widget<EditableText>(composer).controller.text, draft);
+      final stored = (await tester.runAsync(() => chats.getMessages(id)))!;
+      expect(stored.map((m) => m.content), messages);
+      expect(assistant.calls, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('assistant reply copy recovers from denied clipboard', (
     tester,
   ) async {

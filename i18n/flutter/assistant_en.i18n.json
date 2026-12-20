@@ -13,6 +13,8 @@
   "providerEntryEmpty": "No provider yet, tap to add one",
   "copied": "Copied",
   "copyTooltip": "Copy",
+  "readAnswer": "Read",
+  "answerReaderTitle": "Read answer",
   "newChat": "New chat",
   "menuCompactNow": "Compact history",
   "menuSettings": "Assistant settings",
