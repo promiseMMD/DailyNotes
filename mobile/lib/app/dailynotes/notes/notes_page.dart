@@ -136,6 +136,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     );
     if (selected != null && mounted) {
       setState(() {
+        // Cross-folder search would otherwise hide the chosen folder's notes.
+        _noteSearchOpen = false;
+        _noteSearch.clear();
         _folderId = selected.isEmpty ? null : selected;
         _allNotes = false;
       });

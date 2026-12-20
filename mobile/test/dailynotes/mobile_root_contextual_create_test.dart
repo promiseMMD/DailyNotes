@@ -516,6 +516,67 @@ void main() {
     }
   });
 
+  testWidgets('DN-106 choosing a folder leaves global note search, cancelling keeps it', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    Future<DailyNote> addNote(String name) async {
+      final parent = await seed.createFolder(name);
+      final folder = await seed.createFolder('Logs', parentId: parent.id);
+      return seed.saveNote(
+        title: 'Inspection',
+        body: 'Same text',
+        tags: [name],
+        folderId: folder.id,
+      );
+    }
+
+    final east = await addNote('East');
+    final west = await addNote('West');
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+    await mount(tester, size: const Size(360, 800));
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.notesTitle, 2);
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip(t.searchNotes));
+    await tester.enterText(find.byType(TextField), '#East');
+    await tester.pumpAndSettle();
+    final cards = find.byType(DailyNoteCard);
+    String visibleId() => tester.widgetList<DailyNoteCard>(cards).single.note.id;
+    expect(visibleId(), east.id);
+
+    await tap(find.byTooltip(t.folderTree));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '#East');
+    expect(visibleId(), east.id);
+
+    await tap(find.byTooltip(t.folderTree));
+    await tap(find.byTooltip(t.searchFolders));
+    await tester.enterText(find.byType(TextField), 'Logs');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('East / Logs'), findsOneWidget);
+    await tap(find.textContaining('West / Logs'));
+    expect(visibleId(), west.id);
+    expect(find.byTooltip(t.searchNotes), findsOneWidget);
+    await tap(find.widgetWithText(DailyNoteCard, 'Inspection'));
+    final editor = tester.widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage));
+    expect(editor.note!.id, west.id);
+    expect(editor.note!.folderId, west.folderId);
+    expect(editor.store.pendingOperationCount, pending);
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
+    await tester.pumpAndSettle();
+    expect(visibleId(), west.id);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('frequent folders distinguish matching names by path', (
     tester,
   ) async {
