@@ -669,19 +669,61 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         ),
       ),
     );
-    if (!mounted || confirmed == null || !_editing || _leaving ||
-        !identical(_editor, editor) || editor.isDisposed || !editor.editable ||
-        _id != noteId || store.isNoteArchived(noteId)) return;
+    if (!mounted ||
+        confirmed == null ||
+        !_editing ||
+        _leaving ||
+        !identical(_editor, editor) ||
+        editor.isDisposed ||
+        !editor.editable ||
+        _id != noteId ||
+        store.isNoteArchived(noteId)) {
+      return;
+    }
     try {
       await store.linkNoteToTopics(noteId, confirmed);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(t.linked)),
-      );
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(t.saveFailed)),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(t.saveFailed)),
+        );
+      }
+      return;
     }
+    if (!mounted ||
+        _leaving ||
+        _allowPop ||
+        _id != noteId ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    // Report the selection that committed, not every existing link on the note.
+    await showDialog<void>(
+      context: context,
+      requestFocus: false,
+      builder: (dialog) => AlertDialog(
+        key: const ValueKey('note-link-topics-result'),
+        scrollable: true,
+        title: Text('${t.linked} (${confirmed.length})'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ExpansionTile(
+            title: Text(t.topicName),
+            children: [
+              for (final choice in choices)
+                if (confirmed.contains(choice.id))
+                  ListTile(dense: true, title: Text(choice.path)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(dialog.l10n.common.close),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _openBookmarks(EditorState editor) async {

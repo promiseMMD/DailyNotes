@@ -2911,6 +2911,8 @@ void main() {
     expect(box(sibling).value, isFalse);
     await tester.tap(find.text(t.cancel).last);
     await tester.pumpAndSettle();
+    final result = find.byKey(const ValueKey('note-link-topics-result'));
+    expect(result, findsNothing);
     final persisted = DailyNotesStore(database);
     await persisted.open();
     expect(persisted.pendingOperationCount, before);
@@ -2927,6 +2929,52 @@ void main() {
     expect(persisted.topicsForNote(note.id).map((topic) => topic.id),
         unorderedEquals([parent.id, child.id, existing.id]));
     expect(persisted.notes.single.toJson(), note.toJson());
+    expect(persisted.pendingOperationCount, before + 2);
+
+    // DN-084: the note-side result covers only the confirmed selection.
+    Finder inResult(String label) =>
+        find.descendant(of: result, matching: find.text(label));
+    expect(inResult('${t.linked} (2)'), findsOneWidget);
+    final details = find.descendant(
+      of: result,
+      matching: find.byType(ExpansionTile),
+    );
+    final childPath = '${parent.title} / ${child.title}';
+    expect(inResult(parent.title), findsNothing);
+    expect(inResult(childPath), findsNothing);
+    await tester.tap(details.hitTestable());
+    await tester.pumpAndSettle();
+    expect(inResult(parent.title), findsOneWidget);
+    expect(inResult(childPath), findsOneWidget);
+    expect(inResult(existing.title), findsNothing);
+    expect(inResult('${parent.title} / ${sibling.title}'), findsNothing);
+    await tester.ensureVisible(inResult(childPath));
+    await tester.pumpAndSettle();
+    expect(inResult(childPath).hitTestable(), findsOneWidget);
+    await tester.tap(inResult(l10n.common.close).hitTestable());
+    await tester.pumpAndSettle();
+    expect(result, findsNothing);
+    expect(find.byType(RichNoteEditorPage), findsOneWidget);
+    await persisted.refresh();
+    expect(persisted.pendingOperationCount, before + 2);
+    expect(persisted.notes.single.toJson(), note.toJson());
+
+    await openPicker();
+    expect(box(parent).onChanged, isNull);
+    expect(box(child).onChanged, isNull);
+    await mark(sibling);
+    await database.customStatement(
+      'CREATE TEMP TRIGGER reject_note_link BEFORE INSERT ON dn_links '
+      "BEGIN SELECT RAISE(ABORT, 'synthetic refusal'); END",
+    );
+    await tester.tap(find.text(t.confirm).last);
+    await tester.pumpAndSettle();
+    await database.customStatement('DROP TRIGGER reject_note_link');
+    expect(result, findsNothing);
+    expect(find.text(t.saveFailed), findsOneWidget);
+    await persisted.refresh();
+    expect(persisted.topicsForNote(note.id).map((topic) => topic.id),
+        unorderedEquals([parent.id, child.id, existing.id]));
     expect(persisted.pendingOperationCount, before + 2);
     persisted.dispose();
     expect(tester.takeException(), isNull);
