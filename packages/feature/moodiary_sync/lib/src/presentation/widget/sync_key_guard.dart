@@ -2,7 +2,10 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:moodiary_components/moodiary_components.dart';
+import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_sync/src/application/sync_controller.dart';
+import 'package:moodiary_sync/src/application/sync_runner.dart';
 import 'package:moodiary_sync/src/application/user_key_controller.dart';
 import 'package:moodiary_sync/src/data/codec.dart';
 import 'package:moodiary_sync/src/data/model/manifest.dart';
@@ -14,18 +17,59 @@ import 'package:moodiary_sync/src/presentation/widget/user_key_change_flow.dart'
 import 'package:moodiary_sync/src/presentation/widget/user_key_tile.dart';
 import 'package:mui/mui.dart';
 
+Future<void> startManualSync(BuildContext context, WidgetRef ref) async {
+  final backend = currentSyncBackend();
+  if (backend == null) return;
+  final route = ModalRoute.of(context);
+  bool active() =>
+      context.mounted &&
+      route?.isCurrent != false &&
+      identical(backend, currentSyncBackend()) &&
+      !getIt<SyncRunner>().isRunning;
+
+  Future<bool> askToRetry() async {
+    if (!active()) return false;
+    final retry = await MAlert.confirm(
+      context,
+      title: context.l10n.sync.webdavCheckFailed,
+      message: context.l10n.sync.webdavCheckNetwork,
+      confirmLabel: context.l10n.sync.webdavCheckRetry,
+    );
+    return retry && active();
+  }
+
+  final ready = await ensureSyncKeyReady(
+    context: context,
+    ref: ref,
+    backend: backend,
+    retryManifestRead: backend.type == .webdav ? askToRetry : null,
+  );
+  if (ready && active()) {
+    await ref.read(syncControllerProvider.notifier).sync(backend);
+  }
+}
+
 Future<bool> ensureSyncKeyReady({
   required BuildContext context,
   required WidgetRef ref,
   required IRemoteSyncBackend backend,
+  Future<bool> Function()? retryManifestRead,
 }) async {
-  if (!await backend.isReady()) return true;
-
   Uint8List? manifestBytes;
-  try {
-    manifestBytes = await backend.readObject(SyncKeys.manifestPath);
-  } catch (_) {
-    return true;
+  while (true) {
+    if (!await backend.isReady()) return retryManifestRead == null;
+    try {
+      manifestBytes = await backend.readObject(SyncKeys.manifestPath);
+      break;
+    } catch (error) {
+      // Starting the engine would silently repeat the failed manifest read.
+      if (retryManifestRead == null ||
+          error is! SyncException ||
+          error.kind != .network) {
+        return true;
+      }
+      if (!await retryManifestRead()) return false;
+    }
   }
   if (manifestBytes == null || !SyncCipher.isCipherText(manifestBytes)) {
     final bool decrypted;

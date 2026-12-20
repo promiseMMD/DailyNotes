@@ -5219,6 +5219,15 @@ class Translations$sync$zh {
 	/// zh: '无法读取 WebDAV 目录，请检查地址和应用专用密码。'
 	String get webdavProbeFailed => '无法读取 WebDAV 目录，请检查地址和应用专用密码。';
 
+	/// zh: '未能读取 WebDAV 清单'
+	String get webdavCheckFailed => '未能读取 WebDAV 清单';
+
+	/// zh: '网络连接失败，同步尚未开始。请检查网络，应用不会自动重试。'
+	String get webdavCheckNetwork => '网络连接失败，同步尚未开始。请检查网络，应用不会自动重试。';
+
+	/// zh: '重新检查并同步'
+	String get webdavCheckRetry => '重新检查并同步';
+
 	/// zh: '应用专用密码'
 	String get webdavAppPassword => '应用专用密码';
 

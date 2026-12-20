@@ -136,18 +136,6 @@ class _SyncConsolePageState extends ConsumerState<SyncConsolePage> {
     setState(() => _configured = getIt<IRemoteSyncBackend>().isReady());
   }
 
-  Future<void> _syncNow() async {
-    final backend = getIt<IRemoteSyncBackend>();
-    if (!await ensureSyncKeyReady(
-      context: context,
-      ref: ref,
-      backend: backend,
-    )) {
-      return;
-    }
-    await ref.read(syncControllerProvider.notifier).sync(backend);
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.listen<SyncState>(syncControllerProvider, (prev, next) {
@@ -185,7 +173,7 @@ class _SyncConsolePageState extends ConsumerState<SyncConsolePage> {
                 future: _configured,
                 builder: (context, snapshot) => _StatusPanel(
                   configured: snapshot.data ?? false,
-                  onSync: _syncNow,
+                  onSync: () => startManualSync(context, ref),
                 ),
               ),
             ),

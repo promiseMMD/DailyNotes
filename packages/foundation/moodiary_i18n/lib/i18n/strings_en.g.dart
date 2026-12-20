@@ -1883,6 +1883,9 @@ class _Translations$sync$en extends Translations$sync$zh {
 	@override String get webdavUntested => 'Connection not tested';
 	@override String get webdavReadAccessConfirmed => 'Directory read access verified';
 	@override String get webdavProbeFailed => 'Unable to read the WebDAV directory. Check the address and app password.';
+	@override String get webdavCheckFailed => 'Could not read the WebDAV manifest';
+	@override String get webdavCheckNetwork => 'A network error prevented sync from starting. Check your connection. The app won’t retry automatically.';
+	@override String get webdavCheckRetry => 'Check again and sync';
 	@override String get webdavAppPassword => 'App password';
 	@override String get webdavAppPasswordHint => 'Use an app password for Nutstore';
 	@override String get webdavOfficialEndpoint => 'Use the official Nutstore HTTPS /dav/ address';

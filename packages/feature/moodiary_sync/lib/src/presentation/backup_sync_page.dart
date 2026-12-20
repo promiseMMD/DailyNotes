@@ -230,23 +230,7 @@ class _RemoteSectionState extends ConsumerState<_RemoteSection> {
             subtitle: context.l10n.sync.manualOnlyNotice,
             leading: const Icon(LucideIcons.refreshCw),
             trailing: const Icon(LucideIcons.chevronRight),
-            onTap: configured
-                ? () async {
-                    final backend = getIt<IRemoteSyncBackend>();
-                    if (!await ensureSyncKeyReady(
-                          context: context,
-                          ref: ref,
-                          backend: backend,
-                        ) ||
-                        !context.mounted ||
-                        !identical(backend, getIt<IRemoteSyncBackend>())) {
-                      return;
-                    }
-                    await ref
-                        .read(syncControllerProvider.notifier)
-                        .sync(backend);
-                  }
-                : null,
+            onTap: configured ? () => startManualSync(context, ref) : null,
           ),
         SettingListTile(
           title: context.l10n.sync.method,
