@@ -565,9 +565,11 @@ Widget _readingBody(String raw) {
       }
     }
     final body = TextSpan(children: spans);
+    // line() inserts separators only between blocks. Leading spaces and
+    // trailing empty paragraphs belong to the user's selectable text.
     return structured
         ? SelectableText.rich(body)
-        : SelectableText(body.toPlainText().trim());
+        : SelectableText(body.toPlainText());
   } catch (_) {
     // Keep the readable projection if the native envelope is unsupported.
   }

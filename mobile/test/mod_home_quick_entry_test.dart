@@ -119,6 +119,79 @@ void main() {
     },
   );
   testWidgets(
+    'DN-012 manually submitted free text keeps its layout when reopened for reading',
+    (tester) async {
+      final topic = repository.topic;
+      final store = ModMonthStore(db);
+      final t = l10n.month;
+      const first = '　　早餐　米粥';
+      const last = '运动后加餐　苹果 🍎';
+      const text = '$first\n\n$last\n';
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      af.EditorState editor() => tester
+          .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+          .editorState;
+      await mountHome(tester);
+      await tap(find.byTooltip(t.append));
+      final composer = find.byType(ModMonthComposer);
+      final month = tester.widget<ModMonthComposer>(composer).monthKey;
+      Future<List<ModStoredBlock>> entries() =>
+          store.readMonth(topicId: topic.id, monthKey: month);
+      final input = editor();
+      await input.insertText(0, first, path: [0]);
+      await input.apply(
+        input.transaction..insertNodes(
+          [1],
+          [
+            af.paragraphNode(),
+            af.paragraphNode(text: last),
+            af.paragraphNode(),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(DailyNotesDocumentEnvelope.plainText(input.document), text);
+      expect(await entries(), isEmpty);
+      await tap(find.widgetWithText(FilledButton, l10n.common.save));
+      final saved = (await entries()).single;
+      expect(saved.topicId, topic.id);
+      expect(
+        DailyNotesDocumentEnvelope.plainText(
+          DailyNotesDocumentEnvelope.decode(saved.tiptapJson),
+        ),
+        text,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap(find.text(topic.title));
+      await tap(find.widgetWithText(ListTile, modBlockText(saved.tiptapJson)));
+      expect(
+        tester.widget<ModMonthComposer>(composer).block!.blockId,
+        saved.blockId,
+      );
+      expect(editor().editable, isFalse);
+      expect(DailyNotesDocumentEnvelope.plainText(editor().document), text);
+      await tap(find.byTooltip(l10n.common.close));
+
+      for (final scale in [t.monthView, t.quarterView]) {
+        await tap(find.byTooltip(t.readingScale));
+        await tap(find.text(scale));
+        final body = tester.widget<SelectableText>(find.byType(SelectableText));
+        expect(body.textSpan?.toPlainText() ?? body.data, text, reason: scale);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      final unchanged = (await entries()).single;
+      expect(unchanged.revisionId, saved.revisionId);
+      expect(unchanged.tiptapJson, saved.tiptapJson);
+    },
+  );
+
+  testWidgets(
     'DN-011/013/014/015 home opens a continuous month with a dated index',
     (tester) async {
       final now = DateTime.now();
