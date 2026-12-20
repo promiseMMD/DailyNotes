@@ -1,4 +1,6 @@
 import 'package:moodiary_components/moodiary_components.dart';
+import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
 
 enum DiaryCardSyncState { none, dirty, syncing }
@@ -76,6 +78,57 @@ class DiaryTileFrame extends StatelessWidget {
                   ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tapping the category and tapping the entry have separate destinations.
+class DiaryCategoryLabel extends StatelessWidget {
+  const DiaryCategoryLabel({super.key, required this.category, this.onTap});
+
+  final Category category;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = categoryColorOf(colorValue: category.color, id: category.id);
+    final label = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Flexible(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 84),
+            child: Text(
+              category.categoryName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.theme.typography.labelSmall.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    );
+    if (onTap == null) return label;
+    return Semantics(
+      button: true,
+      hint: context.l10n.dailynotesNavigation.categoryFilter,
+      child: MInkWell(
+        onTap: onTap,
+        borderRadius: AppBorderRadius.mediumBorderRadius,
+        child: ColoredBox(
+          color: color.withValues(alpha: .10),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: label,
           ),
         ),
       ),

@@ -13,6 +13,17 @@ const int _kSearchThreshold = 8;
 class CategoryDrawer extends ConsumerStatefulWidget {
   const CategoryDrawer({super.key});
 
+  static Future<void> showFilter(BuildContext context) =>
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (context) => SizedBox(
+          height: MediaQuery.sizeOf(context).height * .8,
+          child: const CategoryDrawer(),
+        ),
+      );
+
   @override
   ConsumerState<CategoryDrawer> createState() => _CategoryDrawerState();
 }

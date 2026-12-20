@@ -165,9 +165,24 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
         ),
       ),
       titleSpacing: 0,
-      title: _FilterTitle(
-        filter: _showLongRecords ? const DiaryFilter.all() : filter,
-      ),
+      title: _showLongRecords
+          ? const _FilterTitle(filter: DiaryFilter.all())
+          : Tooltip(
+              message: context.l10n.dailynotesNavigation.categoryFilter,
+              child: Semantics(
+                button: true,
+                child: InkWell(
+                  onTap: () => CategoryDrawer.showFilter(context),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(child: _FilterTitle(filter: filter)),
+                      const Icon(LucideIcons.chevronDown, size: 16),
+                    ],
+                  ),
+                ),
+              ),
+            ),
       bottom: TabBar(
         controller: _tabs,
         tabs: [
@@ -299,14 +314,31 @@ class _FilterTitle extends ConsumerWidget {
           ),
           const SizedBox(width: 8),
         ],
-        Flexible(child: Text(label, maxLines: 1, overflow: .ellipsis)),
-        if (count != null) ...[
-          const SizedBox(width: 8),
-          Text(
-            context.l10n.diary.searchResult(count: count),
-            style: context.theme.typography.labelSmall.onSurfaceVariant,
+        Flexible(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                maxLines: 1,
+                overflow: .ellipsis,
+                style: count == null
+                    ? null
+                    : context.theme.typography.titleSmall.onSurface,
+              ),
+              if (count != null)
+                Flexible(
+                  child: Text(
+                    context.l10n.diary.searchResult(count: count),
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                    style: context.theme.typography.labelSmall.onSurfaceVariant,
+                  ),
+                ),
+            ],
           ),
-        ],
+        ),
       ],
     );
   }

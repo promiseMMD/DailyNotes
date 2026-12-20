@@ -3237,6 +3237,147 @@ void main() {
     },
   );
 
+  for (final mode in [ViewModeType.timeline, ViewModeType.feed]) {
+    testWidgets(
+      'DN-005 home category filters ordinary diaries only in ${mode.name}',
+      (tester) async {
+        final categories = getIt<CategoryRepository>();
+        final coast = Category.create(categoryName: '海边');
+        final inland = Category.create(categoryName: '内陆');
+        final document = af.Document(
+          root: af.pageNode(children: [af.paragraphNode(text: '实地观察')]),
+        );
+        final content = DailyNotesDocumentEnvelope.encode(document);
+        document.dispose();
+        Diary entry(String title, Category? category, int day) =>
+            Diary.empty(type: DiaryType.tiptap).copyWith(
+              title: title,
+              content: content,
+              categoryId: category?.id,
+              time: DateTime(2026, 6, day),
+            );
+        final first = entry('同名日记', coast, 10);
+        final other = entry('同名日记', inland, 9);
+        final archived = entry('归档海边', coast, 8);
+        final topics = [
+          for (var i = 1; i <= 4; i++)
+            entry('长期记录 $i', inland, i).copyWith(tags: [longRecordTopicTag]),
+        ];
+        await tester.runAsync(() async {
+          await categories.insertACategory(coast);
+          await categories.insertACategory(inland);
+          await diaries.insertDiaries([
+            ...topics,
+            other,
+            first,
+            archived,
+          ], index: .skip);
+          await diaries.setDiaryArchived(archived.id, archived: true);
+        });
+        MoodiaryKVs.homeViewMode.set(mode.number);
+        await mount(tester, size: const Size(360, 850));
+        Future<void> waitFor(Finder finder) async {
+          for (var i = 0; i < 60 && finder.evaluate().isEmpty; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 15)),
+            );
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          expect(finder, findsOneWidget);
+          await tester.pumpAndSettle();
+        }
+
+        Finder row(Diary d) => find.byKey(ValueKey(d.id));
+        Finder preview(Diary d) =>
+            find.byKey(ValueKey('long-record-${d.id}-home'));
+        List<String> previewIds() {
+          final shown = topics
+              .where((d) => preview(d).evaluate().isNotEmpty)
+              .toList();
+          double top(Diary d) => tester.getTopLeft(preview(d)).dy;
+          shown.sort((a, b) => top(a).compareTo(top(b)));
+          return shown.map((d) => d.id).toList();
+        }
+
+        final filter = find.byTooltip(l10n.dailynotesNavigation.categoryFilter);
+        final label = find.descendant(
+          of: row(first),
+          matching: find.textContaining(coast.categoryName, findRichText: true),
+        );
+        await waitFor(label);
+        await waitFor(row(other));
+        final initial = previewIds();
+        expect(initial, hasLength(3));
+        expect(row(archived), findsNothing);
+        // The feed previously put the name at the start of a longer line.
+        final bounds = tester.getRect(label);
+        await tester.tapAt(bounds.centerLeft + const Offset(16, 0));
+        await tester.pumpAndSettle();
+        expect(find.byType(RichDiaryPage), findsNothing);
+        await waitFor(find.text(l10n.diary.searchResult(count: 1)));
+        await waitFor(row(first));
+        expect(
+          find.descendant(of: filter, matching: find.text(coast.categoryName)),
+          findsOneWidget,
+        );
+        expect(row(other), findsNothing);
+        expect(row(archived), findsNothing);
+        expect(previewIds(), initial);
+        expect(find.byTooltip(l10n.month.append), findsNWidgets(3));
+
+        // Ordinary taps still open the selected original. Returning keeps
+        // its filter and the same independent long-record preview.
+        final headline = find.descendant(
+          of: row(first),
+          matching: find.textContaining(first.title, findRichText: true),
+        );
+        await tester.tap(headline);
+        await waitFor(find.byType(RichDiaryPage));
+        expect(
+          tester.widget<RichDiaryPage>(find.byType(RichDiaryPage)).diary?.id,
+          first.id,
+        );
+        await tester.binding.handlePopRoute();
+        await waitFor(row(first));
+        expect(row(other), findsNothing);
+        await tester.tap(filter);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(inland.categoryName));
+        await tester.pumpAndSettle();
+        await waitFor(row(other));
+        expect(row(first), findsNothing);
+        expect(
+          find.descendant(of: filter, matching: find.text(inland.categoryName)),
+          findsOneWidget,
+        );
+        expect(previewIds(), initial);
+        await tester.tap(filter);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(l10n.diary.categoryAllDiary));
+        await tester.pumpAndSettle();
+        await waitFor(row(first));
+        expect(row(other), findsOneWidget);
+        expect(row(archived), findsNothing);
+        expect(previewIds(), initial);
+
+        // While selecting, only the row's selection action is available.
+        await tester.longPress(headline);
+        await tester.pumpAndSettle();
+        expect(filter, findsNothing);
+        expect(find.text(l10n.app.homeSelected(count: 1)), findsOneWidget);
+        await tester.tap(row(other));
+        await tester.pumpAndSettle();
+        expect(find.text(l10n.app.homeSelected(count: 2)), findsOneWidget);
+        await tester.tap(find.byTooltip(l10n.common.cancel));
+        await tester.pumpAndSettle();
+        expect(row(first), findsOneWidget);
+        expect(row(other), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
   testWidgets('diary sort sheet offers three real date layouts independently', (
     tester,
   ) async {

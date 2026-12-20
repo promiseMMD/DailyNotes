@@ -37,6 +37,7 @@ class DiaryFeedTile extends StatelessWidget {
   final Category? category;
   final Place? place;
   final bool showCategoryLabel;
+  final VoidCallback? onCategoryTap;
   final DiaryCardSyncState syncState;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -50,6 +51,7 @@ class DiaryFeedTile extends StatelessWidget {
     this.category,
     this.place,
     this.showCategoryLabel = true,
+    this.onCategoryTap,
     this.syncState = .none,
     this.onTap,
     this.onLongPress,
@@ -64,6 +66,15 @@ class DiaryFeedTile extends StatelessWidget {
     final stamp = diaryStampOf(diary, sort);
     final showAudioMark = diary.audioName.isNotEmpty && cells.isNotEmpty;
 
+    final meta = _MetaLine(
+      diary: diary,
+      stamp: stamp,
+      showAudioMark: showAudioMark,
+      category: showCategoryLabel ? category : null,
+      onCategoryTap: selecting ? null : onCategoryTap,
+      place: place,
+      syncState: syncState,
+    );
     return DiaryTileFrame(
       selecting: selecting,
       selected: selected,
@@ -77,21 +88,13 @@ class DiaryFeedTile extends StatelessWidget {
           ? _SideThumbRow(
               diary: diary,
               cell: cells.first,
-              stamp: stamp,
-              showAudioMark: showAudioMark,
-              category: category,
-              place: place,
-              showCategoryLabel: showCategoryLabel,
+              meta: meta,
               syncState: syncState,
             )
           : _StackedColumn(
               diary: diary,
               cells: cells,
-              stamp: stamp,
-              showAudioMark: showAudioMark,
-              category: category,
-              place: place,
-              showCategoryLabel: showCategoryLabel,
+              meta: meta,
               syncState: syncState,
             ),
     );
@@ -100,22 +103,14 @@ class DiaryFeedTile extends StatelessWidget {
 
 class _SideThumbRow extends StatelessWidget {
   final Diary diary;
-  final DateTime stamp;
-  final bool showAudioMark;
+  final Widget meta;
   final _Cell cell;
-  final Category? category;
-  final Place? place;
-  final bool showCategoryLabel;
   final DiaryCardSyncState syncState;
 
   const _SideThumbRow({
     required this.diary,
-    required this.stamp,
-    required this.showAudioMark,
+    required this.meta,
     required this.cell,
-    required this.category,
-    required this.place,
-    required this.showCategoryLabel,
     required this.syncState,
   });
 
@@ -136,15 +131,7 @@ class _SideThumbRow extends StatelessWidget {
               _Headline(diary: diary),
               _Excerpt(diary: diary, maxLines: 2),
               const SizedBox(height: 7),
-              _MetaLine(
-                diary: diary,
-                stamp: stamp,
-                showAudioMark: showAudioMark,
-                category: category,
-                place: place,
-                showCategoryLabel: showCategoryLabel,
-                syncState: syncState,
-              ),
+              meta,
             ],
           ),
         ),
@@ -169,22 +156,14 @@ class _SideThumbRow extends StatelessWidget {
 
 class _StackedColumn extends StatelessWidget {
   final Diary diary;
-  final DateTime stamp;
-  final bool showAudioMark;
+  final Widget meta;
   final List<_Cell> cells;
-  final Category? category;
-  final Place? place;
-  final bool showCategoryLabel;
   final DiaryCardSyncState syncState;
 
   const _StackedColumn({
     required this.diary,
-    required this.stamp,
-    required this.showAudioMark,
+    required this.meta,
     required this.cells,
-    required this.category,
-    required this.place,
-    required this.showCategoryLabel,
     required this.syncState,
   });
 
@@ -204,15 +183,7 @@ class _StackedColumn extends StatelessWidget {
           _AudioBar(count: diary.audioName.length),
         ],
         const SizedBox(height: 7),
-        _MetaLine(
-          diary: diary,
-          stamp: stamp,
-          showAudioMark: showAudioMark,
-          category: category,
-          place: place,
-          showCategoryLabel: showCategoryLabel,
-          syncState: syncState,
-        ),
+        meta,
       ],
     );
   }
@@ -536,7 +507,7 @@ class _MetaLine extends StatelessWidget {
   final bool showAudioMark;
   final Category? category;
   final Place? place;
-  final bool showCategoryLabel;
+  final VoidCallback? onCategoryTap;
   final DiaryCardSyncState syncState;
 
   const _MetaLine({
@@ -545,7 +516,7 @@ class _MetaLine extends StatelessWidget {
     required this.showAudioMark,
     required this.category,
     required this.place,
-    required this.showCategoryLabel,
+    required this.onCategoryTap,
     required this.syncState,
   });
 
@@ -567,7 +538,13 @@ class _MetaLine extends StatelessWidget {
     const dot = TextSpan(text: '  ·  ');
 
     final spans = <InlineSpan>[
-      if (showCategoryLabel && category != null) ...[
+      if (category != null && onCategoryTap != null) ...[
+        WidgetSpan(
+          alignment: .middle,
+          child: DiaryCategoryLabel(category: category!, onTap: onCategoryTap),
+        ),
+        dot,
+      ] else if (category != null) ...[
         WidgetSpan(
           alignment: .middle,
           child: Padding(

@@ -39,6 +39,7 @@ class DiaryTimelineTile extends StatelessWidget {
   final Category? category;
   final Place? place;
   final bool showCategoryLabel;
+  final VoidCallback? onCategoryTap;
   final DiaryCardSyncState syncState;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -60,6 +61,7 @@ class DiaryTimelineTile extends StatelessWidget {
     this.category,
     this.place,
     this.showCategoryLabel = true,
+    this.onCategoryTap,
     this.syncState = .none,
     this.onTap,
     this.onLongPress,
@@ -76,9 +78,10 @@ class DiaryTimelineTile extends StatelessWidget {
     final content = _Content(
       diary: diary,
       stamp: stamp,
-      category: category,
+      categoryLabel: showCategoryLabel && !selecting && category != null
+          ? DiaryCategoryLabel(category: category!, onTap: onCategoryTap)
+          : null,
       place: place,
-      showCategoryLabel: showCategoryLabel,
       syncState: syncState,
       selecting: selecting,
       selected: selected,
@@ -170,9 +173,8 @@ class _DateColumn extends StatelessWidget {
 class _Content extends StatelessWidget {
   final Diary diary;
   final DateTime stamp;
-  final Category? category;
+  final Widget? categoryLabel;
   final Place? place;
-  final bool showCategoryLabel;
   final DiaryCardSyncState syncState;
   final bool selecting;
   final bool selected;
@@ -182,9 +184,8 @@ class _Content extends StatelessWidget {
   const _Content({
     required this.diary,
     required this.stamp,
-    required this.category,
+    required this.categoryLabel,
     required this.place,
-    required this.showCategoryLabel,
     required this.syncState,
     required this.selecting,
     required this.selected,
@@ -209,9 +210,8 @@ class _Content extends StatelessWidget {
           _MetaLine(
             diary: diary,
             stamp: stamp,
-            category: category,
+            categoryLabel: categoryLabel,
             place: place,
-            showCategoryLabel: showCategoryLabel && !selecting,
             syncState: syncState,
           ),
           if (hasTitle) ...[
@@ -250,17 +250,15 @@ class _Content extends StatelessWidget {
 class _MetaLine extends StatelessWidget {
   final Diary diary;
   final DateTime stamp;
-  final Category? category;
+  final Widget? categoryLabel;
   final Place? place;
-  final bool showCategoryLabel;
   final DiaryCardSyncState syncState;
 
   const _MetaLine({
     required this.diary,
     required this.stamp,
-    required this.category,
+    required this.categoryLabel,
     required this.place,
-    required this.showCategoryLabel,
     required this.syncState,
   });
 
@@ -302,40 +300,7 @@ class _MetaLine extends StatelessWidget {
           DiarySyncBadge(state: syncState),
           const SizedBox(width: 8),
         ],
-        if (showCategoryLabel && category != null)
-          _CategoryLabel(category: category!, style: style),
-      ],
-    );
-  }
-}
-
-class _CategoryLabel extends StatelessWidget {
-  final Category category;
-  final TextStyle? style;
-
-  const _CategoryLabel({required this.category, required this.style});
-
-  @override
-  Widget build(BuildContext context) {
-    final color = categoryColorOf(colorValue: category.color, id: category.id);
-    return Row(
-      mainAxisSize: .min,
-      children: [
-        Container(
-          width: 7,
-          height: 7,
-          decoration: BoxDecoration(color: color, shape: .circle),
-        ),
-        const SizedBox(width: 4),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 84),
-          child: Text(
-            category.categoryName,
-            maxLines: 1,
-            overflow: .ellipsis,
-            style: style,
-          ),
-        ),
+        ?categoryLabel,
       ],
     );
   }

@@ -32,15 +32,7 @@ class DailyNotesCategoryPage extends StatelessWidget {
           ListTile(
             title: Text(t.categoryFilter),
             leading: const Icon(LucideIcons.listFilter),
-            onTap: () => showModalBottomSheet<void>(
-              context: context,
-              isScrollControlled: true,
-              useSafeArea: true,
-              builder: (context) => SizedBox(
-                height: MediaQuery.sizeOf(context).height * .8,
-                child: const CategoryDrawer(),
-              ),
-            ),
+            onTap: () => CategoryDrawer.showFilter(context),
           ),
           const Divider(),
           ListTile(

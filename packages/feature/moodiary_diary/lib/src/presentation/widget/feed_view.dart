@@ -85,6 +85,12 @@ class DiaryFeedView extends ConsumerWidget {
                           category: category,
                           place: place,
                           showCategoryLabel: filter.isAll,
+                          onCategoryTap:
+                              selecting || category == null || !filter.isAll
+                              ? null
+                              : () => ref
+                                    .read(homeDiaryFilterProvider.notifier)
+                                    .select(.category(category.id)),
                           syncState: syncState,
                           selecting: selecting,
                           selected: selection.contains(diary.id),
