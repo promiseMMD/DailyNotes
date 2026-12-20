@@ -1155,8 +1155,10 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                 tooltip: _editing ? t.lockEditing : t.unlockEditing,
                 icon: Icon(_editing ? LucideIcons.lock : LucideIcons.lockOpen),
                 onPressed: !actionsEnabled ? null : () {
+                  // A read-only title selection can hold focus. Switching it to
+                  // editable while focused would immediately open the keyboard.
+                  FocusScope.of(context).unfocus();
                   if (_editing) {
-                    FocusScope.of(context).unfocus();
                     _timer?.cancel();
                     unawaited(_save());
                   }

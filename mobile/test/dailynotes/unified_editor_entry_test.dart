@@ -476,6 +476,7 @@ void main() {
 
   testWidgets('DN-197 selecting a note title does not save it', (tester) async {
     await phone(tester);
+    tester.view.resetViewInsets();
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     var now = DateTime(2026, 12, 1, 9);
     final store = DailyNotesStore(db, clock: () => now);
@@ -501,6 +502,12 @@ void main() {
       matching: find.byType(TextField),
     );
     TextField field() => tester.widget<TextField>(title);
+    bool titleFocused() => tester
+        .widget<EditableText>(
+          find.descendant(of: title, matching: find.byType(EditableText)),
+        )
+        .focusNode
+        .hasFocus;
     Future<void> waitForAutosave() async {
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pumpAndSettle();
@@ -518,13 +525,25 @@ void main() {
     await tester.longPressAt(tester.getCenter(title) - const Offset(90, 0));
     await waitForAutosave();
     expect(field().controller!.selection.isCollapsed, isFalse);
+    expect(tester.testTextInput.isVisible, isFalse);
     expectUnchanged();
 
+    // DN-198: unlocking alone must not activate text input, even briefly.
+    tester.testTextInput.log.clear();
     await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
     await tester.pumpAndSettle();
     expect(field().readOnly, isFalse);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(
+      tester.testTextInput.log.map((call) => call.method),
+      isNot(contains('TextInput.show')),
+    );
+    expect(titleFocused(), isFalse);
+    expectUnchanged();
     await tester.tap(title);
     await waitForAutosave();
+    expect(titleFocused(), isTrue);
+    expect(tester.testTextInput.isVisible, isTrue);
     expect(field().controller!.selection.isCollapsed, isTrue);
     expectUnchanged();
 
@@ -536,6 +555,14 @@ void main() {
     expect(saved.body, original.body);
     expect(saved.tags, original.tags);
     expect(saved.storageRevision, original.storageRevision! + 1);
+    expect(store.pendingOperationCount, pending + 1);
+
+    await tester.tap(find.byTooltip(l10n.dailynotes.lockEditing));
+    await waitForAutosave();
+    expect(field().readOnly, isTrue);
+    expect(titleFocused(), isFalse);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(store.notes.single.storageRevision, saved.storageRevision);
     expect(store.pendingOperationCount, pending + 1);
   });
 
