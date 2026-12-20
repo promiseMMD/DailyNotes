@@ -24,6 +24,7 @@ import 'package:moodiary_mobile/app/dailynotes/todos/task_groups.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todo_completion_history_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todo_editor_page.dart';
 import 'package:moodiary_mobile/app/home/long_record_identity.dart';
+import 'package:moodiary_mobile/app/home/mod_month_composer.dart';
 import 'package:moodiary_mobile/app/home/mod_month_native.dart';
 import 'package:moodiary_mobile/app/home/mod_month_page.dart';
 import 'package:moodiary_mobile/app/home/mod_month_store.dart';
@@ -3239,6 +3240,156 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  for (final changed in [false, true]) {
+    testWidgets(
+      changed
+          ? 'DN-238 stale draft selection cannot open a replacement under the same key'
+          : 'DN-238 preview same-day drafts and continue only the selected one',
+      (tester) async {
+        final topic = Diary.empty(type: DiaryType.tiptap)
+            .copyWith(title: '步行', tags: [longRecordTopicTag]);
+        final now = DateTime.now();
+        final day = modDayKey(now);
+        final month = modMonthKey(now);
+        final prefix = 'long-record:${topic.id}:$month:';
+        final first = '${prefix}append-first:edit';
+        final second = '${prefix}append-second:edit';
+        Map<String, Object?> payload(String id, String tail) {
+          final doc = af.Document(
+            root: af.pageNode(
+              children: [
+                for (final text in ['今天', '沿河散步', tail])
+                  af.paragraphNode(text: text),
+              ],
+            ),
+          );
+          final body = DailyNotesDocumentEnvelope.encode(doc);
+          doc.dispose();
+          return {
+            'schemaVersion': 1,
+            'blockId': id,
+            'body': body,
+            'dayKey': day,
+            'occurredAtMs': now.millisecondsSinceEpoch,
+            'baselineBody': '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph"}]}',
+            'baselineDay': day,
+            'baselineEventMs': now.millisecondsSinceEpoch,
+          };
+        }
+
+        final a = payload('first', '经过南桥');
+        final b = payload('second', '经过北桥');
+        final replacement = payload('other', '经过东桥');
+        final seed = DailyNotesStore(database);
+        addTearDown(seed.dispose);
+        await tester.runAsync(() async {
+          await diaries.insertDiaries([topic], index: .skip);
+        });
+        await seed.open();
+        await seed.saveDraft(first, a);
+        await seed.saveDraft(second, b);
+        Future<void> tap(Finder target) async {
+          for (var i = 0; i < 60 && target.evaluate().isEmpty; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 15)),
+            );
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await tester.pumpAndSettle();
+          await tester.tap(target.hitTestable());
+          await tester.pumpAndSettle();
+        }
+
+        Future<int> writes() async =>
+            (await database
+                    .customSelect('SELECT total_changes() AS n')
+                    .getSingle())
+                .read<int>('n');
+
+        await mount(tester);
+        await tap(find.byKey(ValueKey('long-record-${topic.id}-home')));
+        final row = find.byKey(ValueKey(second));
+        expect(row, findsOneWidget);
+        final composer = find.byType(ModMonthComposer);
+        final preview = find.byTooltip(l10n.editor.toolbar.preview);
+        if (changed) {
+          await seed.saveDraft(second, replacement);
+          await tap(row);
+          expect(composer, findsNothing);
+          expect(
+            find.text(l10n.dailynotesNavigation.recycleRevisionConflict),
+            findsOneWidget,
+          );
+          expect(find.text('今天\n沿河散步\n经过东桥'), findsOneWidget);
+          await tap(find.byKey(const ValueKey('long-record-document-actions')));
+          await tap(find.byKey(const ValueKey('long-record-document-archive')));
+          expect(tester.widget<ListTile>(row).onTap, isNull);
+          expect(
+            tester
+                .widget<IconButton>(
+                  find.descendant(of: row, matching: find.byType(IconButton)),
+                )
+                .onPressed,
+            isNull,
+          );
+        } else {
+          final before = await writes();
+          expect(preview, findsNWidgets(2));
+          await tap(preview.first);
+          expect(
+            tester.widget<SelectableText>(find.byType(SelectableText)).data,
+            '今天\n沿河散步\n经过南桥',
+          );
+          await tap(find.text(l10n.common.close));
+          await tap(preview.last);
+          expect(
+            tester.widget<SelectableText>(find.byType(SelectableText)).data,
+            '今天\n沿河散步\n经过北桥',
+          );
+          expect(composer, findsNothing);
+          expect(await writes(), before);
+          await tap(find.text(l10n.dailynotes.keepEditing));
+          final widget = tester.widget<ModMonthComposer>(composer);
+          expect(widget.draftKey, second);
+          expect(widget.initialDraft!['blockId'], 'second');
+          final editor = tester
+              .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+              .editorState;
+          await editor.insertText('经过北桥'.length, '看花', path: [2]);
+          await tester.pumpAndSettle();
+          await tap(find.byTooltip(l10n.common.close));
+          await tap(find.text(l10n.month.retainAndLeave));
+          await tap(preview.last);
+          expect(
+            tester.widget<SelectableText>(find.byType(SelectableText)).data,
+            '今天\n沿河散步\n经过北桥看花',
+          );
+          await tap(find.text(l10n.common.close));
+        }
+
+        final check = DailyNotesStore(database);
+        addTearDown(check.dispose);
+        await check.open();
+        expect(check.draftsWithPrefix(prefix), hasLength(2));
+        expect(check.draft(first), a);
+        final retained = check.draft(second)!;
+        if (changed) {
+          expect(retained, replacement);
+        } else {
+          expect(retained['blockId'], 'second');
+          expect(modBlockText(retained['body'] as String), '今天\n沿河散步\n经过北桥看花');
+        }
+        expect(
+          await ModMonthStore(database)
+              .readMonth(topicId: topic.id, monthKey: month),
+          isEmpty,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+  }
 
   testWidgets(
     'DN-266 read the same topic revisions from home and archive without unarchiving',

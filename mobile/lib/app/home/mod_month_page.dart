@@ -295,6 +295,56 @@ class _ModMonthPageState extends State<ModMonthPage>
         ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
+  bool get _canResumeDraft =>
+      _verified &&
+      !_loading &&
+      !_trashingDay &&
+      !_draftLoadFailed &&
+      !_recycle &&
+      _day == null &&
+      !(widget.archiveStore?.isLongRecordArchived(widget.topicId) ?? false);
+
+  Future<void> _previewDraft(ModAppendDraft draft) async {
+    if (!_canResumeDraft || draft.pendingRequest) return;
+    final edit = await showDialog<bool>(
+      context: context,
+      builder: (dialog) {
+        final text = dialog.l10n;
+        return AlertDialog(
+          scrollable: true,
+          title: Text(text.month.pendingDrafts),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(text.month.pendingDraftLocal(day: draft.dayKey)),
+              Text(
+                text.month.revisionPreviewScope,
+                style: dialog.theme.typography.bodySmall.secondary,
+              ),
+              const SizedBox(height: 12),
+              SelectableText(
+                draft.preview.isEmpty ? text.month.emptyDraft : draft.preview,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(text.common.close),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(text.dailynotes.keepEditing),
+            ),
+          ],
+        );
+      },
+    );
+    if (mounted && edit == true && _canResumeDraft) {
+      await _compose(draft: draft);
+    }
+  }
+
   Future<void> _compose({
     ModStoredBlock? block,
     ModAppendDraft? draft,
@@ -322,7 +372,7 @@ class _ModMonthPageState extends State<ModMonthPage>
               action: action,
               initialDayKey: _day,
               editorController: widget.composerController,
-              resumeDraftKey: draft?.key,
+              resumeDraft: draft,
             );
       if (!mounted) return;
       if (saved != null) {
@@ -806,8 +856,16 @@ class _ModMonthPageState extends State<ModMonthPage>
                                 )
                               : l10n.month.pendingDraftLocal(day: draft.dayKey),
                         ),
-                        trailing: const Icon(LucideIcons.chevronRight),
-                        onTap: writable && !_draftLoadFailed
+                        trailing: draft.pendingRequest
+                            ? const Icon(LucideIcons.chevronRight)
+                            : IconButton(
+                                tooltip: l10n.editor.toolbar.preview,
+                                onPressed: _canResumeDraft
+                                    ? () => _previewDraft(draft)
+                                    : null,
+                                icon: const Icon(LucideIcons.eye),
+                              ),
+                        onTap: _canResumeDraft
                             ? () => _compose(draft: draft)
                             : null,
                       ),

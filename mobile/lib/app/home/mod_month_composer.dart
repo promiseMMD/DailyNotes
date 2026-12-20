@@ -48,14 +48,21 @@ class ModAppendDraft {
   final String dayKey;
   final String preview;
   final bool pendingRequest;
+  final String _snapshot;
 
-  const ModAppendDraft({
+  ModAppendDraft._({
     required this.key,
     required this.monthKey,
     required this.dayKey,
     required this.preview,
     required this.pendingRequest,
-  });
+    required Map<String, Object?> payload,
+  }) : _snapshot = _fingerprint(payload);
+
+  // The same key may have been saved again while the list or preview was open.
+  // Include the original block, baseline and any pending attempt, not just text.
+  static String _fingerprint(Map<String, Object?> payload) =>
+      sha256.convert(utf8.encode(jsonEncode(payload))).toString();
 }
 
 String? _appendDraftMonth(String key, String topicId) {
@@ -92,10 +99,11 @@ Future<List<ModAppendDraft>> loadModAppendDrafts(
           throw const FormatException('invalid_long_record_draft_day');
         }
         result.add(
-          ModAppendDraft(
+          ModAppendDraft._(
             key: entry.key,
             monthKey: month,
             dayKey: day,
+            payload: payload,
             preview: modBlockText(payload['body'] as String),
             pendingRequest: payload['attempt'] != null,
           ),
@@ -183,12 +191,13 @@ Future<ModStoredBlock?> showModMonthComposer({
   String action = 'edit',
   String? initialDayKey,
   MoodiaryEditorController? editorController,
-  String? resumeDraftKey,
+  ModAppendDraft? resumeDraft,
 }) async {
   final drafts = DailyNotesStore(repository.store.db);
   try {
     await drafts.open();
     if (!context.mounted) return null;
+    final resumeDraftKey = resumeDraft?.key;
     if (resumeDraftKey != null &&
         (block != null ||
             summary ||
@@ -207,8 +216,19 @@ Future<ModStoredBlock?> showModMonthComposer({
           dayKey: initialDayKey,
         );
     final initialDraft = drafts.draft(key);
-    if (resumeDraftKey != null && initialDraft == null) {
-      throw const FormatException('long_record_draft_missing');
+    if (resumeDraft != null &&
+        (initialDraft == null ||
+            drafts.isLongRecordArchived(topicId) ||
+            ModAppendDraft._fingerprint(initialDraft) !=
+                resumeDraft._snapshot)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.l10n.dailynotesNavigation.recycleRevisionConflict,
+          ),
+        ),
+      );
+      return null;
     }
     if (initialDraft != null) _validateComposerDraft(initialDraft, topicId);
     return await Navigator.of(context).push<ModStoredBlock>(
