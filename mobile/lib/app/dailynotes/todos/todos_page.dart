@@ -376,10 +376,14 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
           builder: (context, _) {
             final tasks = _sorted(_upcoming(widget.store.tasks, widget.store.taskNow));
             if (tasks.isEmpty) return Center(child: Text(context.l10n.dailynotes.noTodos));
+            final hints = _listHints(tasks);
             return ListView.builder(
               padding: const EdgeInsets.all(16),
               itemCount: tasks.length,
-              itemBuilder: (_, index) => _taskRow(tasks[index], canToggle: false),
+              itemBuilder: (_, index) {
+                final task = tasks[index];
+                return _taskRow(task, canToggle: false, listHint: hints[task.id]);
+              },
             );
           },
         ),

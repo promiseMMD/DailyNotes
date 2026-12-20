@@ -1943,6 +1943,66 @@ void main() {
     await expectTabAndUnmount(tester, 1, t.addTask);
   });
 
+  testWidgets('DN-054/055 upcoming opens the right list to disable a reminder', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    addTearDown(seed.dispose);
+    await seed.open();
+    final now = seed.taskNow;
+    final due = DateTime(now.year, now.month, now.day + 3, 15, 30);
+    final reminder = (day: DateTime(due.year, due.month, due.day - 1), hour: 9, minute: 5);
+    final tasks = [
+      for (final name in ['Work', 'Home'])
+        await seed.saveTask(
+          title: 'Review',
+          listName: name,
+          dueAt: due,
+          reminder: reminder,
+          createOrdinary: true,
+        ),
+    ];
+    final pending = seed.pendingOperationCount;
+    await mount(tester, size: const Size(320, 850));
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.todosTitle, 1);
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    final shortcut = find.byKey(const ValueKey('todo-upcoming-shortcut'));
+    await tap(shortcut);
+    expect(find.text('Review'), findsNWidgets(2));
+    for (final task in tasks) {
+      expect(find.text(task.listName), findsOneWidget);
+    }
+    final editor = find.byType(DailyNotesTodoEditorPage);
+    final toggle = find.byKey(const ValueKey('todo-reminder'));
+    await tap(find.text(tasks.last.listName));
+    expect(tester.widget<DailyNotesTodoEditorPage>(editor).task!.id, tasks.last.id);
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    await tap(toggle);
+    await tap(find.widgetWithText(TextButton, t.save));
+    await seed.refresh();
+    expect(seed.tasks.singleWhere((e) => e.id == tasks.first.id).reminder, reminder);
+    expect(seed.tasks.singleWhere((e) => e.id == tasks.last.id).reminder, isNull);
+    expect(seed.pendingOperationCount, pending + 1);
+    await tap(find.text(tasks.last.listName));
+    final reopened = tester.widget<DailyNotesTodoEditorPage>(editor).task!;
+    expect(reopened.id, tasks.last.id);
+    expect(reopened.dueAt, due);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(shortcut, findsOneWidget);
+    await expectTabAndUnmount(tester, 1, t.addTask);
+  });
+
   testWidgets('upcoming dates distinguish identical long task titles', (
     tester,
   ) async {
