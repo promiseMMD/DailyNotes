@@ -481,6 +481,7 @@ class _ModMonthPageState extends State<ModMonthPage>
     final blocks = snapshot?.blocks ?? const <ModStoredBlock>[];
     final summaries = blocks.where((b) => b.kind == 'summary').toList();
     final summary = summaries.isEmpty ? null : summaries.single;
+    final hasMonthSummary = _day == null && !_recycle && summary?.deleted == false;
     final entries =
         blocks
             .where(
@@ -813,7 +814,9 @@ class _ModMonthPageState extends State<ModMonthPage>
                             ],
                           ),
                   ),
-                if (shown.isEmpty && !_loading)
+                if (shown.isEmpty &&
+                    !_loading &&
+                    (_query.isNotEmpty || !hasMonthSummary))
                   Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(

@@ -90,6 +90,7 @@ void main() {
 
   Future<void> mount(
     WidgetTester tester, {
+    ModNativeMonthRepository? source,
     Future<ModStoredBlock?> Function(String, String?)? testAppend,
     MoodiaryEditorController? composerController,
   }) async {
@@ -109,7 +110,7 @@ void main() {
               MaterialUiCompatibilityBridge(child: child!),
           home: ModMonthPage(
             topicId: topicId,
-            repository: repository,
+            repository: source ?? repository,
             openLegacy: () async {},
             testAppend: testAppend,
             composerController: composerController,
@@ -119,6 +120,115 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'DN-016 year index opens a summary-only month without reporting it empty',
+    (tester) async {
+      // Initialize the draft schema before measuring writes during navigation.
+      final store = DailyNotesStore(db);
+      await store.open();
+      store.dispose();
+      final source = ModNativeMonthRepository(
+        store: ModMonthStore(db),
+        diaries: DiaryRepository(db),
+      );
+      await source.diaries.insertADiary(
+        Diary.create(
+          title: 'Monthly review',
+          content: body,
+          contentText: 'Review',
+          imageName: [],
+          audioName: [],
+          videoName: [],
+          tags: [ModDiary.topicTag],
+          type: DiaryType.tiptap,
+        ).copyWith(id: topicId),
+      );
+      final now = DateTime.now();
+      final start = (now.month - 1) ~/ 3 * 3 + 1;
+      Future<ModStoredBlock> summary(int month, String text) {
+        final date = DateTime(now.year, month, 1, 12);
+        return source.commit(
+          ModMonthMutation(
+            operationId: 'create-summary-$month',
+            revisionId: 'revision-summary-$month',
+            blockId: 'summary-block-$month',
+            topicId: topicId,
+            monthKey: modMonthKey(date),
+            kind: 'summary',
+            parentRevisionId: null,
+            dayKey: null,
+            occurredAtMs: date.millisecondsSinceEpoch,
+            tiptapJson: body.replaceFirst('cached native record', text),
+          ),
+        );
+      }
+
+      final kept = await summary(start, 'Review without daily entries');
+      final removed = await summary(start + 1, 'Removed review');
+      await source.commit(
+        ModMonthMutation.fromBlock(
+          removed,
+          operationId: 'remove-review',
+          revisionId: 'removed-review-revision',
+          deleted: true,
+        ),
+      );
+      Future<int> changes() async =>
+          (await db.customSelect('SELECT total_changes() AS n').getSingle())
+              .read<int>('n');
+      final before = await changes();
+      await mount(tester, source: source);
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      final t = l10n.month;
+      await tap(find.byKey(const ValueKey('long-record-reading-scale')));
+      await tap(find.text(t.yearView));
+      expect(find.text('Review without daily entries'), findsNothing);
+      await tap(find.text(kept.monthKey));
+      final keptTile = find.byKey(
+        ValueKey('long-record-period-month-${kept.monthKey}'),
+      );
+      Finder within(Finder tile, String text) =>
+          find.descendant(of: tile, matching: find.text(text));
+      expect(within(keptTile, t.periodEmpty), findsNothing);
+      expect(within(keptTile, t.summary), findsOneWidget);
+      expect(within(keptTile, 'Review without daily entries'), findsOneWidget);
+      expect(within(keptTile, '${kept.monthKey}-01'), findsNothing);
+      expect(find.text(l10n.diary.edit), findsNothing);
+      final removedTile = find.byKey(
+        ValueKey('long-record-period-month-${removed.monthKey}'),
+      );
+      await tap(within(removedTile, removed.monthKey));
+      expect(within(removedTile, t.periodEmpty), findsOneWidget);
+      expect(within(removedTile, t.summary), findsNothing);
+      expect(find.text('Removed review'), findsNothing);
+      await tap(within(keptTile, t.openOriginalMonth));
+      expect(
+        tester
+            .widget<DropdownButton<String>>(find.byType(DropdownButton<String>))
+            .value,
+        kept.monthKey,
+      );
+      expect(find.text(t.empty), findsNothing);
+      await tap(find.text(t.summary));
+      expect(find.text('Review without daily entries'), findsOneWidget);
+      expect(find.text('Removed review'), findsNothing);
+      await tester.enterText(find.byType(TextField), 'absent');
+      await tester.pumpAndSettle();
+      expect(find.text(t.empty), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pumpAndSettle();
+      expect(find.text(t.empty), findsNothing);
+      expect(await changes(), before);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('R139 follows selected February on month to quarter and year', (tester) async {
     const feb = '2024-02';

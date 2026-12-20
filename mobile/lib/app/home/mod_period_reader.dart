@@ -258,6 +258,10 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
             ],
           );
         }
+        // A month summary has no day or entry time. Keep it out of the timeline.
+        final summary = snapshot.blocks
+            .where((block) => block.kind == 'summary' && !block.deleted)
+            .singleOrNull;
         final rows =
             <({String day, int time, int created, String id, Widget body})>[
               for (final block in snapshot.blocks)
@@ -292,7 +296,11 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (rows.isEmpty) Text(t.periodEmpty),
+              if (summary != null) ...[
+                Text(t.summary, style: Theme.of(context).textTheme.titleSmall),
+                _readingBody(summary.tiptapJson),
+              ] else if (rows.isEmpty)
+                Text(t.periodEmpty),
               for (var i = 0; i < rows.length; i++) ...[
                 if (i == 0 || rows[i - 1].day != rows[i].day)
                   Padding(
