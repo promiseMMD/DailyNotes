@@ -221,6 +221,129 @@ void main() {
   });
 
   testWidgets(
+    'DN-272 archived cards identify the same original in folder and topic',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      await tester.binding.setSurfaceSize(const Size(360, 900));
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        store.dispose();
+        await db.close();
+        await tester.binding.setSurfaceSize(null);
+      });
+      await store.open();
+      final folder = await store.createFolder('行程');
+      final root = await store.createTopic('旅行');
+      final leaf = await store.createTopic('海岛', parentId: root.id);
+      const tags = ['这是一条很长很长很长的标签', '路线', '交通', '秋天'];
+      final target = await store.saveNote(
+        title: '计划',
+        body: '山间\n路线',
+        folderId: folder.id,
+        tags: tags,
+      );
+      final other = await store.saveNote(
+        title: '计划',
+        body: '码头路线',
+        folderId: folder.id,
+      );
+      final active = await store.saveNote(
+        title: '计划',
+        body: '未归档路线',
+        folderId: folder.id,
+      );
+      for (final note in [target, other]) {
+        await store.setNoteArchived(note.id, archived: true);
+      }
+      await store.linkNote(target.id, root.id);
+      await store.linkNote(other.id, leaf.id);
+      await store.linkNote(active.id, root.id);
+      final pending = store.pendingOperationCount;
+      final shell = GlobalKey<ScaffoldState>();
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            key: shell,
+            drawer: DailyNotesDrawer(store: store),
+          ),
+        ),
+      );
+      shell.currentState!.openDrawer();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('归档管理'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('行程'));
+      await tester.pumpAndSettle();
+      expect(find.text('计划'), findsNWidgets(2));
+      expect(find.text('码头路线'), findsOneWidget);
+
+      Future<void> openMountainNote() async {
+        expect(find.text('未归档路线'), findsNothing);
+        final excerpt = find.text('山间 路线');
+        final card = find.ancestor(
+          of: excerpt,
+          matching: find.byType(DailyNoteCard),
+        );
+        expect(card, findsOneWidget);
+        expect(
+          find.descendant(of: card, matching: find.text('#${tags.first}  #路线')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: card, matching: find.text('+2')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('#交通'), findsNothing);
+        await tester.ensureVisible(excerpt);
+        await tester.tap(excerpt);
+        await tester.pumpAndSettle();
+        final page = tester.widget<RichNoteEditorPage>(
+          find.byType(RichNoteEditorPage),
+        );
+        expect(page.note?.id, target.id);
+        expect(page.note?.body, target.body);
+        expect(page.note?.tags, tags);
+        expect(find.byTooltip('解锁编辑'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+
+      await openMountainNote();
+      await tester.tap(find.widgetWithText(Tab, '知识库'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('旅行'));
+      await tester.pumpAndSettle();
+      Finder section(String label) => find.ancestor(
+        of: find.text(label),
+        matching: find.byType(DecoratedSliver),
+      );
+      final children = section(l10n.dailynotes.subtopics);
+      final linked = section(l10n.dailynotes.linkedNotes);
+      expect(
+        find.descendant(of: children, matching: find.text('海岛')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: children, matching: find.byType(DailyNoteCard)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: linked, matching: find.text('山间 路线')),
+        findsOneWidget,
+      );
+      expect(find.text('码头路线'), findsNothing);
+      await openMountainNote();
+      await tester.tap(find.text('海岛'));
+      await tester.pumpAndSettle();
+      expect(find.text('码头路线'), findsOneWidget);
+      expect(find.text('山间 路线'), findsNothing);
+      expect(store.isNoteArchived(target.id), isTrue);
+      expect(store.pendingOperationCount, pending);
+    },
+  );
+
+  testWidgets(
     'knowledge archive keeps only eligible paths and original links',
     (tester) async {
       final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());

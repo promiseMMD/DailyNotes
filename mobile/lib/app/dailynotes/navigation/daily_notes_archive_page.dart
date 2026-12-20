@@ -3,6 +3,7 @@ import 'package:mui/mui.dart';
 
 import '../../home/diary_long_records.dart';
 import '../data/daily_notes_store.dart';
+import '../notes/note_card.dart';
 import '../notes/rich_note_editor_page.dart';
 import 'daily_notes_archived_diaries.dart';
 
@@ -253,7 +254,11 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
           ),
         if (notes.isNotEmpty && current == null)
           ListTile(title: Text(context.l10n.dailynotes.uncategorized)),
-        for (final note in notes) _noteTile(note, 'folder'),
+        for (final note in notes)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _noteCard(note, 'folder'),
+          ),
         if (folders.isEmpty && notes.isEmpty)
           Padding(
             padding: const EdgeInsets.all(16),
@@ -270,46 +275,97 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
     final notes = current == null
         ? <DailyNote>[]
         : widget.store.archivedNotesForTopic(current);
-    return ListView(
+    Widget topicTile(KnowledgeTopic topic) => ListTile(
+      key: ValueKey('archive-topic-${topic.id}'),
+      leading: const Icon(LucideIcons.folderTree),
+      title: Text(topic.title),
+      trailing: const Icon(LucideIcons.chevronRight),
+      onTap: () => setState(() => _topicPath.add(topic.id)),
+    );
+
+    return CustomScrollView(
       key: PageStorageKey('archive-topics-${_topicPath.join('/')}'),
       primary: false,
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-      children: [
-        if (_topicPath.isNotEmpty)
-          _breadcrumbs(
-            root: context.l10n.dailynotes.knowledgeBase,
-            path: _topicPath,
-            names: {for (final topic in visible) topic.id: topic.title},
+      slivers: [
+        if (current == null)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            sliver: SliverList.builder(
+              itemCount: topics.length,
+              itemBuilder: (_, index) => topicTile(topics[index]),
+            ),
           ),
-        for (final topic in topics)
-          ListTile(
-            key: ValueKey('archive-topic-${topic.id}'),
-            leading: const Icon(LucideIcons.folderTree),
-            title: Text(topic.title),
-            trailing: const Icon(LucideIcons.chevronRight),
-            onTap: () => setState(() => _topicPath.add(topic.id)),
+        if (current != null) ...[
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: _breadcrumbs(
+                root: context.l10n.dailynotes.knowledgeBase,
+                path: _topicPath,
+                names: {for (final topic in visible) topic.id: topic.title},
+              ),
+            ),
           ),
-        if (notes.isNotEmpty)
-          ListTile(title: Text(context.l10n.dailynotes.linkedNotes)),
-        for (final note in notes) _noteTile(note, 'topic'),
+          if (topics.isNotEmpty)
+            _topicGroup(
+              context.l10n.dailynotes.subtopics,
+              topics.length,
+              (index) => topicTile(topics[index]),
+            ),
+          if (notes.isNotEmpty)
+            _topicGroup(
+              context.l10n.dailynotes.linkedNotes,
+              notes.length,
+              (index) => _noteCard(notes[index], 'topic'),
+            ),
+        ],
         if (topics.isEmpty && notes.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(context.l10n.dailynotesNavigation.archiveNotesEmpty),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(context.l10n.dailynotesNavigation.archiveNotesEmpty),
+            ),
           ),
+        const SliverToBoxAdapter(child: SizedBox(height: 32)),
       ],
     );
   }
 
-  Widget _noteTile(DailyNote note, String view) => ListTile(
+  Widget _topicGroup(String title, int count, Widget Function(int) row) {
+    final scheme = context.theme.colors;
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      sliver: DecoratedSliver(
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: scheme.outlineVariant.withValues(alpha: 0.6),
+          ),
+        ),
+        sliver: SliverList.builder(
+          itemCount: count + 1,
+          itemBuilder: (context, index) => Padding(
+            padding: EdgeInsets.fromLTRB(12, index == 0 ? 12 : 0, 12, 8),
+            child: index == 0
+                ? Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      style: context.theme.typography.titleMedium.onSurface,
+                    ),
+                  )
+                : row(index - 1),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _noteCard(DailyNote note, String view) => DailyNoteCard(
     key: ValueKey('archive-$view-note-${note.id}'),
-    leading: const Icon(LucideIcons.fileText),
-    title: Text(
-      note.title.trim().isEmpty
-          ? context.l10n.dailynotes.untitledNote
-          : note.title,
-    ),
-    trailing: const Icon(LucideIcons.chevronRight),
+    note: note,
+    trailing: const Icon(LucideIcons.chevronRight, size: 18),
     onTap: () => _openNote(note.id),
   );
 }
