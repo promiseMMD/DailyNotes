@@ -185,6 +185,7 @@ Future<ModStoredBlock?> showModMonthComposer({
   required ModNativeMonthRepository repository,
   required String topicId,
   String? topicTitle,
+  String? topicCode,
   required String monthKey,
   ModStoredBlock? block,
   bool summary = false,
@@ -237,6 +238,7 @@ Future<ModStoredBlock?> showModMonthComposer({
           repository: repository,
           topicId: topicId,
           topicTitle: topicTitle,
+          topicCode: topicCode,
           monthKey: monthKey,
           block: block,
           summary: summary,
@@ -266,6 +268,8 @@ class ModMonthComposer extends StatefulWidget {
   final ModNativeMonthRepository repository;
   final String topicId;
   final String? topicTitle;
+  // Display only. Drafts, commits and emergency copies use the original fields.
+  final String? topicCode;
   final String monthKey;
   final ModStoredBlock? block;
   final bool summary;
@@ -282,6 +286,7 @@ class ModMonthComposer extends StatefulWidget {
     required this.repository,
     required this.topicId,
     this.topicTitle,
+    this.topicCode,
     required this.monthKey,
     this.block,
     this.summary = false,
@@ -1393,6 +1398,11 @@ class _ModMonthComposerState extends State<ModMonthComposer>
                                         style: Theme.of(context)
                                             .textTheme
                                             .titleLarge,
+                                      ),
+                                    if (widget.topicCode case final code?)
+                                      Text(
+                                        '${l10n.dailynotes.diaryLongRecords} · #$code',
+                                        style: context.theme.typography.labelSmall.onSurfaceVariant,
                                       ),
                                     if (!_summary)
                                       Wrap(

@@ -40,6 +40,7 @@ enum _TopicAction { history, archive, unarchive }
 
 class ModMonthPage extends StatefulWidget {
   final String topicId;
+  final String? topicCode;
   final ModNativeMonthRepository repository;
   final Future<void> Function() openLegacy;
   final bool appendOnOpen;
@@ -52,6 +53,7 @@ class ModMonthPage extends StatefulWidget {
   const ModMonthPage({
     super.key,
     required this.topicId,
+    this.topicCode,
     required this.repository,
     required this.openLegacy,
     this.appendOnOpen = false,
@@ -366,6 +368,7 @@ class _ModMonthPageState extends State<ModMonthPage>
               repository: widget.repository,
               topicId: widget.topicId,
               topicTitle: _snapshot?.topic.title,
+              topicCode: widget.topicCode,
               monthKey: draft?.monthKey ?? _month,
               block: block,
               summary: summary,
@@ -664,6 +667,11 @@ class _ModMonthPageState extends State<ModMonthPage>
       body: Column(
         children: [
           if (_loading) const LinearProgressIndicator(),
+          if (widget.topicCode case final code? when snapshot != null)
+            Text(
+              '${l10n.dailynotes.diaryLongRecords} · #$code',
+              style: context.theme.typography.labelSmall.onSurfaceVariant,
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(

@@ -7,6 +7,7 @@ import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
 import '../dailynotes/data/daily_notes_store.dart';
+import '../dailynotes/notes/knowledge_topic_path.dart' show topicDisplayCodes;
 import 'long_record_archive_action.dart';
 import 'long_record_history_page.dart';
 import 'long_record_identity.dart';
@@ -145,16 +146,20 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     return bTime.compareTo(aTime);
   }
 
-  Future<void> _open(Diary topic, {required bool append}) async {
+  Future<void> _open(Diary topic, {required bool append, String? code}) async {
     if (_opening || _unavailable || !_records.any((d) => d.id == topic.id)) return;
+    if (append && (widget.store?.isLongRecordArchived(topic.id) ?? false)) return;
     _opening = true;
     try {
-      final target = append ? await openLongRecordAppend(context, topic) : null;
+      final target = append
+          ? await openLongRecordAppend(context, topic, topicCode: code)
+          : null;
       if (!mounted || (append && target == null)) return;
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => ModTopicPage(
             topicId: topic.id,
+            topicCode: code,
             store: widget.store,
             initialAppend: target,
           ),
@@ -200,11 +205,24 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     }
   }
 
-  Widget _row(Diary topic, {bool showMore = false}) {
+  String _name(Diary topic) => topic.title.trim().isEmpty
+      ? context.l10n.common.untitled
+      : topic.title.trim();
+
+  Widget _row(Diary topic, {bool showMore = false, String? code}) {
     final l10n = context.l10n;
     final colors = context.theme.colors;
     final archived = widget.archivedOnly;
     final request = _request;
+    final name = _name(topic);
+    final kind = l10n.dailynotes.diaryLongRecords;
+    final created = code == null
+        ? null
+        : MaterialLocalizations.of(context).formatCompactDate(
+            (ModDiary.createdAtOf(topic) ?? topic.time).toLocal(),
+          );
+    Future<void> open({required bool append}) =>
+        _open(topic, append: append, code: code);
     return ListTile(
       key: ValueKey('long-record-${topic.id}-${showMore ? 'all' : 'home'}'),
       leading: Container(
@@ -216,20 +234,27 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
         ),
       ),
       title: Text(
-        topic.title.trim().isEmpty ? l10n.common.untitled : topic.title,
+        name,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      subtitle: Text(l10n.dailynotes.diaryLongRecords),
-      onTap: _unavailable ? null : () => _open(topic, append: false),
+      isThreeLine: code != null,
+      subtitle: Text(
+        code == null
+            ? kind
+            : '$kind · #$code\n${l10n.dailynotes.diaryLongRecordSortCreation} $created',
+      ),
+      onTap: _unavailable ? null : () => open(append: false),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (!archived)
             IconButton(
-              tooltip: l10n.month.append,
+              tooltip: code == null
+                  ? l10n.month.append
+                  : '${l10n.month.append} · $name #$code',
               icon: const Icon(LucideIcons.plus),
-              onPressed: _unavailable ? null : () => _open(topic, append: true),
+              onPressed: _unavailable ? null : () => open(append: true),
             ),
           if (showMore && !archived)
             IconButton(
@@ -263,7 +288,7 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
                     _archive(topic, archived: !archived);
                   case .read:
                   case .append:
-                    _open(topic, append: action == .append);
+                    open(append: action == .append);
                 }
               },
               itemBuilder: (_) => [
@@ -313,6 +338,11 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
             )
             .toList()
           ..sort(_compare);
+    // Resolve names before limiting the home preview. A duplicate may be
+    // outside the first three. Only the full topic ID is used for operations.
+    final codes = widget.archivedOnly
+        ? const <String, String>{}
+        : topicDisplayCodes({for (final d in sorted) d.id: _name(d)});
     final failure = ListTile(
       title: Text(t.diaryLongRecordsLoadFailed),
       trailing: TextButton(
@@ -337,7 +367,8 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
                     primary: false,
                     shrinkWrap: true,
                     children: [
-                      for (final record in sorted.take(3)) _row(record),
+                      for (final record in sorted.take(3))
+                        _row(record, code: codes[record.id]),
                     ],
                   ),
                 ),
@@ -404,7 +435,11 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
                       : null,
                   primary: false,
                   itemCount: sorted.length,
-                  itemBuilder: (_, i) => _row(sorted[i], showMore: true),
+                  itemBuilder: (_, i) => _row(
+                    sorted[i],
+                    showMore: true,
+                    code: codes[sorted[i].id],
+                  ),
                 ),
               ),
           ],

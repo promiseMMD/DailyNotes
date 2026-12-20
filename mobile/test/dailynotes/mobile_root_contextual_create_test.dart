@@ -329,6 +329,112 @@ void main() {
   }
 
   testWidgets(
+    'DN-008 distinguish namesakes through quick append, draft and submission',
+    (tester) async {
+      Diary topic(String id, String title) =>
+          Diary.empty(type: DiaryType.tiptap).copyWith(
+            id: id,
+            title: title,
+            time: DateTime(2026, 3, 9, 8, 30).toUtc(),
+            tags: [longRecordTopicTag],
+          );
+      final other = topic('walk-100001', '散步');
+      final target = topic('walk-200002', '散步');
+      final unique = topic('walk-300003', '读书');
+      await tester.runAsync(
+        () => diaries.insertDiaries([target, unique, other], index: .skip),
+      );
+      await mount(tester, size: const Size(360, 820));
+      Future<void> waitFor(Finder finder) async {
+        for (var i = 0; i < 60 && finder.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await tester.pumpAndSettle();
+        expect(finder, findsOneWidget);
+      }
+
+      Future<void> tap(Finder finder) async {
+        await waitFor(finder);
+        await tester.tap(finder.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Finder row(Diary item) =>
+          find.byKey(ValueKey('long-record-${item.id}-home'));
+      Finder marker(String code) => find.textContaining('#$code');
+      await waitFor(row(target));
+      expect(find.text(target.title), findsNWidgets(2));
+      expect(
+        find.descendant(of: row(target), matching: marker('200002')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: row(other), matching: marker('100001')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: row(unique), matching: find.textContaining('#')),
+        findsNothing,
+      );
+      final append = l10n.month.append;
+      await tap(find.byTooltip('$append · 散步 #200002'));
+      final composer = find.byType(ModMonthComposer);
+      final page = find.byType(ModMonthPage);
+      expect(page, findsNothing);
+      final first = tester.widget<ModMonthComposer>(composer);
+      expect(first.topicId, target.id);
+      expect(first.topicTitle, target.title);
+      expect(marker('200002'), findsOneWidget);
+      final key = first.draftKey!;
+      final store = ModMonthStore(database);
+      Future<List<ModStoredBlock>> saved(Diary item) =>
+          store.readMonth(topicId: item.id, monthKey: first.monthKey);
+      af.EditorState editor() => tester
+          .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+          .editorState;
+      await editor().insertText(0, '河畔', path: [0]);
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip(l10n.common.close));
+      await tap(find.text(l10n.month.retainAndLeave));
+      expect(await saved(target), isEmpty);
+      expect(find.textContaining('河畔'), findsNothing);
+
+      await tap(row(other));
+      await waitFor(marker('100001'));
+      expect(tester.widget<ModMonthPage>(page).topicId, other.id);
+      expect(find.byKey(ValueKey(key)), findsNothing);
+      expect(find.textContaining('河畔'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tap(row(target));
+      await waitFor(marker('200002'));
+      await tap(find.byKey(ValueKey(key)));
+      final resumed = tester.widget<ModMonthComposer>(composer);
+      expect(resumed.topicId, target.id);
+      expect(resumed.draftKey, key);
+      expect(marker('200002'), findsOneWidget);
+      expect(DailyNotesDocumentEnvelope.plainText(editor().document), '河畔');
+      await editor().insertText(2, '看花', path: [0]);
+      await tester.pumpAndSettle();
+      await tap(find.widgetWithText(FilledButton, l10n.common.save));
+      await waitFor(find.text('河畔看花'));
+      expect(tester.widget<ModMonthPage>(page).topicId, target.id);
+      expect(marker('200002'), findsOneWidget);
+      expect(find.byKey(ValueKey(key)), findsNothing);
+      final block = (await saved(target)).single;
+      expect(block.blockId, resumed.initialDraft!['blockId']);
+      expect(modBlockText(block.tiptapJson), '河畔看花');
+      expect(await saved(other), isEmpty);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+    },
+  );
+
+  testWidgets(
     'DN-070/294 open a pinned diary or topic by ID and return to the same row',
     (tester) async {
       final source = _DiaryDraftProbe(database);

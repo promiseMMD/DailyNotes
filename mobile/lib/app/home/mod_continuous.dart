@@ -308,8 +308,9 @@ String _dateTime(DateTime d) => '${_date(d)} ${_clock(d)}';
 
 Future<ModAppendTarget?> openLongRecordAppend(
   BuildContext context,
-  Diary topic,
-) async {
+  Diary topic, {
+  String? topicCode,
+}) async {
   final now = DateTime.now();
   final saved = await showModMonthComposer(
     context: context,
@@ -320,6 +321,7 @@ Future<ModAppendTarget?> openLongRecordAppend(
     ),
     topicId: topic.id,
     topicTitle: topic.title,
+    topicCode: topicCode,
     monthKey: modMonthKey(now),
     initialDayKey: modDayKey(now),
   );
@@ -568,17 +570,20 @@ class ModTopicPage extends StatelessWidget {
   const ModTopicPage({
     super.key,
     required this.topicId,
+    this.topicCode,
     this.append = false,
     this.initialAppend,
     this.store,
   });
   final String topicId;
+  final String? topicCode;
   final bool append;
   final ModAppendTarget? initialAppend;
   final DailyNotesStore? store;
   @override
   Widget build(BuildContext context) => ModMonthPage(
     topicId: topicId,
+    topicCode: topicCode,
     appendOnOpen: append,
     initialAppend: initialAppend,
     archiveStore: store,
