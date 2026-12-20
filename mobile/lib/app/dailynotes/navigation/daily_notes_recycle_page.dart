@@ -7,6 +7,7 @@ import 'package:mui/mui.dart';
 import '../../home/mod_month_native.dart';
 import '../../home/mod_month_store.dart';
 import '../data/daily_notes_store.dart';
+import '../notes/rich_note_editor_page.dart';
 import 'long_record_recycle_page.dart';
 
 enum _RecycleFilter { all, diaries, notes, longRecords, topics }
@@ -27,6 +28,109 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
   var _restoring = false;
   final _selectedNotes = <String, DailyNote>{};
   final _singleRestores = <(String, String)>{};
+
+  Widget _noteDetails(DailyNote note, {bool compact = true}) {
+    final t = context.l10n;
+    final path = note.folderId == null
+        ? t.dailynotes.uncategorized
+        : widget.store.folderPathSnapshot(note.folderId)?.path ??
+              t.dailynotesNavigation.recycleFolderConflict;
+    final excerpt = note.body
+        .trim()
+        .characters
+        .take(80)
+        .join()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${t.dailynotesNavigation.archiveNotes} · $path',
+          maxLines: compact ? 2 : null,
+          overflow: compact ? TextOverflow.ellipsis : TextOverflow.visible,
+        ),
+        if (excerpt.isNotEmpty)
+          Text(
+            excerpt,
+            maxLines: compact ? 1 : 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+      ],
+    );
+  }
+
+  Future<void> _showRestoredNote(String id, NoteRestoreNotice? notice) async {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final store = widget.store;
+    final note = store.notes.where((item) => item.id == id).firstOrNull;
+    if (note == null) return;
+    final t = context.l10n;
+    final text = t.dailynotesNavigation;
+    final archived = store.isNoteArchived(id);
+    final linked = store.topicsForNote(id);
+    final title = note.title.trim().isEmpty ? text.untitled : note.title;
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(text.longRecycleRestored),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(notice == null ? title : _notice(notice)),
+              const SizedBox(height: 8),
+              _noteDetails(note, compact: false),
+              if (archived) Text(t.dailynotes.archiveSucceeded),
+              if (linked.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '${text.topics} · ${t.dailynotes.linked} (${linked.length})',
+                ),
+                for (final topic in linked) Text(topic.title),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: Text(text.recycleDone),
+          ),
+          if (!archived)
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(t.editor.toolbar.open),
+            ),
+        ],
+      ),
+    );
+    if (open != true || !mounted) return;
+    // Opening is a separate read. Never reopen the deleted snapshot, or
+    // report a failed read as a failed restore after the transaction committed.
+    try {
+      await store.refresh();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(t.common.loadFailed)));
+      }
+      return;
+    }
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final current = store.unarchivedNotes.where((n) => n.id == id).firstOrNull;
+    if (current == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(text.recycleRevisionConflict)));
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => RichNoteEditorPage(store: store, note: current),
+      ),
+    );
+  }
 
   String _notice(NoteRestoreNotice report, {int? position}) {
     final text = context.l10n.dailynotesNavigation;
@@ -121,15 +225,17 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
   Widget build(BuildContext context) {
     final text = context.l10n.dailynotesNavigation;
     final store = widget.store;
-    Future<void> restore(
+    Future<void> restore<T>(
       (String, String) key,
-      Future<void> Function() action,
+      Future<T> Function() action,
+      Future<void> Function(T)? onRestored,
     ) async {
       if (_singleRestores.contains(key)) return;
       setState(() => _singleRestores.add(key));
       String? reason;
+      late final T result;
       try {
-        await action();
+        result = await action();
       } catch (error) {
         reason = switch (error) {
           DailyNoteRevisionConflict() => text.recycleRevisionConflict,
@@ -139,7 +245,11 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
       } finally {
         if (mounted) setState(() => _singleRestores.remove(key));
       }
-      if (!context.mounted || reason == null) return;
+      if (!context.mounted) return;
+      if (reason == null) {
+        await onRestored?.call(result);
+        return;
+      }
       final message = reason;
       await showDialog<void>(
         context: context,
@@ -156,12 +266,13 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
       );
     }
 
-    Widget deleted(
+    Widget deleted<T>(
       (String, String) key,
       String title,
-      String kind,
-      Future<void> Function() action,
-    ) =>
+      Widget details,
+      Future<T> Function() action, {
+      Future<void> Function(T)? onRestored,
+    }) =>
         ListTile(
           dense: true,
           title: Text(
@@ -169,11 +280,11 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          subtitle: Text(kind),
+          subtitle: details,
           trailing: TextButton(
             onPressed: _singleRestores.contains(key)
                 ? null
-                : () => restore(key, action),
+                : () => restore(key, action, onRestored),
             child: Text(text.restore),
           ),
         );
@@ -338,6 +449,7 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                     title: Text(
                       note.title.isEmpty ? text.untitled : note.title,
                     ),
+                    subtitle: _noteDetails(note),
                     value: _selectedNotes.containsKey(note.id),
                     onChanged: _restoring
                         ? null
@@ -353,32 +465,15 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                   deleted(
                     ('note', note.id),
                     note.title,
-                    text.archiveNotes,
-                    () async {
-                      final report = await store.restoreNote(note.id);
-                      if (!context.mounted || report == null) return;
-                      await showDialog<void>(
-                        context: context,
-                        builder: (dialogContext) => AlertDialog(
-                          title: Text(text.recycleRestoreResult),
-                          content: SingleChildScrollView(
-                            child: Text(_notice(report)),
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(dialogContext),
-                              child: Text(text.recycleDone),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
+                    _noteDetails(note),
+                    () => store.restoreNote(note.id),
+                    onRestored: (report) => _showRestoredNote(note.id, report),
                   ),
               for (final task in tasks)
                 deleted(
                   ('task', task.id),
                   task.title,
-                  context.l10n.dailynotes.todosTitle,
+                  Text(context.l10n.dailynotes.todosTitle),
                   () => store.restoreTask(task.id),
                 ),
               if (_filter == .topics && topics.isEmpty)
@@ -390,7 +485,7 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                 deleted(
                   ('topic', topic.id),
                   topic.title,
-                  text.topics,
+                  Text(text.topics),
                   () async {
                     final result = await store.restoreTopicWithResult(topic.id);
                     if (!context.mounted) return;

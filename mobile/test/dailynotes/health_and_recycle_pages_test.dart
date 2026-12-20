@@ -76,6 +76,11 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(find.text(text.recycleNotesEmpty), findsOneWidget);
+    expect(find.text(text.longRecycleRestored), findsOneWidget);
+    expect(
+      find.widgetWithText(TextButton, l10n.editor.toolbar.open),
+      findsOneWidget,
+    );
     expect(store.notes.single.body, 'Original');
     expect(store.deletedTasks.single.title, 'Deleted task');
   });
@@ -186,6 +191,112 @@ void main() {
     expect(store.pendingOperationCount, pending + 1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'DN-022 single restore shows the actual fallback and rechecks before opening',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      final writer = DailyNotesStore(db);
+      addTearDown(db.close);
+      addTearDown(store.dispose);
+      addTearDown(writer.dispose);
+      late DailyNote note, twin;
+      await tester.runAsync(() async {
+        await store.open();
+        final folder = await store.createFolder('旧目录');
+        note = await store.saveNote(
+          title: '清单',
+          body: '第一项\n第二项',
+          folderId: folder.id,
+        );
+        twin = await store.saveNote(title: '清单', body: '另一条');
+        final missing = await store.createTopic('缺失的主题');
+        await store.linkNote(note.id, missing.id);
+        await store.deleteNote(note.id);
+        await store.deleteNote(twin.id);
+        // Synthetic legacy snapshot with dangling folder and topic references.
+        await db.customStatement(
+          'DELETE FROM dn_records WHERE id IN (?, ?)',
+          [folder.id, missing.id],
+        );
+        await store.refresh();
+      });
+      final pending = store.pendingOperationCount;
+      final t = l10n.dailynotesNavigation;
+      await showPage(tester, DailyNotesRecyclePage(store: store));
+      await tester.tap(find.widgetWithText(ChoiceChip, t.archiveNotes));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.recycleManage));
+      await tester.pumpAndSettle();
+      const summary = '第一项 第二项';
+      final choice = find.widgetWithText(CheckboxListTile, summary);
+      expect(
+        find.descendant(
+          of: choice,
+          matching: find.textContaining(t.recycleFolderConflict),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(choice).value, isTrue);
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, '另一条'),
+            )
+            .value,
+        isFalse,
+      );
+      await tester.tap(find.text(t.recycleDone));
+      await tester.pumpAndSettle();
+      final row = find.widgetWithText(ListTile, summary);
+      await tester.runAsync(() async {
+        await tester.tap(
+          find.descendant(of: row, matching: find.text(t.restore)),
+        );
+        await store.open();
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(t.longRecycleRestored), findsOneWidget);
+      expect(find.text(t.recycleRestoreResult), findsNothing);
+      expect(
+        find.textContaining(t.recycleRestoreMissingTopicLinks(count: 1)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.textContaining(l10n.dailynotes.uncategorized),
+        ),
+        findsOneWidget,
+      );
+      expect(store.notes.single.id, note.id);
+      expect(store.notes.single.folderId, isNull);
+      expect(store.notes.single.body, note.body);
+      expect(store.deletedNotes.single.id, twin.id);
+      expect(store.pendingOperationCount, pending + 1);
+
+      // The result dialog is still visible when another view deletes the original.
+      await tester.runAsync(() async {
+        await writer.open();
+        await writer.deleteNote(note.id);
+        await writer.restoreNote(twin.id);
+        await tester.tap(
+          find.widgetWithText(TextButton, l10n.editor.toolbar.open),
+        );
+        await store.open();
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(t.recycleRevisionConflict), findsOneWidget);
+      expect(find.text(t.restoreFailed), findsNothing);
+      expect(find.widgetWithText(ListTile, summary), findsOneWidget);
+      expect(store.notes.single.id, twin.id);
+      expect(store.deletedNotes.single.id, note.id);
+      expect(store.pendingOperationCount, pending + 3);
+    },
+  );
 
   testWidgets('long-record and topic recycle filters isolate visible rows', (
     tester,

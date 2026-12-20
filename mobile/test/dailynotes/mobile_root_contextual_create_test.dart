@@ -2006,6 +2006,151 @@ void main() {
     },
   );
 
+  testWidgets(
+    'DN-049 restore the right twin in My recycle bin and continue from its topic',
+    (tester) async {
+      final reader = DailyNotesStore(database);
+      addTearDown(reader.dispose);
+      await reader.open();
+      final parent = await reader.createFolder('北线');
+      final folder = await reader.createFolder('资料', parentId: parent.id);
+      final other = await reader.createFolder('南线');
+      final twinFolder = await reader.createFolder('资料', parentId: other.id);
+      final active = await reader.createTopic('出行清单');
+      final child = await reader.createTopic('路线图', parentId: active.id);
+      final suspended = await reader.createTopic('旧行程');
+      const title = '出行备忘';
+      const body = '北门取票';
+      final twin = await reader.saveNote(
+        title: title,
+        body: '南门取票',
+        folderId: twinFolder.id,
+      );
+      await reader.deleteNote(twin.id);
+      final note = await reader.saveNote(
+        title: title,
+        body: body,
+        folderId: folder.id,
+        tags: ['周末'],
+      );
+      await reader.linkNoteToTopics(note.id, [active.id, suspended.id]);
+      await reader.deleteTopic(suspended.id);
+      final pending = reader.pendingOperationCount;
+      await mount(tester);
+      final t = l10n.dailynotes;
+      final nav = l10n.dailynotesNavigation;
+      final page = find.byType(RichNoteEditorPage);
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tapTab(tester, t.notesTitle, 2);
+      await tap(find.text(title));
+      await tap(find.byTooltip(t.unlockEditing));
+      await tap(find.byKey(const ValueKey('note-document-more')));
+      await tap(find.byKey(const ValueKey('note-document-delete')));
+      await tap(find.widgetWithText(TextButton, t.delete));
+      expect(page, findsNothing);
+      await reader.refresh();
+      expect(reader.notes, isEmpty);
+      expect(reader.deletedNotes, hasLength(2));
+      expect(reader.pendingOperationCount, pending + 1);
+
+      await tapTab(tester, l10n.app.homeNavigatorDiary, 0);
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(nav.profile));
+      await tester.scrollUntilVisible(
+        find.text(nav.recycle),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tap(find.text(nav.recycle));
+      await tap(find.widgetWithText(ChoiceChip, nav.archiveNotes));
+      expect(find.text(title), findsNWidgets(2));
+      expect(find.textContaining('南线 / 资料'), findsOneWidget);
+      final row = find.widgetWithText(ListTile, body);
+      expect(
+        find.descendant(of: row, matching: find.textContaining('北线 / 资料')),
+        findsOneWidget,
+      );
+      await tap(find.descendant(of: row, matching: find.text(nav.restore)));
+
+      final dialog = find.byType(AlertDialog);
+      expect(
+        find.descendant(of: dialog, matching: find.textContaining('北线 / 资料')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: dialog, matching: find.text(active.title)),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          nav.recycleRestoreTrashedTopicLinks(names: suspended.title),
+        ),
+        findsOneWidget,
+      );
+      await tap(find.widgetWithText(TextButton, l10n.editor.toolbar.open));
+      final restored = tester.widget<RichNoteEditorPage>(page).note!;
+      expect(
+        (restored.id, restored.folderId, restored.body),
+        (note.id, folder.id, body),
+      );
+      expect(restored.tags, note.tags);
+      expect(
+        tester
+            .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+            .editorState
+            .editable,
+        isFalse,
+      );
+      await reader.refresh();
+      expect(reader.pendingOperationCount, pending + 2);
+      expect(reader.deletedNotes.single.id, twin.id);
+      expect(reader.notesForTopic(active.id).single.id, note.id);
+      expect(reader.notesForTopic(suspended.id), isEmpty);
+
+      const edited = '北线出行备忘';
+      await tap(find.byTooltip(t.unlockEditing));
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('note-document-header')),
+          matching: find.byType(TextField),
+        ),
+        edited,
+      );
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(t.savedLocally), findsOneWidget);
+      await tap(find.byIcon(LucideIcons.arrowLeft));
+      expect(find.text('南门取票'), findsOneWidget);
+      for (final screen in [nav.recycle, nav.profile]) {
+        expect(find.widgetWithText(AppBar, screen), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      await tapTab(tester, t.notesTitle, 2);
+      await tap(find.widgetWithText(Tab, t.knowledgeBase));
+      await tap(find.widgetWithText(ListTile, active.title));
+      expect(find.widgetWithText(ListTile, child.title), findsOneWidget);
+      await tap(find.widgetWithText(DailyNoteCard, edited));
+      final reopened = tester.widget<RichNoteEditorPage>(page).note!;
+      expect(
+        (reopened.id, reopened.body, reopened.folderId),
+        (note.id, body, folder.id),
+      );
+      await reader.refresh();
+      expect(reader.notes.single.toJson(), reopened.toJson());
+      expect(reader.deletedNotes.single.id, twin.id);
+      expect(reader.topicsForNote(note.id).single.id, active.id);
+      expect(reader.pendingOperationCount, pending + 3);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('nested folder note survives save, return and reopen', (
     tester,
   ) async {
