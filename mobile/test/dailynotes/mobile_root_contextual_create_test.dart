@@ -20,6 +20,7 @@ import 'package:moodiary_mobile/app/dailynotes/navigation/theme_style_preference
 import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/rich_note_editor_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/task_groups.dart';
+import 'package:moodiary_mobile/app/dailynotes/todos/todo_completion_history_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todo_editor_page.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_mobile/app/router/router.dart';
@@ -967,6 +968,165 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'DN-312 one ordinary task from the home shell through list, date and history',
+    (tester) async {
+      // Existing lists come from other tasks. Only this unrelated task is seeded.
+      const list = '出行准备';
+      const marker = 'DN-249-7F19';
+      const title = '核对车票 $marker';
+      final reader = DailyNotesStore(database);
+      addTearDown(reader.dispose);
+      await reader.open();
+      final other = await reader.saveTask(title: '准备行李', listName: list);
+      final pending = reader.pendingOperationCount;
+      await mount(tester);
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.todosTitle, 1);
+      final editor = find.byType(DailyNotesTodoEditorPage);
+      final save = find.widgetWithText(TextButton, t.save);
+      final membership = find.byKey(const ValueKey('todo-list-membership'));
+      final dates = MaterialLocalizations.of(
+        tester.element(find.byType(TabBar)),
+      );
+      final today = taskCalendarDay(DateTime.now());
+      // A different month makes grouping by due date instead of completion visible.
+      final planned = DateTime(today.year, today.month - 1, 15);
+
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> pickPlannedDay() async {
+        final calendar = find.byType(CalendarDatePicker);
+        await tap(
+          find.descendant(
+            of: calendar,
+            matching: find.byTooltip(dates.previousMonthTooltip),
+          ),
+        );
+        await tap(
+          find.descendant(of: calendar, matching: find.text('${planned.day}')),
+        );
+      }
+
+      Future<DailyTask> readTask(int writes) async {
+        await reader.refresh();
+        expect(reader.pendingOperationCount, pending + writes);
+        expect(reader.tasks, hasLength(2));
+        expect(
+          reader.tasks.singleWhere((task) => task.id == other.id).toJson(),
+          other.toJson(),
+        );
+        return reader.tasks.singleWhere((task) => task.title == title);
+      }
+
+      await tapAction(tester, t.addTask);
+      expect(tester.widget<DailyNotesTodoEditorPage>(editor).task, isNull);
+      await tester.enterText(
+        find.descendant(of: editor, matching: find.byType(TextField)).first,
+        title,
+      );
+      await tap(save);
+      final created = await readTask(1);
+      final id = created.id;
+      expect(id, isNotEmpty);
+      expect(
+        (created.listName, created.dueAt, created.recurrence),
+        (t.defaultTaskList, today, null),
+      );
+
+      await tap(find.text(title));
+      expect(tester.widget<DailyNotesTodoEditorPage>(editor).task!.id, id);
+      await tester.ensureVisible(membership);
+      await tap(membership);
+      await tap(find.byKey(const ValueKey(('todo-list-choice', list))));
+      await tap(save);
+      final moved = await readTask(2);
+      expect((moved.id, moved.listName, moved.dueAt), (id, list, today));
+
+      await tap(find.text(title));
+      expect(tester.widget<DailyNotesTodoEditorPage>(editor).task!.id, id);
+      expect(
+        find.descendant(of: membership, matching: find.text(list)),
+        findsOneWidget,
+      );
+      await tap(find.text(t.dueDate));
+      await pickPlannedDay();
+      await tap(
+        find.descendant(
+          of: find.byType(DatePickerDialog),
+          matching: find.text(dates.okButtonLabel),
+        ),
+      );
+      await tap(save);
+      final rescheduled = await readTask(3);
+      expect(
+        (rescheduled.id, rescheduled.listName, rescheduled.dueAt),
+        (id, list, planned),
+      );
+      expect(rescheduled.completed, isFalse);
+      expect(await reader.taskCompletions(), isEmpty);
+      expect(find.text(title), findsNothing);
+
+      await tap(find.byTooltip(t.chooseDate));
+      await pickPlannedDay();
+      await tap(find.byTooltip(t.chooseDate));
+      expect(find.text(dates.formatFullDate(planned)), findsOneWidget);
+      final row = find
+          .ancestor(of: find.text(title), matching: find.byType(Row))
+          .first;
+      await tap(find.descendant(of: row, matching: find.byType(Checkbox)));
+      final done = await readTask(4);
+      expect(
+        (done.id, done.listName, done.dueAt, done.completed),
+        (id, list, planned, true),
+      );
+      expect(taskCalendarDay(done.completedAt!.toLocal()), today);
+      expect(find.text(title), findsNothing);
+
+      await tap(find.byTooltip(t.todoHistory));
+      final history = find.byType(TodoCompletionHistoryPage);
+      final search = find.descendant(
+        of: history,
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(search, other.title);
+      await tester.pumpAndSettle();
+      expect(find.text(t.todoHistoryNoMatches).hitTestable(), findsOneWidget);
+      expect(find.widgetWithText(ListTile, title), findsNothing);
+      await tester.enterText(search, marker);
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(ListTile, title).hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        find.text(dates.formatMonthYear(today)).hitTestable(),
+        findsOneWidget,
+      );
+      expect(find.text(dates.formatMonthYear(planned)), findsNothing);
+      // Ordinary history rows use the current task. Cross-check the separately
+      // persisted completion fact too, since the row does not expose its ID.
+      final source = tester.widget<TodoCompletionHistoryPage>(history).store;
+      final visible = source.tasks.singleWhere((task) => task.title == title);
+      expect(visible.toJson(), done.toJson());
+      final fact = (await reader.taskCompletions(id)).single;
+      expect(await reader.taskCompletions(other.id), isEmpty);
+      expect(fact.sourceRevision, done.storageRevision);
+      expect(fact.snapshot.toJson(), done.toJson());
+      debugPrint(
+        'DN-312 $marker id=$id list=${done.listName} due=${done.dueAt} '
+        'completed=${done.completedAt} revision=${fact.sourceRevision}',
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect((await readTask(4)).toJson(), done.toJson());
+      await expectTabAndUnmount(tester, 1, t.addTask);
     },
   );
 
