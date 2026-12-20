@@ -50,6 +50,11 @@ class _RetryDiaries extends Fake implements DiaryRepository {
   }
 }
 
+class _FailedCalendarIndex extends DashboardController {
+  @override
+  Future<DashboardStats> build() async => throw StateError('index unavailable');
+}
+
 class _CalendarDashboard extends DashboardController {
   _CalendarDashboard([this.days = const {}]);
   final Map<DateTime, DayWriting> days;
@@ -256,6 +261,82 @@ void main() {
       (tester) => roundTrip(tester));
   testWidgets('calendar keeps a readable sibling during partial failure',
       (tester) => roundTrip(tester, partial: true));
+
+  testWidgets('drawer calendar keeps the original task when the index fails', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    final repo = _RetryDiaries();
+    getIt.registerSingleton<DiaryRepository>(repo);
+    addTearDown(() async {
+      await getIt.unregister<DiaryRepository>();
+      store.dispose();
+      await db.close();
+    });
+    final now = DateTime.now();
+    final day = DateTime(now.year, now.month, now.day == 1 ? 2 : 1);
+    await store.open();
+    final task = await store.saveTask(title: 'Index-independent task', dueAt: day);
+    final pending = store.pendingOperationCount;
+    await tester.pumpWidget(
+      ProviderScope(
+        retry: (_, _) => null,
+        overrides: [
+          dashboardControllerProvider.overrideWith(_FailedCalendarIndex.new),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            home: Scaffold(
+              appBar: AppBar(),
+              drawer: DailyNotesDrawer(store: store),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
+    await tester.pumpAndSettle();
+    final labels = l10n.dailynotesNavigation;
+    await tester.tap(find.text(labels.calendar));
+    await tester.pumpAndSettle();
+    final error = find.text(labels.calendarDiaryReadFailed);
+    final row = find.byKey(ValueKey('calendar-task-${task.id}'));
+    expect(error, findsOneWidget);
+    expect(row, findsNothing);
+    await tester.tap(find.text('${day.day}').hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(error, findsOneWidget);
+    expect(row, findsOneWidget);
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await tester.tap(row.hitTestable());
+    await tester.pumpAndSettle();
+    final editor = tester.widget<DailyNotesTodoEditorPage>(
+      find.byType(DailyNotesTodoEditorPage),
+    );
+    expect(editor.task?.id, task.id);
+    expect(editor.task?.dueAt, day);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(error, findsOneWidget);
+    expect(row, findsOneWidget);
+    expect(repo.reads, isEmpty);
+    expect(store.tasks.single.id, task.id);
+    expect(store.pendingOperationCount, pending);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('drawer calendar retries only the failed day and keeps tasks', (
     tester,
