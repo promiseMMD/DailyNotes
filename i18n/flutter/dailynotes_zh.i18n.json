@@ -12,6 +12,8 @@
   "todoHistoryClearSearch": "清除搜索",
   "todoHistoryAllMonths": "全部月份",
   "todoHistoryAllTypes": "全部",
+  "todoHistoryOrdinary": "普通任务",
+  "todoHistoryOrdinaryHint": "只显示完成时能确认为普通任务的记录。类型不明的记录可在「全部」中查看。",
   "todoHistoryWeekly": "固定每周",
   "todoHistoryInterval": "完成后间隔重复",
   "todoHistoryNoMatches": "没有匹配的已完成任务",

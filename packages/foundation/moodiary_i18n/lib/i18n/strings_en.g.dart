@@ -581,6 +581,8 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get todoHistoryClearSearch => 'Clear search';
 	@override String get todoHistoryAllMonths => 'All months';
 	@override String get todoHistoryAllTypes => 'All';
+	@override String get todoHistoryOrdinary => 'Non-repeating';
+	@override String get todoHistoryOrdinaryHint => 'Only tasks confirmed as non-repeating when completed are shown. Select All to see tasks of unknown type.';
 	@override String get todoHistoryWeekly => 'Weekly';
 	@override String get todoHistoryInterval => 'Repeat after completion';
 	@override String get todoHistoryNoMatches => 'No matching completed tasks';

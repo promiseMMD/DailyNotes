@@ -206,10 +206,26 @@ void main() {
       return task;
     }
 
+    Future<DailyTask> finishOrdinary(String title) async {
+      final task = await store.saveTask(title: title, createOrdinary: true);
+      await store.setTaskCompleted(task.id, true);
+      return task;
+    }
+
+    await finishOrdinary('Review first month');
     await finish('Review January', TaskRecurrence.afterCompletion);
     now = DateTime(2027, 2, 7, 12);
     final february = await finish('Review February', TaskRecurrence.afterCompletion);
     await finish('Other', TaskRecurrence.afterCompletion);
+    final known = await finishOrdinary('Review train tickets');
+    await finishOrdinary('Buy flowers');
+    await store.saveTask(
+      id: known.id,
+      title: known.title,
+      recurrence: TaskRecurrence.afterCompletion,
+      preserveExistingCompletion: true,
+    );
+    // A legacy completion with a missing discriminator is still visible in All.
     await finish('Review ordinary', null);
     final fixed = await finish('Review calendar', TaskRecurrence.fixedCalendar);
     // Editing recurrence later does not change what was completed.
@@ -262,6 +278,30 @@ void main() {
     expect(find.text(t.todoHistoryNoMatches), findsOneWidget);
     await tap(find.widgetWithText(ChoiceChip, '全部'));
     expect(find.text('Review ordinary'), findsOneWidget);
+    final ordinary = find.widgetWithText(ChoiceChip, t.todoHistoryOrdinary);
+    await tap(ordinary);
+    expect(find.text(t.todoHistoryNoMatches), findsOneWidget);
+    expect(find.text(t.todoHistoryOrdinaryHint), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, 'ordinary');
+    await tester.enterText(field, 'review');
+    await tester.pumpAndSettle();
+    expect(find.text(known.title), findsOneWidget);
+    expect(find.text('Review February'), findsNothing);
+    expect(find.text('Review first month'), findsNothing);
+    expect(find.text('Review calendar'), findsNothing);
+    expect(find.text('Review ordinary'), findsNothing);
+    expect(find.text('Buy flowers'), findsNothing);
+    await tap(find.byKey(const ValueKey('todo-history-clear-query')));
+    expect(find.text('Buy flowers'), findsOneWidget);
+    expect(find.text('Review first month'), findsNothing);
+    expect(tester.widget<ChoiceChip>(ordinary).selected, isTrue);
+    await tap(find.byTooltip(feb));
+    await tap(
+      find.widgetWithText(CheckedPopupMenuItem<DateTime>, t.todoHistoryAllMonths),
+    );
+    expect(find.text('Review first month'), findsOneWidget);
+    expect(find.text('Review ordinary'), findsNothing);
+    expect(tester.widget<ChoiceChip>(ordinary).selected, isTrue);
     expect(await changes(), before);
   });
 

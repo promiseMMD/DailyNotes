@@ -1195,6 +1195,12 @@ void main() {
         of: history,
         matching: find.byType(TextField),
       );
+      final ordinary = find.widgetWithText(ChoiceChip, '普通任务');
+      expect(ordinary.hitTestable(), findsOneWidget);
+      await tap(ordinary);
+      await tap(find.byTooltip(t.todoHistoryAllMonths));
+      final month = dates.formatMonthYear(today);
+      await tap(find.widgetWithText(CheckedPopupMenuItem<DateTime>, month));
       await tester.enterText(search, other.title);
       await tester.pumpAndSettle();
       expect(find.text(t.todoHistoryNoMatches).hitTestable(), findsOneWidget);
@@ -1210,6 +1216,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(dates.formatMonthYear(planned)), findsNothing);
+      expect(tester.widget<ChoiceChip>(ordinary).selected, isTrue);
+      expect(find.byTooltip(month), findsOneWidget);
       // Ordinary history rows use the current task. Cross-check the separately
       // persisted completion fact too, since the row does not expose its ID.
       final source = tester.widget<TodoCompletionHistoryPage>(history).store;
@@ -1225,6 +1233,7 @@ void main() {
       );
       await tester.pageBack();
       await tester.pumpAndSettle();
+      expect(find.text(dates.formatFullDate(planned)), findsOneWidget);
       expect((await readTask(4)).toJson(), done.toJson());
       await expectTabAndUnmount(tester, 1, t.addTask);
     },

@@ -12,6 +12,7 @@ import 'rich_document_guard.dart';
 
 const _noteArchivePrefix = 'archive:note:';
 const _longRecordArchivePrefix = 'archive:long:';
+const _ordinaryFactPrefix = 'task:ordinary:completion:';
 
 DateTime _date(Map<String, dynamic> value, String key) =>
     DateTime.parse(value[key] as String);
@@ -303,7 +304,12 @@ class DailyTask {
 
 /// A local completion fact, identified by (task id, source revision).
 /// The snapshot carries the completion time; legacy tasks have no recurrence discriminator.
-typedef DailyTaskCompletion = ({int sourceRevision, String? operationId, DailyTask snapshot});
+typedef DailyTaskCompletion = ({
+  int sourceRevision,
+  String? operationId,
+  DailyTask snapshot,
+  bool isOrdinary,
+});
 
 typedef TopicUnlinkSnapshot = ({
   String noteId,
@@ -384,6 +390,7 @@ class _State {
   }) : archivedNoteIds = archivedNoteIds ?? {},
        archivedLongRecordIds = archivedLongRecordIds ?? {};
   final Map<String, String?> completedTaskWrites = {};
+  String? newOrdinaryTaskId;
 
   void putTask(Map<String, dynamic> value, {String? operationId}) {
     final id = value['id'] as String;
@@ -830,6 +837,9 @@ class DailyNotesStore extends ChangeNotifier {
               'INSERT INTO dn_records (id, kind, revision, payload) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, revision=excluded.revision, payload=excluded.payload',
               [id, row.kind, row.revision, jsonEncode(row.value)],
             );
+            if (row.kind == 'task') {
+              await _trackOrdinaryTask(state, id, row);
+            }
             if (state.completedTaskWrites.containsKey(id)) {
               await database.customStatement(
                 'INSERT INTO dn_task_completions (task_id, source_revision, snapshot, operation_id) '
@@ -1794,24 +1804,71 @@ class DailyNotesStore extends ChangeNotifier {
     }
   });
 
+  // Local provenance travels only along uninterrupted revisions from the
+  // mobile editor's explicit ordinary creation. Never infer it from a null
+  // recurrence on a legacy task. Keep task, outbox and snapshot JSON unchanged.
+  Future<void> _trackOrdinaryTask(_State state, String id, _Stored row) async {
+    if (row.value.containsKey('recurrence') ||
+        row.value.containsKey('weeklySeriesId')) {
+      return;
+    }
+    final key = 'task:ordinary:revision:$id';
+    if (state.newOrdinaryTaskId == id) {
+      await database.customStatement(
+        'INSERT INTO dn_metadata (key, value) VALUES (?, ?)',
+        [key, row.revision.toString()],
+      );
+      return;
+    }
+    final advanced = await database.customUpdate(
+      'UPDATE dn_metadata SET value = ? WHERE key = ? AND value = ?',
+      variables: [
+        Variable.withString(row.revision.toString()),
+        Variable.withString(key),
+        Variable.withString((row.revision - 1).toString()),
+      ],
+    );
+    if (advanced != 1 || !state.completedTaskWrites.containsKey(id)) return;
+    // This immutable marker commits or rolls back together with the fact.
+    await database.customStatement(
+      'INSERT INTO dn_metadata (key, value) VALUES (?, ?)',
+      ['$_ordinaryFactPrefix$id:${row.revision}', row.value['completedAt']],
+    );
+  }
+
   /// Reads recorded transitions without reconstructing events from older tasks.
   /// Without a task id, reads across sources, independently of current task state.
   Future<List<DailyTaskCompletion>> taskCompletions([String? taskId]) async {
-    final rows = await database.customSelect(
-      'SELECT source_revision, operation_id, snapshot FROM dn_task_completions '
-      '${taskId == null ? '' : 'WHERE task_id = ? '}ORDER BY task_id, source_revision',
-      variables: [if (taskId != null) Variable.withString(taskId)],
-    ).get();
-    return [
-      for (final row in rows)
-        (
-          sourceRevision: row.read<int>('source_revision'),
-          operationId: row.readNullable<String>('operation_id'),
-          snapshot: DailyTask.fromJson(
-            jsonDecode(row.read<String>('snapshot')) as Map<String, dynamic>,
-          ),
-        ),
-    ];
+    final rows = await database
+        .customSelect(
+          'SELECT c.task_id, c.source_revision, c.operation_id, c.snapshot, '
+          'm.value AS ordinary_at FROM dn_task_completions c '
+          "LEFT JOIN dn_metadata m ON m.key = ? || c.task_id || ':' || c.source_revision "
+          "${taskId == null ? '' : 'WHERE c.task_id = ? '}ORDER BY c.task_id, c.source_revision",
+          variables: [
+            Variable.withString(_ordinaryFactPrefix),
+            if (taskId != null) Variable.withString(taskId),
+          ],
+        )
+        .get();
+    return rows.map((row) {
+      final raw =
+          jsonDecode(row.read<String>('snapshot')) as Map<String, dynamic>;
+      final snapshot = DailyTask.fromJson(raw);
+      final ordinaryAt = row.readNullable<String>('ordinary_at');
+      return (
+        sourceRevision: row.read<int>('source_revision'),
+        operationId: row.readNullable<String>('operation_id'),
+        snapshot: snapshot,
+        isOrdinary:
+            ordinaryAt != null &&
+            snapshot.id == row.read<String>('task_id') &&
+            snapshot.completed &&
+            raw['completedAt'] == ordinaryAt &&
+            !raw.containsKey('recurrence') &&
+            !raw.containsKey('weeklySeriesId'),
+      );
+    }).toList();
   }
 
   DateTime get taskNow => _clock().toLocal();
@@ -1824,6 +1881,7 @@ class DailyNotesStore extends ChangeNotifier {
     TaskReminder? reminder,
     TaskRecurrence? recurrence,
     bool createWeekly = false,
+    bool createOrdinary = false,
     bool clearReminder = false,
     String listName = '默认清单',
     bool completed = false,
@@ -1850,6 +1908,16 @@ class DailyNotesStore extends ChangeNotifier {
         ? old['completed'] == true
         : completed;
     final taskId = id ?? _id();
+    if (createOrdinary) {
+      if (id != null ||
+          createWeekly ||
+          recurrence != null ||
+          completed ||
+          state.records.containsKey(taskId)) {
+        throw StateError('invalid_ordinary_creation');
+      }
+      state.newOrdinaryTaskId = taskId;
+    }
     if (createWeekly && (id != null || completed || body.isNotEmpty ||
         reminder != null || listName.trim().isEmpty || dueAt == null ||
         dueAt.isUtc || dueAt != DateTime(dueAt.year, dueAt.month, dueAt.day) ||

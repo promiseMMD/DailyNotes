@@ -83,6 +83,92 @@ void main() {
     });
   }
 
+  test('DN-315 ordinary provenance is local, transactional and revision bound', () async {
+    final dir = Directory.systemTemp.createTempSync('dn-ordinary-');
+    final file = File('${dir.path}/tasks.sqlite');
+    final now = DateTime.utc(2027, 2, 11, 9);
+    var db = MoodiaryDatabase.forTesting(NativeDatabase(file));
+    var fail = false;
+    DailyNotesStore openStore() => DailyNotesStore(
+      db,
+      clock: () => now,
+      beforeOutboxWrite: () async {
+        if (fail) throw StateError('synthetic outbox');
+      },
+    );
+    var store = openStore();
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+      dir.deleteSync(recursive: true);
+    });
+    Future<void> reopen() async {
+      store.dispose();
+      await db.close();
+      db = MoodiaryDatabase.forTesting(NativeDatabase(file));
+      store = openStore();
+      await store.open();
+    }
+
+    await store.open();
+    final task = await store.saveTask(title: 'Same', createOrdinary: true);
+    await reopen();
+    fail = true;
+    await expectLater(store.setTaskCompleted(task.id, true), throwsStateError);
+    await store.refresh();
+    expect(store.tasks.single.completed, isFalse);
+    expect(await store.taskCompletions(), isEmpty);
+    expect(store.pendingOperationCount, 1);
+    fail = false;
+    await store.setTaskCompleted(task.id, true);
+    final completed = store.tasks.single;
+    // Completion appends completedAt to the stored map. The model's
+    // re-serialization places it earlier, so compare the original wire order.
+    final payload = jsonEncode({
+      ...task.toJson(),
+      'completed': true,
+      'completedAt': now.toIso8601String(),
+    });
+    expect(jsonDecode(payload), completed.toJson());
+    final writes = await db
+        .customSelect('SELECT payload FROM dn_outbox ORDER BY sequence')
+        .get();
+    expect(writes.map((r) => r.read<String>('payload')), [
+      jsonEncode(task.toJson()),
+      payload,
+    ]);
+    expect(completed.toJson(), isNot(contains('recurrence')));
+    // An edit and a new completion at the very same instant have distinct facts.
+    await store.saveTask(
+      id: task.id,
+      title: task.title,
+      recurrence: TaskRecurrence.afterCompletion,
+      preserveExistingCompletion: true,
+    );
+    await store.setTaskCompleted(task.id, false);
+    await store.setTaskCompleted(task.id, true);
+    await reopen();
+    final facts = await store.taskCompletions(task.id);
+    expect(facts.map((f) => f.sourceRevision), [2, 5]);
+    expect(facts.map((f) => f.isOrdinary), [true, false]);
+    expect(facts.last.snapshot.recurrence, TaskRecurrence.afterCompletion);
+    final first = await db
+        .customSelect(
+          'SELECT snapshot FROM dn_task_completions WHERE source_revision = 2',
+        )
+        .getSingle();
+    expect(first.read<String>('snapshot'), payload);
+
+    // A revision not accounted for by the local store breaks the evidence chain.
+    final gap = await store.saveTask(title: 'Same', createOrdinary: true);
+    await db.customStatement(
+      'UPDATE dn_records SET revision = revision + 1 WHERE id = ?',
+      [gap.id],
+    );
+    await store.setTaskCompleted(gap.id, true);
+    expect((await store.taskCompletions(gap.id)).single.isOrdinary, isFalse);
+  });
+
   test('DN-056 declared types survive reopen and freeze at completion', () async {
     final dir = Directory.systemTemp.createTempSync('dn-types-');
     final file = File('${dir.path}/tasks.sqlite');
@@ -118,7 +204,11 @@ void main() {
     DailyTask current(String id) => store.tasks.singleWhere((t) => t.id == id);
     expect(current(plain.id).recurrence, isNull);
     expect(current('unknown').recurrence, isNull);
-    expect((await store.taskCompletions('unknown')).single.snapshot.recurrence, isNull);
+    final unknownFact = (await store.taskCompletions('unknown')).single;
+    expect(unknownFact.snapshot.recurrence, isNull);
+    expect(unknownFact.isOrdinary, isFalse);
+    await store.setTaskCompleted(plain.id, true);
+    expect((await store.taskCompletions(plain.id)).single.isOrdinary, isFalse);
     for (final entry in ids.entries) {
       final id = entry.value;
       expect(current(id).recurrence, entry.key);

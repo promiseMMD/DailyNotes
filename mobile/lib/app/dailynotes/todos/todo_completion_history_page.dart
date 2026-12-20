@@ -3,7 +3,7 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 
-enum _HistoryType { all, weekly, interval }
+enum _HistoryType { all, ordinary, weekly, interval }
 
 class TodoCompletionHistoryPage extends StatefulWidget {
   const TodoCompletionHistoryPage({super.key, required this.store});
@@ -149,26 +149,36 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                 });
           // A later edit can change recurrence. Match the current completion
           // to its frozen type without adding undone or deleted rows.
-          final latest = <String, DailyTask>{};
-          for (final fact in snapshot.requireData) {
-            latest[fact.snapshot.id] = fact.snapshot;
-          }
-          bool isInterval(DailyTask task) {
+          final latest = <String, DailyTaskCompletion>{
+            for (final fact in snapshot.requireData) fact.snapshot.id: fact,
+          };
+          _HistoryType? completedType(DailyTask task) {
+            if (task.isWeekly) return _HistoryType.weekly;
             final fact = latest[task.id];
             final completedAt = task.completedAt;
-            return !task.isWeekly &&
-                completedAt != null &&
-                fact != null &&
-                fact.completed &&
-                fact.recurrence == TaskRecurrence.afterCompletion &&
-                fact.completedAt?.isAtSameMomentAs(completedAt) == true;
+            if (fact == null ||
+                !fact.snapshot.completed ||
+                completedAt == null ||
+                fact.snapshot.completedAt?.isAtSameMomentAs(completedAt) !=
+                    true) {
+              return null;
+            }
+            if (fact.isOrdinary) return _HistoryType.ordinary;
+            if (fact.snapshot.recurrence == TaskRecurrence.afterCompletion) {
+              return _HistoryType.interval;
+            }
+            return null;
           }
 
           final filters = [
             _HistoryType.all,
+            _HistoryType.ordinary,
             if (weekly.isNotEmpty || _type == _HistoryType.weekly)
               _HistoryType.weekly,
-            if (tasks.any(isInterval) || _type == _HistoryType.interval)
+            if (_type == _HistoryType.interval ||
+                tasks.any(
+                  (task) => completedType(task) == _HistoryType.interval,
+                ))
               _HistoryType.interval,
           ];
           final months = tasks
@@ -180,8 +190,9 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
           final query = _search.text.trim().toLowerCase();
           final groups = <DateTime?, List<DailyTask>>{};
           for (final task in tasks) {
-            if (_type == _HistoryType.weekly && !task.isWeekly) continue;
-            if (_type == _HistoryType.interval && !isInterval(task)) continue;
+            if (_type != _HistoryType.all && completedType(task) != _type) {
+              continue;
+            }
             final month = _completionMonth(task);
             if (selectedMonth != null && month != selectedMonth) continue;
             if (!task.title.toLowerCase().contains(query) &&
@@ -262,21 +273,29 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                   ],
                 ),
               ),
-              if (filters.length > 1)
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final type in filters)
-                      ChoiceChip(
-                        label: Text(switch (type) {
-                          _HistoryType.all => t.todoHistoryAllTypes,
-                          _HistoryType.weekly => t.todoHistoryWeekly,
-                          _HistoryType.interval => t.todoHistoryInterval,
-                        }),
-                        selected: _type == type,
-                        onSelected: (_) => _filter(() => _type = type),
-                      ),
-                  ],
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final type in filters)
+                    ChoiceChip(
+                      label: Text(switch (type) {
+                        _HistoryType.all => t.todoHistoryAllTypes,
+                        _HistoryType.ordinary => t.todoHistoryOrdinary,
+                        _HistoryType.weekly => t.todoHistoryWeekly,
+                        _HistoryType.interval => t.todoHistoryInterval,
+                      }),
+                      selected: _type == type,
+                      onSelected: (_) => _filter(() => _type = type),
+                    ),
+                ],
+              ),
+              if (_type == _HistoryType.ordinary)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text(
+                    t.todoHistoryOrdinaryHint,
+                    style: context.theme.typography.bodySmall.onSurfaceVariant,
+                  ),
                 ),
             ],
           );
@@ -290,8 +309,10 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
             child: LayoutBuilder(
               builder: (context, bounds) {
                 // Reserve a row for search, each possible chip line and a result.
-                final chipLines = filters.length > 1 ? filters.length : 0;
-                final pin = bounds.maxHeight >= (chipLines + 2) * kToolbarHeight;
+                final hintLines = _type == _HistoryType.ordinary ? 1 : 0;
+                final pin =
+                    bounds.maxHeight >=
+                    (filters.length + hintLines + 2) * kToolbarHeight;
                 return CustomScrollView(
                   slivers: [
                     if (pin)

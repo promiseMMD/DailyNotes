@@ -236,6 +236,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       await widget.store.saveTask(
         id: widget.task?.id,
         createWeekly: _createWeekly,
+        createOrdinary: widget.task == null && !_createWeekly,
         title: _title.text.trim(),
         body: _body.text,
         dueAt: _dueAt,
