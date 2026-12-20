@@ -474,6 +474,71 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('DN-197 selecting a note title does not save it', (tester) async {
+    await phone(tester);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var now = DateTime(2026, 12, 1, 9);
+    final store = DailyNotesStore(db, clock: () => now);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final original = await store.saveNote(
+      title: 'Project notes for December',
+      body: '第一行\n\n第三行',
+      tags: ['work'],
+    );
+    final pending = store.pendingOperationCount;
+    now = now.add(const Duration(hours: 1));
+    await tester.pumpWidget(app(DailyNotesNotesPage(store: store)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(original.title).hitTestable());
+    await tester.pumpAndSettle();
+    final title = find.descendant(
+      of: find.byKey(const ValueKey('note-document-header')),
+      matching: find.byType(TextField),
+    );
+    TextField field() => tester.widget<TextField>(title);
+    Future<void> waitForAutosave() async {
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+    }
+
+    void expectUnchanged() {
+      final current = store.notes.single;
+      expect(current.storageRevision, original.storageRevision);
+      expect(current.updatedAt, original.updatedAt);
+      expect(current.documentJson, isNull);
+      expect(store.pendingOperationCount, pending);
+    }
+
+    expect(field().readOnly, isTrue);
+    await tester.longPressAt(tester.getCenter(title) - const Offset(90, 0));
+    await waitForAutosave();
+    expect(field().controller!.selection.isCollapsed, isFalse);
+    expectUnchanged();
+
+    await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+    await tester.pumpAndSettle();
+    expect(field().readOnly, isFalse);
+    await tester.tap(title);
+    await waitForAutosave();
+    expect(field().controller!.selection.isCollapsed, isTrue);
+    expectUnchanged();
+
+    await tester.enterText(title, '十二月项目笔记');
+    await waitForAutosave();
+    final saved = store.notes.single;
+    expect(saved.id, original.id);
+    expect(saved.title, '十二月项目笔记');
+    expect(saved.body, original.body);
+    expect(saved.tags, original.tags);
+    expect(saved.storageRevision, original.storageRevision! + 1);
+    expect(store.pendingOperationCount, pending + 1);
+  });
+
   testWidgets(
     'existing plain note opens in the shared canvas and retains blank lines',
     (tester) async {

@@ -134,8 +134,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     _folderId = widget.note == null ? widget.folderId : widget.note!.folderId;
     _tags = List.of(widget.note?.tags ?? const []);
     _editing = widget.note == null;
-    _title = TextEditingController(text: widget.note?.title ?? '')
-      ..addListener(_changed);
+    _title = TextEditingController(text: widget.note?.title ?? '');
     try {
       if (widget.note != null &&
           ((widget.note!.documentJson == null &&
@@ -1251,6 +1250,8 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                             TextField(
                               controller: _title,
                               readOnly: !_editing,
+                              // Selecting text also notifies the controller in read mode.
+                              onChanged: (_) => _changed(),
                               style: context
                                   .theme
                                   .typography
