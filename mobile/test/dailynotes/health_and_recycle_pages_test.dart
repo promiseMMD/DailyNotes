@@ -16,6 +16,18 @@ import 'package:moodiary_storage/testing.dart';
 import 'package:moodiary_sync/moodiary_sync.dart';
 import 'package:mui/mui.dart';
 
+class _RestoreLogStore extends DailyNotesStore {
+  _RestoreLogStore(super.database, {super.beforeOutboxWrite});
+
+  final attempts = <(String, int?)>[];
+
+  @override
+  Future<NoteRestoreNotice?> restoreNote(String id, {int? expectedRevision}) {
+    attempts.add((id, expectedRevision));
+    return super.restoreNote(id, expectedRevision: expectedRevision);
+  }
+}
+
 void main() {
   setUpAll(() => LocaleSettings.setLocale(AppLocale.zh));
 
@@ -529,6 +541,168 @@ void main() {
         expect(reopened.topicsForNote(sibling.id).single.id, active.id);
       });
     });
+  }
+
+  for (final scenario in [
+    'selected only',
+    'changed revision',
+    'restored elsewhere',
+    'second failure',
+  ]) {
+    testWidgets(
+      'DN-029 retry same-title notes from the restore result: $scenario',
+      (tester) async {
+        final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+        var reject = 0;
+        final store = _RestoreLogStore(
+          db,
+          beforeOutboxWrite: () async {
+            if (reject > 0) {
+              reject--;
+              throw StateError('synthetic transaction detail');
+            }
+          },
+        );
+        final other = DailyNotesStore(db);
+        addTearDown(db.close);
+        addTearDown(store.dispose);
+        addTearDown(other.dispose);
+        await store.open();
+        for (final name in ['春', '夏', '秋']) {
+          final folder = await store.createFolder(name);
+          final note = await store.saveNote(
+            title: '手记',
+            body: '$name 季原文',
+            folderId: folder.id,
+          );
+          await store.deleteNote(note.id);
+        }
+        final task = await store.saveTask(title: '手记');
+        await store.deleteTask(task.id);
+        final original = store.deletedNotes;
+        final [first, second, success] = original;
+        final pending = store.pendingOperationCount;
+        final text = l10n.dailynotesNavigation;
+        final dialog = find.byType(AlertDialog);
+        Finder inside(Finder target) =>
+            find.descendant(of: dialog, matching: target);
+        Future<void> tap(Finder target) async {
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target.hitTestable());
+          await tester.pumpAndSettle();
+        }
+
+        await showPage(tester, DailyNotesRecyclePage(store: store));
+        await tap(find.widgetWithText(ChoiceChip, text.archiveNotes));
+        await tap(find.text(text.recycleManage));
+        await tap(find.text(text.recycleSelectAll));
+        reject = 2;
+        await tap(find.text(text.recycleRestoreSelected(count: 3)));
+        expect(
+          inside(find.text(text.recycleRestoreCounts(restored: 1, failed: 2))),
+          findsOneWidget,
+        );
+        expect(inside(find.text(success.body)), findsNothing);
+        final retry = inside(
+          find.widgetWithText(
+            TextButton,
+            l10n.dailynotes.batchMoveRetrySelected,
+          ),
+        );
+        for (final failed in [first, second]) {
+          final row = inside(
+            find.widgetWithText(CheckboxListTile, failed.body),
+          );
+          expect(row, findsOneWidget);
+          final path = store.folderPathSnapshot(failed.folderId)!.path;
+          expect(
+            find.descendant(of: row, matching: find.textContaining('· $path')),
+            findsOneWidget,
+          );
+          expect(tester.widget<CheckboxListTile>(row).value, isFalse);
+        }
+        expect(tester.widget<TextButton>(retry).onPressed, isNull);
+        expect(
+          find.textContaining('synthetic transaction detail'),
+          findsNothing,
+        );
+        await tap(inside(find.text(first.body)));
+        final stale = scenario == 'changed revision';
+        final elsewhere = scenario == 'restored elsewhere';
+        if (stale || elsewhere) {
+          await other.open();
+          await other.restoreNote(first.id);
+        }
+        if (stale) {
+          await tap(inside(find.text(second.body)));
+          await other.deleteNote(first.id);
+        }
+        final repeat = scenario == 'second failure';
+        if (repeat) reject = 1;
+        expect(store.attempts, hasLength(3));
+        expect(store.pendingOperationCount, pending + 1);
+        await tap(retry);
+        expect(store.attempts, [
+          for (final note in original) (note.id, note.storageRevision),
+          (first.id, first.storageRevision),
+          if (stale) (second.id, second.storageRevision),
+        ]);
+        final unfinished = repeat || elsewhere;
+        expect(
+          inside(
+            find.text(
+              text.recycleRestoreCounts(
+                restored: unfinished ? 1 : 2,
+                failed: unfinished ? 2 : 1,
+              ),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(retry, findsNothing);
+        if (stale || elsewhere) {
+          expect(
+            inside(find.textContaining(text.recycleRevisionConflict)),
+            findsOneWidget,
+          );
+        }
+        expect(
+          inside(find.text((stale ? first : second).body)),
+          findsOneWidget,
+        );
+        await tap(inside(find.text(text.recycleDone)));
+        if (elsewhere) {
+          expect(find.text(first.body), findsNothing);
+          expect(find.text(second.body), findsOneWidget);
+        }
+        if (stale || elsewhere) {
+          await other.refresh();
+        } else {
+          await other.open();
+        }
+        expect(other.notes.map((n) => n.id).toSet(), {
+          success.id,
+          if (!repeat) stale ? second.id : first.id,
+        });
+        expect(other.deletedNotes.map((n) => n.id).toSet(), {
+          if (stale || repeat) first.id,
+          if (!stale) second.id,
+        });
+        expect(other.deletedTasks.single.id, task.id);
+        expect(
+          other.pendingOperationCount,
+          pending +
+              (stale
+                  ? 4
+                  : repeat
+                  ? 1
+                  : 2),
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
   }
 
   testWidgets('batch restore is scoped and keeps individual failed notes', (

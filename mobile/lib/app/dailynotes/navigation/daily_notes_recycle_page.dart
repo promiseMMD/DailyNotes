@@ -13,6 +13,8 @@ import 'long_record_recycle_page.dart';
 
 enum _RecycleFilter { all, diaries, notes, longRecords, topics }
 
+typedef _NoteRestoreFailure = ({String reason, bool retryable});
+
 class DailyNotesRecyclePage extends StatefulWidget {
   final DailyNotesStore store;
   const DailyNotesRecyclePage({super.key, required this.store});
@@ -220,12 +222,18 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
     );
   }
 
-  Widget _noteDetails(DailyNote note, {bool compact = true}) {
+  Widget _noteDetails(
+    DailyNote note, {
+    bool compact = true,
+    String? originalPath,
+  }) {
     final t = context.l10n;
-    final path = note.folderId == null
-        ? t.dailynotes.uncategorized
-        : widget.store.folderPathSnapshot(note.folderId)?.path ??
-              t.dailynotesNavigation.recycleFolderConflict;
+    final path =
+        originalPath ??
+        widget.store
+            .folderPathSnapshot(note.folderId)
+            ?.locationLabel(t.dailynotes.uncategorized) ??
+        t.dailynotesNavigation.recycleFolderConflict;
     final excerpt = note.body
         .trim()
         .characters
@@ -346,69 +354,187 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
       for (final note in visibleNotes) ?_selectedNotes[note.id],
     ];
     if (_restoring || selected.isEmpty) return;
-    setState(() => _restoring = true);
-    final text = context.l10n.dailynotesNavigation;
-    final failures = <(String, String)>[];
+    final store = widget.store;
+    final t = context.l10n;
+    final text = t.dailynotesNavigation;
+    // Keep the selection and its labels stable while restored items leave the list.
+    final paths = {
+      for (final note in selected)
+        note.id:
+            store
+                .folderPathSnapshot(note.folderId)
+                ?.locationLabel(t.dailynotes.uncategorized) ??
+            t.dailynotes.batchMoveLocationUnknown,
+    };
+    final failures = <String, _NoteRestoreFailure>{};
     final notices = <String>[];
-    for (final (index, note) in selected.indexed) {
-      try {
-        final report = await widget.store.restoreNote(
-          note.id,
-          expectedRevision: note.storageRevision!,
-        );
-        if (report != null) {
+    var listReadFailed = false;
+
+    Future<void> attempt({Set<String>? retryIds}) async {
+      var needsRefresh = false;
+      for (final (index, note) in selected.indexed) {
+        if (retryIds != null &&
+            (!retryIds.contains(note.id) ||
+                failures[note.id]?.retryable != true)) {
+          continue;
+        }
+        final NoteRestoreNotice? report;
+        try {
+          report = await store.restoreNote(
+            note.id,
+            expectedRevision: note.storageRevision!,
+          );
+        } catch (error) {
+          final failure = switch (error) {
+            DailyNoteRevisionConflict() => (
+              reason: text.recycleRevisionConflict,
+              retryable: false,
+            ),
+            DailyNoteRestoreFolderConflict() => (
+              reason: text.recycleFolderConflict,
+              retryable: false,
+            ),
+            _ => (reason: text.restoreFailed, retryable: true),
+          };
+          failures[note.id] = failure;
+          if (!failure.retryable) needsRefresh = true;
+          continue;
+        }
+        failures.remove(note.id);
+        if (report != null && mounted) {
           notices.add(_notice(report, position: index + 1));
         }
-      } on DailyNoteRevisionConflict {
-        failures.add((note.title, text.recycleRevisionConflict));
-      } on DailyNoteRestoreFolderConflict {
-        failures.add((note.title, text.recycleFolderConflict));
-      } catch (_) {
-        failures.add((note.title, text.restoreFailed));
+      }
+      // A rejected transaction leaves the old read model in place. Refresh
+      // the bin separately without changing this batch's recorded outcomes.
+      if (needsRefresh && mounted) {
+        try {
+          await store.refresh();
+        } catch (_) {
+          listReadFailed = true;
+        }
       }
     }
-    if (!mounted) return;
-    setState(() {
-      _restoring = false;
-      _selectedNotes.clear();
-    });
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(text.recycleRestoreResult),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                text.recycleRestoreCounts(
-                  restored: selected.length - failures.length,
-                  failed: failures.length,
-                ),
-              ),
-              for (final notice in notices)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(notice),
-                ),
-              for (final (title, reason) in failures)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    '${title.isEmpty ? text.untitled : title}\n$reason',
+
+    Future<Set<String>?> result({required bool allowRetry}) {
+      final retryIds = <String>{};
+      final canRetry =
+          allowRetry &&
+          !listReadFailed &&
+          failures.values.any((f) => f.retryable);
+      var submitted = false;
+      return showDialog<Set<String>>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: Text(text.recycleRestoreResult),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    text.recycleRestoreCounts(
+                      restored: selected.length - failures.length,
+                      failed: failures.length,
+                    ),
                   ),
+                  if (listReadFailed) Text(t.common.loadFailed),
+                  for (final notice in notices)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(notice),
+                    ),
+                  for (final (index, note) in selected.indexed)
+                    if (failures[note.id] case final failure?)
+                      _restoreFailureRow(
+                        note,
+                        index + 1,
+                        paths[note.id]!,
+                        failure.reason,
+                        checked: retryIds.contains(note.id),
+                        onChanged: canRetry && failure.retryable
+                            ? (checked) => update(() {
+                                if (checked == true) {
+                                  retryIds.add(note.id);
+                                } else {
+                                  retryIds.remove(note.id);
+                                }
+                              })
+                            : null,
+                      ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: Text(text.recycleDone),
+              ),
+              if (canRetry)
+                TextButton(
+                  onPressed: retryIds.isEmpty
+                      ? null
+                      : () {
+                          if (submitted) return;
+                          submitted = true;
+                          Navigator.pop(dialog, Set<String>.of(retryIds));
+                        },
+                  child: Text(t.dailynotes.batchMoveRetrySelected),
                 ),
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(text.recycleDone),
-          ),
-        ],
-      ),
+      );
+    }
+
+    setState(() {
+      _restoring = true;
+      _selectedNotes.clear();
+    });
+    try {
+      await attempt();
+      if (!mounted) return;
+      final retryIds = await result(allowRetry: true);
+      if (retryIds == null || retryIds.isEmpty || !mounted) return;
+      // Reuse the original revisions, including when a note was restored and
+      // put back in the bin while this dialog was open.
+      await attempt(retryIds: retryIds);
+      if (mounted) await result(allowRetry: false);
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+
+  Widget _restoreFailureRow(
+    DailyNote note,
+    int position,
+    String path,
+    String reason, {
+    required bool checked,
+    required ValueChanged<bool?>? onChanged,
+  }) {
+    final text = context.l10n.dailynotesNavigation;
+    final title = text.recycleRestoreSelectedNote(
+      position: position,
+      title: note.title.trim().isEmpty ? text.untitled : note.title,
+    );
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('$title\n$reason'),
+        _noteDetails(note, compact: false, originalPath: path),
+      ],
+    );
+    if (onChanged == null) {
+      return Padding(padding: const EdgeInsets.only(top: 12), child: details);
+    }
+    return CheckboxListTile(
+      key: ValueKey('restore-retry-${note.id}'),
+      contentPadding: EdgeInsets.zero,
+      title: details,
+      value: checked,
+      onChanged: onChanged,
     );
   }
 
