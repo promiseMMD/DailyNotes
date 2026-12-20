@@ -1740,6 +1740,27 @@ class Translations$dailynotes$zh {
 	/// zh: '已移动 {moved} 篇，失败 {failed} 篇'
 	String batchMoveResult({required Object moved, required Object failed}) => '已移动 ${moved} 篇，失败 ${failed} 篇';
 
+	/// zh: '查看重试记录'
+	String get linkAttemptHistory => '查看重试记录';
+
+	/// zh: '核对失败项'
+	String get reviewFailedLinks => '核对失败项';
+
+	/// zh: '该批次缺少完整的版本记录，仅供查看。'
+	String get linkHistoryReadOnly => '该批次缺少完整的版本记录，仅供查看。';
+
+	/// zh: '原笔记暂不可用'
+	String get linkNoteUnavailable => '原笔记暂不可用';
+
+	/// zh: '关联失败'
+	String get linkAttemptFailed => '关联失败';
+
+	/// zh: '状态有变，已跳过'
+	String get linkAttemptSkipped => '状态有变，已跳过';
+
+	/// zh: '仅为选中的 {count} 篇笔记添加关联。原文和其他主题的关联保持不变。'
+	String linkRetryImpact({required Object count}) => '仅为选中的 ${count} 篇笔记添加关联。原文和其他主题的关联保持不变。';
+
 	/// zh: '已关联 {linked} 篇，失败 {failed} 篇'
 	String batchLinkResult({required Object linked, required Object failed}) => '已关联 ${linked} 篇，失败 ${failed} 篇';
 

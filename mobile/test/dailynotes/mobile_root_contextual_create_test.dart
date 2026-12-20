@@ -4001,6 +4001,208 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  for (final settle in [false, true]) {
+    testWidgets(
+      'DN-099 review new add failures after reopening, settle=$settle',
+      (tester) async {
+        final writer = DailyNotesStore(database);
+        addTearDown(writer.dispose);
+        await writer.open();
+        final topic = await writer.createTopic('旅行安排');
+        final other = await writer.createTopic('另一主题');
+        final notes = [
+          for (final route in ['北门', '南门', '东门', '西门'])
+            await writer.saveNote(title: '集合地点', body: route),
+        ];
+        final [ok, chosen, changed, later] = notes;
+        await writer.linkNote(chosen.id, other.id);
+        // A legacy entry for the very same note must stay read-only.
+        await writer.recordLinkFailure(
+          topic.id,
+          'old',
+          chosen.id,
+          conflict: false,
+        );
+        final before = writer.pendingOperationCount;
+        final t = l10n.dailynotes;
+        Finder within(Finder parent, Finder child) =>
+            find.descendant(of: parent, matching: child);
+        Finder button(String label) => find.widgetWithText(TextButton, label);
+        Finder check(DailyNote n) =>
+            find.widgetWithText(CheckboxListTile, n.body);
+        Future<void> tap(Finder target) async {
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target.hitTestable());
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+
+        Future<void> enter() async {
+          await mount(tester, size: const Size(360, 800));
+          await tapTab(tester, t.notesTitle, 2);
+          await tap(find.widgetWithText(Tab, t.knowledgeBase));
+          await tap(find.widgetWithText(ListTile, topic.title));
+          await tap(button(t.linkNotes));
+        }
+
+        Future<void> leave() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> verify(List<DailyNote> linked, int writes) async {
+          await writer.refresh();
+          expect(
+            writer.notesForTopic(topic.id).map((n) => n.id),
+            unorderedEquals(linked.map((n) => n.id)),
+          );
+          expect(writer.notesForTopic(other.id).single.id, chosen.id);
+          expect(writer.pendingOperationCount, before + writes);
+          expect(
+            writer.notes.map((n) => n.toJson()),
+            unorderedEquals(notes.map((n) => n.toJson())),
+          );
+          expect((await writer.pendingLinkBatches(topic.id))['old'], {
+            chosen.id: false,
+          });
+        }
+
+        await enter();
+        for (final note in notes) {
+          await tap(check(note));
+        }
+        await database.customStatement('''
+      CREATE TEMP TRIGGER reject_new_links BEFORE INSERT ON dn_links
+      WHEN NEW.note_id != '${ok.id}'
+      BEGIN SELECT RAISE(ABORT, 'synthetic'); END
+    ''');
+        await tap(button(t.confirm));
+        await database.customStatement('DROP TRIGGER reject_new_links');
+        expect(
+          find.text(t.batchLinkResult(linked: 1, failed: 3)),
+          findsOneWidget,
+        );
+        await tap(button(t.confirm));
+        await leave();
+        await verify([ok], 1);
+        final pending = await writer.pendingLinkBatches(topic.id);
+        final batch = pending.keys.singleWhere((id) => id != 'old');
+        final pendingDialog = find.byKey(const Key('pending-links-dialog'));
+        final review = find.byKey(ValueKey('review-link-batch-$batch'));
+        final result = find.byKey(const Key('topic-link-result'));
+        Future<void> openFailures() async {
+          await enter();
+          await tap(find.byKey(const Key('topic-link-pending')));
+          final rows = within(pendingDialog, find.byType(ExpansionTile));
+          expect(rows, findsNWidgets(2));
+          final old = within(pendingDialog, find.textContaining('（1）'));
+          await tap(old);
+          expect(find.byKey(const Key('review-link-batch-old')), findsNothing);
+          await tap(old);
+          await tap(within(pendingDialog, find.textContaining('（3）')));
+          expect(review, findsOneWidget);
+          await tap(review);
+          await tap(within(result, find.text(t.topicUnlinkFailureDetails)));
+          expect(within(result, check(ok)), findsNothing);
+        }
+
+        await openFailures();
+        await verify([ok], 1);
+        await tap(within(result, check(chosen)));
+        await tap(within(result, button(t.batchMoveRetrySelected)));
+        final confirmation = find.byKey(const Key('topic-link-retry-confirm'));
+        final details = find.byKey(const Key('topic-link-retry-details'));
+        expect(within(details, find.text(chosen.body)), findsNothing);
+        await tap(within(details, find.text(topic.title)));
+        expect(within(details, find.text(chosen.body)), findsOneWidget);
+        expect(within(details, find.text(later.body)), findsNothing);
+        await tap(within(confirmation, button(t.cancel)));
+        await verify([ok], 1);
+        await tap(within(result, find.text(t.topicUnlinkFailureDetails)));
+        await tap(within(result, check(chosen)));
+        await tap(within(result, check(changed)));
+        if (settle) await tap(within(result, check(later)));
+        await tap(within(result, button(t.batchMoveRetrySelected)));
+        if (settle) {
+          await tap(within(confirmation, button(t.confirm)));
+          await verify(notes, 4);
+          expect(
+            within(result, button(t.batchMoveRetrySelected)),
+            findsNothing,
+          );
+          await tap(within(result, button(t.confirm)));
+          await leave();
+          await enter();
+          await tap(find.byKey(const Key('topic-link-pending')));
+          await tap(within(pendingDialog, find.textContaining('已结清')));
+          await tap(find.byKey(ValueKey('settled-link-batch-$batch')));
+          expect(
+            within(result, button(t.batchMoveRetrySelected)),
+            findsNothing,
+          );
+          expect(within(result, find.text('第 1 次重试')), findsNothing);
+          await tap(within(result, find.text('重试记录')));
+          await tap(within(result, find.text('第 1 次重试')));
+          expect(within(result, find.text(chosen.body)), findsOneWidget);
+          expect(within(result, find.byType(CheckboxListTile)), findsNothing);
+          await verify(notes, 4);
+          await tap(within(result, button(t.confirm)));
+          await leave();
+          return;
+        }
+        // The link changed after confirmation opened, even though it looks absent again.
+        await writer.linkNote(changed.id, topic.id);
+        await writer.unlinkNote(changed.id, topic.id);
+        await tap(within(confirmation, button(t.confirm)));
+        await verify([ok, chosen], 4);
+        expect(
+          within(result, find.text(t.batchLinkResult(linked: 2, failed: 2))),
+          findsOneWidget,
+        );
+        await tap(within(result, find.text('本次重试')));
+        expect(
+          within(result, find.text(t.batchLinkResult(linked: 1, failed: 0))),
+          findsOneWidget,
+        );
+        expect(within(result, find.text('跳过 (1)')), findsOneWidget);
+        expect(within(result, button(t.batchMoveRetrySelected)), findsNothing);
+        await tap(within(result, find.text('累计结果')));
+        await tap(within(result, find.text(t.topicUnlinkFailureDetails)));
+        expect(within(result, check(changed)), findsNothing);
+        expect(within(result, check(chosen)), findsNothing);
+        expect(within(result, check(later)), findsOneWidget);
+        await tap(within(result, button(t.confirm)));
+        await leave();
+        await verify([ok, chosen], 4);
+        expect((await writer.pendingLinkBatches(topic.id))[batch], {
+          changed.id: true,
+          later.id: false,
+        });
+
+        await enter();
+        await tap(find.byKey(const Key('topic-link-pending')));
+        await tap(within(pendingDialog, find.textContaining('（2）')));
+        await tap(review);
+        expect(
+          within(result, find.text(t.batchLinkResult(linked: 2, failed: 2))),
+          findsOneWidget,
+        );
+        expect(within(result, find.text('第 1 次重试')), findsNothing);
+        await tap(within(result, find.text('重试记录')));
+        await tap(within(result, find.text('第 1 次重试')));
+        final first = find.byKey(const Key('topic-link-attempt-1'));
+        expect(within(first, find.text(chosen.body)), findsOneWidget);
+        expect(within(first, find.text(changed.body)), findsOneWidget);
+        expect(within(first, find.text(later.body)), findsNothing);
+        expect(within(first, find.byType(CheckboxListTile)), findsNothing);
+        await verify([ok, chosen], 4);
+        await tap(within(result, button(t.confirm)));
+        await leave();
+      },
+    );
+  }
+
   testWidgets('topic link retry writes only confirmed unchanged failures', (
     tester,
   ) async {

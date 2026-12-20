@@ -637,6 +637,13 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get topicUnlinkStillLinked => 'Verified that the note is still linked to this topic.';
 	@override String get chooseFolder => 'Choose a folder';
 	@override String batchMoveResult({required Object moved, required Object failed}) => 'Moved ${moved}, failed ${failed}';
+	@override String get linkAttemptHistory => 'View retry history';
+	@override String get reviewFailedLinks => 'Review failed links';
+	@override String get linkHistoryReadOnly => 'This batch has no complete version history. It is read-only.';
+	@override String get linkNoteUnavailable => 'Note unavailable';
+	@override String get linkAttemptFailed => 'Link failed';
+	@override String get linkAttemptSkipped => 'Skipped because the item changed';
+	@override String linkRetryImpact({required Object count}) => 'Only link the ${count} selected notes. The originals and links to other topics stay unchanged.';
 	@override String batchLinkResult({required Object linked, required Object failed}) => 'Linked ${linked}, failed ${failed}';
 	@override String get batchMoveFailureDetails => 'View failure details';
 	@override String get batchMoveNoteChanged => 'This note has changed or is no longer available.';
