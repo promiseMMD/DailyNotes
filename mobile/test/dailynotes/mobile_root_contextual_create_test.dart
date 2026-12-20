@@ -16,6 +16,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/dailynotes/diary/rich_diary_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
+import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_style_theme.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/theme_style_preference.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/rich_note_editor_page.dart';
@@ -207,14 +208,11 @@ void main() {
               ...GlobalMaterialLocalizations.delegates,
               GlobalMuiLocalizations.delegate,
             ],
-            builder: (context, child) =>
-                // Match the application's current Material wrapper.
-                // ignore: deprecated_member_use
-                MaterialUiCompatibilityBridge(
-                  child: initDialogs
-                      ? FlutterSmartDialog.init()(context, child!)
-                      : child!,
-                ),
+            builder: (context, child) => DailyNotesAppTheme(
+              child: initDialogs
+                  ? FlutterSmartDialog.init()(context, child!)
+                  : child!,
+            ),
           ),
         ),
       ),
@@ -2867,6 +2865,99 @@ void main() {
     },
   );
 
+  Future<void> openStyles(WidgetTester tester) async {
+    await tester.tap(find.byTooltip(l10n.diary.allCategories));
+    await tester.pumpAndSettle();
+    final customize = find.text(l10n.dailynotesNavigation.customize);
+    await tester.ensureVisible(customize);
+    await tester.tap(customize);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('daily-notes-style-menu')));
+    await tester.pumpAndSettle();
+  }
+
+  Finder choice(String letter) =>
+      find.byKey(ValueKey('daily-notes-style-$letter'));
+  Future<void> tapStyle(WidgetTester tester, DailyNotesStyle style) async {
+    final option = choice(style.code);
+    await tester.ensureVisible(option);
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    expect(choice(style.code), findsNothing);
+    expect(ThemeStylePreference(getIt<IKVStorage>()).read(), style);
+    expect(tester.takeException(), isNull);
+  }
+
+  testWidgets(
+    'DN-288 drawer style follows task creation, history and reopening by ID',
+    (tester) async {
+      final t = l10n.dailynotes;
+      final nav = find.byType(MNavBar);
+      final editor = find.byType(DailyNotesTodoEditorPage);
+      final history = find.byType(TodoCompletionHistoryPage);
+      (Color, Color?, ShapeBorder?, double?) surfaces(Finder page) {
+        final theme = Theme.of(tester.element(page));
+        final card = theme.cardTheme;
+        return (
+          theme.scaffoldBackgroundColor,
+          card.color,
+          card.shape,
+          card.elevation,
+        );
+      }
+
+      await mount(tester);
+      final defaultStyle = surfaces(nav);
+      await openStyles(tester);
+      await tapStyle(tester, DailyNotesStyle.d);
+      final layers = surfaces(nav);
+      expect(layers, isNot(defaultStyle));
+
+      await tapTab(tester, t.todosTitle, 1);
+      await tapAction(tester, t.addTask);
+      expect(surfaces(editor), layers, reason: 'Task creation lost style D');
+      final store = tester.widget<DailyNotesTodoEditorPage>(editor).store;
+      const title = '合成待办 · 核对风格';
+      await tester.enterText(
+        find.descendant(of: editor, matching: find.byType(TextField)).first,
+        title,
+      );
+      await tester.tap(find.widgetWithText(TextButton, t.save));
+      await tester.pumpAndSettle();
+      expect(find.text(title), findsOneWidget);
+      final id = store.tasks.single.id;
+      expect(surfaces(nav), layers);
+
+      await tester.tap(find.byTooltip(t.todoHistory));
+      await tester.pumpAndSettle();
+      expect(surfaces(history), layers);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(surfaces(nav), layers);
+      await tapTab(tester, l10n.app.homeNavigatorDiary, 0);
+      await openStyles(tester);
+      await tapStyle(tester, DailyNotesStyle.a);
+      final minimal = surfaces(nav);
+      expect(minimal, isNot(layers));
+      expect(minimal, isNot(defaultStyle));
+      expect(store.pendingOperationCount, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+
+      // Re-enter through the saved preference and SQLite, with a fresh router.
+      await mount(tester);
+      await tapTab(tester, t.todosTitle, 1);
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(surfaces(editor), minimal);
+      final reopened = tester.widget<DailyNotesTodoEditorPage>(editor);
+      expect(reopened.task?.id, id);
+      expect(reopened.task?.title, title);
+      expect(reopened.store.tasks, hasLength(1));
+      await backToTab(tester, 1, t.addTask, useToolbar: true);
+    },
+  );
+
   testWidgets(
     'drawer style applies on tap and stays separate from diary dates',
     (tester) async {
@@ -2920,39 +3011,16 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      Future<void> openStyles() async {
-        await tester.tap(find.byTooltip(l10n.diary.allCategories));
-        await tester.pumpAndSettle();
-        final customize = find.text(l10n.dailynotesNavigation.customize);
-        await tester.ensureVisible(customize);
-        await tester.tap(customize);
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('daily-notes-style-menu')));
-        await tester.pumpAndSettle();
-      }
-
-      Finder choice(String letter) =>
-          find.byKey(ValueKey('daily-notes-style-$letter'));
-      Future<void> tapStyle(DailyNotesStyle style) async {
-        final option = choice(style.code);
-        await tester.ensureVisible(option);
-        await tester.tap(option);
-        await tester.pumpAndSettle();
-        expect(choice(style.code), findsNothing);
-        expect(preference.read(), style);
-        expect(tester.takeException(), isNull);
-      }
-
       await selectLayout(DiaryDateLayout.dateRail);
       final rail = find.byKey(const ValueKey('diary-date-rail'));
       expect(rail, findsOneWidget);
       final before = canvas();
       final initialCards = styleSurface();
       expect(storage.get<String>(key), isNull);
-      await openStyles();
+      await openStyles(tester);
       expect(tester.widget<ListTile>(choice('C')).selected, isTrue);
       expect(storage.get<String>(key), isNull);
-      await tapStyle(DailyNotesStyle.d);
+      await tapStyle(tester, DailyNotesStyle.d);
       final selected = canvas();
       final layerCards = styleSurface();
       expect(selected, isNot(before));
@@ -2978,15 +3046,15 @@ void main() {
       await tester.pumpAndSettle();
       await mount(tester, size: const Size(320, 830));
       expect(canvas(), selected);
-      await openStyles();
+      await openStyles(tester);
       expect(tester.widget<ListTile>(choice('D')).selected, isTrue);
-      await tapStyle(DailyNotesStyle.a);
+      await tapStyle(tester, DailyNotesStyle.a);
       final minimalCards = styleSurface();
-      await openStyles();
-      await tapStyle(DailyNotesStyle.b);
+      await openStyles(tester);
+      await tapStyle(tester, DailyNotesStyle.b);
       final lightCards = styleSurface();
-      await openStyles();
-      await tapStyle(DailyNotesStyle.c);
+      await openStyles(tester);
+      await tapStyle(tester, DailyNotesStyle.c);
       expect(canvas(), before);
       expect({
         initialCards,
