@@ -377,6 +377,58 @@ for (const outcome of ['new diary retitled','body changed','became read-only','n
   })
 }
 
+for (const loss of ['connection reset','incomplete ACK']) {
+  test('DN-187: an unconfirmed create does not replay a queued revision after '+loss, {timeout:15000}, async t => {
+    const posts = []
+    let hold
+    const first = new Promise(resolve => { hold = resolve })
+    const page = await fixture(t, {
+      async handle(route,req,path) {
+        if (req.method() !== 'POST' || path !== '/api/diaries') return false
+        const input = req.postDataJSON()
+        posts.push(input)
+        // The first POST committed. The phone accepts only an identical create retry.
+        if (posts.length === 1) hold(route)
+        else if (input.id !== posts[0].id) return false
+        else if (input.text !== posts[0].text || input.title !== posts[0].title) {
+          await route.fulfill({status:409,json:{error:'id_collision'}})
+        }
+        else await route.fulfill({json:{id:input.id,revision:'b'.repeat(64)}})
+        return true
+      },
+    })
+    const body = page.locator('#editText'), status = page.locator('#editStatus')
+    const save = page.getByRole('button',{name:'保存到手机',exact:true})
+    await page.getByRole('button',{name:'新建',exact:true}).click()
+    await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+    await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+    await body.fill('首稿')
+    await save.click()
+    const reply = await first
+    const id = posts[0].id
+    assert.ok(id)
+    await body.fill('等待回执时继续输入')
+    if (loss === 'connection reset') await reply.abort('connectionreset')
+    else await reply.fulfill({json:{id:posts[0].id}})
+    await status.filter({hasText:'保存结果未确认'}).waitFor()
+    await page.clock.runFor(5000)
+    assert.equal(await body.inputValue(),'等待回执时继续输入')
+    const initial = {id,title:'',text:'首稿'}
+    assert.deepEqual(posts,[initial])
+    assert.match(await status.innerText(),/仅本浏览器未提交草稿.*保存结果未确认/)
+    assert.ok(await save.isEnabled())
+    await save.click()
+    await status.filter({hasText:'编辑冲突'}).waitFor()
+    assert.equal(await body.inputValue(),'等待回执时继续输入')
+    assert.deepEqual(posts,[initial,{...initial,text:'等待回执时继续输入'}])
+    await body.fill('首稿')
+    await save.click()
+    await status.filter({hasText:'已保存至手机'}).waitFor()
+    assert.equal(posts.length,3)
+    assert.deepEqual(posts[2],initial)
+  })
+}
+
 for (const method of ['POST','PUT']) {
   test('DN-187: a stalled '+method+' releases manual retry without replaying the draft', {timeout:15000}, async t => {
     const creating = method === 'POST'

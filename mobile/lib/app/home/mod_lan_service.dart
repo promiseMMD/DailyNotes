@@ -1334,6 +1334,7 @@ async function saveEntry(manual=false){
   if(editorReadOnly)return; // A committed deletion supersedes this pending save.
   if(!result || typeof result.id!=='string' || result.id!==id ||
      typeof result.revision!=='string' || !/^[0-9a-f]{64}$/.test(result.revision)){
+    clearTimeout(autoSaveTimer);
     dirty=true;
     updateEditor('仅本浏览器未提交草稿 · 手机回执无效，保存结果未确认，请勿刷新或关闭页面');
     return;
@@ -1368,8 +1369,8 @@ async function saveEntry(manual=false){
   dirty=true; // Unacknowledged edits remain unsaved.
   if(controller.signal.aborted || e instanceof TypeError || e instanceof SyntaxError ||
      e.name==='TimeoutError' || e.name==='AbortError'){
-    // Do not replay input queued while the timed-out write was in flight.
-    if(controller.signal.aborted)clearTimeout(autoSaveTimer);
+    // The phone may have committed. Drop the queued timer, not the newer input.
+    clearTimeout(autoSaveTimer);
     updateEditor('仅本浏览器未提交草稿 · 手机保存结果未确认，请勿刷新或关闭页面');
     return;
   }
