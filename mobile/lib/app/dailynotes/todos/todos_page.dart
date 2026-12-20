@@ -105,6 +105,24 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     return result;
   }
 
+  // Disambiguate across both active and completed rows, so checking one
+  // task doesn't remove the identifying label from its same-day sibling.
+  Map<String, String> _listHints(List<DailyTask> tasks) {
+    (String, DateTime?) key(DailyTask task) =>
+        (task.title, task.dueAt == null ? null : taskCalendarDay(task.dueAt!));
+    final lists = <(String, DateTime?), Set<String>>{};
+    for (final task in tasks) {
+      (lists[key(task)] ??= <String>{}).add(task.listName);
+    }
+    return {
+      for (final task in tasks)
+        if (lists[key(task)]!.length > 1)
+          task.id: task.listName.trim().isEmpty
+              ? context.l10n.dailynotes.uncategorized
+              : task.listName,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -197,6 +215,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
             taskCalendarDay(task.completedAt!.toLocal()) == selectedDay,
       ),
     );
+    final hints = _listHints([...onDay, ...undated, ...completed]);
     return ListView(
       padding: EdgeInsets.fromLTRB(
         16,
@@ -263,16 +282,17 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
                 : MaterialLocalizations.of(context)
                       .formatShortDate(selectedDay),
             onDay,
+            hints,
           ),
         if (undated.isNotEmpty)
-          _section(context.l10n.dailynotes.noDate, undated),
+          _section(context.l10n.dailynotes.noDate, undated, hints),
         if (onDay.isEmpty &&
             undated.isEmpty &&
             completed.isEmpty &&
             upcomingCount == 0 &&
             (selectedDay != today || overdueCount == 0))
           _empty(),
-        if (completed.isNotEmpty) _completedSection(completed),
+        if (completed.isNotEmpty) _completedSection(completed, hints),
       ],
     );
   }
@@ -307,6 +327,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
   Widget _groupedView(List<DailyTask> tasks, DateTime today) {
     final active = tasks.where((task) => !task.completed);
     final completed = _sorted(tasks.where((task) => task.completed));
+    final hints = _listHints(tasks);
     return ListView(
       controller: _groupScroll,
       padding: EdgeInsets.fromLTRB(
@@ -326,8 +347,9 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
                   (task) => taskDateGroup(task.dueAt, today) == group,
                 ),
               ),
+              hints,
             ),
-        if (completed.isNotEmpty) _completedSection(completed),
+        if (completed.isNotEmpty) _completedSection(completed, hints),
       ],
     );
   }
@@ -340,7 +362,11 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     TaskDateGroup.noDate => context.l10n.dailynotes.noDate,
   };
 
-  Widget _section(String label, List<DailyTask> tasks) => Padding(
+  Widget _section(
+    String label,
+    List<DailyTask> tasks,
+    Map<String, String> hints,
+  ) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -352,18 +378,23 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
             style: context.theme.typography.labelLarge.onSurfaceVariant,
           ),
         ),
-        for (final task in tasks) _taskRow(task),
+        for (final task in tasks) _taskRow(task, listHint: hints[task.id]),
       ],
     ),
   );
 
-  Widget _completedSection(List<DailyTask> tasks) => ExpansionTile(
+  Widget _completedSection(
+    List<DailyTask> tasks,
+    Map<String, String> hints,
+  ) => ExpansionTile(
     tilePadding: const EdgeInsets.symmetric(horizontal: 4),
     title: Text(
       '${context.l10n.dailynotes.completed} · ${tasks.length}',
       style: context.theme.typography.labelLarge.onSurfaceVariant,
     ),
-    children: [for (final task in tasks) _taskRow(task)],
+    children: [
+      for (final task in tasks) _taskRow(task, listHint: hints[task.id]),
+    ],
   );
 
   bool _blocked(DailyTask task) => task.isWeekly &&
@@ -380,7 +411,11 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     return zh ? '$label · 已错过 $missed 次' : '$label · Missed: $missed';
   }
 
-  Widget _taskRow(DailyTask task, {bool canToggle = true}) => Padding(
+  Widget _taskRow(
+    DailyTask task, {
+    bool canToggle = true,
+    String? listHint,
+  }) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 2),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -393,9 +428,13 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
                 : (value) {
                     if (value != null) _setCompleted(task, value);
                   },
-            semanticLabel: task.completed
-                ? '${task.title}, ${context.l10n.dailynotes.markIncomplete}'
-                : '${task.title}, ${context.l10n.dailynotes.markComplete}',
+            semanticLabel: [
+              task.title,
+              ?listHint,
+              task.completed
+                  ? context.l10n.dailynotes.markIncomplete
+                  : context.l10n.dailynotes.markComplete,
+            ].join(', '),
           ),
         Expanded(
           child: InkWell(
@@ -426,13 +465,22 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
                           context.theme.typography.bodySmall.onSurfaceVariant,
                     ),
                   ],
-                  if (task.dueAt != null) ...[
+                  if (task.dueAt != null || listHint != null) ...[
                     const SizedBox(height: 3),
-                    Text(
-                      MaterialLocalizations.of(context)
-                          .formatShortDate(task.dueAt!),
-                      style:
-                          context.theme.typography.labelSmall.onSurfaceVariant,
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        if (task.dueAt case final date?)
+                          Text(
+                            MaterialLocalizations.of(context).formatShortDate(date),
+                            style: context.theme.typography.labelSmall.onSurfaceVariant,
+                          ),
+                        if (listHint != null)
+                          Text(
+                            listHint,
+                            style: context.theme.typography.labelSmall.onSurfaceVariant,
+                          ),
+                      ],
                     ),
                   ],
                 ],

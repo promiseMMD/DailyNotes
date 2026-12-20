@@ -1099,6 +1099,90 @@ void main() {
     });
   }
 
+  for (final grouped in [false, true]) {
+    testWidgets(
+      'DN-170 identify a same-day task by list before completing (grouped=$grouped)',
+      (tester) async {
+        final seed = DailyNotesStore(database);
+        await seed.open();
+        final today = taskCalendarDay(DateTime.now());
+        const title = '提交材料';
+        final home = await seed.saveTask(
+          title: title,
+          listName: '家庭',
+          dueAt: today,
+        );
+        final work = await seed.saveTask(
+          title: title,
+          listName: '办公室',
+          dueAt: today,
+        );
+        await seed.saveTask(title: '晨跑', listName: '运动', dueAt: today);
+        final pending = seed.pendingOperationCount;
+        seed.dispose();
+
+        await mount(tester);
+        final t = l10n.dailynotes;
+        await tapTab(tester, t.todosTitle, 1);
+        final tab = find.widgetWithText(
+          Tab,
+          grouped ? t.groupedTodos : t.todayTodos,
+        );
+        if (grouped) {
+          await tester.tap(tab);
+          await tester.pumpAndSettle();
+        }
+        expect(find.text(title), findsNWidgets(2));
+        expect(find.text('运动'), findsNothing);
+        Finder checkbox(DailyTask task) {
+          final label = find.text(task.listName).hitTestable();
+          expect(label, findsOneWidget);
+          final row = find
+              .ancestor(of: label, matching: find.byType(Row))
+              .first;
+          final box = find.descendant(of: row, matching: find.byType(Checkbox));
+          expect(
+            tester.widget<Checkbox>(box).semanticLabel,
+            contains(task.listName),
+          );
+          return box;
+        }
+
+        expect(tester.widget<Checkbox>(checkbox(home)).value, isFalse);
+        await tester.tap(checkbox(work));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('${t.completed} · 1').hitTestable());
+        await tester.pumpAndSettle();
+        expect(tester.widget<Checkbox>(checkbox(home)).value, isFalse);
+        expect(tester.widget<Checkbox>(checkbox(work)).value, isTrue);
+        await tester.tap(find.text(work.listName).hitTestable());
+        await tester.pumpAndSettle();
+        final editor = tester.widget<DailyNotesTodoEditorPage>(
+          find.byType(DailyNotesTodoEditorPage),
+        );
+        expect(editor.task!.id, work.id);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TabBar>(find.byType(TabBar)).controller!.index,
+          grouped ? 1 : 0,
+        );
+        final saved = DailyNotesStore(database);
+        addTearDown(saved.dispose);
+        await saved.open();
+        expect(saved.tasks.where((task) => task.completed).single.id, work.id);
+        expect(
+          saved.tasks.singleWhere((task) => task.id == home.id).toJson(),
+          home.toJson(),
+        );
+        expect(saved.pendingOperationCount, pending + 1);
+        expect(await saved.taskCompletions(home.id), isEmpty);
+        expect(await saved.taskCompletions(work.id), hasLength(1));
+        await expectTabAndUnmount(tester, 1, t.addTask);
+      },
+    );
+  }
+
   testWidgets('grouped todo discard then rename its same-title sibling', (
     tester,
   ) async {
