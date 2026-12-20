@@ -155,10 +155,15 @@ class DailyNotesDrawer extends StatelessWidget {
                                 : [
                                     ListTile(
                                       leading: const Icon(LucideIcons.palette),
-                                      title: Text(text.customize),
+                                      title: Text(
+                                        sheetContext.l10n.app.accentTitle,
+                                      ),
                                       onTap: () {
+                                        final router = GoRouter.of(
+                                          sheetContext,
+                                        );
                                         Navigator.of(sheetContext).pop();
-                                        const AccentRoute().push(context);
+                                        router.pushRoute(const AccentRoute());
                                       },
                                     ),
                                     if (changeStyle != null)

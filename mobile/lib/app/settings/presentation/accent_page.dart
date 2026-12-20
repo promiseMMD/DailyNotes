@@ -204,49 +204,66 @@ class _TokenGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = context.theme.colors;
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: .zero,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: columns,
-        mainAxisSpacing: 6,
-        crossAxisSpacing: 6,
-        childAspectRatio: columns == 2 ? 2.6 : 1.15,
-      ),
-      itemCount: tokens.length,
-      itemBuilder: (context, index) {
-        final token = tokens[index];
-        return Container(
-          padding: const .all(9),
-          decoration: BoxDecoration(
-            color: token.color,
-            borderRadius: AppBorderRadius.smallBorderRadius,
-            border: Border.all(color: scheme.outlineVariant),
-          ),
-          child: Column(
-            crossAxisAlignment: .start,
-            mainAxisAlignment: .spaceBetween,
-            children: [
-              Text(
-                token.label,
-                maxLines: 2,
-                overflow: .ellipsis,
-                style: context.theme.typography.labelSmall.emphasized.onSurface
-                    .copyWith(color: token.on),
-              ),
-              Text(
-                hexOfColor(token.color),
-                style: context.theme.typography.labelSmall.onSurface.copyWith(
-                  color: token.on,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+    final fontSize = context.theme.typography.labelSmall.onSurface.fontSize!;
+    // Allow seven hex characters, including '#', plus the tile insets.
+    final minWidth = MediaQuery.textScalerOf(context).scale(fontSize) * 7 + 24;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        var count = columns;
+        while (count > 1 &&
+            constraints.maxWidth < minWidth * count + 6 * (count - 1)) {
+          count ~/= 2;
+        }
+        return Column(
+          spacing: 6,
+          children: [
+            for (var i = 0; i < tokens.length; i += count)
+              IntrinsicHeight(
+                child: Row(
+                  spacing: 6,
+                  crossAxisAlignment: .stretch,
+                  children: [
+                    for (final token in tokens.skip(i).take(count))
+                      Expanded(child: _tile(context, token)),
+                  ],
                 ),
               ),
-            ],
-          ),
+          ],
         );
       },
+    );
+  }
+
+  Widget _tile(BuildContext context, _Token token) {
+    final scheme = context.theme.colors;
+    return Container(
+      padding: const .all(9),
+      decoration: BoxDecoration(
+        color: token.color,
+        borderRadius: AppBorderRadius.smallBorderRadius,
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: .start,
+        mainAxisAlignment: .spaceBetween,
+        spacing: 6,
+        children: [
+          Text(
+            token.label,
+            maxLines: 2,
+            overflow: .ellipsis,
+            style: context.theme.typography.labelSmall.emphasized.onSurface
+                .copyWith(color: token.on),
+          ),
+          Text(
+            hexOfColor(token.color),
+            style: context.theme.typography.labelSmall.onSurface.copyWith(
+              color: token.on,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

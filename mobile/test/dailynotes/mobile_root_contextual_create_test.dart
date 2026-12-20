@@ -34,10 +34,13 @@ import 'package:moodiary_mobile/app/home/mod_month_store.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_mobile/app/router/router.dart';
 import 'package:moodiary_mobile/app/shell/root_shell.dart';
+import 'package:moodiary_preferences/moodiary_preferences.dart'
+    show appSettingsControllerProvider;
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:moodiary_sync/moodiary_sync.dart';
-import 'package:moodiary_theme/moodiary_theme.dart' show ThemeManager;
+import 'package:moodiary_theme/moodiary_theme.dart'
+    show ThemeAccentMode, ThemeManager;
 import 'package:mui/mui.dart';
 
 class _HistoryReads extends ChatRepository {
@@ -251,6 +254,7 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(430, 900),
     bool initDialogs = false,
+    bool watchTheme = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -260,23 +264,29 @@ void main() {
       navigatorKey: GlobalKey<NavigatorState>(),
     );
     addTearDown(router.dispose);
+    Widget app(ThemeData theme) => MaterialApp.router(
+      routerConfig: router,
+      theme: theme,
+      localizationsDelegates: const [
+        af.AppFlowyEditorLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+        GlobalMuiLocalizations.delegate,
+      ],
+      builder: (context, child) => DailyNotesAppTheme(
+        child: initDialogs
+            ? FlutterSmartDialog.init()(context, child!)
+            : child!,
+      ),
+    );
     await tester.pumpWidget(
       ProviderScope(
         child: TranslationProvider(
-          child: MaterialApp.router(
-            routerConfig: router,
-            theme: buildMuiTheme(brightness: Brightness.light),
-            localizationsDelegates: const [
-              af.AppFlowyEditorLocalizations.delegate,
-              ...GlobalMaterialLocalizations.delegates,
-              GlobalMuiLocalizations.delegate,
-            ],
-            builder: (context, child) => DailyNotesAppTheme(
-              child: initDialogs
-                  ? FlutterSmartDialog.init()(context, child!)
-                  : child!,
-            ),
-          ),
+          child: watchTheme
+              ? Consumer(
+                  builder: (_, ref, _) =>
+                      app(ref.watch(appSettingsControllerProvider).lightTheme),
+                )
+              : app(buildMuiTheme(brightness: Brightness.light)),
         ),
       ),
     );
@@ -3790,13 +3800,17 @@ void main() {
     },
   );
 
-  Future<void> openStyles(WidgetTester tester) async {
+  Future<void> openCustomization(WidgetTester tester) async {
     await tester.tap(find.byTooltip(l10n.diary.allCategories));
     await tester.pumpAndSettle();
     final customize = find.text(l10n.dailynotesNavigation.customize);
     await tester.ensureVisible(customize);
     await tester.tap(customize);
     await tester.pumpAndSettle();
+  }
+
+  Future<void> openStyles(WidgetTester tester) async {
+    await openCustomization(tester);
     await tester.tap(find.byKey(const ValueKey('daily-notes-style-menu')));
     await tester.pumpAndSettle();
   }
@@ -3812,6 +3826,83 @@ void main() {
     expect(ThemeStylePreference(getIt<IKVStorage>()).read(), style);
     expect(tester.takeException(), isNull);
   }
+
+  testWidgets(
+    'DN-159/288 drawer accent applies on save and keeps the chosen style',
+    (tester) async {
+      // The test device has no system palette. Build the custom theme normally.
+      const channel = MethodChannel('io.material.plugins/dynamic_color');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      getIt.registerSingleton<FontRepository>(FontRepository(database));
+      getIt.registerSingleton<ThemeManager>(ThemeManager());
+      await mount(tester, watchTheme: true);
+      await openStyles(tester);
+      await tapStyle(tester, DailyNotesStyle.d);
+
+      final palette = find.byType(MSwatchRow);
+      MSwatchRow swatches() => tester.widget<MSwatchRow>(palette);
+      Future<void> openAccent() async {
+        await openCustomization(tester);
+        final entry = find
+            .widgetWithIcon(ListTile, LucideIcons.palette)
+            .hitTestable();
+        final tile = tester.widget<ListTile>(entry);
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text(l10n.app.accentCustomTitle), findsOneWidget);
+        expect((tile.title as Text).data, l10n.app.accentTitle);
+      }
+
+      Future<Color> pick(int index) async {
+        final color = swatches().swatches[index];
+        await tester.tap(
+          find
+              .descendant(of: palette, matching: find.byType(AspectRatio))
+              .at(index),
+        );
+        await tester.pumpAndSettle();
+        expect(swatches().selected, color);
+        return color;
+      }
+
+      await openAccent();
+      final original = MoodiaryKVs.themeAccentColor.get();
+      final picked = await pick(3);
+      expect(picked.toARGB32(), isNot(original));
+      expect(MoodiaryKVs.themeAccentColor.get(), original);
+      await tester.tap(find.widgetWithText(TextButton, l10n.common.save));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(MoodiaryKVs.themeAccentMode.get(), ThemeAccentMode.custom.index);
+      expect(MoodiaryKVs.themeAccentColor.get(), picked.toARGB32());
+      expect(
+        Theme.of(tester.element(find.byType(MNavBar))).colorScheme.primary,
+        resolveColorScheme(Brightness.light, MuiAccent.seeded(picked)).primary,
+      );
+      expect(
+        ThemeStylePreference(getIt<IKVStorage>()).read(),
+        DailyNotesStyle.d,
+      );
+
+      tester.view.physicalSize = const Size(320, 800);
+      await tester.pumpAndSettle();
+      await openAccent();
+      expect(swatches().selected, picked);
+      expect(find.text(hexOfColor(picked)), findsWidgets);
+      final preview = await pick(6);
+      expect(find.text(hexOfColor(preview)), findsWidgets);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await openAccent();
+      expect(swatches().selected, picked);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+    },
+  );
 
   testWidgets(
     'DN-288 drawer style follows task creation, history and reopening by ID',
