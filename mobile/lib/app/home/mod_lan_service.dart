@@ -897,7 +897,13 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <body><main><header><h1>DailyNotes Web</h1><small>W4 · 实时双向简单文本编辑测试版</small></header>
 <section id="pair"><h2>连接手机</h2><p>请在手机 DailyNotes 里确认本次配对。</p>
 <button id="pairButton">请求连接</button><p id="pairState"></p></section>
-<section id="workspace" hidden><p id="conn" role="status">准备建立实时连接…</p><p><a href="/lan-editor/">打开日记与长期记录工作台</a></p><p id="lastSync" class="notice">正在读取手机列表…</p><nav>
+<section id="workspace" hidden><p id="conn" role="status">准备建立实时连接…</p><p><a href="/lan-editor/">打开日记与长期记录工作台</a></p><p id="lastSync" class="notice">正在读取手机列表…</p>
+<div id="diaryLayouts" role="group" aria-label="工作台布局">
+<button type="button" data-layout="columns" aria-pressed="true">三栏</button>
+<button type="button" data-layout="compact" aria-pressed="false">双栏</button>
+<button type="button" data-layout="focus" aria-pressed="false">专注</button>
+</div>
+<div id="diaryDesk" data-layout="columns"><nav>
 <button data-view="diaries">普通日记</button><button data-view="months">长期记录（只读）</button>
 <button id="toggleAppendTime" hidden>隐藏追加时间</button></nav>
 <section id="editZone"><h2 id="editHeading">新建普通日记</h2>
@@ -909,7 +915,7 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <button type="button" id="retryPreview" hidden>重试读取当前日记</button>
 <button type="button" id="reloadConflict" hidden>重新读取手机版本</button>
 <span id="editStatus" class="notice" role="status">新建或选择普通日记编辑</span></div></section>
-<div id="records"></div><p class="notice">W4：简单无格式文本可安全新建和编辑；含图片、格式或其它节点的旧日记保持只读。完整 Tiptap 与图片上传尚未开放。</p></section>
+<div id="records"></div></div><p class="notice">W4：简单无格式文本可安全新建和编辑；含图片、格式或其它节点的旧日记保持只读。完整 Tiptap 与图片上传尚未开放。</p></section>
 <p class="notice">仅在可信私人局域网使用。HTTP 无传输加密，不能防止同网段流量窃听或篡改。</p></main>
 <script src="/app.js" defer></script></body></html>''';
 
@@ -918,7 +924,26 @@ const _css = '''*{box-sizing:border-box}body{margin:0;background:#f6f7f8;color:#
 .entry time:not([hidden]) + .preview-day{display:none}
 #workspace:not(:has(#records button[aria-current=true]:not([inert]))) #locateDiary{display:none}
 button.entry{display:block;width:100%;margin:0;border-width:0 0 1px;border-radius:0;text-align:start;color:inherit;overflow-wrap:anywhere}
-button.entry span{display:block;white-space:pre-wrap;margin:1em 0;color:#3c4b58}''';
+button.entry span{display:block;white-space:pre-wrap;margin:1em 0;color:#3c4b58}
+#diaryLayouts{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:14px}
+#diaryLayouts button{padding:8px 14px;margin:0}
+#diaryLayouts [aria-pressed=true]{background:#204c74;color:white;border-color:#204c74}
+#workspace:has(#editZone[hidden]) #diaryLayouts,
+#diaryDesk[data-layout=focus]:has(#editZone:not([hidden])) > :is(nav,#records){display:none}
+#records button.entry[aria-current=true]{background:#edf5ff;box-shadow:inset 3px 0 #204c74}
+#diaryDesk > *{min-width:0}
+@media(min-width:960px){
+ main:has(#workspace:not([hidden]) #editZone:not([hidden])){max-width:1440px}
+ #diaryDesk:has(#editZone:not([hidden])){display:grid;align-items:start;gap:14px;
+  grid-template:"nav list editor" auto / 160px minmax(220px,27%) minmax(0,1fr)}
+ #diaryDesk[data-layout=compact]:has(#editZone:not([hidden])){
+  grid-template:"nav editor" auto "list editor" 1fr / minmax(260px,30%) minmax(0,1fr)}
+ #diaryDesk[data-layout=focus]:has(#editZone:not([hidden])){grid-template:"editor" auto / minmax(0,1fr)}
+ #diaryDesk:has(#editZone:not([hidden])) nav{grid-area:nav;margin:0}
+ #diaryDesk:has(#editZone:not([hidden])) #records{grid-area:list}
+ #editZone{grid-area:editor;margin:0;overflow-wrap:anywhere}
+ #editHeading{margin-top:0}
+}''';
 
 const _script = r'''(() => {
 const q = id => document.getElementById(id);
@@ -1041,9 +1066,22 @@ function validDiary(d,id){
   typeof d.revision==='string' && /^[0-9a-f]{64}$/.test(d.revision) &&
   typeof d.title==='string' && typeof d.text==='string' && typeof d.editable==='boolean';
 }
+// Keep the live fields, draft and pending request bound across layout changes.
+const diaryDesk=q('diaryDesk'), layoutButtons=q('diaryLayouts').querySelectorAll('button');
+function setDiaryLayout(layout){
+ diaryDesk.dataset.layout=layout;
+ for(const button of layoutButtons)button.setAttribute('aria-pressed',String(button.dataset.layout===layout));
+}
+for(const button of layoutButtons){
+ button.addEventListener('mousedown',event=>{
+  if(document.activeElement===editTitle || document.activeElement===editText)event.preventDefault();
+ });
+ button.addEventListener('click',()=>setDiaryLayout(button.dataset.layout));
+}
 q('locateDiary').addEventListener('click',()=>{
  const row=records.querySelector('button[aria-current=true]:not([inert])');
  if(!row || row.dataset.diaryId!==openedId)return;
+ if(diaryDesk.dataset.layout==='focus')setDiaryLayout('compact');
  row.focus({preventScroll:true});
  row.scrollIntoView({block:'start'});
 });
@@ -1257,9 +1295,11 @@ async function openEntry(id,discardConfirmed=false,source=null){
   }
   bindDiary(d);
   // A live refresh can replace the focused button while its detail is loading.
-  const focused=document.activeElement;
+  // In side-by-side layouts the first row can be in view while the
+  // beginning or end of the editor is still off screen.
+  const focused=document.activeElement, box=editText.getBoundingClientRect();
   if(source && records.contains(focused) && focused.dataset.diaryId===id &&
-     editText.getBoundingClientRect().bottom<=0){
+     (box.top<0 || box.bottom>innerHeight)){
     const heading=q('editHeading');
     heading.tabIndex=-1;
     heading.focus({preventScroll:true});

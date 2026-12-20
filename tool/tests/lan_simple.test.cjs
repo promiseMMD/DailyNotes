@@ -2150,6 +2150,71 @@ test('DN-184/DN-187: a failed manual refresh at a distant diary offers keyboard 
   assert.deepEqual(reads,['/api/diaries/entry-197'])
 })
 
+test('DN-329: simple diary layouts share the selected draft, selection and pending phone save', async t => {
+  const diaries = ['first','second'].map(id => ({id,title:'同名',preview:'摘要',date:'2027-01-01'}))
+  const reads = [], writes = []
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const page = await fixture(t, {
+    diaries,
+    async handle(route, req, path) {
+      if (!path.startsWith('/api/diaries/')) return false
+      const id = path.split('/').pop()
+      if (req.method() === 'GET') {
+        reads.push(id)
+        await route.fulfill({json:{id,title:'同名',text:'原文',revision:'a'.repeat(64),editable:true}})
+      } else if (req.method() === 'PUT') {
+        const data = req.postDataJSON()
+        writes.push({id,...data})
+        await gate
+        await route.fulfill({json:{id,...data,revision:'b'.repeat(64),editable:true}})
+      } else return false
+      return true
+    },
+  })
+  const nav = page.locator('nav'), list = page.locator('#records'), editor = page.locator('#editZone')
+  const row = list.locator('[data-diary-id="second"]')
+  await row.waitFor()
+  const layouts = page.getByRole('group',{name:'工作台布局'})
+  const mode = label => layouts.getByRole('button',{name:label})
+  assert.equal(await layouts.count(), 1)
+  assert.equal(await mode('三栏').getAttribute('aria-pressed'), 'true')
+  const left = async el => (await el.boundingBox()).x
+  assert.ok(await left(nav) < await left(list) && await left(list) < await left(editor))
+  await mode('双栏').press('Enter')
+  assert.equal(await left(nav), await left(list))
+  assert.ok(await left(list) < await left(editor))
+  await row.click()
+  const body = page.locator('#editText'), status = page.locator('#editStatus')
+  await page.waitForFunction(() => document.querySelector('#editText').value === '原文')
+  const original = await body.elementHandle()
+  const text = '原文追加\n选中'
+  await body.fill(text)
+  await page.keyboard.press('Shift+ArrowLeft')
+  await page.keyboard.press('Shift+ArrowLeft')
+  await mode('专注').click()
+  assert.ok(await nav.isHidden() && await list.isHidden())
+  assert.ok(await original.evaluate(el => el === document.activeElement))
+  assert.equal(await body.evaluate(el => el.value.slice(el.selectionStart,el.selectionEnd)), '选中')
+  assert.match(await status.innerText(), /未保存/)
+  assert.deepEqual(writes, [])
+  const sending = page.waitForRequest(req => req.method() === 'PUT')
+  await page.locator('#saveEntry').click()
+  await sending
+  await mode('三栏').click()
+  assert.ok(await original.evaluate(el => el === document.querySelector('#editText')))
+  assert.equal(await body.inputValue(), text)
+  assert.match(await status.innerText(), /正在保存/)
+  release()
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  await mode('专注').click()
+  await page.locator('#locateDiary').press('Enter')
+  assert.ok(await row.evaluate(el => el === document.activeElement))
+  assert.equal(await mode('双栏').getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(reads, ['second'])
+  assert.deepEqual(writes, [{id:'second',title:'同名',text,revision:'a'.repeat(64)}])
+})
+
 test('DN-184: open a distant diary into view and return without stealing focus on late reads', async t => {
   const diaries = Array.from({length:200}, (_, i) => ({
     id:'entry-'+i, title:'同名', preview:'相同摘要', date:'2027-01-01',
