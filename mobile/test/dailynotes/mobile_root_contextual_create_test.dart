@@ -24,6 +24,9 @@ import 'package:moodiary_mobile/app/dailynotes/todos/task_groups.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todo_completion_history_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todo_editor_page.dart';
 import 'package:moodiary_mobile/app/home/long_record_identity.dart';
+import 'package:moodiary_mobile/app/home/mod_month_native.dart';
+import 'package:moodiary_mobile/app/home/mod_month_page.dart';
+import 'package:moodiary_mobile/app/home/mod_month_store.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_mobile/app/router/router.dart';
 import 'package:moodiary_mobile/app/shell/root_shell.dart';
@@ -3232,6 +3235,155 @@ void main() {
         (remaining.id, remaining.title, remaining.content),
         (original.id, original.title, original.content),
       );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'DN-266 read the same topic revisions from home and archive without unarchiving',
+    (tester) async {
+      final native = ModNativeMonthRepository(
+        store: ModMonthStore(database),
+        diaries: diaries,
+      );
+      Diary topic() =>
+          Diary.empty(type: DiaryType.tiptap)
+              .copyWith(title: '散步', tags: [longRecordTopicTag]);
+      final original = topic();
+      final other = topic();
+      final day = DateTime(2026, 11, 7, 12);
+      Future<void> revision(
+        Diary owner,
+        String id,
+        String body, {
+        String? parent,
+      }) async {
+        final document = af.Document(
+          root: af.pageNode(children: [af.paragraphNode(text: body)]),
+        );
+        final content = DailyNotesDocumentEnvelope.encode(document);
+        document.dispose();
+        await native.commit(
+          ModMonthMutation(
+            operationId: 'op-$id',
+            revisionId: id,
+            parentRevisionId: parent,
+            topicId: owner.id,
+            blockId: 'walk-${owner.id}',
+            monthKey: modMonthKey(day),
+            dayKey: modDayKey(day),
+            occurredAtMs: day.millisecondsSinceEpoch,
+            kind: 'entry',
+            tiptapJson: content,
+          ),
+        );
+      }
+
+      await tester.runAsync(() async {
+        await diaries.insertDiaries([original, other], index: .skip);
+        await revision(original, 'early-revision', '清晨经过北桥');
+        await revision(
+          original,
+          'latest-revision',
+          '傍晚经过北桥',
+          parent: 'early-revision',
+        );
+        await revision(other, 'foreign-revision', '经过南桥');
+      });
+      await mount(tester);
+      final nav = l10n.dailynotesNavigation;
+      final menu = find.byKey(const ValueKey('long-record-document-actions'));
+      final history = find.widgetWithText(
+        SimpleDialogOption,
+        l10n.month.revisionHistory,
+      );
+      Finder row(Diary topic, String view) =>
+          find.byKey(ValueKey('long-record-${topic.id}-$view'));
+      Future<void> waitFor(Finder target) async {
+        for (var i = 0; i < 60 && target.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(target, findsOneWidget);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> back() async {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+
+      Future<int> writes() async =>
+          (await database
+                  .customSelect('SELECT total_changes() AS n')
+                  .getSingle())
+              .read<int>('n');
+      Future<void> checkHistory({required bool archived}) async {
+        await waitFor(menu);
+        final detail = tester.widget<ModMonthPage>(find.byType(ModMonthPage));
+        expect(detail.topicId, original.id);
+        final store = detail.archiveStore!;
+        expect(store.isLongRecordArchived(original.id), archived);
+        final before = await writes();
+        await tap(menu);
+        expect(
+          find.text(
+            archived
+                ? l10n.dailynotes.unarchiveNote
+                : l10n.dailynotes.archiveNote,
+          ),
+          findsOneWidget,
+        );
+        expect(history, findsOneWidget);
+        await tap(history);
+        final first = find.byKey(const ValueKey('early-revision'));
+        await waitFor(first);
+        expect(find.byKey(const ValueKey('latest-revision')), findsOneWidget);
+        expect(find.byKey(const ValueKey('foreign-revision')), findsNothing);
+        await tap(first);
+        await waitFor(find.text('清晨经过北桥'));
+        expect(find.text('傍晚经过北桥'), findsNothing);
+        expect(
+          tester.widget<EditableText>(find.byType(EditableText)).readOnly,
+          isTrue,
+        );
+        await back();
+        await back();
+        expect(
+          tester.widget<ModMonthPage>(find.byType(ModMonthPage)).topicId,
+          original.id,
+        );
+        expect(store.isLongRecordArchived(original.id), archived);
+        expect(await writes(), before);
+      }
+
+      await waitFor(row(original, 'home'));
+      await tap(row(original, 'home'));
+      await checkHistory(archived: false);
+      await tap(menu);
+      await tap(find.byKey(const ValueKey('long-record-document-archive')));
+      await waitFor(find.text(l10n.dailynotes.archiveSucceeded));
+      await back();
+      expect(row(original, 'home'), findsNothing);
+      expect(row(other, 'home'), findsOneWidget);
+
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(nav.archive));
+      await tap(find.widgetWithText(Tab, nav.archiveLongRecords));
+      await waitFor(row(original, 'all'));
+      expect(row(other, 'all'), findsNothing);
+      await tap(row(original, 'all'));
+      await checkHistory(archived: true);
+      await back();
+      expect(row(original, 'all'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     },
