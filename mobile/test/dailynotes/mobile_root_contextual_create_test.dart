@@ -1088,6 +1088,102 @@ void main() {
     },
   );
 
+  testWidgets('DN-164 rebuild updates the active filtered diary search', (
+    tester,
+  ) async {
+    MoodiaryKVs.searchIndexBackfilled.set(false);
+    final year = DateTime.now().year;
+    final doc = af.Document(
+      root: af.pageNode(children: [af.paragraphNode(text: '苹果 观察')]),
+    );
+    final content = DailyNotesDocumentEnvelope.encode(doc);
+    doc.dispose();
+    Diary entry(String title, int year) => Diary.create(
+      title: title,
+      content: content,
+      contentText: '苹果 观察',
+      imageName: [],
+      audioName: [],
+      videoName: [],
+      tags: [],
+      type: .tiptap,
+    ).copyWith(time: DateTime(year, 1, 1));
+    final missing = entry('果园笔记', year);
+    final excluded = entry('去年笔记', year - 1);
+    final recent = entry('采摘计划', year);
+    await tester.runAsync(() async {
+      await diaries.insertDiaries([missing, excluded], index: .skip);
+      // Simulate pre-backfill rows in this in-memory FTS index only.
+      await database.customStatement(
+        "INSERT INTO diary_fts(diary_fts) VALUES('delete-all')",
+      );
+      await diaries.insertDiaries([recent], index: .skip);
+    });
+    await mount(tester);
+    Future<void> waitUntil(bool Function() ready) async {
+      for (var i = 0; i < 70 && !ready(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(ready(), isTrue);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> waitFor(Finder target) async {
+      await waitUntil(() => target.evaluate().isNotEmpty);
+      expect(target, findsOneWidget);
+    }
+
+    final labels = l10n.diary;
+    final search = find.byTooltip(labels.search);
+    expect(
+      tester.getCenter(find.byTooltip('常用日记与长期记录')).dx,
+      lessThan(tester.getCenter(search).dx),
+    );
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(labels.rangeAll));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(labels.rangeThisYear).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '苹果');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await waitFor(find.text(labels.searchResult(count: 1)));
+    Finder result(Diary diary) => find.text(diary.title, findRichText: true);
+    expect(result(recent), findsOneWidget);
+    expect(result(missing), findsNothing);
+    await tester.tap(find.widgetWithText(TextButton, labels.searchReindex));
+    await waitUntil(() => MoodiaryKVs.searchIndexBackfilled.get() == true);
+    final hits = await tester.runAsync(
+      () => diaries.searchDiaries(query: '苹果', start: DateTime(year)),
+    );
+    expect(
+      hits!.map((hit) => hit.diary.id),
+      unorderedEquals([recent.id, missing.id]),
+    );
+    final count = find.text(labels.searchResult(count: 2));
+    await waitFor(count);
+    expect(find.text(labels.searchReindexHint), findsNothing);
+    expect(find.text(labels.rangeThisYear), findsOneWidget);
+    expect(result(recent), findsOneWidget);
+    expect(result(excluded), findsNothing);
+    await tester.tap(result(missing));
+    final page = find.byType(RichDiaryPage);
+    await waitFor(page);
+    expect(tester.widget<RichDiaryPage>(page).diary?.id, missing.id);
+    await tester.tap(find.byTooltip(l10n.common.close));
+    await tester.pumpAndSettle();
+    await waitFor(count);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '苹果',
+    );
+    expect(result(missing), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('diary search drops a saved non-match and keeps its date filter', (
     tester,
   ) async {

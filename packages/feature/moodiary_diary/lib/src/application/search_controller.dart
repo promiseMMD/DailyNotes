@@ -125,8 +125,9 @@ class DiarySearchController extends _$DiarySearchController {
     }
   }
 
-  Future<void> refreshIfStale() async {
-    if (!_stale || state.query.isEmpty) return;
+  Future<void> refreshIfStale({bool indexRebuilt = false}) async {
+    // A successful FTS rebuild changes matches without editing any diary.
+    if ((!_stale && !indexRebuilt) || state.query.isEmpty) return;
     // FTS decides membership, ranking and snippets. Keep the loaded range
     // instead of dropping a reader on a later page back to the first page.
     final loaded = state.results.length;

@@ -128,7 +128,13 @@ class _DiarySearchPageState extends ConsumerState<DiarySearchPage> with RouteAwa
         top: false,
         child: Column(
           children: [
-            const _SearchIndexBanner(),
+            _SearchIndexBanner(
+              onRebuilt: () {
+                if (_debounce?.isActive != true) {
+                  unawaited(_controller.refreshIfStale(indexRebuilt: true));
+                }
+              },
+            ),
             _buildFilterBar(context, state),
             Expanded(
               child: AnimatedSwitcher(
@@ -464,7 +470,9 @@ class _DiarySearchPageState extends ConsumerState<DiarySearchPage> with RouteAwa
 }
 
 class _SearchIndexBanner extends StatefulWidget {
-  const _SearchIndexBanner();
+  const _SearchIndexBanner({required this.onRebuilt});
+
+  final VoidCallback onRebuilt;
 
   @override
   State<_SearchIndexBanner> createState() => _SearchIndexBannerState();
@@ -480,7 +488,9 @@ class _SearchIndexBannerState extends State<_SearchIndexBanner> {
     } catch (e, s) {
       logger.e('搜索索引重建失败', error: e, stackTrace: s);
       if (mounted) setState(() => _rebuilding = false);
+      return;
     }
+    if (mounted) widget.onRebuilt();
   }
 
   @override
