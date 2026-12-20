@@ -190,9 +190,32 @@ class ModNativeMonthRepository {
     );
   });
 
+  /// Use the saved revision's month, not its edit timestamp or today's head.
+  Future<List<String>> historyMonths(String topicId) =>
+      store.db.transaction(() async {
+        await _topic(topicId);
+        final rows = await store.db.customSelect(
+          '''
+          SELECT DISTINCT r.month_key
+          FROM mod_month_blocks b
+          JOIN mod_month_revisions r ON r.block_id = b.block_id
+          WHERE b.topic_id = ?
+          ORDER BY r.month_key DESC
+          ''',
+          variables: [Variable.withString(topicId)],
+        ).get();
+        final months = rows.map((row) => row.read<String>('month_key')).toList();
+        if (months.any((month) => !modValidArchiveDay('$month-01'))) {
+          throw const ModMonthStoreException('invalid_month');
+        }
+        return months;
+      });
+
   /// Reads saved revision metadata. The body is loaded only on selection.
   Future<List<ModTopicRevision>> listTopicHistory(String topicId, {
     required int limit,
+    String? monthKey,
+    String? blockId,
   }) => store.db.transaction(() async {
     await _topic(topicId);
     final rows = await store.db.customSelect(
@@ -207,10 +230,17 @@ class ModNativeMonthRepository {
       LEFT JOIN mod_month_heads h
         ON h.block_id = b.block_id AND h.revision_id = r.revision_id
       WHERE b.topic_id = ?
+        ${monthKey == null ? '' : 'AND r.month_key = ?'}
+        ${blockId == null ? '' : 'AND b.block_id = ?'}
       ORDER BY r.edited_at_ms DESC, r.revision_id DESC
       LIMIT ?
       """,
-      variables: [Variable.withString(topicId), Variable.withInt(limit)],
+      variables: [
+        Variable.withString(topicId),
+        if (monthKey != null) Variable.withString(monthKey),
+        if (blockId != null) Variable.withString(blockId),
+        Variable.withInt(limit),
+      ],
     ).get();
     return [
       for (final row in rows)

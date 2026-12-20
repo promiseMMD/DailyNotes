@@ -1718,6 +1718,10 @@ class _Translations$month$en extends Translations$month$zh {
 	@override String get keepEditing => 'Stay here';
 	@override String get discard => 'Confirm leaving';
 	@override String get revisionHistory => 'Version history';
+	@override String get revisionMonth => 'Find by record month';
+	@override String get revisionBlock => 'View all versions of this item';
+	@override String get revisionBlockTitle => 'Item history';
+	@override String get revisionOrigin => 'Previously viewed version';
 	@override String get revisionScope => 'Saved local revisions for native entries and monthly summaries. Legacy entries have no browsable revision history.';
 	@override String get revisionEmpty => 'No saved revisions.';
 	@override String get revisionLoadMore => 'Load earlier versions';

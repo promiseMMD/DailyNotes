@@ -15,11 +15,15 @@ class LongRecordHistoryPage extends StatefulWidget {
     required this.topic,
     required this.repository,
     this.topicCode,
-  });
+    this.monthKey,
+    this.source,
+  }) : assert(monthKey == null || source == null);
 
   final Diary topic;
   final ModNativeMonthRepository repository;
   final String? topicCode;
+  final String? monthKey;
+  final ModTopicRevision? source;
 
   @override
   State<LongRecordHistoryPage> createState() => _LongRecordHistoryPageState();
@@ -28,10 +32,60 @@ class LongRecordHistoryPage extends StatefulWidget {
 class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
   static const _pageSize = 50;
   int _limit = _pageSize;
+  bool _picking = false;
   late Future<List<ModTopicRevision>> _history = _load();
 
-  Future<List<ModTopicRevision>> _load() =>
-      widget.repository.listTopicHistory(widget.topic.id, limit: _limit + 1);
+  Future<List<ModTopicRevision>> _load() => widget.repository.listTopicHistory(
+    widget.topic.id,
+    limit: _limit + 1,
+    monthKey: widget.monthKey,
+    blockId: widget.source?.blockId,
+  );
+
+  // A separate route keeps the caller's loaded pages and scroll position.
+  LongRecordHistoryPage _filtered({String? month, ModTopicRevision? source}) =>
+      LongRecordHistoryPage(
+        topic: widget.topic,
+        repository: widget.repository,
+        topicCode: widget.topicCode,
+        monthKey: month,
+        source: source,
+      );
+
+  Future<void> _pickMonth() async {
+    if (_picking) return;
+    setState(() => _picking = true);
+    final route = ModalRoute.of(context);
+    final List<String> months;
+    try {
+      months = await widget.repository.historyMonths(widget.topic.id);
+    } catch (_) {
+      if (mounted && route?.isCurrent == true) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(context.l10n.common.loadFailed)));
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+    if (!mounted || route?.isCurrent != true) return;
+    if (months.isEmpty) {
+      _reload();
+      return;
+    }
+    final picked = await MSheet.picker<String>(
+      context,
+      title: context.l10n.month.revisionMonth,
+      options: [
+        for (final month in months) MSheetOption(value: month, label: month),
+      ],
+    );
+    if (picked == null || !mounted || route?.isCurrent != true) return;
+    await Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute(builder: (_) => _filtered(month: picked)));
+  }
 
   void _reload({bool more = false}) {
     setState(() {
@@ -59,7 +113,26 @@ class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
     final code = widget.topicCode;
     final label = code == null ? name : '$name · #$code';
     return Scaffold(
-      appBar: AppBar(title: Text(text.revisionHistory)),
+      appBar: AppBar(
+        title: Text(
+          widget.source == null
+              ? text.revisionHistory
+              : text.revisionBlockTitle,
+        ),
+        actions: [
+          if (widget.monthKey == null && widget.source == null)
+            IconButton(
+              tooltip: text.revisionMonth,
+              icon: _picking
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(LucideIcons.calendarDays),
+              onPressed: _picking ? null : _pickMonth,
+            ),
+        ],
+      ),
       body: FutureBuilder<List<ModTopicRevision>>(
         future: _history,
         builder: (context, snapshot) {
@@ -72,7 +145,11 @@ class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
             itemBuilder: (context, index) {
               if (index == 0) {
                 return ListTile(
-                  title: Text(label),
+                  title: Text(
+                    widget.monthKey == null
+                        ? label
+                        : '$label · ${widget.monthKey}',
+                  ),
                   subtitle: Text(text.revisionScope),
                 );
               }
@@ -114,6 +191,8 @@ class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
                 subtitle: Text(
                   [
                     _revisionTime(revision),
+                    if (revision.revisionId == widget.source?.revisionId)
+                      text.revisionOrigin,
                     if (revision.current) text.revisionCurrent,
                     if (revision.deleted) context.l10n.diary.recycleTitle,
                   ].join(' · '),
@@ -124,6 +203,9 @@ class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
                     builder: (_) => _VersionPage(
                       title: '$title · $date',
                       topicLabel: label,
+                      historyBuilder: widget.source == null
+                          ? (_) => _filtered(source: revision)
+                          : null,
                       load: () => widget.repository.readTopicRevision(
                         widget.topic.id,
                         revision,
@@ -144,11 +226,13 @@ class _VersionPage extends StatefulWidget {
   const _VersionPage({
     required this.title,
     required this.topicLabel,
+    required this.historyBuilder,
     required this.load,
   });
 
   final String title;
   final String topicLabel;
+  final WidgetBuilder? historyBuilder;
   final Future<ModStoredBlock> Function() load;
 
   @override
@@ -201,6 +285,17 @@ class _VersionPageState extends State<_VersionPage> {
               ),
               const SizedBox(height: 8),
               Text(text.month.revisionPreviewScope),
+              if (widget.historyBuilder case final builder?)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    icon: const Icon(LucideIcons.history),
+                    label: Text(text.month.revisionBlock),
+                    onPressed: () =>
+                        Navigator.of(context)
+                            .push<void>(MaterialPageRoute(builder: builder)),
+                  ),
+                ),
               const SizedBox(height: 12),
               SelectableText(body.isEmpty ? text.month.empty : body),
             ],

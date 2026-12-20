@@ -4796,6 +4796,18 @@ class Translations$month$zh {
 	/// zh: '历史版本'
 	String get revisionHistory => '历史版本';
 
+	/// zh: '按记录月份查找'
+	String get revisionMonth => '按记录月份查找';
+
+	/// zh: '查看此条目的全部版本'
+	String get revisionBlock => '查看此条目的全部版本';
+
+	/// zh: '此条目的历史版本'
+	String get revisionBlockTitle => '此条目的历史版本';
+
+	/// zh: '刚才查看的版本'
+	String get revisionOrigin => '刚才查看的版本';
+
 	/// zh: '本页显示本机原生追加及月度总结的已保存修订。旧格式追加无可浏览的修订历史。'
 	String get revisionScope => '本页显示本机原生追加及月度总结的已保存修订。旧格式追加无可浏览的修订历史。';
 

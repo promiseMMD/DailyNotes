@@ -13,9 +13,7 @@ import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
 
 void main() {
-  testWidgets('long record menu opens the exact saved revision read-only', (
-    tester,
-  ) async {
+  Future<void> openHistory(WidgetTester tester, {bool filter = false}) async {
     await LocaleSettings.setLocale(AppLocale.zh);
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     final diaries = DiaryRepository(db);
@@ -44,16 +42,18 @@ void main() {
       required String topicId,
       String blockId = topicBlock,
       String? parent,
+      String month = '2026-11',
     }) => ModMonthMutation(
       operationId: 'operation-$id',
       revisionId: id,
       blockId: blockId,
       topicId: topicId,
-      monthKey: '2026-11',
+      monthKey: month,
       kind: 'entry',
       parentRevisionId: parent,
-      dayKey: '2026-11-07',
-      occurredAtMs: 1794038400000,
+      dayKey: '$month-07',
+      occurredAtMs: DateTime.parse('$month-07T12:00:00Z')
+          .millisecondsSinceEpoch,
       tiptapJson: document(text),
     );
 
@@ -77,6 +77,7 @@ void main() {
           'Other topic content',
           topicId: other.id,
           blockId: 'foreign-append',
+          month: '2026-10',
         ),
       );
       final history = await native.listTopicHistory(selected.id, limit: 2);
@@ -90,6 +91,29 @@ void main() {
         native.readTopicRevision(other.id, history.last),
         throwsA(isA<ModMonthStoreException>()),
       );
+      if (filter) {
+        // A different append on the same day and a whole page of later saves.
+        await native.commit(
+          version(
+            'sibling-revision',
+            'Another entry',
+            topicId: selected.id,
+            blockId: 'sibling-block',
+          ),
+        );
+        clock = DateTime.utc(2027, 1, 1);
+        for (var i = 0; i < 50; i++) {
+          await native.commit(
+            version(
+              'later-save-$i',
+              'December $i',
+              topicId: selected.id,
+              blockId: 'later-block-$i',
+              month: '2026-12',
+            ),
+          );
+        }
+      }
       await tester.pumpWidget(
         TranslationProvider(
           child: MaterialApp(
@@ -134,6 +158,76 @@ void main() {
       await waitForPage();
     });
     expect(find.byKey(const ValueKey('foreign-revision')), findsNothing);
+    if (filter) {
+      Finder revision(String id) => find.byKey(ValueKey(id));
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+
+      expect(revision('first-revision'), findsNothing);
+      final picker = find.byTooltip('按记录月份查找');
+      expect(picker, findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(picker);
+        for (
+          var i = 0;
+          i < 60 && find.text('2026-11').evaluate().isEmpty;
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await tester.pumpAndSettle();
+      });
+      expect(find.text('2026-10'), findsNothing);
+      expect(find.text('2026-12'), findsOneWidget);
+      expect(find.text('2027-01'), findsNothing);
+      await tester.runAsync(() async {
+        await tester.tap(find.text('2026-11'));
+        await waitForPage();
+      });
+      expect(revision('sibling-revision'), findsOneWidget);
+      expect(revision('first-revision'), findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(revision('first-revision'));
+        await waitForPage();
+      });
+      expect(find.text('Older saved content'), findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(find.text('查看此条目的全部版本'));
+        await waitForPage();
+      });
+      expect(revision('sibling-revision'), findsNothing);
+      expect(find.textContaining(l10n.month.revisionOrigin), findsOneWidget);
+      expect(revision('first-revision'), findsOneWidget);
+      expect(revision('latest-revision'), findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(revision('latest-revision'));
+        await waitForPage();
+      });
+      expect(find.text('Newer saved content'), findsOneWidget);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).readOnly,
+        isTrue,
+      );
+      expect(find.text('查看此条目的全部版本'), findsNothing);
+      await back();
+      await back();
+      expect(find.text('Older saved content'), findsOneWidget);
+      await back();
+      expect(revision('sibling-revision'), findsOneWidget);
+      await back();
+      expect(picker, findsOneWidget);
+      expect(revision('first-revision'), findsNothing);
+      await tester.runAsync(() async {
+        expect(
+          await native.listTopicHistory(selected.id, limit: 60),
+          hasLength(53),
+        );
+      });
+      return;
+    }
     expect(find.textContaining(l10n.month.revisionCurrent), findsOneWidget);
 
     await tester.runAsync(() async {
@@ -155,5 +249,14 @@ void main() {
         hasLength(2),
       );
     });
-  });
+  }
+
+  testWidgets(
+    'long record menu opens the exact saved revision read-only',
+    (tester) => openHistory(tester),
+  );
+  testWidgets(
+    'DN-251 find older revisions by record month and original block',
+    (tester) => openHistory(tester, filter: true),
+  );
 }
