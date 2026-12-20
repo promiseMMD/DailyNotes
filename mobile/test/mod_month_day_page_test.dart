@@ -177,7 +177,7 @@ void main(){
       'Plan\nOne\nTwo', 'Notes\n• East\n• West', 'Readable',
     ]);
     for (final entry in entries.take(2)) {
-      final span = entry.textSpan! as TextSpan;
+      final span = entry.textSpan!;
       expect(span.children!.first.style?.fontWeight, FontWeight.bold);
     }
     final original = find.text(l10n.month.openOriginalMonth);
@@ -192,6 +192,67 @@ void main(){
     expect(repository.attempts, isEmpty);
     expect(repository.blocks, before);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('DN-016 year to quarter keeps checklist states in read-only text', (
+    tester,
+  ) async {
+    final date = DateTime.now();
+    final month = modMonthKey(date);
+    final time = date.millisecondsSinceEpoch;
+    final raw = DailyNotesDocumentEnvelope.encode(
+      af.Document(
+        root: af.pageNode(children: [
+          af.paragraphNode(text: '每日观察'),
+          af.todoListNode(checked: true, text: '记录水温'),
+          af.todoListNode(checked: false, text: '记录水温'),
+          af.paragraphNode(text: '下次继续'),
+        ]),
+      ),
+    );
+    repository.blocks
+      ..clear()
+      ..['checklist'] = ModStoredBlock(
+        blockId: 'checklist',
+        revisionId: 'rev-checklist',
+        parentRevisionId: null,
+        topicId: topic,
+        monthKey: month,
+        kind: 'entry',
+        dayKey: modDayKey(date),
+        occurredAtMs: time,
+        createdAtMs: time,
+        editedAtMs: time,
+        tiptapJson: raw,
+        deleted: false,
+      );
+    await mount(tester, day: null);
+    await tester.tap(find.byKey(const ValueKey('long-record-reading-scale')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.month.yearView));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(month).hitTestable());
+    await tester.pumpAndSettle();
+
+    final body = find.descendant(
+      of: find.byKey(ValueKey('long-record-period-month-$month')),
+      matching: find.byType(SelectableText),
+    );
+    String displayed() {
+      final text = tester.widget<SelectableText>(body);
+      return text.textSpan?.toPlainText() ?? text.data!;
+    }
+
+    const expected = '每日观察\n[x] 记录水温\n[ ] 记录水温\n下次继续';
+    expect(find.text(modDayKey(date)), findsOneWidget);
+    expect(displayed(), expected);
+    await tester.tap(body);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(l10n.month.hideEntryTimes));
+    await tester.pumpAndSettle();
+    expect(displayed(), expected);
+    expect(repository.attempts, isEmpty);
+    expect(repository.blocks.values.single.tiptapJson, raw);
   });
 
   testWidgets('entry times are view-only and independent across month and day', (tester) async {

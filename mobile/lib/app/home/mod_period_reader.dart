@@ -325,11 +325,11 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
 Widget _readingBody(String raw) {
   final spans = <TextSpan>[];
   var structured = false;
-  void line(String text, {bool heading = false, bool bullet = false}) {
+  void line(String text, {bool heading = false, String prefix = ''}) {
     if (spans.isNotEmpty) spans.add(const TextSpan(text: '\n'));
-    if (heading || bullet) structured = true;
+    if (heading || prefix.isNotEmpty) structured = true;
     spans.add(TextSpan(
-      text: bullet ? '• $text' : text,
+      text: '$prefix$text',
       style: heading ? const TextStyle(fontWeight: FontWeight.bold) : null,
     ));
   }
@@ -339,10 +339,21 @@ Widget _readingBody(String raw) {
       void visit(af.Node node) {
         final delta = node.delta;
         if (delta != null) {
+          // Keep checklist state selectable without adding an editable control.
+          final prefix = switch (node.type) {
+            af.BulletedListBlockKeys.type => '• ',
+            af.TodoListBlockKeys.type =>
+              switch (node.attributes[af.TodoListBlockKeys.checked]) {
+                true => '[x] ',
+                false => '[ ] ',
+                _ => '',
+              },
+            _ => '',
+          };
           line(
             delta.toPlainText(),
             heading: node.type == af.HeadingBlockKeys.type,
-            bullet: node.type == af.BulletedListBlockKeys.type,
+            prefix: prefix,
           );
         }
         for (final child in node.children) {
