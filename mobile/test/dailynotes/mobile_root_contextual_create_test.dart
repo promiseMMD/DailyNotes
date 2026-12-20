@@ -17,6 +17,7 @@ import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/dailynotes/diary/rich_diary_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_style_theme.dart';
+import 'package:moodiary_mobile/app/dailynotes/navigation/recent_visits.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/theme_style_preference.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/rich_note_editor_page.dart';
@@ -3427,6 +3428,97 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  for (final kind in [RecentRecordKind.note, RecentRecordKind.task]) {
+    testWidgets(
+      'DN-174 recent ${kind.name} rechecks the original after another store removes it',
+      (tester) async {
+        final writer = DailyNotesStore(database);
+        addTearDown(writer.dispose);
+        await writer.open();
+        final history = RecentVisits(getIt<IKVStorage>());
+        final at = DateTime(2026, 5, 12, 10);
+        final isNote = kind == RecentRecordKind.note;
+        Future<String> create(String body) async => isNote
+            ? (await writer.saveNote(title: '交接', body: body)).id
+            : (await writer.saveTask(title: '交接', body: body)).id;
+        final removed = await create('南岸');
+        final twin = await create('北岸');
+        history.record(kind, removed, at: at);
+        history.record(kind, twin, at: at.add(const Duration(minutes: 1)));
+        for (var i = 0; i < 18; i++) {
+          final task = await writer.saveTask(title: '事项 $i');
+          history.record(
+            RecentRecordKind.task,
+            task.id,
+            at: at.add(Duration(minutes: i + 2)),
+          );
+        }
+
+        await mount(tester);
+        Future<void> tap(Finder finder) async {
+          await tester.tap(finder.hitTestable());
+          await tester.pumpAndSettle();
+        }
+
+        final nav = l10n.dailynotesNavigation;
+        await tap(find.byTooltip(l10n.diary.allCategories));
+        final recent = find.text(nav.recent);
+        await tester.ensureVisible(recent);
+        await tap(recent);
+        Finder row(String id) => find.byKey(ValueKey((kind, id)));
+        final scroll = find
+            .descendant(
+              of: find.byKey(const PageStorageKey('recent-visits')),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        double offset() =>
+            tester.state<ScrollableState>(scroll).position.pixels;
+        await tester.scrollUntilVisible(row(removed), 200, scrollable: scroll);
+        await tester.pumpAndSettle();
+        expect(offset(), greaterThan(0));
+
+        // Keep the drawer's snapshot on screen while a separate store commits.
+        await (isNote
+            ? writer.deleteNote(removed)
+            : writer.deleteTask(removed));
+        final pending = writer.pendingOperationCount;
+        final visits = history.read().map((v) => (v.kind, v.id, v.at)).toList();
+        await tap(row(removed));
+        expect(find.byType(RichNoteEditorPage), findsNothing);
+        expect(find.byType(DailyNotesTodoEditorPage), findsNothing);
+        expect(find.text(nav.recycleRevisionConflict), findsOneWidget);
+        expect(row(removed), findsNothing);
+        expect(history.read().map((v) => (v.kind, v.id, v.at)), visits);
+        expect(offset(), greaterThan(0));
+        await tester.drag(find.byType(SnackBar), const Offset(0, 200));
+        await tester.pumpAndSettle();
+        final beforeOpen = offset();
+        await tap(row(twin));
+        final opened = isNote
+            ? tester
+                  .widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage))
+                  .note
+                  ?.id
+            : tester
+                  .widget<DailyNotesTodoEditorPage>(
+                    find.byType(DailyNotesTodoEditorPage),
+                  )
+                  .task
+                  ?.id;
+        expect(opened, twin);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(offset(), closeTo(beforeOpen, 1));
+        await writer.refresh();
+        expect(writer.pendingOperationCount, pending);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets(
     'DN-069 bottom drawer settings opens diary preferences and returns home',

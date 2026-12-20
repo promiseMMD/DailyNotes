@@ -36,6 +36,7 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
   late List<RecentVisit> _visits;
   late Set<String> _diaryIds;
   late Future<_DiaryVisits> _diaries;
+  bool _checkingRecord = false;
 
   @override
   void initState() {
@@ -124,6 +125,57 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
     );
   }
 
+  Future<void> _openStoredRecord(RecentVisit visit) async {
+    if (_checkingRecord) return;
+    final store = widget.store;
+    _checkingRecord = true;
+    try {
+      // Another store can remove the record without notifying this list.
+      await store.refresh();
+    } catch (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.l10n.dailynotes.storeOpenFailed)),
+        );
+      }
+      return;
+    } finally {
+      _checkingRecord = false;
+    }
+    if (!mounted ||
+        widget.store != store ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+
+    WidgetBuilder? editor;
+    switch (visit.kind) {
+      case RecentRecordKind.note:
+        final note = store.notes.where((n) => n.id == visit.id).firstOrNull;
+        if (note != null) {
+          editor = (_) => RichNoteEditorPage(store: store, note: note);
+        }
+      case RecentRecordKind.task:
+        final task = store.tasks.where((t) => t.id == visit.id).firstOrNull;
+        if (task != null) {
+          editor = (_) => DailyNotesTodoEditorPage(store: store, task: task);
+        }
+      case RecentRecordKind.diary:
+        return;
+    }
+    if (editor == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.l10n.dailynotesNavigation.recycleRevisionConflict,
+          ),
+        ),
+      );
+      return;
+    }
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: editor));
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.l10n;
@@ -181,39 +233,13 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
           note.title,
           t.dailynotesNavigation.notes,
           LucideIcons.notebookPen,
-          () {
-            final current = widget.store.notes
-                .where((item) => item.id == visit.id)
-                .firstOrNull;
-            if (current == null) return;
-            Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => RichNoteEditorPage(
-                  store: widget.store,
-                  note: current,
-                ),
-              ),
-            );
-          },
+          () => _openStoredRecord(visit),
         ),
         RecentRecordKind.task when task != null => (
           task.title,
           t.dailynotes.todosTitle,
           LucideIcons.listTodo,
-          () {
-            final current = widget.store.tasks
-                .where((item) => item.id == visit.id)
-                .firstOrNull;
-            if (current == null) return;
-            Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => DailyNotesTodoEditorPage(
-                  store: widget.store,
-                  task: current,
-                ),
-              ),
-            );
-          },
+          () => _openStoredRecord(visit),
         ),
         _ => ('', '', LucideIcons.history, null),
       };

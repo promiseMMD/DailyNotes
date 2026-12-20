@@ -99,7 +99,9 @@ void main() {
       Finder row(String id) => find.byKey(ValueKey((kind, id)));
       expect(find.text('Same'), findsNWidgets(2));
       final before = history.read().map((v) => (v.kind, v.id, v.at)).toList();
-      await tester.runAsync(() => isNote ? store.deleteNote(a) : store.deleteTask(a));
+      // Keep the store's serialized operations on the widget test clock so
+      // pumpAndSettle also drives the next tap's database refresh.
+      await (isNote ? store.deleteNote(a) : store.deleteTask(a));
       final pending = store.pendingOperationCount;
       // Do not pump between the committed deletion and the stale tap.
       await tester.tap(row(a));
@@ -209,20 +211,18 @@ void main() {
         store.dispose();
         await db.close();
       });
-      final task = await tester.runAsync(() async {
-        await store.open();
-        final note = await store.saveNote(title: 'Original note', body: 'Body');
-        final deleted = await store.saveTask(title: 'Deleted task');
-        await store.deleteTask(deleted.id);
-        history.record(
-          RecentRecordKind.note,
-          note.id,
-          at: DateTime(2026, 11, 30, 12),
-        );
-        history.record(RecentRecordKind.task, deleted.id);
-        return store.saveTask(title: 'Original task');
-      });
-      history.record(RecentRecordKind.task, task!.id);
+      await store.open();
+      final note = await store.saveNote(title: 'Original note', body: 'Body');
+      final deleted = await store.saveTask(title: 'Deleted task');
+      await store.deleteTask(deleted.id);
+      history.record(
+        RecentRecordKind.note,
+        note.id,
+        at: DateTime(2026, 11, 30, 12),
+      );
+      history.record(RecentRecordKind.task, deleted.id);
+      final task = await store.saveTask(title: 'Original task');
+      history.record(RecentRecordKind.task, task.id);
       final pending = store.pendingOperationCount;
       await tester.pumpWidget(
         TranslationProvider(
@@ -309,20 +309,17 @@ void main() {
       await db.close();
       await getIt.popScope();
     });
-    final opened = await tester.runAsync(() async {
-      await store.open();
-      DailyTask? target;
-      for (var i = 0; i < 28; i++) {
-        final task = await store.saveTask(title: 'Recent task $i');
-        history.record(
-          RecentRecordKind.task,
-          task.id,
-          at: DateTime(2026, 11, 30, 12, i),
-        );
-        if (i == 15) target = task;
-      }
-      return target!;
-    });
+    await store.open();
+    late final DailyTask opened;
+    for (var i = 0; i < 28; i++) {
+      final task = await store.saveTask(title: 'Recent task $i');
+      history.record(
+        RecentRecordKind.task,
+        task.id,
+        at: DateTime(2026, 11, 30, 12, i),
+      );
+      if (i == 15) opened = task;
+    }
     await tester.pumpWidget(
       TranslationProvider(
         child: MaterialApp(
@@ -347,7 +344,7 @@ void main() {
     );
     ScrollPosition position() =>
         tester.state<ScrollableState>(viewport).position;
-    final row = find.text(opened!.title);
+    final row = find.text(opened.title);
     await tester.scrollUntilVisible(row, 320, scrollable: viewport);
     await tester.pumpAndSettle();
     final before = position().pixels;
