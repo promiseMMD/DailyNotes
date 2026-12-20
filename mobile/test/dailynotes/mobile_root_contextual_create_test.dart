@@ -2662,6 +2662,158 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  for (final tree in [true, false]) {
+    testWidgets('DN-050 reopen the restored knowledge topic by ID tree=$tree', (
+      tester,
+    ) async {
+      final reader = DailyNotesStore(database);
+      addTearDown(reader.dispose);
+      await reader.open();
+      final north = await reader.createTopic('北线');
+      final south = await reader.createTopic('南线');
+      final twin = await reader.createTopic('旅程', parentId: south.id);
+      await reader.deleteTopic(twin.id);
+      final topic = await reader.createTopic('旅程', parentId: north.id);
+      final child = await reader.createTopic('换乘', parentId: topic.id);
+      final leaf = await reader.createTopic('出口', parentId: child.id);
+      final separate = await reader.createTopic('旧站', parentId: topic.id);
+      await reader.deleteTopic(separate.id);
+      final original = await reader.saveNote(
+        title: '站内导航',
+        body: '南门外 100 米',
+        tags: ['交通'],
+      );
+      final pending = await reader.saveNote(title: '候车室', body: '暂时不用');
+      await reader.linkNoteToTopics(original.id, [
+        south.id,
+        topic.id,
+        child.id,
+      ]);
+      await reader.linkNote(pending.id, child.id);
+      await reader.deleteNote(pending.id);
+      final count = reader.pendingOperationCount;
+      await mount(tester);
+      final t = l10n.dailynotes;
+      final nav = l10n.dailynotesNavigation;
+      Finder inside(Finder parent, Finder child) =>
+          find.descendant(of: parent, matching: child);
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tapTab(tester, t.notesTitle, 2);
+      await tap(find.widgetWithText(Tab, t.knowledgeBase));
+      await tap(find.widgetWithText(ListTile, north.title));
+      await tap(find.widgetWithText(ListTile, topic.title));
+      await tap(find.byTooltip(t.deleteTopic));
+      await tap(
+        find.widgetWithText(
+          TextButton,
+          tree ? t.deleteTopicTree : t.deleteTopicOnly,
+        ),
+      );
+      await reader.refresh();
+      expect(
+        reader.deletedTopics.map((item) => item.id),
+        unorderedEquals([
+          twin.id,
+          separate.id,
+          topic.id,
+          if (tree) ...[child.id, leaf.id],
+        ]),
+      );
+      if (!tree) {
+        expect(
+          reader.topics.singleWhere((item) => item.id == child.id).parentId,
+          north.id,
+        );
+        expect(find.widgetWithText(ListTile, child.title), findsOneWidget);
+      }
+      expect(reader.notes.single.toJson(), original.toJson());
+      final writes = tree ? 3 : 2;
+      expect(reader.pendingOperationCount, count + writes);
+
+      await tapTab(tester, l10n.app.homeNavigatorDiary, 0);
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(nav.profile));
+      await tester.scrollUntilVisible(
+        find.text(nav.recycle),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tap(find.text(nav.recycle));
+      await tap(find.widgetWithText(ChoiceChip, nav.topics));
+      final target = find.widgetWithText(ListTile, '北线 / 旅程');
+      expect(target, findsOneWidget);
+      expect(find.widgetWithText(ListTile, '南线 / 旅程'), findsOneWidget);
+      expect(inside(target, find.textContaining(child.title)), findsOneWidget);
+      expect(inside(target, find.textContaining(separate.title)), findsNothing);
+      await tap(inside(target, find.text(topic.title)));
+      final preview = find.byType(AlertDialog);
+      expect(inside(preview, find.text('北线 / 旅程')), findsOneWidget);
+      if (tree) {
+        expect(inside(preview, find.text('北线 / 旅程 / 换乘 / 出口')), findsOneWidget);
+      } else {
+        expect(
+          inside(preview, find.textContaining(child.title)),
+          findsOneWidget,
+        );
+      }
+      expect(
+        inside(preview, find.textContaining(separate.title)),
+        findsNothing,
+      );
+      await reader.refresh();
+      expect(reader.pendingOperationCount, count + writes);
+      await tap(inside(preview, find.widgetWithText(TextButton, nav.restore)));
+
+      final result = find.byKey(const Key('topic-restore-result'));
+      expect(inside(result, find.text('北线 / 旅程')), findsOneWidget);
+      expect(
+        inside(result, find.text(nav.recycleTopicPendingNotes(count: 1))),
+        tree ? findsOneWidget : findsNothing,
+      );
+      await tap(inside(result, find.text(l10n.editor.toolbar.open)));
+      String? currentId() => tester
+          .state<DailyNotesNotesPageState>(find.byType(DailyNotesNotesPage))
+          .currentTopicId;
+      expect(currentId(), topic.id);
+      expect(find.widgetWithText(ListTile, child.title), findsOneWidget);
+      expect(find.widgetWithText(ListTile, separate.title), findsNothing);
+      await tap(find.widgetWithText(DailyNoteCard, original.title));
+      final opened = tester
+          .widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage))
+          .note!;
+      expect(opened.toJson(), original.toJson());
+      await tap(find.byIcon(LucideIcons.arrowLeft));
+      await tap(find.widgetWithText(ListTile, child.title));
+      expect(currentId(), child.id);
+      expect(find.widgetWithText(ListTile, leaf.title), findsOneWidget);
+      expect(
+        tester.widget<DailyNoteCard>(find.byType(DailyNoteCard)).note.id,
+        original.id,
+      );
+      expect(find.text(pending.title), findsNothing);
+
+      await reader.refresh();
+      expect(reader.pendingOperationCount, count + 2 * writes);
+      expect(
+        reader.deletedTopics.map((item) => item.id),
+        unorderedEquals([twin.id, separate.id]),
+      );
+      expect(reader.deletedNotes.single.id, pending.id);
+      expect(reader.notes.single.toJson(), original.toJson());
+      for (final id in [topic.id, south.id, child.id]) {
+        expect(reader.notesForTopic(id).single.id, original.id);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
+
   testWidgets('knowledge preserves promoted topics and drops deleted paths', (
     tester,
   ) async {

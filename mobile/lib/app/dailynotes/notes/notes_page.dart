@@ -14,14 +14,19 @@ class DailyNotesNotesPage extends StatefulWidget {
     required this.store,
     this.builtInFolderAliases = const <String, List<String>>{},
     this.userFolderAliases = const <String, List<String>>{},
-  }) : manageTopics = false;
+  }) : manageTopics = false,
+       initialTopicId = null;
 
-  const DailyNotesNotesPage.manageTopics({super.key, required this.store})
-    : manageTopics = true,
-      builtInFolderAliases = const <String, List<String>>{},
-      userFolderAliases = const <String, List<String>>{};
+  const DailyNotesNotesPage.manageTopics({
+    super.key,
+    required this.store,
+    this.initialTopicId,
+  }) : manageTopics = true,
+       builtInFolderAliases = const <String, List<String>>{},
+       userFolderAliases = const <String, List<String>>{};
 
   final bool manageTopics;
+  final String? initialTopicId;
 
   /// Explicit folder aliases (alias -> folder IDs) used only by the plain
   /// notes page folder-tree search. Empty by default; never persisted here.
@@ -53,6 +58,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
   @override
   void initState() {
     super.initState();
+    if (widget.initialTopicId case final id?) _topicPath.add(id);
     _tabs = TabController(
       length: 2,
       initialIndex: widget.manageTopics ? 1 : 0,

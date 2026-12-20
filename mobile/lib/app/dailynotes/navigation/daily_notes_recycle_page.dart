@@ -7,6 +7,7 @@ import 'package:mui/mui.dart';
 import '../../home/mod_month_native.dart';
 import '../../home/mod_month_store.dart';
 import '../data/daily_notes_store.dart';
+import '../notes/notes_page.dart';
 import '../notes/rich_note_editor_page.dart';
 import 'long_record_recycle_page.dart';
 
@@ -28,6 +29,196 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
   var _restoring = false;
   final _selectedNotes = <String, DailyNote>{};
   final _singleRestores = <(String, String)>{};
+
+  final _scroll = ScrollController();
+  ({String id, TopicRestoreResult report})? _restoredTopic;
+  bool _openingTopic = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _showRestoredTopic(String id, TopicRestoreResult report) async {
+    if (!report.restored) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.l10n.dailynotesNavigation.recycleRevisionConflict,
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _restoredTopic = (id: id, report: report));
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  Future<void> _openTopic(String id) async {
+    if (_openingTopic || _restoredTopic?.id != id) return;
+    final store = widget.store;
+    final t = context.l10n;
+    setState(() => _openingTopic = true);
+    try {
+      await store.refresh();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(t.common.loadFailed)));
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _openingTopic = false);
+    }
+    if (!mounted ||
+        _restoredTopic?.id != id ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    if (!store.topics.any((topic) => topic.id == id)) {
+      setState(() => _restoredTopic = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(t.dailynotesNavigation.recycleRevisionConflict)),
+      );
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            DailyNotesNotesPage.manageTopics(store: store, initialTopicId: id),
+      ),
+    );
+  }
+
+  Widget _topicResult(
+    KnowledgeTopic topic,
+    String path,
+    TopicRestoreResult report,
+  ) {
+    final t = context.l10n;
+    final text = t.dailynotesNavigation;
+    return Card.filled(
+      key: const Key('topic-restore-result'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              text.longRecycleRestored,
+              style: context.theme.typography.titleSmall.onSurface,
+            ),
+            Text(path),
+            if (report.movedToRoot) Text(text.recycleTopicRestoredToRoot),
+            if (report.skippedChildren > 0)
+              Text(text.recycleTopicSkipped(count: report.skippedChildren)),
+            if (report.pendingNotes > 0)
+              Text(text.recycleTopicPendingNotes(count: report.pendingNotes)),
+            if (report.missingNotes > 0)
+              Text(text.recycleTopicMissingNotes(count: report.missingNotes)),
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: () => setState(() => _restoredTopic = null),
+                  child: Text(text.recycleDone),
+                ),
+                FilledButton(
+                  onPressed: _openingTopic ? null : () => _openTopic(topic.id),
+                  child: Text(t.editor.toolbar.open),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _topicTile(
+    KnowledgeTopic topic,
+    _RecycleTopics index,
+    Future<void> Function()? restore,
+  ) {
+    final t = context.l10n;
+    final text = t.dailynotesNavigation;
+    final nested = index.children[topic.id] ?? const <KnowledgeTopic>[];
+    final promoted = index.promoted[topic.id] ?? const <KnowledgeTopic>[];
+    final path = index.path(topic);
+    Future<void> preview() async {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(text.recycleTopicPreview),
+          scrollable: true,
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(path),
+              if (nested.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  text.recycleTopicIncluded,
+                  style: context.theme.typography.titleSmall.onSurface,
+                ),
+                for (final child in index.descendants(topic))
+                  Text(index.path(child)),
+              ],
+              if (promoted.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  text.recycleTopicPromoted,
+                  style: context.theme.typography.titleSmall.onSurface,
+                ),
+                for (final child in promoted) Text(index.path(child)),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(t.common.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(text.restore),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true && mounted) await restore?.call();
+    }
+
+    Widget hint(String label, List<KnowledgeTopic> items) => Text(
+      '$label · ${items.map((item) => item.title).join(text.recycleRestoreTopicListSeparator)}',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return ListTile(
+      dense: true,
+      leading: Tooltip(
+        message: text.recycleTopicPreview,
+        child: const Icon(LucideIcons.network),
+      ),
+      title: Text(topic.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            topic.parentId == null ? t.dailynotes.rootTopics : path,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (nested.isNotEmpty) hint(text.recycleTopicIncluded, nested),
+          if (promoted.isNotEmpty) hint(text.recycleTopicPromoted, promoted),
+        ],
+      ),
+      onTap: restore == null ? null : preview,
+      trailing: TextButton(onPressed: restore, child: Text(text.restore)),
+    );
+  }
 
   Widget _noteDetails(DailyNote note, {bool compact = true}) {
     final t = context.l10n;
@@ -318,6 +509,14 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
           final topics = showTopics
               ? store.deletedTopics
               : const <KnowledgeTopic>[];
+          final index = _RecycleTopics(
+            showTopics && (topics.isNotEmpty || _restoredTopic != null)
+                ? store.topics
+                : const [],
+            topics,
+          );
+          final restored = index.byId[_restoredTopic?.id];
+          final showResult = restored != null && restored.deletedAt == null;
           final selectedCount = notes
               .where((note) => _selectedNotes.containsKey(note.id))
               .length;
@@ -330,6 +529,7 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
             _RecycleFilter.topics: text.topics,
           };
           return ListView(
+            controller: _scroll,
             padding: const EdgeInsets.all(12),
             children: [
               Wrap(
@@ -344,6 +544,7 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                           : (_) => setState(() {
                               if (_filter == entry.key) return;
                               _filter = entry.key;
+                              _restoredTopic = null;
                               _selectedNotes.clear();
                               if (!_canManageNotes) _managing = false;
                             }),
@@ -351,6 +552,12 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                 ],
               ),
               const SizedBox(height: 8),
+              if (showResult)
+                _topicResult(
+                  restored,
+                  index.path(restored),
+                  _restoredTopic!.report,
+                ),
               if (_managing) ...[
                 Text(
                   text.recycleManageNotes,
@@ -432,7 +639,10 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                           context.theme.typography.bodySmall.onSurfaceVariant,
                     ),
                   ),
-                if (notes.isEmpty && tasks.isEmpty && topics.isEmpty)
+                if (!showResult &&
+                    notes.isEmpty &&
+                    tasks.isEmpty &&
+                    topics.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(24),
                     child: Center(
@@ -476,34 +686,77 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                   Text(context.l10n.dailynotes.todosTitle),
                   () => store.restoreTask(task.id),
                 ),
-              if (_filter == .topics && topics.isEmpty)
+              if (!showResult && _filter == .topics && topics.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(24),
                   child: Center(child: Text(context.l10n.diary.recycleEmpty)),
                 ),
               for (final topic in topics)
-                deleted(
-                  ('topic', topic.id),
-                  topic.title,
-                  Text(text.topics),
-                  () async {
-                    final result = await store.restoreTopicWithResult(topic.id);
-                    if (!context.mounted) return;
-                    final message = [
-                      if (result.movedToRoot) text.recycleTopicRestoredToRoot,
-                      if (result.pendingNotes > 0)
-                        text.recycleTopicPendingNotes(count: result.pendingNotes),
-                    ].join('\n');
-                    if (message.isEmpty) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(message)),
-                    );
-                  },
+                _topicTile(
+                  topic,
+                  index,
+                  _singleRestores.contains(('topic', topic.id))
+                      ? null
+                      : () => restore(
+                          ('topic', topic.id),
+                          () => store.restoreTopicWithResult(topic.id),
+                          (report) => _showRestoredTopic(topic.id, report),
+                        ),
                 ),
             ],
           );
         },
       ),
     );
+  }
+}
+
+/// Only the descendants from this deletion are restored together.
+class _RecycleTopics {
+  final byId = <String, KnowledgeTopic>{};
+  final children = <String, List<KnowledgeTopic>>{};
+  final promoted = <String, List<KnowledgeTopic>>{};
+
+  _RecycleTopics(List<KnowledgeTopic> live, List<KnowledgeTopic> deleted) {
+    for (final topic in live) {
+      byId[topic.id] = topic;
+      if (topic.promotedBy case final id?) {
+        (promoted[id] ??= []).add(topic);
+      }
+    }
+    for (final topic in deleted) {
+      byId[topic.id] = topic;
+    }
+    for (final topic in deleted) {
+      final parent = byId[topic.parentId];
+      if (parent != null &&
+          parent.deletedAt != null &&
+          parent.deletionGroup == topic.deletionGroup) {
+        (children[parent.id] ??= []).add(topic);
+      }
+    }
+  }
+
+  String path(KnowledgeTopic topic) {
+    final parts = <String>[];
+    final seen = <String>{};
+    KnowledgeTopic? node = topic;
+    while (node != null && seen.add(node.id)) {
+      parts.add(node.title);
+      if (node.parentId == null) return parts.reversed.join(' / ');
+      node = byId[node.parentId];
+    }
+    return ['…', ...parts.reversed].join(' / ');
+  }
+
+  Iterable<KnowledgeTopic> descendants(KnowledgeTopic topic) sync* {
+    final seen = {topic.id};
+    final stack = <KnowledgeTopic>[...?children[topic.id]?.reversed];
+    while (stack.isNotEmpty) {
+      final next = stack.removeLast();
+      if (!seen.add(next.id)) continue;
+      yield next;
+      if (children[next.id] case final nested?) stack.addAll(nested.reversed);
+    }
   }
 }

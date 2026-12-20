@@ -85,6 +85,14 @@ class DailyNoteRevisionConflict implements Exception {
   const DailyNoteRevisionConflict();
 }
 
+typedef TopicRestoreResult = ({
+  bool restored,
+  bool movedToRoot,
+  int skippedChildren,
+  int pendingNotes,
+  int missingNotes,
+});
+
 typedef NoteRestoreNotice = ({String title, List<String> trashed, int missing});
 
 class DailyNoteRestoreFolderConflict implements Exception {
@@ -1863,12 +1871,18 @@ class DailyNotesStore extends ChangeNotifier {
   Future<bool> restoreTopic(String id) async =>
       (await restoreTopicWithResult(id)).movedToRoot;
 
-  Future<({bool movedToRoot, int pendingNotes})> restoreTopicWithResult(
+  Future<TopicRestoreResult> restoreTopicWithResult(
     String id,
   ) => _commit((state, now) {
     final root = state.require(id, 'topic', deleted: true);
     if (root['deletedAt'] == null) {
-      return (movedToRoot: false, pendingNotes: 0);
+      return (
+        restored: false,
+        movedToRoot: false,
+        skippedChildren: 0,
+        pendingNotes: 0,
+        missingNotes: 0,
+      );
     }
     var movedToRoot = false;
     final group = root['deletionGroup'];
@@ -1903,12 +1917,16 @@ class DailyNotesStore extends ChangeNotifier {
       value['updatedAt'] = now.toIso8601String();
       state.put('topic', value);
     }
+    var skippedChildren = 0;
     for (final entry in state.records.entries.toList()) {
       final value = entry.value.value;
       if (entry.value.kind == 'topic' &&
           value['deletedAt'] == null &&
-          value['promotedBy'] == id &&
-          value['updatedAt'] == root['deletedAt']) {
+          value['promotedBy'] == id) {
+        if (value['updatedAt'] != root['deletedAt']) {
+          skippedChildren++;
+          continue;
+        }
         state.put('topic', {
           ...value,
           'parentId': id,
@@ -1918,13 +1936,22 @@ class DailyNotesStore extends ChangeNotifier {
       }
     }
     final pending = <String>{};
+    final missing = <String>{};
     for (final link in state.links.values) {
       if (link.deletedAt != null || !restoreIds.contains(link.topicId)) continue;
       final note = state.records[link.noteId];
-      if (note != null && note.kind == 'note' && note.value['deletedAt'] != null) {
+      if (note == null || note.kind != 'note') {
+        missing.add(link.noteId);
+      } else if (note.value['deletedAt'] != null) {
         pending.add(link.noteId);
       }
     }
-    return (movedToRoot: movedToRoot, pendingNotes: pending.length);
+    return (
+      restored: true,
+      movedToRoot: movedToRoot,
+      skippedChildren: skippedChildren,
+      pendingNotes: pending.length,
+      missingNotes: missing.length,
+    );
   });
 }

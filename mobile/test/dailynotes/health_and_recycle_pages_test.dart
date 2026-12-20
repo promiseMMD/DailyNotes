@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -295,6 +296,95 @@ void main() {
       expect(store.notes.single.id, twin.id);
       expect(store.deletedNotes.single.id, note.id);
       expect(store.pendingOperationCount, pending + 3);
+    },
+  );
+
+  testWidgets(
+    'DN-052 keep reorganized children and warn on missing references',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      final other = DailyNotesStore(db);
+      addTearDown(db.close);
+      addTearDown(store.dispose);
+      addTearDown(other.dispose);
+      late KnowledgeTopic root, child, destination, twin;
+      await tester.runAsync(() async {
+        await store.open();
+        root = await store.createTopic('行程');
+        child = await store.createTopic('换乘', parentId: root.id);
+        destination = await store.createTopic('新安排');
+        twin = await store.createTopic(root.title, parentId: destination.id);
+        final lost = await store.saveNote(title: '旧笔记', body: '模拟历史快照');
+        await store.linkNote(lost.id, root.id);
+        await store.deleteTopic(root.id, includeChildren: false);
+        // Synthetic persisted snapshot: the promoted child was subsequently
+        // moved, and an old link outlived the original note.
+        final promoted = store.topics.singleWhere((t) => t.id == child.id);
+        await db.customStatement(
+          'UPDATE dn_records SET payload = ?, revision = revision + 1 WHERE id = ?',
+          [
+            jsonEncode({
+              ...promoted.toJson(),
+              'parentId': destination.id,
+              'updatedAt': promoted.updatedAt
+                  .add(const Duration(days: 1))
+                  .toIso8601String(),
+            }),
+            child.id,
+          ],
+        );
+        await db.customStatement('DELETE FROM dn_records WHERE id = ?', [
+          lost.id,
+        ]);
+        await store.refresh();
+      });
+      final pending = store.pendingOperationCount;
+      await showPage(tester, DailyNotesRecyclePage(store: store));
+      final text = l10n.dailynotesNavigation;
+      await tester.tap(find.widgetWithText(ChoiceChip, text.topics));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, root.title));
+      await tester.pumpAndSettle();
+      expect(find.text('新安排 / 换乘'), findsOneWidget);
+      await tester.tap(find.text(l10n.common.cancel));
+      await tester.pumpAndSettle();
+      expect(store.pendingOperationCount, pending);
+      await tester.runAsync(() async {
+        await tester.tap(find.text(text.restore));
+        await store.refresh();
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(text.recycleTopicSkipped(count: 1)), findsOneWidget);
+      expect(
+        find.text(text.recycleTopicMissingNotes(count: 1)),
+        findsOneWidget,
+      );
+      expect(store.pendingOperationCount, pending + 1);
+      expect(
+        store.topics.singleWhere((t) => t.id == child.id).parentId,
+        destination.id,
+      );
+      expect(store.notes, isEmpty);
+      expect(store.deletedNotes, isEmpty);
+
+      // A second reader deletes the restored topic before the user opens it.
+      await tester.runAsync(() async {
+        await other.open();
+        await other.deleteTopic(root.id);
+        await tester.tap(find.text(l10n.editor.toolbar.open));
+        await store.refresh();
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(text.recycleRevisionConflict), findsOneWidget);
+      expect(find.byKey(const Key('topic-restore-result')), findsNothing);
+      expect(find.byType(DailyNotesRecyclePage), findsOneWidget);
+      expect(store.deletedTopics.single.id, root.id);
+      expect(
+        store.topics.singleWhere((t) => t.title == root.title).id,
+        twin.id,
+      );
+      expect(store.pendingOperationCount, pending + 2);
     },
   );
 

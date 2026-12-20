@@ -1012,6 +1012,11 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get restoreFailed => 'Restore failed; content retained';
 	@override String get recycleTopicRestoredToRoot => 'Restored to the knowledge base root. The parent topic was not restored.';
 	@override String recycleTopicPendingNotes({required Object count}) => 'Linked notes still in the recycle bin: ${count}. They were not restored automatically. Restore them to see their links again.';
+	@override String get recycleTopicPreview => 'Review topic hierarchy';
+	@override String get recycleTopicIncluded => 'Subtopics to restore together';
+	@override String get recycleTopicPromoted => 'Subtopics moved up at deletion';
+	@override String recycleTopicSkipped({required Object count}) => 'Subtopics changed since deletion and left in their current location: ${count}.';
+	@override String recycleTopicMissingNotes({required Object count}) => 'Original notes no longer available: ${count}. Their links could not be restored.';
 	@override String get restoreCheckAfterFailure => 'Check the item in the recycle bin and its original location before trying again.';
 	@override String get untitled => 'Untitled';
 	@override String get restore => 'Restore';

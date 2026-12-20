@@ -2847,6 +2847,21 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '仍有 {count} 篇关联笔记在回收站，未自动恢复。手动恢复原笔记后，关联会重新显示。'
 	String recycleTopicPendingNotes({required Object count}) => '仍有 ${count} 篇关联笔记在回收站，未自动恢复。手动恢复原笔记后，关联会重新显示。';
 
+	/// zh: '核对主题层级'
+	String get recycleTopicPreview => '核对主题层级';
+
+	/// zh: '一同恢复的子主题'
+	String get recycleTopicIncluded => '一同恢复的子主题';
+
+	/// zh: '删除时已上移的子主题'
+	String get recycleTopicPromoted => '删除时已上移的子主题';
+
+	/// zh: '有 {count} 个子主题在删除后发生过变化，已保留当前位置。'
+	String recycleTopicSkipped({required Object count}) => '有 ${count} 个子主题在删除后发生过变化，已保留当前位置。';
+
+	/// zh: '有 {count} 篇原笔记已不存在，无法恢复对应关联。'
+	String recycleTopicMissingNotes({required Object count}) => '有 ${count} 篇原笔记已不存在，无法恢复对应关联。';
+
 	/// zh: '请核对回收站及原位置，再尝试恢复。'
 	String get restoreCheckAfterFailure => '请核对回收站及原位置，再尝试恢复。';
 
