@@ -24,6 +24,8 @@ import 'package:moodiary_mobile/app/dailynotes/todos/task_groups.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todo_completion_history_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todo_editor_page.dart';
 import 'package:moodiary_mobile/app/home/long_record_identity.dart';
+import 'package:moodiary_mobile/app/home/mod_continuous.dart'
+    show ModDiary, ModHubPage;
 import 'package:moodiary_mobile/app/home/mod_month_composer.dart';
 import 'package:moodiary_mobile/app/home/mod_month_native.dart';
 import 'package:moodiary_mobile/app/home/mod_month_page.dart';
@@ -325,6 +327,121 @@ void main() {
     await tester.pumpAndSettle();
     await expectTabAndUnmount(tester, index, tooltip);
   }
+
+  testWidgets(
+    'DN-070/294 open a pinned diary or topic by ID and return to the same row',
+    (tester) async {
+      final source = _DiaryDraftProbe(database);
+      await getIt.unregister<DiaryRepository>();
+      getIt.registerSingleton<DiaryRepository>(source);
+      Diary pin(int rank, String title, {bool topic = false}) {
+        final doc = af.Document(
+          root: af.pageNode(children: [af.paragraphNode(text: '正文 $rank')]),
+        );
+        final body = DailyNotesDocumentEnvelope.encode(doc);
+        doc.dispose();
+        return Diary.empty(type: DiaryType.tiptap).copyWith(
+          title: title,
+          time: DateTime(2026, 3, 1 + rank, 8, 30).toUtc(),
+          content: body,
+          tags: [
+            ModDiary.pinTag,
+            '${ModDiary.rankPrefix}$rank',
+            if (topic) longRecordTopicTag,
+          ],
+        );
+      }
+
+      final original = pin(8, '河岸散步');
+      final other = pin(9, original.title);
+      final topic = pin(10, '饮食', topic: true);
+      final archived = pin(7, '已归档');
+      final records = [
+        for (var i = 0; i < 7; i++) pin(i, '旅行 $i'),
+        archived,
+        other,
+        original,
+        topic,
+        pin(11, '已删除').copyWith(show: false),
+        for (var i = 12; i < 19; i++) pin(i, '日常 $i'),
+      ];
+      await tester.runAsync(() async {
+        await source.insertDiaries(records, index: .skip);
+        await source.setDiaryArchived(archived.id, archived: true);
+      });
+      final before = await tester.runAsync(source.getAllDiaries);
+      Future<void> waitFor(Finder target) async {
+        for (var i = 0; i < 60 && target.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await tester.pumpAndSettle();
+        expect(target, findsOneWidget);
+      }
+
+      MoodiaryKVs.homeSortMode.set(DiarySort.timeDesc.number);
+      await mount(tester, size: const Size(360, 760));
+      await tester.tap(find.byTooltip('常用日记与长期记录'));
+      await waitFor(find.text('旅行 0'));
+      final hub = find.byType(ModHubPage);
+      final list = find
+          .descendant(of: hub, matching: find.byType(Scrollable))
+          .first;
+      await tester.scrollUntilVisible(find.text('旅行 6'), 180, scrollable: list);
+      await tester.pumpAndSettle();
+      expect(find.text(original.title), findsNWidgets(2));
+      final row = find.text(original.title).first;
+      expect(find.text(archived.title), findsNothing);
+      expect(find.text('已删除'), findsNothing);
+      final position = tester.getTopLeft(row);
+      await tester.tap(row);
+      final reader = find.byType(RichDiaryPage);
+      await waitFor(reader);
+      expect(tester.widget<RichDiaryPage>(reader).diary!.id, original.id);
+      expect(find.byTooltip(l10n.dailynotes.unlockEditing), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(row), position);
+      expect(find.textContaining('2026-03-09 08:30'), findsOneWidget);
+      expect(find.textContaining('2026-03-10 08:30'), findsOneWidget);
+
+      // A failed lookup must never open the cached row or a namesake.
+      source.failReadOnce = other.id;
+      final second = find.text(other.title).at(1);
+      await tester.tap(second);
+      await waitFor(find.text(l10n.common.loadFailed));
+      expect(reader, findsNothing);
+      await tester.tap(second);
+      await waitFor(reader);
+      expect(tester.widget<RichDiaryPage>(reader).diary!.id, other.id);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      final topicRow = find.byKey(ValueKey('pinned-${topic.id}'));
+      await tester.ensureVisible(topicRow);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: topicRow, matching: find.text(topic.title)),
+      );
+      await waitFor(find.byType(ModMonthPage));
+      final month = tester.widget<ModMonthPage>(find.byType(ModMonthPage));
+      expect(month.topicId, topic.id);
+      expect(month.appendOnOpen, isFalse);
+      expect(reader, findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(topicRow.hitTestable(), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(MoodiaryKVs.homeSortMode.get(), DiarySort.timeDesc.number);
+      expect(await tester.runAsync(source.getAllDiaries), before);
+      expect(source.writes, isEmpty);
+      await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+    },
+  );
 
   testWidgets(
     'DN-018/197/198 write from home then select a locked diary title without saving',

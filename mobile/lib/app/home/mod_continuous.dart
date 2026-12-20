@@ -443,6 +443,47 @@ class _ModHubPageState extends State<ModHubPage> {
       !_archived.contains(diary.id) &&
       widget.store?.isLongRecordArchived(diary.id) != true;
 
+  Future<void> _openPin(Diary pin) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final topic = ModDiary.isTopic(pin);
+    try {
+      // The list can change while a tap is being resolved. Never substitute
+      // another row at the same rank or open a topic as an ordinary diary.
+      final current = await ModDiary.repo.getDiaryByBusinessId(pin.id);
+      final archived = await ModDiary.repo.isDiaryArchived(pin.id);
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (current == null ||
+          current.id != pin.id ||
+          !current.show ||
+          !ModDiary.isPinned(current) ||
+          ModDiary.isChild(current) ||
+          ModDiary.isTopic(current) != topic ||
+          archived ||
+          !_visible(current)) {
+        _error(context.l10n.common.loadFailed);
+        unawaited(_reload());
+        return;
+      }
+    } catch (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        _error(context.l10n.common.loadFailed);
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (topic) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => ModTopicPage(topicId: pin.id, store: widget.store),
+        ),
+      );
+    } else {
+      await DiaryRoute(diaryId: pin.id).push<void>(context);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
@@ -490,7 +531,19 @@ class _ModHubPageState extends State<ModHubPage> {
         ...pins.asMap().entries.map((item) {
           final i = item.key; final d = item.value;
           return ListTile(
-            title: Text(d.title), subtitle: Text(ModDiary.isTopic(d) ? '长期主题' : '普通日记'),
+            key: ValueKey('pinned-${d.id}'),
+            onTap: _busy ? null : () => _openPin(d),
+            title: Text(
+              d.title.trim().isEmpty ? context.l10n.common.untitled : d.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            isThreeLine: !ModDiary.isTopic(d),
+            subtitle: Text(
+              ModDiary.isTopic(d)
+                  ? '长期主题'
+                  : '普通日记\n${_dateTime(d.time.toLocal())}',
+            ),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               IconButton(tooltip: '上移', onPressed: _busy || i==0 ? null : () => _move(d, -1), icon: const Icon(Icons.arrow_upward, size: 20)),
               IconButton(tooltip: '下移', onPressed: _busy || i==pins.length-1 ? null : () => _move(d, 1), icon: const Icon(Icons.arrow_downward, size: 20)),
