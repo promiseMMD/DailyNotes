@@ -157,24 +157,113 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     }
   }
 
-  void _reconcileTopicPath(Map<String, KnowledgeTopic> topics) {
-    if (_topicPath.isEmpty) return;
-    // A surviving topic may have been promoted or reattached on restore.
-    String? id = _topicPath.reversed.where(topics.containsKey).firstOrNull;
-    final chain = <String>[];
+  static List<KnowledgeTopic> _branch(
+    Map<String, KnowledgeTopic> topics,
+    String? id,
+  ) {
+    final chain = <KnowledgeTopic>[];
     final seen = <String>{};
     while (id != null) {
       final topic = topics[id];
-      if (topic == null || !seen.add(id)) {
-        _topicPath.clear();
-        return;
-      }
-      chain.add(id);
+      if (topic == null || !seen.add(id)) return const [];
+      chain.add(topic);
       id = topic.parentId;
     }
+    return chain.reversed.toList();
+  }
+
+  void _reconcileTopicPath(Map<String, KnowledgeTopic> topics) {
+    if (_topicPath.isEmpty) return;
+    // A surviving topic may have been promoted or reattached on restore.
+    final id = _topicPath.reversed.where(topics.containsKey).firstOrNull;
+    final branch = _branch(topics, id);
     _topicPath
       ..clear()
-      ..addAll(chain.reversed);
+      ..addAll(branch.map((topic) => topic.id));
+  }
+
+  void _returnToTopic(String? id) {
+    final index = id == null ? -1 : _topicPath.indexOf(id);
+    if (id != null && index < 0) return;
+    setState(() => _topicPath.removeRange(index + 1, _topicPath.length));
+  }
+
+  Future<void> _openTopicPath() async {
+    final current = currentTopicId;
+    if (current == null) return;
+    final store = widget.store;
+    final result = await showModalBottomSheet<({String? id})>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheet) => ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          void select(String? id) {
+            if (ModalRoute.of(sheet)?.isCurrent == true) {
+              Navigator.pop(sheet, (id: id));
+            }
+          }
+
+          final t = context.l10n.dailynotes;
+          final path = _branch({
+            for (final item in store.topics) item.id: item,
+          }, current);
+          return SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  title: Text(
+                    t.topicPath,
+                    style: context.theme.typography.titleMedium.onSurface,
+                  ),
+                  trailing: IconButton(
+                    tooltip: t.cancel,
+                    onPressed: () => Navigator.pop(sheet),
+                    icon: const Icon(LucideIcons.x),
+                  ),
+                ),
+                if (path.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(t.topicPathUnavailable),
+                  )
+                else
+                  Flexible(
+                    child: ListView(
+                      key: const ValueKey('knowledge-path-list'),
+                      shrinkWrap: true,
+                      // Keep the current topic and nearest ancestors in view.
+                      reverse: true,
+                      children: [
+                        for (final topic in path.reversed)
+                          ListTile(
+                            key: ValueKey('knowledge-path-${topic.id}'),
+                            title: Text(topic.title),
+                            leading: const Icon(LucideIcons.network),
+                            selected: topic.id == current,
+                            trailing: topic.id == current
+                                ? const Icon(LucideIcons.check)
+                                : null,
+                            onTap: () => select(topic.id),
+                          ),
+                        ListTile(
+                          leading: const Icon(LucideIcons.bookOpen),
+                          title: Text(t.knowledgeBase),
+                          onTap: () => select(null),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (!mounted || result == null || currentTopicId != current) return;
+    _returnToTopic(result.id);
   }
 
   @override
@@ -183,7 +272,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     return ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
-        final topics = {for (final topic in widget.store.topics) topic.id: topic};
+        final topics = {
+          for (final topic in widget.store.topics) topic.id: topic,
+        };
         _reconcileTopicPath(topics);
         if (_folderId != null &&
             !widget.store.folders.any((f) => f.id == _folderId)) {
@@ -246,12 +337,18 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                   tooltip: l10n.dailynotes.folderTree,
                   icon: const Icon(LucideIcons.folderTree),
                 ),
-              if (isKnowledgeContext && topic != null)
+              if (isKnowledgeContext && topic != null) ...[
+                IconButton(
+                  tooltip: l10n.dailynotes.topicPath,
+                  icon: const Icon(LucideIcons.listTree),
+                  onPressed: _openTopicPath,
+                ),
                 IconButton(
                   onPressed: () => _deleteTopic(topic),
                   tooltip: l10n.dailynotes.deleteTopic,
                   icon: const Icon(LucideIcons.trash2),
                 ),
+              ],
             ],
             bottom: widget.manageTopics
                 ? null
@@ -264,17 +361,30 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                   ),
           ),
           body: widget.manageTopics
-              ? _knowledge(context)
+              ? _knowledge(context, topics)
               : TabBarView(
                   controller: _tabs,
-                  children: [_notes(context), _knowledge(context)],
+                  children: [_notes(context), _knowledge(context, topics)],
                 ),
         );
         // Dialogs own input across the whole move, including transitions
         // between confirmation, async writes and result routes.
-        return AbsorbPointer(
-          absorbing: _managingFolder || _linkingNotes,
-          child: scaffold,
+        final busy = _managingFolder || _linkingNotes;
+        // The shell keeps other tabs mounted. Do not intercept their back
+        // actions, or change how a topic opened from another route closes.
+        final backOneLevel =
+            !widget.manageTopics &&
+            Visibility.of(context) &&
+            isKnowledgeContext &&
+            topic != null;
+        return PopScope(
+          canPop: !backOneLevel,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && backOneLevel && !busy && _topicPath.isNotEmpty) {
+              setState(() => _topicPath.removeLast());
+            }
+          },
+          child: AbsorbPointer(absorbing: busy, child: scaffold),
         );
       },
     );
@@ -759,10 +869,10 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     );
   }
 
-  Widget _knowledge(BuildContext context) {
+  Widget _knowledge(BuildContext context, Map<String, KnowledgeTopic> byId) {
     final l10n = context.l10n;
     final topicId = currentTopicId;
-    final topics = widget.store.topics
+    final topics = byId.values
         .where((t) => t.parentId == topicId)
         .toList();
     final notes = topicId == null
@@ -770,6 +880,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         : widget.store.unarchivedNotesForTopic(topicId);
     if (topicId == null) {
       return ListView(
+        key: const PageStorageKey('knowledge-roots'),
         padding: EdgeInsets.fromLTRB(
           16,
           8,
@@ -777,34 +888,6 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           120 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
-          if (_topicPath.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  TextButton(
-                    onPressed: () => setState(_topicPath.clear),
-                    child: Text(l10n.dailynotes.knowledgeBase),
-                  ),
-                  for (var i = 0; i < _topicPath.length; i++) ...[
-                    const Icon(LucideIcons.chevronRight, size: 14),
-                    TextButton(
-                      onPressed: () => setState(
-                        () => _topicPath.removeRange(i + 1, _topicPath.length),
-                      ),
-                      child: Text(
-                        widget.store.topics
-                                .where((t) => t.id == _topicPath[i])
-                                .firstOrNull
-                                ?.title ??
-                            '',
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
           _SectionTitle(l10n.dailynotes.rootTopics),
           const SizedBox(height: 8),
           if (topics.isEmpty)
@@ -861,6 +944,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     );
 
     return CustomScrollView(
+      key: PageStorageKey('knowledge-topic-$topicId'),
       slivers: [
         if (_topicPath.isNotEmpty)
           SliverPadding(
@@ -873,19 +957,11 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                     onPressed: () => setState(_topicPath.clear),
                     child: Text(l10n.dailynotes.knowledgeBase),
                   ),
-                  for (var i = 0; i < _topicPath.length; i++) ...[
+                  for (final id in _topicPath) ...[
                     const Icon(LucideIcons.chevronRight, size: 14),
                     TextButton(
-                      onPressed: () => setState(
-                        () => _topicPath.removeRange(i + 1, _topicPath.length),
-                      ),
-                      child: Text(
-                        widget.store.topics
-                                .where((t) => t.id == _topicPath[i])
-                                .firstOrNull
-                                ?.title ??
-                            '',
-                      ),
+                      onPressed: () => _returnToTopic(id),
+                      child: Text(byId[id]!.title),
                     ),
                   ],
                 ],

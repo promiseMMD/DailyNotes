@@ -632,6 +632,8 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get noFoldersHint => 'Create a folder to organize notes.';
 	@override String get newTopic => 'New topic';
 	@override String get newSubtopic => 'New subtopic';
+	@override String get topicPath => 'Topic path';
+	@override String get topicPathUnavailable => 'This topic is no longer available. Return to Knowledge.';
 	@override String get topicName => 'Topic name';
 	@override String get noTopics => 'No knowledge topics yet';
 	@override String get noTopicsHint => 'Create a topic with the bottom action, then link existing notes.';

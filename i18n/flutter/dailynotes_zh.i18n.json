@@ -63,6 +63,8 @@
   "noFoldersHint": "创建文件夹来整理笔记。",
   "newTopic": "新建主题",
   "newSubtopic": "新建子主题",
+  "topicPath": "主题路径",
+  "topicPathUnavailable": "当前主题已不可用，请返回知识库。",
   "topicName": "主题名称",
   "noTopics": "还没有知识主题",
   "noTopicsHint": "点击底栏按钮创建主题，再关联已有笔记。",

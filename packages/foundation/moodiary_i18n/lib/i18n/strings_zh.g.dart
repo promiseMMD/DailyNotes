@@ -1725,6 +1725,12 @@ class Translations$dailynotes$zh {
 	/// zh: '新建子主题'
 	String get newSubtopic => '新建子主题';
 
+	/// zh: '主题路径'
+	String get topicPath => '主题路径';
+
+	/// zh: '当前主题已不可用，请返回知识库。'
+	String get topicPathUnavailable => '当前主题已不可用，请返回知识库。';
+
 	/// zh: '主题名称'
 	String get topicName => '主题名称';
 

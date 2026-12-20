@@ -3152,6 +3152,203 @@ void main() {
     });
   }
 
+  testWidgets(
+    'DN-072 enter a deep branch from a long topic list and return level by level',
+    (tester) async {
+      final seed = DailyNotesStore(database);
+      await seed.open();
+      final root = await seed.createTopic('实地调查');
+      for (var i = 0; i < 24; i++) {
+        await seed.createTopic('分区 $i', parentId: root.id);
+      }
+      final branch = seed.topics.lastWhere((t) => t.parentId == root.id);
+      for (var i = 0; i < 24; i++) {
+        await seed.createTopic('样方 $i', parentId: branch.id);
+      }
+      final first = seed.topics.firstWhere((t) => t.parentId == branch.id);
+      final note = await seed.saveNote(title: '调查记录', body: '样方中的芦苇');
+      await seed.linkNote(note.id, first.id);
+      final pending = seed.pendingOperationCount;
+      seed.dispose();
+
+      await mount(tester, size: const Size(360, 740));
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.notesTitle, 2);
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Finder row(KnowledgeTopic topic) =>
+          find.widgetWithText(ListTile, topic.title);
+      await tap(find.widgetWithText(Tab, t.knowledgeBase));
+      final page = tester.state<DailyNotesNotesPageState>(
+        find.byType(DailyNotesNotesPage),
+      );
+      expect(row(branch), findsNothing);
+      await tap(row(root));
+      await tester.scrollUntilVisible(
+        row(branch),
+        280,
+        scrollable: find
+            .descendant(
+              of: find.byType(CustomScrollView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      final previousY = tester.getTopLeft(row(branch)).dy;
+      expect(row(branch).hitTestable(), findsOneWidget);
+      await tap(row(branch));
+      expect(page.currentTopicId, branch.id);
+      expect(
+        row(first).hitTestable(),
+        findsOneWidget,
+        reason: 'A new topic must not inherit the parent list offset',
+      );
+      await tap(row(first));
+      expect(page.currentTopicId, first.id);
+      await tap(find.widgetWithText(DailyNoteCard, note.title));
+      expect(
+        tester
+            .widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage))
+            .note!
+            .id,
+        note.id,
+      );
+      await tap(find.byIcon(LucideIcons.arrowLeft));
+      expect(page.currentTopicId, first.id);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(page.currentTopicId, branch.id);
+      expect(row(first).hitTestable(), findsOneWidget);
+      await tap(find.byType(BackButton));
+      expect(page.currentTopicId, root.id);
+      expect(row(branch).hitTestable(), findsOneWidget);
+      expect(tester.getTopLeft(row(branch)).dy, closeTo(previousY, 1));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(page.currentTopicId, isNull);
+      expect(row(root).hitTestable(), findsOneWidget);
+      expect(row(branch), findsNothing);
+      expect(page.widget.store.pendingOperationCount, pending);
+      await expectTabAndUnmount(tester, 2, t.create);
+    },
+  );
+
+  testWidgets(
+    'DN-291 jump to an ancestor from the end of a branch and ignore stale paths',
+    (tester) async {
+      final seed = DailyNotesStore(database);
+      await seed.open();
+      final root = await seed.createTopic('华北');
+      final sibling = await seed.createTopic('华南');
+      final other = await seed.createTopic('行程', parentId: sibling.id);
+      final parent = await seed.createTopic('行程', parentId: root.id);
+      final target = await seed.createTopic('站点', parentId: parent.id);
+      final note = await seed.saveNote(title: '交通安排', body: '北线');
+      await seed.linkNote(note.id, target.id);
+      for (var i = 0; i < 18; i++) {
+        await seed.createTopic('支路 $i', parentId: target.id);
+      }
+      final before = seed.pendingOperationCount;
+      seed.dispose();
+
+      await mount(tester, size: const Size(320, 740));
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.notesTitle, 2);
+      final page = tester.state<DailyNotesNotesPageState>(
+        find.byType(DailyNotesNotesPage),
+      );
+      final route = ModalRoute.of(page.context)!;
+      final rootBack = route.popDisposition;
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      await tap(find.widgetWithText(Tab, t.knowledgeBase));
+      for (final topic in [root, parent, target]) {
+        await tap(find.widgetWithText(ListTile, topic.title));
+        expect(page.currentTopicId, topic.id);
+      }
+      final linked = find.widgetWithText(DailyNoteCard, note.title);
+      await tester.scrollUntilVisible(
+        linked,
+        280,
+        scrollable: find
+            .descendant(
+              of: find.byType(CustomScrollView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(linked.hitTestable(), findsOneWidget);
+      expect(
+        find.widgetWithText(TextButton, root.title).hitTestable(),
+        findsNothing,
+      );
+      final path = find.byTooltip('主题路径');
+      Finder entry(KnowledgeTopic topic) =>
+          find.byKey(ValueKey('knowledge-path-${topic.id}'));
+      await tap(path);
+      expect(tester.widget<ListTile>(entry(target)).selected, isTrue);
+      expect(entry(parent), findsOneWidget);
+      expect(entry(other), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(page.currentTopicId, target.id);
+      expect(linked.hitTestable(), findsOneWidget);
+      await tap(path);
+      await tap(entry(root));
+      expect(page.currentTopicId, root.id);
+      await tap(find.widgetWithText(ListTile, parent.title));
+      await tap(find.widgetWithText(ListTile, target.title));
+      expect(linked.hitTestable(), findsOneWidget);
+      expect(route.popDisposition, isNot(rootBack));
+      await tapTab(tester, t.todosTitle, 1);
+      expect(route.popDisposition, rootBack);
+      await tapTab(tester, t.notesTitle, 2);
+      await tap(find.widgetWithText(Tab, t.ordinaryNotes));
+      expect(route.popDisposition, rootBack);
+      await tap(find.widgetWithText(Tab, t.knowledgeBase));
+      expect(page.currentTopicId, target.id);
+      expect(page.widget.store.pendingOperationCount, before);
+
+      await tap(path);
+      final store = page.widget.store;
+      await tester.runAsync(
+        () => store.deleteTopic(parent.id, includeChildren: false),
+      );
+      await tester.pumpAndSettle();
+      expect(entry(parent), findsNothing);
+      expect(entry(other), findsNothing);
+      expect(entry(target), findsOneWidget);
+      expect(entry(root), findsOneWidget);
+      await tester.runAsync(
+        () => store.deleteTopic(target.id, includeChildren: true),
+      );
+      await tester.pumpAndSettle();
+      final afterChanges = store.pendingOperationCount;
+      expect(find.text('当前主题已不可用，请返回知识库。'), findsOneWidget);
+      expect(entry(target), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(page.currentTopicId, root.id);
+      await tap(path);
+      await tap(find.widgetWithText(ListTile, t.knowledgeBase));
+      expect(page.currentTopicId, isNull);
+      expect(find.byTooltip(t.topicPath), findsNothing);
+      expect(find.widgetWithText(ListTile, sibling.title), findsOneWidget);
+      expect(store.pendingOperationCount, afterChanges);
+      expect(store.notes.single.id, note.id);
+      await expectTabAndUnmount(tester, 2, t.create);
+    },
+  );
+
   testWidgets('knowledge preserves promoted topics and drops deleted paths', (
     tester,
   ) async {
