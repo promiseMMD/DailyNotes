@@ -81,7 +81,11 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
-  Future<void> roundTrip(WidgetTester tester, {bool partial = false}) async {
+  Future<void> roundTrip(
+    WidgetTester tester, {
+    bool partial = false,
+    bool editDiary = false,
+  }) async {
     tester.view.physicalSize = const Size(320, 1040);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -114,11 +118,13 @@ void main() {
       time: date,
     );
     final second = Diary.create(
-      title: 'Recovered sibling', content: diary.content, contentText: 'Source diary body',
+      title: editDiary ? title : 'Recovered sibling',
+      content: diary.content,
+      contentText: 'Source diary body',
       imageName: [], audioName: [], videoName: [], tags: [], type: DiaryType.tiptap,
-    ).copyWith(time: date);
+    ).copyWith(time: editDiary ? date.add(const Duration(hours: 1)) : date);
     if (repo is _PartialRead) repo.failOnce = second.id;
-    final records = [diary, if (partial) second];
+    final records = [diary, if (partial || editDiary) second];
     document.dispose();
     final pair = (await tester.runAsync(() async {
       await store.open();
@@ -128,7 +134,7 @@ void main() {
       return (original, decoy);
     }))!;
     final before = store.pendingOperationCount;
-    final router = GoRouter(routes: [
+    final router = GoRouter(observers: [moodiaryRouteObserver], routes: [
       GoRoute(
         path: '/',
         builder: (_, _) => Scaffold(
@@ -143,14 +149,6 @@ void main() {
     ]);
     addTearDown(router.dispose);
     await tester.pumpWidget(ProviderScope(
-      overrides: [
-        dashboardControllerProvider.overrideWith(() => _CalendarDashboard({
-          date: DayWriting(
-            count: records.length, words: 3, level: 1, ids: records.map((d) => d.id).toList(),
-            coverName: null, coverIsVideo: false, categoryId: null, title: title,
-          ),
-        })),
-      ],
       child: TranslationProvider(
         child: MaterialApp.router(
           routerConfig: router,
@@ -237,8 +235,43 @@ void main() {
       tester.widget<RichDiaryPage>(find.byType(RichDiaryPage)).diary?.id,
       diary.id,
     );
+    const updatedTitle = '日历返回时的新标题';
+    if (editDiary) {
+      await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+      await tester.pumpAndSettle();
+      final header = find.byKey(const ValueKey('diary-document-header'));
+      final input = find.descendant(of: header, matching: find.byType(TextField));
+      await tester.enterText(input, updatedTitle);
+      final editor = tester.widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor));
+      await editor.editorState.insertText(0, '更新 ', path: [0]);
+      await tester.pump(const Duration(milliseconds: 600));
+      await waitFor(find.byTooltip(l10n.dailynotes.savedLocally));
+      final stored = await tester.runAsync(() => repo.getDiaryByBusinessId(diary.id));
+      expect(stored?.title, updatedTitle);
+      expect(stored?.contentText, '更新 Source diary body');
+      expect(stored?.time.toLocal(), date);
+    }
     await tester.tap(find.byTooltip(l10n.common.close));
     await tester.pumpAndSettle();
+    if (editDiary) {
+      await waitFor(
+        find.descendant(of: diaryTile, matching: find.text(updatedTitle)),
+      );
+      // The first entry also supplies the month cell's title.
+      expect(find.text(updatedTitle), findsNWidgets(2));
+      expect(
+        tester.widget<DiaryEntryTile>(diaryTile).diary.contentText,
+        '更新 Source diary body',
+      );
+      expect(diaryTitle, findsNothing);
+      final sibling = find.byWidgetPredicate(
+        (widget) => widget is DiaryEntryTile && widget.diary.id == second.id,
+      );
+      expect(
+        find.descendant(of: sibling, matching: find.text(title)),
+        findsOneWidget,
+      );
+    }
     expect(taskRow, findsOneWidget);
     expect(decoy, findsNothing);
     if (partial) {
@@ -259,6 +292,8 @@ void main() {
 
   testWidgets('calendar round trips preserve original diary, task and date',
       (tester) => roundTrip(tester));
+  testWidgets('DN-327 calendar shows the saved diary on return beside its namesake',
+      (tester) => roundTrip(tester, editDiary: true));
   testWidgets('calendar keeps a readable sibling during partial failure',
       (tester) => roundTrip(tester, partial: true));
 

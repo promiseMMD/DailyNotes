@@ -6,6 +6,7 @@ import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_files/moodiary_files.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
+import 'package:moodiary_router/moodiary_router.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
 import 'package:mui/mui.dart';
 
@@ -88,7 +89,7 @@ class CalendarPage extends ConsumerStatefulWidget {
   ConsumerState<CalendarPage> createState() => _CalendarPageState();
 }
 
-class _CalendarPageState extends ConsumerState<CalendarPage> {
+class _CalendarPageState extends ConsumerState<CalendarPage> with RouteAware {
   _Scope _scope = _Scope.month;
 
   // 所有视图共享的“当前日期”，切换视图时从这里推导落点
@@ -101,6 +102,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   Future<_DayResult>? _dayEntries;
   Map<String, Diary?> _resolved = {};
   String _dayKey = '';
+  DayWriting? _indexedDay;
 
   static DateTime _today() {
     final now = DateTime.now();
@@ -122,7 +124,29 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   int _pageForMonth(DateTime month) => pageForMonth(_anchorMonth, month);
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) moodiaryRouteObserver.subscribe(this, route);
+  }
+
+  @override
+  void didPopNext() async {
+    try {
+      await ref.read(dashboardControllerProvider.notifier).refreshIfStale();
+    } catch (_) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.l10n.dailynotesNavigation.calendarDiaryReadFailed),
+        ),
+      );
+    }
+  }
+
+  @override
   void dispose() {
+    moodiaryRouteObserver.unsubscribe(this);
     _pageCtl.dispose();
     super.dispose();
   }
@@ -253,7 +277,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   void _syncDayEntries(DayWriting? writing) {
     final ids = writing?.ids ?? const <String>[];
     final key = '${TimeFormat.isoDate(_current)}|${ids.join(',')}';
-    if (key == _dayKey) return;
+    // A refreshed index can have the same IDs after a title or body edit.
+    if (key == _dayKey && identical(writing, _indexedDay)) return;
+    _indexedDay = writing;
     _dayKey = key;
     _resolved = {};
     _dayEntries = _readDay(ids, _resolved);
