@@ -549,6 +549,51 @@ test('DN-015: jump to an available preview day within the chosen long record', a
   assert.equal(reads, 1)
 })
 
+test('DN-015/DN-186: a live append cannot interrupt a pending day jump or redirect it after preview rotation', async t => {
+  const topic = (id,count=3) => ({id,title:'同名',months:[{
+    month:'2027-01',days:count,count,
+    preview:[count-2,count-1,count].map(day => ({
+      time:'2027-01-0'+day+'T08:00:00.000',text:id+' 第'+day+'天',
+    })),
+  }]})
+  let socket, reads = 0
+  let topics = [topic('A'),topic('B')]
+  const page = await fixture(t, {
+    onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/months') return false
+      reads++
+      await route.fulfill({json:{topics}})
+      return true
+    },
+  })
+  await page.locator('[data-view=months]').click()
+  const row = page.locator('article[data-topic=B]')
+  const target = row.locator('[data-preview-day="2027-01-02"]')
+  await row.locator('summary').click()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  assert.ok(await target.evaluate(el => el === document.activeElement))
+  const append = async count => {
+    topics = [topic('B',count),topic('A')]
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:count-3,id:'B',kind:'updated'}))
+    await row.getByText('B 第'+count+'天').waitFor()
+  }
+  // Only the last three entries are previewed. Day 2 moves from second to first.
+  await append(4)
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await row.locator('h3:focus + p').allInnerTexts(),['2027-01-02T08:00:00.000 B 第2天'])
+  assert.equal(await page.locator('article[data-topic=A] details[open]').count(),0)
+  await page.keyboard.press('Shift+Tab')
+  assert.ok(await target.evaluate(el => el === document.activeElement))
+  // The target leaves B's preview. Day 2 in the namesake must never take its place.
+  await append(5)
+  await page.keyboard.press('Enter')
+  assert.equal(await target.count(),0)
+  assert.equal(await page.locator('#records [data-jumped],#records [data-preview-day]:focus').count(),0)
+  assert.equal(reads,3)
+})
+
 test('DN-011/DN-015: reject a foreign local month without inferring phone dates from UTC or offsets', async t => {
   const local = {time:'2028-02-29T23:59:59.999999',text:'闰日原文'}
   const replies = [

@@ -1648,10 +1648,12 @@ function phoneDay(time){
  const date=new Date(day+'T00:00:00Z');
  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day)?day:null;
 }
-function previewIndexState(){
+function previewIndexState(livePreview){
  const open=new Set();
  let focus;
  for(const control of records.querySelectorAll('[data-index-key]')){
+  // A manual reload starts fresh day indexes. A live update must not interrupt a choice.
+  if(!livePreview && control.closest('article'))continue;
   if(control.matches('details[open] > summary'))open.add(control.dataset.indexKey);
   if(control===document.activeElement)focus=control.dataset.indexKey;
  }
@@ -1880,7 +1882,7 @@ async function show(which,automatic=false){
   const anchor=restore?previous.closest('article').dataset:null;
   const focusedId=records.contains(document.activeElement)?document.activeElement.dataset.diaryId:null;
   const navigationId=document.activeElement===q('locateDiary')?openedId:focusedId;
-  const indexState=which==='months'?previewIndexState():null;
+  const indexState=which==='months'?previewIndexState(livePreview):null;
   const selections=which==='months'?pendingMonths():null;
   previous?.removeAttribute('data-jumped');
   clear(records);
@@ -2021,10 +2023,12 @@ async function show(which,automatic=false){
      }
      if(dayTargets.size>1){
       const index=document.createElement('details');
-      paragraph('按预览日期跳转',index,'summary');
+      const summary=paragraph('按预览日期跳转',index,'summary');
+      if(row.dataset.topic)identifyIndexControl(summary,indexState,JSON.stringify([t.id,m.month,'days']));
       for(const [day,target] of dayTargets){
        const button=paragraph(day,index,'button');
        button.dataset.previewDay=day;
+       if(row.dataset.topic)identifyIndexControl(button,indexState,JSON.stringify([t.id,m.month,day]));
        button.addEventListener('click',()=>jumpToPreview(target,'day'));
       }
       row.querySelector('strong').after(index);
