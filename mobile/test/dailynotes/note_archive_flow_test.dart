@@ -465,6 +465,138 @@ void main() {
     },
   );
 
+  testWidgets('DN-275 retry unarchive in place without stale results', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var now = DateTime.utc(2026, 12, 1);
+    final store = DailyNotesStore(db, clock: () => now);
+    await tester.binding.setSurfaceSize(const Size(390, 760));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+      await tester.binding.setSurfaceSize(null);
+    });
+    await store.open();
+    final folder = await store.createFolder('在途');
+    final notes = <DailyNote>[];
+    // Leave enough rows below the target to keep the original scroll offset
+    // reachable even after unarchiving removes a row from the list.
+    for (var i = 0; i < 22; i++) {
+      now = now.add(const Duration(minutes: 1));
+      final note = await store.saveNote(
+        title: '车次',
+        body: '行程 #$i',
+        folderId: folder.id,
+      );
+      notes.add(note);
+      await store.setNoteArchived(note.id, archived: true);
+    }
+    final pending = store.pendingOperationCount;
+    final target = notes[15];
+    final row = find.byKey(ValueKey('archive-folder-note-${target.id}'));
+    final list = find.byKey(PageStorageKey('archive-folders-${folder.id}'));
+    double offset() => tester
+        .state<ScrollableState>(
+          find.descendant(of: list, matching: find.byType(Scrollable)),
+        )
+        .position
+        .pixels;
+    Future<void> reject() => db.customStatement('''
+      CREATE TRIGGER fail_unarchive BEFORE DELETE ON dn_metadata
+      WHEN OLD.key LIKE 'archive:note:%'
+      BEGIN SELECT RAISE(ABORT, 'synthetic rejection'); END
+    ''');
+    Future<void> allow() => db.customStatement('DROP TRIGGER fail_unarchive');
+    await tester.pumpWidget(_app(DailyNotesArchivePage(store: store)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey('archive-folder-${folder.id}')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      row.hitTestable(),
+      175,
+      scrollable: find.descendant(of: list, matching: find.byType(Scrollable)),
+    );
+    await tester.pumpAndSettle();
+    final originalOffset = offset();
+    expect(originalOffset, greaterThan(0));
+    final text = l10n.dailynotes;
+    await reject();
+    await tester.tap(row.hitTestable());
+    await tester.pumpAndSettle();
+    await _unlock(tester);
+    await _archiveAction(tester);
+    expect(find.text(text.unarchiveFailed), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text(text.unarchiveFailed), findsNothing);
+    expect(offset(), closeTo(originalOffset, 1));
+    expect(store.isNoteArchived(target.id), isTrue);
+    await tester.tap(row.hitTestable());
+    await tester.pumpAndSettle();
+    await _unlock(tester);
+    EditorState editor() =>
+        tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor)).editorState;
+    final original = editor();
+    original.selection = Selection.single(
+      path: [0],
+      startOffset: 0,
+      endOffset: 2,
+    );
+    await tester.pumpAndSettle();
+    final selection = original.selection;
+    await _archiveAction(tester);
+    expect(store.isNoteArchived(target.id), isTrue);
+    expect(editor(), same(original));
+    expect(editor().selection, selection);
+    expect(find.text(text.unarchiveFailed), findsOneWidget);
+    expect(find.text(text.unarchiveSucceeded), findsNothing);
+
+    // Retry through the same document menu before the failure fades out.
+    await allow();
+    await _archiveAction(tester);
+    expect(store.isNoteArchived(target.id), isFalse);
+    expect(find.text(text.unarchiveFailed), findsNothing);
+    expect(find.text(text.unarchiveSucceeded), findsOneWidget);
+    expect(editor(), same(original));
+    expect(editor().selection, selection);
+    // A subsequent failure must also replace a success immediately. Keep
+    // the retry local to the unlocked document, even across lock changes.
+    await _archiveAction(tester);
+    expect(find.text(text.archiveSucceeded), findsOneWidget);
+    await reject();
+    await _archiveAction(tester);
+    expect(find.text(text.archiveSucceeded), findsNothing);
+    expect(find.text(text.unarchiveFailed), findsOneWidget);
+    expect(store.isNoteArchived(target.id), isTrue);
+    final retry = find.byKey(const ValueKey('note-retry-archive'));
+    expect(retry.hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip(text.lockEditing));
+    await tester.pumpAndSettle();
+    expect(retry, findsNothing);
+    await allow();
+    await _unlock(tester);
+    expect(store.isNoteArchived(target.id), isTrue);
+    await tester.tap(retry.hitTestable());
+    await tester.pumpAndSettle();
+    expect(retry, findsNothing);
+    expect(find.text(text.unarchiveSucceeded), findsOneWidget);
+    expect(find.text(text.unarchiveFailed), findsNothing);
+    expect(editor(), same(original));
+    expect(store.unarchivedNotes.single.id, target.id);
+    expect(store.unarchivedNotes.single.body, target.body);
+    expect(store.unarchivedNotes.single.folderId, folder.id);
+    expect(store.pendingOperationCount, pending);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text(text.unarchiveSucceeded), findsNothing);
+    expect(list, findsOneWidget);
+    expect(offset(), closeTo(originalOffset, 1));
+    expect(row, findsNothing);
+    expect(store.archivedNotes, hasLength(notes.length - 1));
+  });
+
   testWidgets('in-flight archive cannot be submitted twice', (tester) async {
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     final store = _DelayedStore(db);

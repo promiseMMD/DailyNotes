@@ -161,6 +161,8 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       widget.testEmergencyExporter ?? EmergencyDocumentExporter();
   bool _deleting = false;
   bool _archiving = false;
+  ({String id, bool archived, bool success})? _archiveResult;
+  Timer? _archiveNoticeTimer;
   bool get _readingPositionSaved =>
       _id != null &&
       _revision == _savedRevision &&
@@ -1076,45 +1078,101 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
   }) async {
     final id = _id;
     if (_archiving ||
+        _deleting ||
         id == null ||
         !_editing ||
-        !editor.editable ||
         editor.isDisposed ||
+        !editor.editable ||
         _leaving ||
         _allowPop ||
         !identical(_editor, editor) ||
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
-    setState(() => _archiving = true);
+    // Keep only this document's latest receipt. A queued snackbar can keep
+    // reporting a failure after a quick retry has already committed.
+    _archiveNoticeTimer?.cancel();
+    setState(() {
+      _archiving = true;
+      _archiveResult = null;
+    });
+    final store = widget.store;
+    bool success;
     try {
-      await widget.store.setNoteArchived(id, archived: archived);
-      if (mounted && !_leaving && ModalRoute.of(context)?.isCurrent == true) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              archived
-                  ? context.l10n.dailynotes.archiveSucceeded
-                  : context.l10n.dailynotes.unarchiveSucceeded,
-            ),
-          ),
-        );
-      }
+      await store.setNoteArchived(id, archived: archived);
+      success = true;
     } catch (_) {
-      if (mounted && !_leaving && ModalRoute.of(context)?.isCurrent == true) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              archived
-                  ? context.l10n.dailynotes.archiveFailed
-                  : context.l10n.dailynotes.unarchiveFailed,
+      success = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _archiving = false;
+      if (_id == id && identical(widget.store, store) && !_allowPop) {
+        _archiveResult = (id: id, archived: archived, success: success);
+        if (success) {
+          _archiveNoticeTimer = Timer(
+            const Duration(seconds: 4),
+            _dismissArchiveResult,
+          );
+        }
+      }
+    });
+  }
+
+  void _dismissArchiveResult() {
+    _archiveNoticeTimer?.cancel();
+    setState(() => _archiveResult = null);
+  }
+
+  Widget _archiveNotice(EditorState editor) {
+    final result = _archiveResult!;
+    final store = widget.store;
+    final t = context.l10n.dailynotes;
+    final message = result.success
+        ? (result.archived ? t.archiveSucceeded : t.unarchiveSucceeded)
+        : (result.archived ? t.archiveFailed : t.unarchiveFailed);
+    bool current() {
+      final atTarget = store.isNoteArchived(result.id) == result.archived;
+      return _id == result.id && atTarget == result.success;
+    }
+
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        if (!current()) return const SizedBox.shrink();
+        return Material(
+          color: context.theme.colors.surfaceContainerHigh,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(start: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Semantics(liveRegion: true, child: Text(message)),
+                ),
+                if (!result.success && _editing && !_leaving && !_allowPop)
+                  TextButton(
+                    key: const ValueKey('note-retry-archive'),
+                    onPressed: () {
+                      // A retry repeats the original intent, never a toggle.
+                      if (!mounted ||
+                          _archiveResult != result ||
+                          !identical(widget.store, store) ||
+                          !current()) {
+                        return;
+                      }
+                      unawaited(
+                        _setArchived(editor, archived: result.archived),
+                      );
+                    },
+                    child: Text(t.retry),
+                  ),
+                CloseButton(onPressed: _dismissArchiveResult),
+              ],
             ),
           ),
         );
-      }
-    } finally {
-      if (mounted) setState(() => _archiving = false);
-    }
+      },
+    );
   }
 
   void _folderDestinationChanged({bool readFailed = false}) {
@@ -1392,6 +1450,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     WidgetsBinding.instance.removeObserver(this);
     _outlineNavigation.dispose();
     _timer?.cancel();
+    _archiveNoticeTimer?.cancel();
     _changes?.cancel();
     _saveDetails.dispose();
     _title.dispose();
@@ -1638,6 +1697,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                         ),
                       ),
                     ),
+                    if (_archiveResult != null) _archiveNotice(editor),
                   ],
                 ),
               ),
