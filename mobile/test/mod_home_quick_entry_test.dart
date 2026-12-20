@@ -119,6 +119,133 @@ void main() {
     },
   );
   testWidgets(
+    'DN-011/013/014/015 home opens a continuous month with a dated index',
+    (tester) async {
+      final now = DateTime.now();
+      final month = modMonthKey(now);
+      final previous = DateTime(now.year, now.month - 1, 7, 9);
+      final topic = repository.topic;
+      final store = ModMonthStore(db);
+      DateTime at(int day, int hour) =>
+          DateTime(now.year, now.month, day, hour);
+      Future<void> record(
+        String id,
+        String text,
+        DateTime time, {
+        bool summary = false,
+      }) async {
+        await store.appendRevision(
+          operationId: 'operation-$id',
+          blockId: 'month-block-$id',
+          revisionId: 'revision-$id',
+          parentRevisionId: null,
+          topicId: topic.id,
+          monthKey: month,
+          kind: summary ? 'summary' : 'entry',
+          dayKey: summary ? null : modDayKey(time),
+          occurredAtMs: time.millisecondsSinceEpoch,
+          tiptapJson: DailyNotesDocumentEnvelope.encode(
+            af.Document(
+              root: af.pageNode(children: [af.paragraphNode(text: text)]),
+            ),
+          ),
+          deleted: false,
+        );
+      }
+
+      await record('summary', 'Monthly review', at(1, 1), summary: true);
+      await record('late', 'Evening', at(2, 19));
+      await record('early', 'Morning', at(2, 8));
+      for (var i = 0; i < 51; i++) {
+        await record(
+          'middle-$i',
+          'Middle $i',
+          at(3, 8).add(Duration(minutes: i)),
+        );
+      }
+      await record('last', 'Final entry', at(27, 15));
+      Diary legacy(String title, DateTime time, String parent) =>
+          Diary.empty(type: DiaryType.tiptap).copyWith(
+            id: title,
+            contentText: title,
+            time: time,
+            tags: ['${ModDiary.entryPrefix}$parent'],
+          );
+      repository.records.addAll([
+        legacy('Noon', at(2, 12), topic.id),
+        legacy('Older month', previous, topic.id),
+        legacy('Unrelated', at(2, 10), 'another-topic'),
+        legacy('Trashed', at(2, 11), topic.id).copyWith(show: false),
+      ]);
+
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<int> changes() async =>
+          (await db.customSelect('SELECT total_changes() AS n').getSingle())
+              .read<int>('n');
+
+      await mountHome(tester);
+      await tap(find.text(topic.title));
+      final before = await changes();
+      final t = l10n.month;
+      await tap(find.byTooltip(t.readingScale));
+      final menuItem = find.byKey(const ValueKey('long-record-month-reader'));
+      expect(menuItem, findsOneWidget);
+      expect(find.text(t.monthView), findsOneWidget);
+      await tap(menuItem);
+      expect(find.text('Monthly review'), findsOneWidget);
+      expect(find.text('$month-01'), findsNothing);
+      expect(find.text('$month-02'), findsOneWidget);
+      double top(String text) => tester.getTopLeft(find.text(text)).dy;
+      expect(top('Morning'), lessThan(top('Noon')));
+      expect(top('Noon'), lessThan(top('Evening')));
+      expect(find.text('Trashed'), findsNothing);
+      expect(find.text('Unrelated'), findsNothing);
+      expect(find.text(l10n.diary.edit), findsNothing);
+      expect(find.text(l10n.common.delete), findsNothing);
+      expect(find.byType(ModMonthComposer), findsNothing);
+      final clock = TimeOfDay.fromDateTime(at(2, 12))
+          .format(tester.element(find.text('Noon')));
+      expect(find.text(clock), findsOneWidget);
+      await tap(find.byTooltip(t.hideEntryTimes));
+      expect(find.text(clock), findsNothing);
+      expect(find.text('$month-02'), findsOneWidget);
+      expect(find.text('Noon'), findsOneWidget);
+
+      final index = find.byKey(const ValueKey('long-record-day-index'));
+      await tap(index);
+      await tap(find.text('$month-27').hitTestable());
+      expect(find.text('Final entry').hitTestable(), findsOneWidget);
+      await tap(find.byTooltip(t.showEntryTimes));
+      expect(find.text('Final entry').hitTestable(), findsOneWidget);
+      await tester.drag(find.text('Final entry'), const Offset(0, 180));
+      await tester.pumpAndSettle();
+      expect(find.text('Middle 50').hitTestable(), findsOneWidget);
+      await tap(index);
+      await tap(find.text('$month-02').hitTestable());
+      expect(find.text('Morning').hitTestable(), findsOneWidget);
+
+      await tap(find.byKey(const ValueKey('long-record-period-select')));
+      await tap(find.text(modMonthKey(previous)).hitTestable());
+      expect(find.text('Older month'), findsOneWidget);
+      expect(find.text('Morning'), findsNothing);
+      expect(find.text('Monthly review'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<ModMonthPage>(find.byType(ModMonthPage)).topicId,
+        topic.id,
+      );
+      expect(find.text(month), findsOneWidget);
+      expect(await changes(), before);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'DN-239 home append opens the saved month at the exact new entry',
     (tester) async {
       final now = DateTime.now();

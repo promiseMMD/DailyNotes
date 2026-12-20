@@ -230,6 +230,49 @@ void main() {
     },
   );
 
+  testWidgets('DN-014 switching months retries only the selected month', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final target = modMonthKey(DateTime(now.year, now.month - 1));
+    repository.indexed = [target];
+    await mount(tester);
+    final t = l10n.month;
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip(t.hideEntryTimes));
+    await tap(find.byTooltip(t.readingScale));
+    await tap(find.text(t.monthView));
+    expect(find.byTooltip(t.showEntryTimes), findsOneWidget);
+    expect(find.text('cached native record'), findsOneWidget);
+
+    repository.fail = true;
+    await tap(find.byKey(const ValueKey('long-record-period-select')));
+    await tap(find.text(target).hitTestable());
+    expect(find.text(t.recoveryFailed), findsOneWidget);
+    expect(find.text(t.periodEmpty), findsNothing);
+    expect(find.text('cached native record'), findsNothing);
+    expect(find.byTooltip(t.dayIndex), findsNothing);
+    expect(repository.loads.last, target);
+
+    repository.fail = false;
+    repository.text = body.replaceFirst(
+      'cached native record',
+      'recovered month',
+    );
+    await tap(find.text(t.refresh));
+    expect(repository.loads.last, target);
+    expect(find.text('recovered month'), findsOneWidget);
+    expect(find.text('$target-01'), findsOneWidget);
+    expect(find.text('cached native record'), findsNothing);
+    expect(find.byTooltip(t.showEntryTimes), findsOneWidget);
+    expect(find.byTooltip(t.dayIndex), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('R139 follows selected February on month to quarter and year', (tester) async {
     const feb = '2024-02';
     repository.indexed = [feb, '2024-03', '2024-07', '2023-12'];

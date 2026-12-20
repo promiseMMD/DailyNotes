@@ -11,6 +11,8 @@
   "legacy": "查看旧版记录（{count} 条，尚未迁移）",
   "refresh": "刷新",
   "readingScale": "阅读尺度",
+  "monthView": "月度阅读",
+  "dayIndex": "日期导航",
   "quarterView": "季度阅读",
   "yearView": "年度阅读",
   "periodEmpty": "该分组没有记录",

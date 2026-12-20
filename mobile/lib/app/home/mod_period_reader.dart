@@ -7,18 +7,23 @@ import 'package:mui/mui.dart';
 import '../dailynotes/editor/document_envelope.dart';
 import 'mod_month_native.dart';
 
-enum ModReadingScale { quarter, year }
+enum ModReadingScale { month, quarter, year }
 
 int _quarter(DateTime date) => (date.month - 1) ~/ 3 + 1;
 String _period(DateTime date, ModReadingScale scale) {
   final year = date.year.toString().padLeft(4, '0');
-  return scale == ModReadingScale.year ? year : '$year Q${_quarter(date)}';
+  return switch (scale) {
+    .month => modMonthKey(date),
+    .quarter => '$year Q${_quarter(date)}',
+    .year => year,
+  };
 }
 
 DateTime _date(String month) => DateTime.parse('$month-01');
 
 /// A read-only view over the original records. Year uses only the month
 /// index; quarter loads a month's entries when that month is expanded.
+/// Month reads the selected month, including months with only legacy appends.
 class ModPeriodReader extends StatefulWidget {
   const ModPeriodReader({
     super.key,
@@ -97,38 +102,54 @@ class _ModPeriodReaderState extends State<ModPeriodReader> {
     final isYear = widget.scale == ModReadingScale.year;
     final periodOptions = _options.keys.toList()
       ..sort((a, b) => b.compareTo(a));
+    final isMonth = widget.scale == ModReadingScale.month;
+    final selector = DropdownButton<String>(
+      key: const ValueKey('long-record-period-select'),
+      isExpanded: true,
+      value: selected,
+      items: [
+        for (final option in periodOptions)
+          DropdownMenuItem(value: option, child: Text(option)),
+      ],
+      onChanged: (value) {
+        if (value == null || value == selected) return;
+        setState(() {
+          _anchor = _options[value]!;
+          _resetExpansion();
+        });
+      },
+    );
+    final appBar = AppBar(
+      title: isMonth ? selector : Text(isYear ? t.yearView : t.quarterView),
+      actions: [
+        if (!isYear)
+          IconButton(
+            tooltip: _showTimes ? t.hideEntryTimes : t.showEntryTimes,
+            icon: Icon(_showTimes ? LucideIcons.timerOff : LucideIcons.clock),
+            onPressed: () => setState(() => _showTimes = !_showTimes),
+          ),
+      ],
+    );
+    if (isMonth) {
+      return Scaffold(
+        appBar: appBar,
+        body: _PeriodMonthEntries(
+          key: ValueKey(_anchor),
+          topicId: widget.topicId,
+          month: _anchor,
+          initial: null,
+          repository: widget.repository,
+          showTimes: _showTimes,
+        ),
+      );
+    }
     return Scaffold(
-      appBar: AppBar(
-        title: Text(isYear ? t.yearView : t.quarterView),
-        actions: [
-          if (!isYear)
-            IconButton(
-              tooltip: _showTimes ? t.hideEntryTimes : t.showEntryTimes,
-              icon: Icon(_showTimes ? LucideIcons.timerOff : LucideIcons.clock),
-              onPressed: () => setState(() => _showTimes = !_showTimes),
-            ),
-        ],
-      ),
+      appBar: appBar,
       body: Column(
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: DropdownButton<String>(
-              key: const ValueKey('long-record-period-select'),
-              isExpanded: true,
-              value: selected,
-              items: [
-                for (final option in periodOptions)
-                  DropdownMenuItem(value: option, child: Text(option)),
-              ],
-              onChanged: (value) {
-                if (value == null || value == selected) return;
-                setState(() {
-                  _anchor = _options[value]!;
-                  _resetExpansion();
-                });
-              },
-            ),
+            child: selector,
           ),
           Expanded(
             child: ListView(
@@ -216,7 +237,7 @@ class _PeriodMonthEntries extends StatefulWidget {
     required this.repository,
     required this.initial,
     required this.showTimes,
-    required this.openMonth,
+    this.openMonth,
   });
 
   final String topicId;
@@ -224,7 +245,9 @@ class _PeriodMonthEntries extends StatefulWidget {
   final ModNativeMonthRepository repository;
   final ModNativeMonthSnapshot? initial;
   final bool showTimes;
-  final VoidCallback openMonth;
+  // Quarter sections link back to the workspace. In the standalone month
+  // reader the same entries instead have an index and a scrollable timeline.
+  final VoidCallback? openMonth;
 
   @override
   State<_PeriodMonthEntries> createState() => _PeriodMonthEntriesState();
@@ -242,10 +265,17 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
       future: _load,
       builder: (context, result) {
         if (result.connectionState != ConnectionState.done) {
-          return const LinearProgressIndicator();
+          return const Align(
+            alignment: Alignment.topCenter,
+            heightFactor: 1,
+            child: LinearProgressIndicator(),
+          );
         }
         final snapshot = result.data;
-        if (snapshot == null || result.hasError) {
+        if (snapshot == null ||
+            result.hasError ||
+            snapshot.topic.id != widget.topicId ||
+            snapshot.monthKey != widget.month) {
           return Column(
             children: [
               Text(t.recoveryFailed),
@@ -263,61 +293,95 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
             .where((block) => block.kind == 'summary' && !block.deleted)
             .singleOrNull;
         final rows =
-            <({String day, int time, int created, String id, Widget body})>[
-              for (final block in snapshot.blocks)
-                if (!block.deleted &&
-                    block.kind == 'entry' &&
-                    block.dayKey != null)
+            <
+                ({
+                  String day,
+                  int time,
+                  int created,
+                  String id,
+                  Widget Function() body,
+                })
+              >[
+                for (final block in snapshot.blocks)
+                  if (!block.deleted &&
+                      block.kind == 'entry' &&
+                      block.dayKey != null)
+                    (
+                      day: block.dayKey!,
+                      time: block.occurredAtMs,
+                      created: block.createdAtMs,
+                      id: block.blockId,
+                      body: () => _readingBody(block.tiptapJson),
+                    ),
+                for (final diary in snapshot.legacyAppends)
                   (
-                    day: block.dayKey!,
-                    time: block.occurredAtMs,
-                    created: block.createdAtMs,
-                    id: block.blockId,
-                    body: _readingBody(block.tiptapJson),
+                    day: ModNativeMonthRepository.legacyAppendDay(diary),
+                    time: diary.time.millisecondsSinceEpoch,
+                    created: diary.time.millisecondsSinceEpoch,
+                    id: diary.id,
+                    body: () => SelectableText(diary.contentText),
                   ),
-              for (final diary in snapshot.legacyAppends)
-                (
-                  day: ModNativeMonthRepository.legacyAppendDay(diary),
-                  time: diary.time.millisecondsSinceEpoch,
-                  created: diary.time.millisecondsSinceEpoch,
-                  id: diary.id,
-                  body: SelectableText(diary.contentText),
+              ]
+              ..sort((a, b) {
+                final byDay = a.day.compareTo(b.day);
+                if (byDay != 0) return byDay;
+                final byTime = a.time.compareTo(b.time);
+                if (byTime != 0) return byTime;
+                final byCreation = a.created.compareTo(b.created);
+                return byCreation != 0 ? byCreation : a.id.compareTo(b.id);
+              });
+        final offset = summary == null ? 0 : 1;
+        final count = rows.length + offset;
+        final headings = <int, String>{
+          if (summary != null) 0: t.summary,
+          for (var i = 0; i < rows.length; i++)
+            if (i == 0 || rows[i - 1].day != rows[i].day)
+              i + offset: rows[i].day,
+        };
+        Widget entry(int index) {
+          final row = index < offset ? null : rows[index - offset];
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (headings[index] case final heading?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12, bottom: 4),
+                  child: Text(
+                    heading,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
                 ),
-            ]..sort((a, b) {
-              final byDay = a.day.compareTo(b.day);
-              if (byDay != 0) return byDay;
-              final byTime = a.time.compareTo(b.time);
-              if (byTime != 0) return byTime;
-              final byCreation = a.created.compareTo(b.created);
-              return byCreation != 0 ? byCreation : a.id.compareTo(b.id);
-            });
+              if (row == null)
+                _readingBody(summary!.tiptapJson)
+              else ...[
+                if (widget.showTimes)
+                  Text(
+                    TimeOfDay.fromDateTime(
+                      DateTime.fromMillisecondsSinceEpoch(row.time),
+                    ).format(context),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                row.body(),
+              ],
+            ],
+          );
+        }
+
+        if (widget.openMonth == null) {
+          return _MonthTimeline(
+            title: snapshot.topic.title,
+            headings: headings,
+            count: count,
+            entry: entry,
+          );
+        }
         return Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 16, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (summary != null) ...[
-                Text(t.summary, style: Theme.of(context).textTheme.titleSmall),
-                _readingBody(summary.tiptapJson),
-              ] else if (rows.isEmpty)
-                Text(t.periodEmpty),
-              for (var i = 0; i < rows.length; i++) ...[
-                if (i == 0 || rows[i - 1].day != rows[i].day)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Text(
-                      rows[i].day,
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                  ),
-                if (widget.showTimes)
-                  Text(
-                    TimeOfDay.fromDateTime(
-                      DateTime.fromMillisecondsSinceEpoch(rows[i].time),
-                    ).format(context),
-                  ),
-                rows[i].body,
-              ],
+              if (count == 0) Text(t.periodEmpty),
+              for (var index = 0; index < count; index++) entry(index),
               TextButton(
                 onPressed: widget.openMonth,
                 child: Text(t.openOriginalMonth),
@@ -326,6 +390,117 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
           ),
         );
       },
+    );
+  }
+}
+
+class _MonthTimeline extends StatefulWidget {
+  const _MonthTimeline({
+    required this.title,
+    required this.headings,
+    required this.count,
+    required this.entry,
+  });
+
+  final String title;
+  final Map<int, String> headings;
+  final int count;
+  final Widget Function(int) entry;
+
+  @override
+  State<_MonthTimeline> createState() => _MonthTimelineState();
+}
+
+class _MonthTimelineState extends State<_MonthTimeline> {
+  int _anchor = 0;
+  Key _position = UniqueKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.l10n.month;
+    const forward = ValueKey('long-record-month-forward');
+    Widget item(int index) => IndexedSemantics(
+      index: index,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: widget.entry(index),
+      ),
+    );
+
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.title,
+                  style: Theme.of(context).textTheme.titleMedium,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (widget.headings.isNotEmpty)
+                PopupMenuButton<int>(
+                  key: const ValueKey('long-record-day-index'),
+                  tooltip: t.dayIndex,
+                  onSelected: (index) => setState(() {
+                    _anchor = index;
+                    _position = UniqueKey();
+                  }),
+                  itemBuilder: (context) => [
+                    for (final heading in widget.headings.entries)
+                      PopupMenuItem(
+                        value: heading.key,
+                        child: Text(heading.value),
+                      ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 14,
+                      horizontal: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(LucideIcons.calendar, size: 18),
+                        const SizedBox(width: 6),
+                        Text(t.dayIndex),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          Expanded(
+            child: widget.count == 0
+                ? Center(child: Text(t.periodEmpty))
+                // Start at the chosen heading even with variable-height text.
+                // Earlier entries grow upwards and remain reachable by scroll.
+                : CustomScrollView(
+                    key: _position,
+                    primary: false,
+                    center: forward,
+                    semanticChildCount: widget.count,
+                    slivers: [
+                      if (_anchor > 0)
+                        SliverList.builder(
+                          addSemanticIndexes: false,
+                          itemCount: _anchor,
+                          itemBuilder: (_, i) => item(_anchor - 1 - i),
+                        ),
+                      SliverList.builder(
+                        key: forward,
+                        addSemanticIndexes: false,
+                        itemCount: widget.count - _anchor,
+                        itemBuilder: (_, i) => item(_anchor + i),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }

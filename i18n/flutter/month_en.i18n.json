@@ -11,6 +11,8 @@
   "legacy": "View legacy records ({count}, not migrated)",
   "refresh": "Refresh",
   "readingScale": "Reading scale",
+  "monthView": "Month view",
+  "dayIndex": "Jump to date",
   "quarterView": "Quarter view",
   "yearView": "Year view",
   "periodEmpty": "No entries in this group",

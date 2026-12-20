@@ -4487,6 +4487,12 @@ class Translations$month$zh {
 	/// zh: '阅读尺度'
 	String get readingScale => '阅读尺度';
 
+	/// zh: '月度阅读'
+	String get monthView => '月度阅读';
+
+	/// zh: '日期导航'
+	String get dayIndex => '日期导航';
+
 	/// zh: '季度阅读'
 	String get quarterView => '季度阅读';
 

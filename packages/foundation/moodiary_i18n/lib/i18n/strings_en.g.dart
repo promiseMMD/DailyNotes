@@ -1615,6 +1615,8 @@ class _Translations$month$en extends Translations$month$zh {
 	@override String legacy({required Object count}) => 'View legacy records (${count}, not migrated)';
 	@override String get refresh => 'Refresh';
 	@override String get readingScale => 'Reading scale';
+	@override String get monthView => 'Month view';
+	@override String get dayIndex => 'Jump to date';
 	@override String get quarterView => 'Quarter view';
 	@override String get yearView => 'Year view';
 	@override String get periodEmpty => 'No entries in this group';

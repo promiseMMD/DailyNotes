@@ -612,23 +612,38 @@ class _ModMonthPageState extends State<ModMonthPage>
                     icon: const Icon(LucideIcons.layers),
                     tooltip: context.l10n.month.readingScale,
                     onSelected: (scale) async {
-                      final selectedMonth = await Navigator.of(context).push<String>(
-                        MaterialPageRoute(builder: (_) => ModPeriodReader(
-                          scale: scale,
-                          topicId: widget.topicId,
-                          anchorMonth: _month,
-                          snapshot: snapshot,
-                          repository: widget.repository,
-                          showEntryTimes: _showEntryTimes,
-                        )),
-                      );
+                      final selectedMonth = await Navigator.of(context)
+                          .push<String>(
+                            MaterialPageRoute(
+                              builder: (_) => ModPeriodReader(
+                                scale: scale,
+                                topicId: widget.topicId,
+                                anchorMonth: _month,
+                                snapshot: snapshot,
+                                repository: widget.repository,
+                                showEntryTimes: _showEntryTimes,
+                              ),
+                            ),
+                          );
                       if (mounted && selectedMonth != null) {
                         _selectMonth(selectedMonth);
                       }
                     },
                     itemBuilder: (context) => [
-                      PopupMenuItem(value: ModReadingScale.quarter, child: Text(context.l10n.month.quarterView)),
-                      PopupMenuItem(value: ModReadingScale.year, child: Text(context.l10n.month.yearView)),
+                      PopupMenuItem(
+                        key: const ValueKey('long-record-month-reader'),
+                        enabled: _verified && !_loading,
+                        value: ModReadingScale.month,
+                        child: Text(context.l10n.month.monthView),
+                      ),
+                      PopupMenuItem(
+                        value: ModReadingScale.quarter,
+                        child: Text(context.l10n.month.quarterView),
+                      ),
+                      PopupMenuItem(
+                        value: ModReadingScale.year,
+                        child: Text(context.l10n.month.yearView),
+                      ),
                     ],
                   ),
                 IconButton(
