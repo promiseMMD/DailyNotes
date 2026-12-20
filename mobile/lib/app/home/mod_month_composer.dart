@@ -966,6 +966,9 @@ class _ModMonthComposerState extends State<ModMonthComposer>
           ((!_editing) ||
               (widget.editorController == null &&
                   widget.block != null &&
+                  // A reopened draft can be untouched in this session but
+                  // still differ from the last formally saved document.
+                  _initialBody == _baselineBody &&
                   _documentEditor != null &&
                   jsonEncode(_documentEditor!.document.toJson()) ==
                       _initialNativeDocument &&

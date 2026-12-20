@@ -10,6 +10,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
 import 'package:moodiary_mobile/app/home/diary_long_records.dart';
 import 'package:moodiary_mobile/app/home/mod_continuous.dart';
 import 'package:moodiary_mobile/app/home/mod_lan_page.dart';
@@ -197,6 +198,99 @@ void main() {
         await store.readMonth(topicId: topicId, monthKey: month),
         hasLength(52),
       );
+    },
+  );
+
+  testWidgets(
+    'DN-197 leaving a reopened long record preserves unsubmitted edits',
+    (tester) async {
+      final now = DateTime.now();
+      final month = modMonthKey(now);
+      final topicId = repository.topic.id;
+      final store = ModMonthStore(db);
+      const original = '日常观察';
+      const extra = '，补充内容';
+      final saved = await store.appendRevision(
+        operationId: 'original-operation',
+        blockId: 'original-block',
+        revisionId: 'original-revision',
+        parentRevisionId: null,
+        topicId: topicId,
+        monthKey: month,
+        kind: 'entry',
+        dayKey: modDayKey(now),
+        occurredAtMs: now.millisecondsSinceEpoch,
+        tiptapJson: DailyNotesDocumentEnvelope.encode(
+          af.Document(
+            root: af.pageNode(children: [af.paragraphNode(text: original)]),
+          ),
+        ),
+      );
+      Future<void> tap(Finder target) async {
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      Future<Map<String, Object?>?> readDraft(String key) async {
+        final drafts = DailyNotesStore(db);
+        try {
+          await drafts.open();
+          return drafts.draft(key);
+        } finally {
+          drafts.dispose();
+        }
+      }
+
+      Future<ModStoredBlock> head() async =>
+          (await store.readMonth(topicId: topicId, monthKey: month)).single;
+      af.EditorState editor() => tester
+          .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+          .editorState;
+
+      await mountHome(tester);
+      await tap(find.text(repository.topic.title));
+      await tap(find.text(original));
+      final key = tester
+          .widget<ModMonthComposer>(find.byType(ModMonthComposer))
+          .draftKey!;
+      final unlock = find.byTooltip(l10n.dailynotes.unlockEditing);
+      await tap(unlock);
+      await editor().insertText(original.length, extra, path: [0]);
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip(l10n.common.close));
+      await tap(find.text(l10n.month.retainAndLeave));
+      final retained = (await readDraft(key))!;
+      expect(modBlockText(retained['body'] as String), original + extra);
+      expect(retained['parentRevisionId'], saved.revisionId);
+
+      await tap(find.text(original));
+      expect(unlock, findsOneWidget);
+      expect(
+        DailyNotesDocumentEnvelope.plainText(editor().document),
+        original + extra,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(await readDraft(key), retained);
+      expect(find.text(l10n.month.retainDraftMessage), findsOneWidget);
+      await tap(find.text(l10n.month.retainAndLeave));
+      expect(await readDraft(key), retained);
+      final unchanged = await head();
+      expect(unchanged.revisionId, saved.revisionId);
+      expect(unchanged.tiptapJson, saved.tiptapJson);
+
+      await tap(find.text(original));
+      await tap(unlock);
+      await tap(find.widgetWithText(FilledButton, l10n.common.save));
+      final updated = await head();
+      expect(updated.blockId, saved.blockId);
+      expect(updated.parentRevisionId, saved.revisionId);
+      expect(updated.tiptapJson, retained['body']);
+      expect(await readDraft(key), isNull);
+      await tap(find.text(original + extra));
+      await tap(find.byTooltip(l10n.common.close));
+      expect(find.byType(ModMonthPage), findsOneWidget);
+      expect(find.byType(ModMonthComposer), findsNothing);
     },
   );
 
