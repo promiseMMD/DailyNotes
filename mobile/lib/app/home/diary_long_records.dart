@@ -149,16 +149,17 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     if (_opening || _unavailable || !_records.any((d) => d.id == topic.id)) return;
     _opening = true;
     try {
-      if (append) {
-        await openLongRecordAppend(context, topic);
-      } else {
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) =>
-                ModTopicPage(topicId: topic.id, store: widget.store),
+      final target = append ? await openLongRecordAppend(context, topic) : null;
+      if (!mounted || (append && target == null)) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => ModTopicPage(
+            topicId: topic.id,
+            store: widget.store,
+            initialAppend: target,
           ),
-        );
-      }
+        ),
+      );
     } finally {
       _opening = false;
     }

@@ -18,11 +18,29 @@ import 'mod_month_store.dart';
 import 'mod_month_updates.dart';
 import 'mod_period_reader.dart';
 
+/// Only carry the destination. Read the actual entry from the verified month.
+typedef ModAppendTarget = ({String monthKey, String dayKey, String blockId});
+
+ModAppendTarget? modAppendTarget(String topicId, ModStoredBlock? saved) {
+  final day = saved?.dayKey;
+  if (saved == null ||
+      saved.deleted ||
+      saved.kind != 'entry' ||
+      saved.topicId != topicId ||
+      day == null ||
+      !modValidArchiveDay(day) ||
+      !day.startsWith('${saved.monthKey}-')) {
+    return null;
+  }
+  return (monthKey: saved.monthKey, dayKey: day, blockId: saved.blockId);
+}
+
 class ModMonthPage extends StatefulWidget {
   final String topicId;
   final ModNativeMonthRepository repository;
   final Future<void> Function() openLegacy;
   final bool appendOnOpen;
+  final ModAppendTarget? initialAppend;
   final String? dayKey;
   final DailyNotesStore? archiveStore;
   final MoodiaryEditorController? composerController;
@@ -34,6 +52,7 @@ class ModMonthPage extends StatefulWidget {
     required this.repository,
     required this.openLegacy,
     this.appendOnOpen = false,
+    this.initialAppend,
     this.dayKey,
     this.archiveStore,
     this.composerController,
@@ -74,9 +93,11 @@ class _ModMonthPageState extends State<ModMonthPage>
   void initState() {
     super.initState();
     _day = widget.dayKey;
+    final target = widget.initialAppend;
     _month = _day != null && modValidArchiveDay(_day!)
         ? _day!.substring(0, 7)
-        : modMonthKey(DateTime.now());
+        : target?.monthKey ?? modMonthKey(DateTime.now());
+    _locatedBlockId = target?.blockId;
     WidgetsBinding.instance.addObserver(this);
     _changes = ModMonthUpdates.changes.listen((id) {
       if (id == widget.topicId) _reload();
@@ -133,11 +154,15 @@ class _ModMonthPageState extends State<ModMonthPage>
         _verified = true;
         _loading = false;
       });
-      if (!_opened && widget.appendOnOpen) {
+      if (!_opened) {
         _opened = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _compose();
-        });
+        if (widget.initialAppend case final target?) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _locate(target));
+        } else if (widget.appendOnOpen) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _compose();
+          });
+        }
       }
     } catch (_) {
       if (!mounted || ticket != _generation) return;
@@ -303,35 +328,30 @@ class _ModMonthPageState extends State<ModMonthPage>
       }
       // Only a confirmed new append changes the view and selects its stable ID.
       // Edits, deletions and unknown outcomes never pretend a new append succeeded.
-      final locate =
-          saved != null &&
-          block == null &&
-          !summary &&
-          action == 'edit' &&
-          !saved.deleted &&
-          saved.kind == 'entry' &&
-          saved.topicId == widget.topicId &&
-          saved.dayKey != null &&
-          modValidArchiveDay(saved.dayKey!) &&
-          saved.dayKey!.startsWith('${saved.monthKey}-');
-      if (locate) {
+      final target = block == null && !summary && action == 'edit'
+          ? modAppendTarget(widget.topicId, saved)
+          : null;
+      if (target != null) {
         setState(() {
-          _month = saved.monthKey;
-          if (_day != null) _day = saved.dayKey;
+          _month = target.monthKey;
+          if (_day != null) _day = target.dayKey;
           _recycle = false;
-          _locatedBlockId = saved.blockId;
+          _locatedBlockId = target.blockId;
         });
       }
       await _reload();
-      if (locate && mounted && _verified && _locatedBlockId == saved.blockId) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _locate(saved));
+      if (target != null &&
+          mounted &&
+          _verified &&
+          _locatedBlockId == target.blockId) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _locate(target));
       }
     } finally {
       _composing = false;
     }
   }
 
-  Future<void> _locate(ModStoredBlock saved) async {
+  Future<void> _locate(ModAppendTarget saved) async {
     bool stillCurrent() =>
         mounted &&
         _locatedBlockId == saved.blockId &&

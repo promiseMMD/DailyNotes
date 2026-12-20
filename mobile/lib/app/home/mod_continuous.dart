@@ -306,7 +306,10 @@ String _date(DateTime d) => '${d.year}-${_two(d.month)}-${_two(d.day)}';
 String _clock(DateTime d) => '${_two(d.hour)}:${_two(d.minute)}';
 String _dateTime(DateTime d) => '${_date(d)} ${_clock(d)}';
 
-Future<void> openLongRecordAppend(BuildContext context, Diary topic) async {
+Future<ModAppendTarget?> openLongRecordAppend(
+  BuildContext context,
+  Diary topic,
+) async {
   final now = DateTime.now();
   final saved = await showModMonthComposer(
     context: context,
@@ -320,11 +323,13 @@ Future<void> openLongRecordAppend(BuildContext context, Diary topic) async {
     monthKey: modMonthKey(now),
     initialDayKey: modDayKey(now),
   );
-  if (saved != null && context.mounted) {
+  final target = modAppendTarget(topic.id, saved);
+  if (target != null && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(context.l10n.month.savedLocal)),
     );
   }
+  return target;
 }
 
 class ModHubPage extends StatefulWidget {
@@ -511,15 +516,18 @@ class ModTopicPage extends StatelessWidget {
     super.key,
     required this.topicId,
     this.append = false,
+    this.initialAppend,
     this.store,
   });
   final String topicId;
   final bool append;
+  final ModAppendTarget? initialAppend;
   final DailyNotesStore? store;
   @override
   Widget build(BuildContext context) => ModMonthPage(
     topicId: topicId,
     appendOnOpen: append,
+    initialAppend: initialAppend,
     archiveStore: store,
     repository: ModNativeMonthRepository(
       store: ModMonthStore(getIt<MoodiaryDatabase>()),

@@ -3,6 +3,7 @@
 
 import 'dart:async';
 
+import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
@@ -66,34 +67,40 @@ void main() {
     await db.close();
     await getIt.reset();
   });
-  testWidgets(
-    'home plus opens one protected sheet without pushing a topic page',
-    (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(
-        TranslationProvider(
-          child: MaterialApp(
-            theme: buildMuiTheme(brightness: .light),
-            localizationsDelegates: const [
-              ...GlobalMaterialLocalizations.delegates,
-              GlobalMuiLocalizations.delegate,
-            ],
-            builder: (context, child) =>
-                MaterialUiCompatibilityBridge(child: child!),
-            home: const Scaffold(
-              body: DiaryLongRecords(
-                showAll: false,
-                selecting: false,
-                home: Text('Original home'),
-              ),
+
+  Future<void> mountHome(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: .light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+            af.AppFlowyEditorLocalizations.delegate,
+          ],
+          builder: (context, child) =>
+              MaterialUiCompatibilityBridge(child: child!),
+          home: const Scaffold(
+            body: DiaryLongRecords(
+              showAll: false,
+              selecting: false,
+              home: Text('Original home'),
             ),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'home plus opens one protected sheet without pushing a topic page',
+    (tester) async {
+      await mountHome(tester);
       await tester.tap(find.byTooltip(l10n.month.append));
       await tester.pumpAndSettle();
       expect(find.byType(ModMonthComposer), findsOneWidget);
@@ -110,6 +117,89 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'DN-239 home append opens the saved month at the exact new entry',
+    (tester) async {
+      final now = DateTime.now();
+      final previous = DateTime(now.year, now.month - 1);
+      final month = modMonthKey(previous);
+      final store = ModMonthStore(db);
+      final topicId = repository.topic.id;
+      const text = '水温记录';
+      // The first entry has identical text. The new one is beyond page one.
+      for (var i = 0; i < 51; i++) {
+        await store.appendRevision(
+          operationId: 'earlier-operation-$i',
+          blockId: 'earlier-block-$i',
+          revisionId: 'earlier-revision-$i',
+          parentRevisionId: null,
+          topicId: topicId,
+          monthKey: month,
+          kind: 'entry',
+          dayKey: '$month-01',
+          occurredAtMs: previous.millisecondsSinceEpoch + i,
+          tiptapJson:
+              '{"type":"doc","attrs":{"v":2},"content":['
+              '{"type":"paragraph","content":['
+              '{"type":"text","text":"${i == 0 ? text : 'entry $i'}"}]}]}',
+          deleted: false,
+        );
+      }
+      await mountHome(tester);
+      Future<void> tap(Finder target) async {
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip(l10n.month.append));
+      await tap(find.text(modDayKey(now)));
+      final dialog = find.byType(DatePickerDialog);
+      final labels = MaterialLocalizations.of(tester.element(dialog));
+      await tap(find.byTooltip(labels.previousMonthTooltip));
+      await tap(find.descendant(of: dialog, matching: find.text('12')));
+      await tap(
+        find.descendant(of: dialog, matching: find.text(labels.okButtonLabel)),
+      );
+      final editor = tester.widget<af.AppFlowyEditor>(
+        find.byType(af.AppFlowyEditor),
+      );
+      await editor.editorState.insertText(0, text, path: [0]);
+      await tester.pumpAndSettle();
+      await tap(find.widgetWithText(FilledButton, l10n.common.save));
+
+      final rows = await store.readMonth(topicId: topicId, monthKey: month);
+      expect(rows, hasLength(52));
+      final saved = rows.singleWhere((row) => row.dayKey == '$month-12');
+      expect(modBlockText(saved.tiptapJson), text);
+      expect(find.byType(ModMonthComposer), findsNothing);
+      expect(
+        find.byType(ModMonthPage),
+        findsOneWidget,
+        reason: 'A confirmed home append must open the original topic.',
+      );
+      expect(
+        tester.widget<ModMonthPage>(find.byType(ModMonthPage)).topicId,
+        topicId,
+      );
+      expect(find.text(month), findsOneWidget);
+      expect(find.text(l10n.month.locateFailed), findsNothing);
+      await tap(find.text(text).hitTestable());
+      final opened = tester.widget<ModMonthComposer>(
+        find.byType(ModMonthComposer),
+      );
+      expect(opened.block?.blockId, saved.blockId);
+      expect(opened.block?.revisionId, saved.revisionId);
+      await tap(find.byTooltip(l10n.common.close));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Original home'), findsOneWidget);
+      expect(
+        await store.readMonth(topicId: topicId, monthKey: month),
+        hasLength(52),
+      );
+    },
+  );
+
   testWidgets('LAN shortcut describes paired editing and leaves service off', (
     tester,
   ) async {
