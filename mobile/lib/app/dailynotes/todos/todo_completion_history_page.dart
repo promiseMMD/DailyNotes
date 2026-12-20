@@ -17,6 +17,8 @@ class TodoCompletionHistoryPage extends StatefulWidget {
 
 class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
   final _search = TextEditingController();
+  // Keep the focused field mounted when the keyboard changes the header mode.
+  final _filtersKey = GlobalKey();
   DateTime? _month;
   var _type = _HistoryType.all;
   final _collapsed = <(DateTime, String)>{};
@@ -208,7 +210,8 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
               _search.text.isEmpty) {
             return Center(child: Text(t.todoHistoryEmpty));
           }
-          return Column(
+          final controls = Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
@@ -275,15 +278,40 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                       ),
                   ],
                 ),
-              Expanded(
-                child: rows.isEmpty
-                    ? Center(child: Text(t.todoHistoryNoMatches))
-                    : ListView.builder(
+            ],
+          );
+          final header = Material(
+            key: _filtersKey,
+            color: Theme.of(context).scaffoldBackgroundColor,
+            child: controls,
+          );
+          return SafeArea(
+            top: false,
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                // Reserve a row for search, each possible chip line and a result.
+                final chipLines = filters.length > 1 ? filters.length : 0;
+                final pin = bounds.maxHeight >= (chipLines + 2) * kToolbarHeight;
+                return CustomScrollView(
+                  slivers: [
+                    if (pin)
+                      PinnedHeaderSliver(child: header)
+                    else
+                      SliverToBoxAdapter(child: header),
+                    if (rows.isEmpty)
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(child: Text(t.todoHistoryNoMatches)),
+                      )
+                    else
+                      SliverList.builder(
                         itemCount: rows.length,
                         itemBuilder: (_, index) => rows[index](),
                       ),
-              ),
-            ],
+                  ],
+                );
+              },
+            ),
           );
         },
       ),

@@ -104,6 +104,90 @@ void main() {
     expect(await changes(), before);
   });
 
+  testWidgets('DN-315 history results stay reachable above the keyboard', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(680, 380);
+    addTearDown(tester.view.reset);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db, clock: () => DateTime(2027, 2, 7, 12));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final task = await store.saveTask(
+      title: 'Review plan',
+      recurrence: TaskRecurrence.afterCompletion,
+    );
+    await store.setTaskCompleted(task.id, true);
+    await store.saveTask(title: 'Review ordinary', completed: true);
+    final before = store.tasks.map((task) => task.toJson()).toList();
+    final pending = store.pendingOperationCount;
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesTodosPage(store: store),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    final t = l10n.dailynotes;
+    await tap(find.byTooltip(t.todoHistory));
+    final field = find.byType(TextField);
+    final feb = MaterialLocalizations.of(tester.element(field))
+        .formatMonthYear(DateTime(2027, 2));
+    await tap(find.byTooltip(t.todoHistoryAllMonths));
+    await tap(find.widgetWithText(CheckedPopupMenuItem<DateTime>, feb));
+    final interval = find.widgetWithText(ChoiceChip, t.todoHistoryInterval);
+    await tap(interval);
+    await tester.enterText(field, 'review');
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    Future<void> scrollToResults() async {
+      await tester.dragFrom(const Offset(24, 145), const Offset(0, -110));
+      await tester.pumpAndSettle();
+    }
+
+    await scrollToResults();
+    expect(find.text(task.title).hitTestable(), findsOneWidget);
+    expect(find.text('Review ordinary'), findsNothing);
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.dragFrom(const Offset(24, 70), const Offset(0, 110));
+    await tester.pumpAndSettle();
+    expect(field.hitTestable(), findsOneWidget);
+    tester.testTextInput.enterText('absent');
+    await tester.pumpAndSettle();
+    await scrollToResults();
+    expect(find.text(t.todoHistoryNoMatches).hitTestable(), findsOneWidget);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(feb), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(interval).selected, isTrue);
+    expect(tester.widget<TextField>(field).controller!.text, 'absent');
+    await tap(find.byTooltip(t.todoHistoryClearSearch));
+    expect(find.text(task.title).hitTestable(), findsOneWidget);
+    expect(find.text('Review ordinary'), findsNothing);
+    expect(store.tasks.map((task) => task.toJson()).toList(), before);
+    expect(store.pendingOperationCount, pending);
+  });
+
   testWidgets('DN-315 interval filter uses completed types with month and search', (tester) async {
     await tester.binding.setSurfaceSize(const Size(400, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
