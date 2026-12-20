@@ -54,7 +54,6 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
   bool _managingFolder = false;
   bool _linkingNotes = false;
   final _noteSearch = TextEditingController();
-  final _notesScroll = ScrollController();
   final List<String> _topicPath = [];
 
   bool get isKnowledgeContext => _tabs.index == 1;
@@ -81,7 +80,6 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     _tabs.removeListener(_contextChanged);
     _tabs.dispose();
     _noteSearch.dispose();
-    _notesScroll.dispose();
     super.dispose();
   }
 
@@ -347,9 +345,6 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                     _noteSearchOpen ? LucideIcons.x : LucideIcons.search,
                   ),
                   onPressed: () {
-                    if (!_noteSearchOpen && _notesScroll.hasClients) {
-                      _notesScroll.jumpTo(0);
-                    }
                     setState(() {
                       _noteSearchOpen = !_noteSearchOpen;
                       if (!_noteSearchOpen) _noteSearch.clear();
@@ -399,7 +394,15 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
               ? _knowledge(context, topics)
               : TabBarView(
                   controller: _tabs,
-                  children: [_notes(context), _knowledge(context, topics)],
+                  children: [
+                    // Only the open search needs a live view. Its query and
+                    // position should disappear together when it is closed.
+                    KeepAliveWrapper(
+                      keepAlive: _noteSearchOpen,
+                      child: _notes(context),
+                    ),
+                    _knowledge(context, topics),
+                  ],
                 ),
         );
         // Dialogs own input across the whole move, including transitions
@@ -781,6 +784,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           child: TextField(
             controller: _noteSearch,
             autofocus: true,
+            canRequestFocus: !isKnowledgeContext,
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               labelText: l10n.dailynotes.searchNotesEverywhere,
@@ -878,7 +882,12 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         ),
     ];
     return ListView.builder(
-      controller: _notesScroll,
+      // Keep recent, uncategorized and individual folders distinct. A fresh
+      // search starts at its input without overwriting the folder's offset.
+      key: _noteSearchOpen
+          ? const ValueKey('ordinary-note-search')
+          : PageStorageKey(('ordinary-notes', _allNotes, _folderId)),
+      primary: false,
       padding: EdgeInsets.fromLTRB(
         16,
         8,

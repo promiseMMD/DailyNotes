@@ -893,6 +893,119 @@ void main() {
   });
 
 
+  testWidgets(
+    'DN-071/077 folder, tag results and topic keep independent places',
+    (tester) async {
+      var tick = 0;
+      final seed = DailyNotesStore(
+        database,
+        clock: () => DateTime.utc(2026, 6, 1, 12, tick++),
+      );
+      await seed.open();
+      final east = await seed.createFolder('东岸');
+      final west = await seed.createFolder('西岸');
+      final topic = await seed.createTopic('沿岸调查');
+      final linked = await seed.saveNote(
+        title: '观察笔记',
+        body: '西岸样本',
+        folderId: west.id,
+      );
+      await seed.linkNote(linked.id, topic.id);
+      final entries = <DailyNote>[];
+      for (var i = 0; i < 18; i++) {
+        final note = await seed.saveNote(
+          title: linked.title,
+          body: '东岸样本 $i',
+          folderId: east.id,
+          tags: i.isEven ? ['潮汐'] : [],
+        );
+        entries.add(note);
+        await seed.linkNote(note.id, topic.id);
+      }
+      final pending = seed.pendingOperationCount;
+      seed.dispose();
+      await mount(tester, size: const Size(360, 740));
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.notesTitle, 2);
+      final ordinary = find.widgetWithText(Tab, t.ordinaryNotes);
+      final knowledge = find.widgetWithText(Tab, t.knowledgeBase);
+      Finder card(DailyNote n) => find.byWidgetPredicate(
+        (w) => w is DailyNoteCard && w.note.id == n.id,
+      );
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<double> readAt(DailyNote n) async {
+        final list = find
+            .ancestor(
+              of: find.byType(DailyNoteCard).hitTestable().first,
+              matching: find.byWidgetPredicate(
+                (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+              ),
+            )
+            .first;
+        await tester.scrollUntilVisible(card(n), 260, scrollable: list);
+        await tester.pumpAndSettle();
+        expect(card(n).hitTestable(), findsOneWidget);
+        return tester.getTopLeft(card(n)).dy;
+      }
+
+      Future<void> openAt(DailyNote n, double y) async {
+        expect(card(n).hitTestable(), findsOneWidget, reason: n.body);
+        expect(tester.getTopLeft(card(n)).dy, closeTo(y, 1));
+        await tap(card(n));
+        final editor = tester.widget<RichNoteEditorPage>(
+          find.byType(RichNoteEditorPage),
+        );
+        expect(editor.note!.id, n.id);
+        expect(editor.note!.folderId, n.folderId);
+        expect(editor.note!.body, n.body);
+        expect(editor.store.pendingOperationCount, pending);
+        await tap(find.byIcon(LucideIcons.arrowLeft));
+        expect(card(n).hitTestable(), findsOneWidget);
+      }
+
+      expect(find.byType(TextField), findsNothing);
+      await tap(find.widgetWithText(ActionChip, east.name));
+      expect(find.text(t.allNotes), findsOneWidget);
+      final folderY = await readAt(entries[5]);
+      await tap(knowledge);
+      await tap(find.widgetWithText(ListTile, topic.title));
+      final topicY = await readAt(linked);
+      await tap(ordinary);
+      await openAt(entries[5], folderY);
+      await tap(find.byTooltip(t.searchNotes));
+      await tester.enterText(find.byType(TextField), '#潮汐');
+      await tester.pumpAndSettle();
+      expect(card(entries.last), findsNothing);
+      expect(card(entries[16]).hitTestable(), findsOneWidget);
+      final searchY = await readAt(entries.first);
+      await tap(knowledge);
+      expect(find.byTooltip(t.closeNotesSearch), findsNothing);
+      expect(tester.testTextInput.isVisible, isFalse);
+      await openAt(linked, topicY);
+      await tap(ordinary);
+      expect(find.byTooltip(t.closeNotesSearch), findsOneWidget);
+      expect(
+        tester
+            .widgetList<DailyNoteCard>(find.byType(DailyNoteCard).hitTestable())
+            .every((card) => card.note.tags.contains('潮汐')),
+        isTrue,
+      );
+      await openAt(entries.first, searchY);
+      await tap(find.byTooltip(t.closeNotesSearch));
+      expect(find.byType(TextField), findsNothing);
+      await openAt(entries[5], folderY);
+      await tap(find.byTooltip(t.searchNotes));
+      final field = find.byType(TextField).hitTestable();
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('ordinary note search distinguishes matching titles by path', (
     tester,
   ) async {
