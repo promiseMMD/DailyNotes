@@ -454,9 +454,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final store = widget.store;
     final text = context.l10n.dailynotes;
     final source = _folderId;
-    final sourcePath = source == null
-        ? text.uncategorized
-        : store.folderPathSnapshot(source)?.path ?? text.batchMoveLocationUnknown;
+    final sourcePath =
+        store.folderPathSnapshot(source)?.locationLabel(text.uncategorized) ??
+        text.batchMoveLocationUnknown;
     final selected = <String>{};
     String title(DailyNote note) =>
         note.title.trim().isEmpty ? text.untitledNote : note.title;
@@ -530,7 +530,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           if (id != source) ?store.folderPathSnapshot(id),
       ];
       String label(DailyFolderPathSnapshot path) =>
-          path.folderId == null ? text.uncategorized : path.path;
+          path.locationLabel(text.uncategorized);
       final target = await showDialog<DailyFolderPathSnapshot>(
         context: context,
         builder: (dialog) => AlertDialog(

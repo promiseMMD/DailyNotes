@@ -117,7 +117,7 @@ class _ConflictDetailsState extends State<_ConflictDetails> {
       }
       _location = (
         title: note.title.trim().isEmpty ? t.untitledNote : note.title,
-        path: folder.folderId == null ? t.uncategorized : folder.path,
+        path: folder.locationLabel(t.uncategorized),
       );
     } catch (_) {
       if (mounted) _error = context.l10n.common.loadFailed;

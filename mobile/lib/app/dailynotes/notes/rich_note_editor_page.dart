@@ -978,30 +978,33 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       for (final folder in folders)
         (folder: folder, path: widget.store.folderPathSnapshot(folder.id)),
     ];
-    final result = await showDialog<String>(
+    final uncategorized = widget.store.folderPathSnapshot(null)!;
+    final destination = await showDialog<DailyFolderPathSnapshot>(
       context: context,
       builder: (c) => SimpleDialog(
-        title: Text(context.l10n.dailynotes.chooseFolder),
+        title: Text(c.l10n.dailynotes.chooseFolder),
         children: [
           SimpleDialogOption(
-            onPressed: () => Navigator.pop(c, ''),
-            child: Text(context.l10n.dailynotes.uncategorized),
+            onPressed: () => Navigator.pop(c, uncategorized),
+            child: Text(c.l10n.dailynotes.uncategorized),
           ),
           for (final choice in choices)
             SimpleDialogOption(
               key: ValueKey('note-folder-${choice.folder.id}'),
               onPressed: choice.path == null
                   ? null
-                  : () => Navigator.pop(c, choice.folder.id),
-              child: Text(choice.path?.path ?? choice.folder.name),
+                  : () => Navigator.pop(c, choice.path),
+              child: Text(
+                choice.path?.locationLabel(c.l10n.dailynotes.uncategorized) ??
+                    choice.folder.name,
+              ),
             ),
         ],
       ),
     );
-    if (result == null || !mounted) return;
-    final targetId = result.isEmpty ? null : result;
-    final destination = widget.store.folderPathSnapshot(targetId);
-    if (destination == null) {
+    if (destination == null || !mounted) return;
+    final targetId = destination.folderId;
+    if (!destination.matches(widget.store.folderPathSnapshot(targetId))) {
       _folderDestinationChanged();
       return;
     }
@@ -1011,11 +1014,12 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       return;
     }
     final t = context.l10n.dailynotes;
-    final location = targetId == null ? t.uncategorized : destination.path;
+    final location = destination.locationLabel(t.uncategorized);
     final creating = _id == null;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
+        scrollable: true,
         title: Text(creating ? t.chooseFolder : t.moveNote),
         content: Text(
           creating ? location : t.moveConfirmTarget(target: location),
@@ -1276,11 +1280,10 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         : t.savedLocally;
     // A missing destination is never the same as an explicit choice of
     // Uncategorized. Keep showing the draft's chosen path until it is saved.
-    final folderLabel = _folderId == null
-        ? t.uncategorized
-        : _pendingDestination?.path ??
-              widget.store.folderPathSnapshot(_folderId)?.path ??
-              t.batchMoveLocationUnknown;
+    final location =
+        _pendingDestination ?? widget.store.folderPathSnapshot(_folderId);
+    final folderLabel =
+        location?.locationLabel(t.uncategorized) ?? t.batchMoveLocationUnknown;
     return PopScope(
       canPop: _allowPop,
       onPopInvokedWithResult: (didPop, _) {

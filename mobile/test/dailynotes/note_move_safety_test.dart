@@ -187,7 +187,119 @@ void main() {
     },
   );
 
-  for (final change in ['rename', 'remove', 'external_rename']) {
+  for (final batch in [false, true]) {
+    testWidgets(
+      'DN-078/083 distinguish literal slashes on move and reopen (batch=$batch)',
+      (tester) async {
+        final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+        final store = DailyNotesStore(db);
+        final reopened = DailyNotesStore(db);
+        await tester.binding.setSurfaceSize(const Size(360, 900));
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox());
+          reopened.dispose();
+          store.dispose();
+          await db.close();
+          await tester.binding.setSurfaceSize(null);
+        });
+        await store.open();
+        final source = await store.createFolder('收件箱');
+        final root = await store.createFolder('华南');
+        final city = await store.createFolder('广州', parentId: root.id);
+        final nested = await store.createFolder('工程', parentId: city.id);
+        final first = await store.createFolder('档案', parentId: nested.id);
+        final literal = await store.createFolder('广州 / 工程', parentId: root.id);
+        final second = await store.createFolder('档案', parentId: literal.id);
+        const nestedPath = '华南 / 广州 / 工程 / 档案';
+        const literalPath = '华南 / 「广州 / 工程」 / 档案';
+        final target = batch ? first : second;
+        final label = batch ? nestedPath : literalPath;
+        final notes = [
+          for (final title in ['勘察笔记', '施工记录'])
+            await store.saveNote(
+              title: title,
+              body: '$title 原文',
+              folderId: source.id,
+            ),
+        ];
+        final pending = store.pendingOperationCount;
+        final t = l10n.dailynotes;
+        await tester.pumpWidget(_app(store));
+        await tester.pumpAndSettle();
+        Future<void> tap(Finder finder) async {
+          await tester.ensureVisible(finder);
+          await tester.pumpAndSettle();
+          await tester.tap(finder.hitTestable());
+          await tester.pumpAndSettle();
+        }
+
+        if (batch) {
+          await tap(find.widgetWithText(ActionChip, source.name));
+          await tap(find.widgetWithText(TextButton, t.manage));
+          for (final note in notes) {
+            await tap(find.widgetWithText(CheckboxListTile, note.title));
+          }
+          await tap(find.widgetWithText(TextButton, t.moveNote));
+        } else {
+          await tap(find.widgetWithText(DailyNoteCard, notes.first.title));
+          await tester.tap(find.byTooltip(t.unlockEditing));
+          await tester.pumpAndSettle();
+          await _chooseFolder(tester);
+        }
+        expect(find.text(nestedPath), findsOneWidget);
+        expect(find.text(literalPath), findsOneWidget);
+        await tap(find.text(label));
+        expect(find.text(t.moveConfirmTarget(target: label)), findsOneWidget);
+        expect(store.pendingOperationCount, pending);
+        expect(store.notes.every((note) => note.folderId == source.id), isTrue);
+        await tap(find.widgetWithText(TextButton, t.confirm));
+        if (batch) {
+          expect(
+            find.text(t.batchMoveResult(moved: 2, failed: 0)),
+            findsOneWidget,
+          );
+          await tap(find.widgetWithText(TextButton, t.confirm));
+        } else {
+          await tester.pump(const Duration(milliseconds: 700));
+          await tester.pumpAndSettle();
+        }
+        await tester.pumpWidget(const SizedBox());
+        await reopened.open();
+        expect(reopened.notes, hasLength(notes.length));
+        for (final original in notes) {
+          final saved = reopened.notes.singleWhere((n) => n.id == original.id);
+          final moved = batch || original == notes.first;
+          expect(saved.folderId, moved ? target.id : source.id);
+          expect(saved.body, original.body);
+          expect(saved.documentJson, original.documentJson);
+        }
+        await tester.pumpWidget(_app(reopened));
+        await tester.pumpAndSettle();
+        await tap(find.widgetWithText(DailyNoteCard, notes.first.title));
+        final editor = tester.widget<RichNoteEditorPage>(
+          find.byType(RichNoteEditorPage),
+        );
+        expect(editor.note!.id, notes.first.id);
+        expect(editor.note!.folderId, target.id);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('note-document-header')),
+            matching: find.text(label),
+          ),
+          findsOneWidget,
+        );
+        expect(reopened.pendingOperationCount, pending + (batch ? 2 : 1));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final change in [
+    'rename',
+    'remove',
+    'external_rename',
+    'picker_rename',
+  ]) {
     testWidgets('changed $change destination is rejected before moving', (
       tester,
     ) async {
@@ -211,6 +323,17 @@ void main() {
       await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
       await tester.pumpAndSettle();
       await _chooseFolder(tester);
+      if (change == 'picker_rename') {
+        await store.renameFolder(parent.id, 'Renamed');
+        final pending = store.pendingOperationCount;
+        await tester.tap(find.text('Parent / Target'));
+        await tester.pumpAndSettle();
+        expect(find.text(l10n.dailynotes.moveTargetChanged), findsOneWidget);
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(store.notes.single.folderId, isNull);
+        expect(store.pendingOperationCount, pending);
+        return;
+      }
       await tester.tap(find.byKey(ValueKey('note-folder-${target.id}')));
       await tester.pumpAndSettle();
       expect(find.textContaining('Parent / Target'), findsOneWidget);

@@ -108,10 +108,27 @@ class DailyFolderPathConflict implements Exception {
 @immutable
 class DailyFolderPathSnapshot {
   final String? folderId;
-  final String path;
+  final List<String> _names;
   final String _fingerprint;
 
-  const DailyFolderPathSnapshot._(this.folderId, this.path, this._fingerprint);
+  const DailyFolderPathSnapshot._(this.folderId, this._names, this._fingerprint);
+
+  String get path => _names.join(' / ');
+
+  /// Quote literal separators within a name before joining the captured levels.
+  /// This label is for display only. Moves still use the full snapshot.
+  String locationLabel(String uncategorized) {
+    if (folderId == null) return uncategorized;
+    return _names.map((name) {
+      if (name.contains(' / ') ||
+          name.contains('「') ||
+          name.contains('」') ||
+          (_names.length == 1 && name == uncategorized)) {
+        return '「${name.replaceAll('「', '「「').replaceAll('」', '」」')}」';
+      }
+      return name;
+    }).join(' / ');
+  }
 
   bool matches(DailyFolderPathSnapshot? other) =>
       other != null &&
@@ -1053,7 +1070,7 @@ class DailyNotesStore extends ChangeNotifier {
       _folderPathSnapshot(_state, id);
 
   DailyFolderPathSnapshot? _folderPathSnapshot(_State state, String? id) {
-    if (id == null) return const DailyFolderPathSnapshot._(null, '', '[]');
+    if (id == null) return const DailyFolderPathSnapshot._(null, [], '[]');
     final ancestors = <_Stored>[];
     final seen = <String>{};
     String? cursor = id;
@@ -1071,7 +1088,7 @@ class DailyNotesStore extends ChangeNotifier {
     final path = ancestors.reversed.toList();
     return DailyFolderPathSnapshot._(
       id,
-      path.map((row) => row.value['name'] as String).join(' / '),
+      List<String>.unmodifiable(path.map((row) => row.value['name'] as String)),
       jsonEncode([
         for (final row in path)
           [
