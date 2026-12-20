@@ -1446,6 +1446,83 @@ void main() {
     },
   );
 
+  testWidgets(
+    'DN-039 recent notes open the exact folder behind a matching title',
+    (tester) async {
+      final seed = DailyNotesStore(database);
+      await seed.open();
+      final north = await seed.createFolder('北线');
+      final target = await seed.createFolder('资料', parentId: north.id);
+      final literal = await seed.createFolder('北线 / 资料');
+      Future<DailyNote> create(String? folderId) => seed.saveNote(
+        title: '沿线手记',
+        body: '相同摘要',
+        folderId: folderId,
+      );
+      final other = await create(literal.id);
+      final entry = await create(target.id);
+      final loose = await create(null);
+      final pending = seed.pendingOperationCount;
+      seed.dispose();
+      await mount(tester, size: const Size(360, 800));
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.notesTitle, 2);
+      Finder onCard(DailyNote note, Finder child) =>
+          find.descendant(of: find.byKey(ValueKey(note.id)), matching: child);
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text(t.recentNotes), findsOneWidget);
+      expect(onCard(entry, find.text('北线 / 资料')), findsOneWidget);
+      expect(onCard(other, find.text('「北线 / 资料」')), findsOneWidget);
+      expect(onCard(loose, find.text(t.uncategorized)), findsOneWidget);
+      expect(find.widgetWithText(ActionChip, '「北线 / 资料」'), findsOneWidget);
+      for (final note in [entry, loose]) {
+        await tap(onCard(note, find.byTooltip(t.viewFolderNotes)));
+        final cards = tester.widgetList<DailyNoteCard>(
+          find.byType(DailyNoteCard),
+        );
+        expect(
+          find.text(note.id == entry.id ? '北线 / 资料' : t.uncategorized),
+          findsOneWidget,
+        );
+        expect(cards.single.note.id, note.id);
+        await tap(onCard(note, find.text(note.title)));
+        final editor = tester.widget<RichNoteEditorPage>(
+          find.byType(RichNoteEditorPage),
+        );
+        expect(editor.note!.id, note.id);
+        expect(editor.note!.folderId, note.folderId);
+        expect(editor.store.pendingOperationCount, pending);
+        await tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
+        await tap(find.text(t.allNotes));
+        expect(find.text(t.recentNotes), findsOneWidget);
+        expect(onCard(other, find.text('「北线 / 资料」')), findsOneWidget);
+      }
+
+      // Rename the parent after layout, before the old button gets its tap.
+      final live = tester
+          .widget<DailyNotesNotesPage>(find.byType(DailyNotesNotesPage))
+          .store;
+      final button = onCard(entry, find.byTooltip(t.viewFolderNotes));
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await live.renameFolder(north.id, '南线');
+      final afterRename = live.pendingOperationCount;
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text(t.promotedFolderUnavailable), findsOneWidget);
+      expect(find.text(t.recentNotes), findsOneWidget);
+      expect(onCard(entry, find.text('南线 / 资料')), findsOneWidget);
+      expect(live.pendingOperationCount, afterRename);
+      await expectTabAndUnmount(tester, 2, t.create);
+    },
+  );
+
   testWidgets('ordinary note search distinguishes matching titles by path', (
     tester,
   ) async {

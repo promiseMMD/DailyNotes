@@ -210,14 +210,35 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       ),
     );
     if (selected != null && mounted) {
-      setState(() {
-        // Cross-folder search would otherwise hide the chosen folder's notes.
-        _noteSearchOpen = false;
-        _noteSearch.clear();
-        _folderId = selected.isEmpty ? null : selected;
-        _allNotes = false;
-      });
+      _showFolder(selected.isEmpty ? null : selected);
     }
+  }
+
+  void _showFolder(String? id) {
+    setState(() {
+      // Cross-folder search would otherwise hide the chosen folder's notes.
+      _noteSearchOpen = false;
+      _noteSearch.clear();
+      _folderId = id;
+      _allNotes = false;
+    });
+  }
+
+  void _openRecentFolder(String noteId, DailyFolderPathSnapshot shown) {
+    final store = widget.store;
+    final note = store.unarchivedNotes
+        .where((n) => n.id == noteId)
+        .firstOrNull;
+    if (note == null ||
+        !shown.matches(store.folderPathSnapshot(note.folderId))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.l10n.dailynotes.promotedFolderUnavailable),
+        ),
+      );
+      return;
+    }
+    _showFolder(shown.folderId);
   }
 
   void _reconcileTopicPath(Map<String, KnowledgeTopic> topics) {
@@ -773,10 +794,19 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       for (final f in frequent)
         if (!names.add(f.name)) f.name,
     };
-    final paths = <String, String>{
-      if (duplicates.isNotEmpty)
-        for (final entry in _folderPaths(widget.store))
-          if (duplicates.contains(entry.folder.name)) entry.folder.id: entry.path,
+    final locations = <String?, DailyFolderPathSnapshot?>{};
+    DailyFolderPathSnapshot? location(String? id) =>
+        locations.putIfAbsent(id, () => widget.store.folderPathSnapshot(id));
+    final uncategorized = l10n.dailynotes.uncategorized;
+    // A literal folder name must not look like a different card's breadcrumb.
+    final paths = <String, String?>{
+      for (final f in frequent)
+        if (duplicates.contains(f.name) ||
+            f.name == uncategorized ||
+            f.name.contains(' / ') ||
+            f.name.contains('「') ||
+            f.name.contains('」'))
+          f.id: location(f.id)?.locationLabel(uncategorized),
     };
     final query = _noteSearchOpen ? _noteSearch.text.trim().toLowerCase() : '';
     final matches = noteCardMatcher(query, l10n.dailynotes.untitledNote);
@@ -785,17 +815,18 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       return matches(n);
     }).toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     String titleOf(DailyNote n) => noteCardTitle(n, l10n.dailynotes.untitledNote);
-    final seenTitles = <String>{};
+    final seenFolders = <String, String?>{};
     final repeated = <String>{};
-    if (query.isNotEmpty) {
+    if (_allNotes || query.isNotEmpty) {
       for (final note in notes) {
         final title = titleOf(note);
-        if (!seenTitles.add(title)) repeated.add(title);
+        if (seenFolders.containsKey(title) &&
+            (query.isNotEmpty || seenFolders[title] != note.folderId)) {
+          repeated.add(title);
+        }
+        seenFolders[title] = note.folderId;
       }
     }
-    late final searchPaths = {
-      for (final entry in _folderPaths(widget.store)) entry.folder.id: entry.path,
-    };
     final folder = folders.where((f) => f.id == _folderId).firstOrNull;
     final headers = <Widget>[
       if (_noteSearchOpen)
@@ -869,7 +900,8 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                   ? l10n.dailynotes.noteSearchResults
                   : _allNotes
                   ? l10n.dailynotes.recentNotes
-                  : folder?.name ?? l10n.dailynotes.uncategorized,
+                  : location(_folderId)?.locationLabel(uncategorized) ??
+                        l10n.dailynotes.promotedFolderUnavailable,
             ),
           ),
           if (!_allNotes &&
@@ -918,14 +950,22 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       itemBuilder: (context, index) {
         if (index < headers.length) return headers[index];
         final note = notes[index - headers.length];
+        final path = repeated.contains(titleOf(note))
+            ? location(note.folderId)
+            : null;
         return Padding(
           key: ValueKey(note.id),
           padding: const EdgeInsets.only(bottom: 8),
           child: DailyNoteCard(
             note: note,
             onTap: () => _openCard(note.id),
-            folderPath: repeated.contains(titleOf(note))
-                ? searchPaths[note.folderId] ?? l10n.dailynotes.uncategorized
+            folderPath: path?.locationLabel(uncategorized),
+            trailing: path != null && query.isEmpty
+                ? IconButton(
+                    tooltip: l10n.dailynotes.viewFolderNotes,
+                    icon: const Icon(LucideIcons.folder, size: 18),
+                    onPressed: () => _openRecentFolder(note.id, path),
+                  )
                 : null,
           ),
         );
