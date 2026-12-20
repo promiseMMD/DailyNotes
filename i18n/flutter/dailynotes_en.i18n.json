@@ -197,6 +197,8 @@
   "editorTableInsertBelow": "Insert row below",
   "editorTableInsertLeft": "Insert column left",
   "editorTableInsertRight": "Insert column right",
+  "editorTableAppendRow": "Add row at end",
+  "editorTableAppendColumn": "Add column at end",
   "editorTableDeleteRow": "Delete current row",
   "editorTableDeleteColumn": "Delete current column",
   "editorTableDeleteTable": "Delete table",

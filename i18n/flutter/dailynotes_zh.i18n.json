@@ -197,6 +197,8 @@
   "editorTableInsertBelow": "在下方插入行",
   "editorTableInsertLeft": "在左侧插入列",
   "editorTableInsertRight": "在右侧插入列",
+  "editorTableAppendRow": "在表格末尾添加行",
+  "editorTableAppendColumn": "在表格末尾添加列",
   "editorTableDeleteRow": "删除当前行",
   "editorTableDeleteColumn": "删除当前列",
   "editorTableDeleteTable": "删除整张表格",

@@ -467,7 +467,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
                 context,
                 widget.editor,
                 _showTableActionFailed,
-                allowStructure: widget.tableMode == DocumentTableMode.preview,
+                mode: widget.tableMode,
                 focusNode: widget.focusNode,
               ),
           },

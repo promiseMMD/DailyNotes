@@ -2127,6 +2127,12 @@ class Translations$dailynotes$zh {
 	/// zh: '在右侧插入列'
 	String get editorTableInsertRight => '在右侧插入列';
 
+	/// zh: '在表格末尾添加行'
+	String get editorTableAppendRow => '在表格末尾添加行';
+
+	/// zh: '在表格末尾添加列'
+	String get editorTableAppendColumn => '在表格末尾添加列';
+
 	/// zh: '删除当前行'
 	String get editorTableDeleteRow => '删除当前行';
 

@@ -14,7 +14,7 @@ Map<String, af.BlockComponentBuilder> simpleTableBuilders(
   af.EditorState editor,
   ValueChanged<DocumentSimpleTableEditResult> onFailure, {
   required FocusNode focusNode,
-  required bool allowStructure,
+  required DocumentTableMode mode,
 }) {
   final paragraph =
       af.standardBlockComponentBuilderMap[af.ParagraphBlockKeys.type]!
@@ -45,12 +45,13 @@ Map<String, af.BlockComponentBuilder> simpleTableBuilders(
   return {
     // The override is installed only on the unsaved table preview canvas.
     // Other paragraphs keep the SDK's original configuration and behavior.
-    if (allowStructure) af.ParagraphBlockKeys.type: previewParagraph,
+    if (mode == DocumentTableMode.preview)
+      af.ParagraphBlockKeys.type: previewParagraph,
     DocumentSimpleTableKeys.type: _TableBuilder(
       editor,
       onFailure,
       focusNode,
-      allowStructure,
+      mode,
     ),
     DocumentSimpleTableKeys.row: _RowBuilder(editor),
     DocumentSimpleTableKeys.cell: _CellBuilder(editor),
@@ -79,16 +80,11 @@ bool _isHeaderCell(af.Node node) {
 }
 
 class _TableBuilder extends af.BlockComponentBuilder {
-  _TableBuilder(
-    this.editor,
-    this.onFailure,
-    this.focusNode,
-    this.allowStructure,
-  );
+  _TableBuilder(this.editor, this.onFailure, this.focusNode, this.mode);
   final af.EditorState editor;
   final ValueChanged<DocumentSimpleTableEditResult> onFailure;
   final FocusNode focusNode;
-  final bool allowStructure;
+  final DocumentTableMode mode;
 
   @override
   af.BlockComponentWidget build(af.BlockComponentContext context) =>
@@ -99,7 +95,7 @@ class _TableBuilder extends af.BlockComponentBuilder {
         editor: editor,
         onFailure: onFailure,
         focusNode: focusNode,
-        allowStructure: allowStructure,
+        mode: mode,
       );
 
   @override
@@ -115,12 +111,12 @@ class _TableWidget extends af.BlockComponentStatefulWidget {
     required this.editor,
     required this.onFailure,
     required this.focusNode,
-    required this.allowStructure,
+    required this.mode,
   });
   final af.EditorState editor;
   final ValueChanged<DocumentSimpleTableEditResult> onFailure;
   final FocusNode focusNode;
-  final bool allowStructure;
+  final DocumentTableMode mode;
 
   @override
   State<_TableWidget> createState() => _TableWidgetState();
@@ -129,6 +125,7 @@ class _TableWidget extends af.BlockComponentStatefulWidget {
 enum _AxisAction {
   before,
   after,
+  append,
   duplicate,
   copyText,
   clear,
@@ -148,6 +145,7 @@ class _TableWidgetState extends State<_TableWidget>
   af.Selection? _lastSelection;
   int _selectionRevision = 0;
   int _focusRevision = 0;
+  int _editRevision = 0;
   int _lifecycleRevision = 0;
 
   @override
@@ -168,6 +166,7 @@ class _TableWidgetState extends State<_TableWidget>
     WidgetsBinding.instance.addObserver(this);
     _lastSelection = _snapshot(widget.editor.selection);
     widget.editor.selectionNotifier.addListener(_selectionChanged);
+    widget.editor.editableNotifier.addListener(_editableChanged);
     widget.focusNode.addListener(_focusChanged);
   }
 
@@ -176,9 +175,11 @@ class _TableWidgetState extends State<_TableWidget>
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.editor, widget.editor)) {
       oldWidget.editor.selectionNotifier.removeListener(_selectionChanged);
+      oldWidget.editor.editableNotifier.removeListener(_editableChanged);
       _selectionRevision++;
       _lastSelection = _snapshot(widget.editor.selection);
       widget.editor.selectionNotifier.addListener(_selectionChanged);
+      widget.editor.editableNotifier.addListener(_editableChanged);
     }
     if (!identical(oldWidget.focusNode, widget.focusNode)) {
       oldWidget.focusNode.removeListener(_focusChanged);
@@ -194,6 +195,8 @@ class _TableWidgetState extends State<_TableWidget>
     }
   }
 
+  void _editableChanged() => _editRevision++;
+
   void _focusChanged() => _focusRevision++;
 
   @override
@@ -205,6 +208,7 @@ class _TableWidgetState extends State<_TableWidget>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.editor.selectionNotifier.removeListener(_selectionChanged);
+    widget.editor.editableNotifier.removeListener(_editableChanged);
     widget.focusNode.removeListener(_focusChanged);
     _scroll.dispose();
     super.dispose();
@@ -256,6 +260,8 @@ class _TableWidgetState extends State<_TableWidget>
       return;
     }
     final selectionRevision = _selectionRevision;
+    final mode = widget.mode;
+    final editRevision = _editRevision;
     final focusRevision = _focusRevision;
     final lifecycleRevision = _lifecycleRevision;
     final transactionRevision = editor.transactionRevision;
@@ -278,6 +284,8 @@ class _TableWidgetState extends State<_TableWidget>
             !identical(ModalRoute.of(context), route) ||
             route?.isCurrent != true ||
             !focus.hasFocus ||
+            mode != widget.mode ||
+            _editRevision != editRevision ||
             _focusRevision != focusRevision ||
             _lifecycleRevision != lifecycleRevision ||
             _selectionRevision != selectionRevision ||
@@ -351,73 +359,87 @@ class _TableWidgetState extends State<_TableWidget>
                     ),
                     onTap: () => Navigator.pop(sheet, _AxisAction.after),
                   ),
-                  ListTile(
-                    key: const ValueKey('simple-table-axis-duplicate'),
-                    leading: const Icon(LucideIcons.copy),
-                    title: Text(
-                      row
-                          ? text.editorTableDuplicateRow
-                          : text.editorTableDuplicateColumn,
-                    ),
-                    onTap: () => Navigator.pop(sheet, _AxisAction.duplicate),
-                  ),
-                  ListTile(
-                    key: const ValueKey('simple-table-axis-copy-text'),
-                    leading: const Icon(LucideIcons.clipboard),
-                    title: Text(
-                      row
-                          ? text.editorTableCopyRowText
-                          : text.editorTableCopyColumnText,
-                    ),
-                    onTap: () => Navigator.pop(sheet, _AxisAction.copyText),
-                  ),
-                  ListTile(
-                    key: const ValueKey('simple-table-axis-clear'),
-                    leading: const Icon(LucideIcons.eraser),
-                    title: Text(
-                      row
-                          ? text.editorTableClearRow
-                          : text.editorTableClearColumn,
-                    ),
-                    onTap: () => Navigator.pop(sheet, _AxisAction.clear),
-                  ),
-                  ListTile(
-                    key: const ValueKey('simple-table-axis-delete'),
-                    leading: const Icon(LucideIcons.trash2),
-                    title: Text(
-                      row
-                          ? text.editorTableDeleteRow
-                          : text.editorTableDeleteColumn,
-                    ),
-                    subtitle: length > 1
-                        ? null
-                        : Text(text.editorTablePreviewMinimum),
-                    enabled: length > 1,
-                    onTap: length > 1
-                        ? () => Navigator.pop(sheet, _AxisAction.delete)
-                        : null,
-                  ),
-                  ListTile(
-                    key: const ValueKey('simple-table-axis-delete-table'),
-                    leading: Icon(
-                      LucideIcons.trash2,
-                      color: sheet.theme.colors.error,
-                    ),
-                    title: Text(text.editorTableDeleteTable),
-                    onTap: () => Navigator.pop(sheet, _AxisAction.deleteTable),
-                  ),
-                  if (index == 0)
-                    SwitchListTile(
-                      key: const ValueKey('simple-table-axis-header'),
+                  if (mode == DocumentTableMode.note && index + 1 < length)
+                    ListTile(
+                      key: const ValueKey('simple-table-axis-append'),
+                      leading: const Icon(LucideIcons.plus),
                       title: Text(
                         row
-                            ? text.editorTableHeaderRow
-                            : text.editorTableHeaderColumn,
+                            ? text.editorTableAppendRow
+                            : text.editorTableAppendColumn,
                       ),
-                      value: headerEnabled,
-                      onChanged: (_) =>
-                          Navigator.pop(sheet, _AxisAction.toggleHeader),
+                      onTap: () => Navigator.pop(sheet, _AxisAction.append),
                     ),
+                  if (mode == DocumentTableMode.preview) ...[
+                    ListTile(
+                      key: const ValueKey('simple-table-axis-duplicate'),
+                      leading: const Icon(LucideIcons.copy),
+                      title: Text(
+                        row
+                            ? text.editorTableDuplicateRow
+                            : text.editorTableDuplicateColumn,
+                      ),
+                      onTap: () => Navigator.pop(sheet, _AxisAction.duplicate),
+                    ),
+                    ListTile(
+                      key: const ValueKey('simple-table-axis-copy-text'),
+                      leading: const Icon(LucideIcons.clipboard),
+                      title: Text(
+                        row
+                            ? text.editorTableCopyRowText
+                            : text.editorTableCopyColumnText,
+                      ),
+                      onTap: () => Navigator.pop(sheet, _AxisAction.copyText),
+                    ),
+                    ListTile(
+                      key: const ValueKey('simple-table-axis-clear'),
+                      leading: const Icon(LucideIcons.eraser),
+                      title: Text(
+                        row
+                            ? text.editorTableClearRow
+                            : text.editorTableClearColumn,
+                      ),
+                      onTap: () => Navigator.pop(sheet, _AxisAction.clear),
+                    ),
+                    ListTile(
+                      key: const ValueKey('simple-table-axis-delete'),
+                      leading: const Icon(LucideIcons.trash2),
+                      title: Text(
+                        row
+                            ? text.editorTableDeleteRow
+                            : text.editorTableDeleteColumn,
+                      ),
+                      subtitle: length > 1
+                          ? null
+                          : Text(text.editorTablePreviewMinimum),
+                      enabled: length > 1,
+                      onTap: length > 1
+                          ? () => Navigator.pop(sheet, _AxisAction.delete)
+                          : null,
+                    ),
+                    ListTile(
+                      key: const ValueKey('simple-table-axis-delete-table'),
+                      leading: Icon(
+                        LucideIcons.trash2,
+                        color: sheet.theme.colors.error,
+                      ),
+                      title: Text(text.editorTableDeleteTable),
+                      onTap: () =>
+                          Navigator.pop(sheet, _AxisAction.deleteTable),
+                    ),
+                    if (index == 0)
+                      SwitchListTile(
+                        key: const ValueKey('simple-table-axis-header'),
+                        title: Text(
+                          row
+                              ? text.editorTableHeaderRow
+                              : text.editorTableHeaderColumn,
+                        ),
+                        value: headerEnabled,
+                        onChanged: (_) =>
+                            Navigator.pop(sheet, _AxisAction.toggleHeader),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -427,6 +449,12 @@ class _TableWidgetState extends State<_TableWidget>
       if (!mounted || action == null) return;
       if (!canEdit()) {
         widget.onFailure(DocumentSimpleTableEditResult.staleContext);
+        return;
+      }
+      if (mode != DocumentTableMode.preview &&
+          action != _AxisAction.before &&
+          action != _AxisAction.after &&
+          action != _AxisAction.append) {
         return;
       }
       if (action == _AxisAction.deleteTable) {
@@ -459,7 +487,7 @@ class _TableWidgetState extends State<_TableWidget>
           return;
         }
       }
-      const commands = DocumentSimpleTableEditor();
+      final commands = DocumentSimpleTableEditor(mode: mode);
       final result = switch ((row, action)) {
         (true, _AxisAction.before) => await commands.insertRow(
           editor,
@@ -467,12 +495,13 @@ class _TableWidgetState extends State<_TableWidget>
           index,
           canEdit: canEdit,
         ),
-        (true, _AxisAction.after) => await commands.insertRow(
-          editor,
-          table,
-          index + 1,
-          canEdit: canEdit,
-        ),
+        (true, _AxisAction.after || _AxisAction.append) =>
+          await commands.insertRow(
+            editor,
+            table,
+            action == _AxisAction.append ? length : index + 1,
+            canEdit: canEdit,
+          ),
         (true, _AxisAction.delete) => await commands.deleteRow(
           editor,
           table,
@@ -485,12 +514,13 @@ class _TableWidgetState extends State<_TableWidget>
           index,
           canEdit: canEdit,
         ),
-        (false, _AxisAction.after) => await commands.insertColumn(
-          editor,
-          table,
-          index + 1,
-          canEdit: canEdit,
-        ),
+        (false, _AxisAction.after || _AxisAction.append) =>
+          await commands.insertColumn(
+            editor,
+            table,
+            action == _AxisAction.append ? length : index + 1,
+            canEdit: canEdit,
+          ),
         (false, _AxisAction.delete) => await commands.deleteColumn(
           editor,
           table,
@@ -619,93 +649,136 @@ class _TableWidgetState extends State<_TableWidget>
     ),
   );
 
+  // Keep both actions in reach even when the selected cell is several
+  // screens from the right edge. Only the grid scrolls horizontally.
+  Widget _noteActions() => ListenableBuilder(
+    listenable: Listenable.merge([
+      widget.editor.selectionNotifier,
+      widget.editor.editableNotifier,
+    ]),
+    builder: (context, _) {
+      if (!widget.editor.editable) return const SizedBox.shrink();
+      final cell = _selectedCell();
+      if (cell == null) return const SizedBox.shrink();
+      final t = context.l10n.dailynotes;
+      return Wrap(
+        spacing: 8,
+        children: [
+          for (final row in [true, false])
+            TextButton.icon(
+              key: ValueKey(
+                row ? 'note-table-row-actions' : 'note-table-column-actions',
+              ),
+              onPressed: () => unawaited(
+                _openAxisActions(
+                  row: row,
+                  expectedIndex: row ? cell.row : cell.column,
+                ),
+              ),
+              icon: const Icon(LucideIcons.plus, size: 18),
+              label: Text(
+                row ? t.editorTableRowActions : t.editorTableColumnActions,
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
   @override
   Widget build(BuildContext context) {
+    final grid = SingleChildScrollView(
+      key: const ValueKey('simple-table-document-scroll'),
+      controller: _scroll,
+      scrollDirection: Axis.horizontal,
+      child: ValueListenableBuilder<af.Selection?>(
+        valueListenable: widget.editor.selectionNotifier,
+        builder: (context, _, _) {
+          if (widget.mode != DocumentTableMode.preview) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final row in node.children)
+                  widget.editor.renderer.build(context, row),
+              ],
+            );
+          }
+          final selected = _selectedCell();
+          final columns = node.children.first.children.length;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                height: 40,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var column = 0; column < columns; column++)
+                      SizedBox(
+                        width: 160,
+                        child: selected?.column == column
+                            ? Center(
+                                child: _axisHandle(row: false, index: column),
+                              )
+                            : null,
+                      ),
+                    const SizedBox(width: 40),
+                  ],
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final (index, tableRow) in node.children.indexed)
+                        Row(
+                          key: ObjectKey(tableRow),
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            widget.editor.renderer.build(context, tableRow),
+                            SizedBox(
+                              width: 40,
+                              child: selected?.row == index
+                                  ? _axisHandle(row: true, index: index)
+                                  : null,
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                  IconButton(
+                    key: const ValueKey('simple-table-preview-add-column'),
+                    tooltip: context.l10n.dailynotes.editorAddTableColumn,
+                    onPressed: () => unawaited(_append(column: true)),
+                    icon: const Icon(LucideIcons.plus),
+                  ),
+                ],
+              ),
+              IconButton(
+                key: const ValueKey('simple-table-preview-add-row'),
+                tooltip: context.l10n.dailynotes.editorAddTableRow,
+                onPressed: () => unawaited(_append(column: false)),
+                icon: const Icon(LucideIcons.plus),
+              ),
+            ],
+          );
+        },
+      ),
+    );
     final child = Padding(
       key: _tableKey,
       padding: padding,
-      child: SingleChildScrollView(
-        key: const ValueKey('simple-table-document-scroll'),
-        controller: _scroll,
-        scrollDirection: Axis.horizontal,
-        child: ValueListenableBuilder<af.Selection?>(
-          valueListenable: widget.editor.selectionNotifier,
-          builder: (context, _, _) {
-            if (!widget.allowStructure) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final row in node.children)
-                    widget.editor.renderer.build(context, row),
-                ],
-              );
-            }
-            final selected = _selectedCell();
-            final columns = node.children.first.children.length;
-            return Column(
+      child: widget.mode == DocumentTableMode.note
+          ? Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  height: 40,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var column = 0; column < columns; column++)
-                        SizedBox(
-                          width: 160,
-                          child: selected?.column == column
-                              ? Center(
-                                  child: _axisHandle(row: false, index: column),
-                                )
-                              : null,
-                        ),
-                      const SizedBox(width: 40),
-                    ],
-                  ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final (index, tableRow) in node.children.indexed)
-                          Row(
-                            key: ObjectKey(tableRow),
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              widget.editor.renderer.build(context, tableRow),
-                              SizedBox(
-                                width: 40,
-                                child: selected?.row == index
-                                    ? _axisHandle(row: true, index: index)
-                                    : null,
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                    IconButton(
-                      key: const ValueKey('simple-table-preview-add-column'),
-                      tooltip: context.l10n.dailynotes.editorAddTableColumn,
-                      onPressed: () => unawaited(_append(column: true)),
-                      icon: const Icon(LucideIcons.plus),
-                    ),
-                  ],
-                ),
-                IconButton(
-                  key: const ValueKey('simple-table-preview-add-row'),
-                  tooltip: context.l10n.dailynotes.editorAddTableRow,
-                  onPressed: () => unawaited(_append(column: false)),
-                  icon: const Icon(LucideIcons.plus),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+              children: [grid, _noteActions()],
+            )
+          : grid,
     );
     return af.BlockSelectionContainer(
       node: node,

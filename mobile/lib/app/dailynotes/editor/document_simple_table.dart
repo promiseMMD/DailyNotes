@@ -4,8 +4,8 @@ import 'document_limits.dart';
 import 'document_text_safety.dart';
 import 'document_toggle_model.dart';
 
-/// Only the disposable preview offers structural actions. The note editor
-/// persists the default grid and single-paragraph cell text.
+/// Notes allow inserting blank rows and columns. Destructive and advanced
+/// actions stay in the disposable preview.
 enum DocumentTableMode {
   disabled,
   note,
@@ -185,10 +185,11 @@ enum DocumentSimpleTableEditResult {
 /// Callers must verify route, focus, fold visibility and business-page state
 /// through [canEdit]. Platform input not yet delivered is not covered by the
 /// editor's IME state, so the UI must establish that safety before calling.
-/// Insertions also check the document's node count; byte size, depth and
-/// persistence rules still require separate validation before formal use.
+/// Notes also preflight the entire serialized document before a grid grows.
 class DocumentSimpleTableEditor {
-  const DocumentSimpleTableEditor();
+  const DocumentSimpleTableEditor({this.mode = DocumentTableMode.preview});
+
+  final DocumentTableMode mode;
 
   Future<DocumentSimpleTableEditResult> insertRow(
     af.EditorState editor,
@@ -562,6 +563,31 @@ class DocumentSimpleTableEditor {
     }
   }
 
+  // Only change the detached JSON tree. Check the same byte, node and
+  // complexity bounds as persistence before touching live cells or undo.
+  void _checkNoteExpansion(
+    af.EditorState editor,
+    af.Node table,
+    int index, {
+    required bool row,
+    required int columns,
+  }) {
+    final document = editor.document.toJson();
+    final blocks = (document['document'] as Map)['children'] as List;
+    final grid = blocks[table.path.single] as Map;
+    final rows = grid['children'] as List;
+    if (row) {
+      grid['children'] = List.of(rows)..insert(index, _row(columns).toJson());
+    } else {
+      final blank = _cell().toJson();
+      for (final entry in rows) {
+        entry['children'] = List.of(entry['children'] as List)
+          ..insert(index, blank);
+      }
+    }
+    DocumentLimits.checkStructuredNote(document);
+  }
+
   Future<DocumentSimpleTableEditResult> _edit(
     af.EditorState editor,
     af.Node table,
@@ -624,6 +650,22 @@ class DocumentSimpleTableEditor {
       );
       if (position == null) {
         return DocumentSimpleTableEditResult.unsupportedSelection;
+      }
+      if (mode == DocumentTableMode.note) {
+        if (!insert || duplicateIndex != null || table.path.length != 1) {
+          return DocumentSimpleTableEditResult.unsupportedContent;
+        }
+        try {
+          _checkNoteExpansion(
+            editor,
+            table,
+            index,
+            row: row,
+            columns: shape.columns,
+          );
+        } on FormatException {
+          return DocumentSimpleTableEditResult.tooLarge;
+        }
       }
       final transaction = editor.transaction;
       if (row) {

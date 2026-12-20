@@ -766,6 +766,8 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get editorTableInsertBelow => 'Insert row below';
 	@override String get editorTableInsertLeft => 'Insert column left';
 	@override String get editorTableInsertRight => 'Insert column right';
+	@override String get editorTableAppendRow => 'Add row at end';
+	@override String get editorTableAppendColumn => 'Add column at end';
 	@override String get editorTableDeleteRow => 'Delete current row';
 	@override String get editorTableDeleteColumn => 'Delete current column';
 	@override String get editorTableDeleteTable => 'Delete table';

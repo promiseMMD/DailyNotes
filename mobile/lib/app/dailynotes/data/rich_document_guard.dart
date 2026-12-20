@@ -92,8 +92,8 @@ void _validateLegacyTable(Object? rawData, Object? rawChildren) {
   }
 }
 
-/// Accept only the exact top-level 2 x 2 variant produced by the note
-/// menu. Never rebuild a table from preview text or from legacy coordinates.
+/// Accept only the top-level 2 x 2 note grid and its rectangular expansions.
+/// Never rebuild a table from preview text or from legacy coordinates.
 /// Check raw fields before the SDK has a chance to drop them.
 void _validateNoteTable(Map<String, dynamic> table) {
   Never invalid() => throw const FormatException('unsupported_note_table');
@@ -116,11 +116,15 @@ void _validateNoteTable(Map<String, dynamic> table) {
       data[DocumentSimpleTableKeys.headerRow] != false ||
       data[DocumentSimpleTableKeys.headerColumn] != false ||
       rows is! List ||
-      rows.length != 2) {
+      rows.length < 2 ||
+      rows.first is! Map ||
+      rows.first['children'] is! List) {
     invalid();
   }
+  final columns = (rows.first['children'] as List).length;
+  if (columns < 2) invalid();
   for (final row in rows) {
-    for (final cell in children(row, DocumentSimpleTableKeys.row, 2)) {
+    for (final cell in children(row, DocumentSimpleTableKeys.row, columns)) {
       final paragraph = children(cell, DocumentSimpleTableKeys.cell, 1).single;
       if (paragraph is! Map ||
           paragraph.length != 2 ||

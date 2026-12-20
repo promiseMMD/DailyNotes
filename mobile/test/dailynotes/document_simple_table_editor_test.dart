@@ -61,6 +61,225 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'DN-259 expand a saved note grid, undo and edit again after locking',
+    (tester) async {
+      await phone(tester);
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      var store = DailyNotesStore(db);
+      await store.open();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        store.dispose();
+        await db.close();
+      });
+      final grid = createDocumentSimpleTable();
+      final originalCell = grid.children.last.children.last;
+      originalCell.children.single.updateAttributes({
+        af.blockComponentDelta:
+            (af.Delta()..insert(
+                  '原价🍎',
+                  attributes: {af.AppFlowyRichTextKeys.bold: true},
+                ))
+                .toJson(),
+      });
+      final originalJson = originalCell.toJson();
+      final doc = af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(text: '采购单'),
+            grid,
+            af.paragraphNode(text: '备注'),
+          ],
+        ),
+      );
+      final original = await store.saveRichNote(
+        title: '计划',
+        plainText: '采购单\n\n\n\n原价🍎\n备注',
+        documentJson: jsonEncode(doc.toJson()),
+        documentVersion: 1,
+      );
+      doc.dispose();
+
+      final rowButton = find.byKey(const ValueKey('note-table-row-actions'));
+      final columnButton = find.byKey(
+        const ValueKey('note-table-column-actions'),
+      );
+      af.EditorState editor() => tester
+          .widget<DailyNotesDocumentCanvas>(
+            find.byType(DailyNotesDocumentCanvas),
+          )
+          .editor;
+      af.Node table() => editor().document.root.children[1];
+      af.Node cell(int r, int c) => table().children[r].children[c];
+      Future<void> tap(Finder target) async {
+        expect(target, findsOneWidget);
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> select(int r, int c) async {
+        await tap(find.byKey(cell(r, c).key));
+        expect(editor().selection!.start.path, [1, r, c, 0]);
+      }
+
+      Future<void> typeIn(int r, int c, String text) async {
+        await select(r, c);
+        tester.testTextInput.updateEditingValue(
+          TextEditingValue(
+            text: ' $text',
+            selection: TextSelection.collapsed(offset: text.length + 1),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.pumpAndSettle();
+        expect(cell(r, c).children.single.delta!.toPlainText(), text);
+      }
+
+      Future<void> insert(Finder button, String where) async {
+        await tap(button);
+        for (final blocked in [
+          'delete',
+          'delete-table',
+          'duplicate',
+          'clear',
+          'header',
+        ]) {
+          expect(
+            find.byKey(ValueKey('simple-table-axis-$blocked')),
+            findsNothing,
+          );
+        }
+        await tap(find.byKey(ValueKey('simple-table-axis-$where')));
+      }
+
+      Future<void> reopen(int size) async {
+        await tester.pumpWidget(const SizedBox());
+        store.dispose();
+        store = DailyNotesStore(db);
+        await store.open();
+        final note = store.notes.single;
+        expect(note.id, original.id);
+        expect(note.documentVersion, 1);
+        expect(note.body, startsWith('采购单\n'));
+        expect(note.body, endsWith('\n备注'));
+        await tester.pumpWidget(
+          app(RichNoteEditorPage(store: store, note: note)),
+        );
+        await tester.pumpAndSettle();
+        expect(editor().editable, isFalse);
+        expect(inspectDocumentSimpleTable(table()), (
+          rows: size,
+          columns: size,
+        ));
+        expect(
+          cell(size == 2 ? 1 : 2, size == 2 ? 1 : 2).toJson(),
+          originalJson,
+        );
+        await tap(find.byKey(cell(0, 0).key));
+        expect(rowButton, findsNothing);
+        expect(columnButton, findsNothing);
+        expect(store.notes.single.storageRevision, note.storageRevision);
+      }
+
+      await reopen(2);
+      await tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+      await select(0, 1);
+      await insert(rowButton, 'after');
+      expect(inspectDocumentSimpleTable(table()), (rows: 3, columns: 2));
+      await tap(find.byKey(const ValueKey('document-top-undo')));
+      expect(inspectDocumentSimpleTable(table()), (rows: 2, columns: 2));
+      expect(cell(1, 1).toJson(), originalJson);
+      await tap(find.byKey(const ValueKey('document-top-redo')));
+      expect(inspectDocumentSimpleTable(table()), (rows: 3, columns: 2));
+      await select(0, 1);
+      await insert(columnButton, 'before');
+      expect(inspectDocumentSimpleTable(table()), (rows: 3, columns: 3));
+      expect(editor().selection!.start.path, [1, 0, 2, 0]);
+      await typeIn(1, 0, '新增行');
+      await typeIn(0, 1, '新增列');
+      await reopen(3);
+      expect(cell(1, 0).children.single.delta!.toPlainText(), '新增行');
+      expect(cell(0, 1).children.single.delta!.toPlainText(), '新增列');
+      final revision = store.notes.single.storageRevision!;
+      await tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+      await select(0, 0);
+      await insert(columnButton, 'append');
+      await insert(rowButton, 'append');
+      expect(inspectDocumentSimpleTable(table()), (rows: 4, columns: 4));
+      // Blank insertions must reach storage before any subsequent text edit.
+      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pumpAndSettle();
+      expect(
+        jsonDecode(store.notes.single.documentJson!),
+        editor().document.toJson(),
+      );
+      await typeIn(3, 3, '总计');
+      await reopen(4);
+      expect(store.notes.single.storageRevision, greaterThan(revision));
+      expect(cell(3, 3).children.single.delta!.toPlainText(), '总计');
+      expect(cell(1, 0).children.single.delta!.toPlainText(), '新增行');
+      expect(cell(0, 1).children.single.delta!.toPlainText(), '新增列');
+
+      // A menu opened in a previous edit session must not be usable even
+      // if the editor becomes writable again before the sheet is closed.
+      final saved = store.notes.single;
+      await tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+      await select(0, 0);
+      await tap(rowButton);
+      editor()
+        ..editable = false
+        ..editable = true;
+      await tap(find.byKey(const ValueKey('simple-table-axis-before')));
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(inspectDocumentSimpleTable(table()), (rows: 4, columns: 4));
+      expect(editor().undoManager.undoStack, isEmpty);
+      expect(store.notes.single.storageRevision, saved.storageRevision);
+      expect(store.notes.single.documentJson, saved.documentJson);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'DN-259 note expansion respects remaining UTF-8 storage before undo',
+    () async {
+      final table = createDocumentSimpleTable();
+      final doc = af.Document(
+        root: af.pageNode(
+          children: [
+            af.paragraphNode(text: '一'),
+            table,
+          ],
+        ),
+      );
+      final editor = af.EditorState(document: doc);
+      addTearDown(editor.dispose);
+      final remaining =
+          DailyNotesDocumentEnvelope.maxBytes -
+          utf8.encode(jsonEncode(doc.toJson())).length;
+      final text = '一' * (1 + remaining ~/ 3);
+      doc.root.children.first.updateAttributes({
+        af.blockComponentDelta: (af.Delta()..insert(text)).toJson(),
+      });
+      final before = jsonEncode(doc.toJson());
+      validateRichNoteDocument(before, '$text\n\n\n\n');
+      final selection = af.Selection.collapsed(af.Position(path: [1, 0, 0, 0]));
+      editor.selection = selection;
+      const commands = DocumentSimpleTableEditor(mode: DocumentTableMode.note);
+      for (final add in [commands.insertRow, commands.insertColumn]) {
+        expect(
+          await add(editor, table, 1, canEdit: () => true),
+          DocumentSimpleTableEditResult.tooLarge,
+        );
+        expect(jsonEncode(doc.toJson()), before);
+        expect(editor.selection, selection);
+        expect(editor.undoManager.undoStack, isEmpty);
+      }
+    },
+  );
+
   testWidgets('DN-200 note table cells survive two saves and locked reopens', (
     tester,
   ) async {
@@ -215,6 +434,12 @@ void main() {
       }
 
       rejected((grid) => grid['children'].removeLast());
+      // Redistribute the same four cells without changing their flattened
+      // text. The projection alone cannot detect a ragged grid.
+      rejected((grid) {
+        final rows = grid['children'];
+        rows[1]['children'].insert(0, rows[0]['children'].removeLast());
+      });
       rejected(
         (grid) => grid['data'][DocumentSimpleTableKeys.headerColumn] = true,
       );
