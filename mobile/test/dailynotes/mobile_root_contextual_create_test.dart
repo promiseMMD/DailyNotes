@@ -2586,6 +2586,97 @@ void main() {
   });
 
   testWidgets(
+    'DN-159/174 compact drawer reaches profile and calendar with large text',
+    (tester) async {
+      final store = DailyNotesStore(database);
+      await store.open();
+      final task = await store.saveTask(title: '回访书店', dueAt: DateTime.now());
+      store.dispose();
+      final text = l10n.dailynotesNavigation;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      const insets = FakeViewPadding(top: 24, bottom: 16);
+      tester.view.viewPadding = insets;
+      tester.view.padding = insets;
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetPadding);
+      await mount(tester, size: const Size(640, 320));
+
+      Future<void> open(String label) async {
+        await tester.tap(find.byTooltip(l10n.diary.allCategories));
+        await tester.pumpAndSettle();
+        final drawer = find.byType(Drawer);
+        final menu = find.descendant(
+          of: drawer,
+          matching: find.byType(ListView),
+        );
+        final settings = find.descendant(
+          of: drawer,
+          matching: find.text(text.settings),
+        );
+        expect(tester.getSize(menu).height, greaterThanOrEqualTo(48));
+        expect(tester.takeException(), isNull);
+        expect(
+          find
+              .descendant(of: drawer, matching: find.text('DailyNotes'))
+              .hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.text(text.preview).hitTestable(), findsOneWidget);
+        expect(find.text(text.localOnlyWarning).hitTestable(), findsOneWidget);
+        expect(settings.hitTestable(), findsOneWidget);
+        final bottom = tester.getCenter(settings);
+        final entry = find.descendant(of: drawer, matching: find.text(label));
+        await tester.scrollUntilVisible(
+          entry.hitTestable(),
+          72,
+          scrollable: find
+              .descendant(of: menu, matching: find.byType(Scrollable))
+              .first,
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(settings), bottom);
+        expect(settings.hitTestable(), findsOneWidget);
+        await tester.tap(entry.hitTestable());
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      await open(text.profile);
+      expect(find.text(text.footprint).hitTestable(), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await open(text.calendar);
+      final tile = find.byKey(ValueKey('calendar-task-${task.id}'));
+      await tester.scrollUntilVisible(
+        tile,
+        125,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const PageStorageKey('calendar-and-day-entries')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find
+            .descendant(of: tile, matching: find.text(task.title))
+            .hitTestable(),
+        findsOneWidget,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        find.byTooltip(l10n.diary.allCategories).hitTestable(),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'DN-220 drawer deep check finds broken links a quick check misses',
     (tester) async {
       final text = l10n.dailynotesNavigation;

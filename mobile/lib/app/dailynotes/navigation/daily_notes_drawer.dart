@@ -62,39 +62,57 @@ class DailyNotesDrawer extends StatelessWidget {
       onTap: action,
     );
 
+    // Keep the existing scroll surface usable when fixed text would consume
+    // the drawer. Allow room for enlarged labels as well as system insets.
+    final height =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.paddingOf(context).vertical;
+    final compact = height < MediaQuery.textScalerOf(context).scale(14) * 30;
+    final brand = Text(
+      'DailyNotes',
+      style: context.theme.typography.titleLarge.emphasized.onSurface,
+    );
+    final preview = Text(
+      text.preview,
+      style: context.theme.typography.labelMedium.onSurfaceVariant,
+    );
+    final notice = Padding(
+      padding: EdgeInsets.fromLTRB(compact ? 12 : 20, 6, compact ? 12 : 20, 10),
+      child: Text(
+        text.localOnlyWarning,
+        style: context.theme.typography.labelSmall.onSurfaceVariant,
+      ),
+    );
+
     return Drawer(
       width: MediaQuery.sizeOf(context).width * .75,
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 22, 20, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'DailyNotes',
-                    style: context
-                        .theme
-                        .typography
-                        .titleLarge
-                        .emphasized
-                        .onSurface,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    text.preview,
-                    style:
-                        context.theme.typography.labelMedium.onSurfaceVariant,
-                  ),
-                ],
+            if (!compact)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 22, 20, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [brand, const SizedBox(height: 4), preview],
+                ),
               ),
-            ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 children: [
+                  if (compact) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                      child: Wrap(
+                        spacing: 12,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [brand, preview],
+                      ),
+                    ),
+                    notice,
+                  ],
                   item(
                     text.profile,
                     LucideIcons.circleUser,
@@ -215,13 +233,7 @@ class DailyNotesDrawer extends StatelessWidget {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
-              child: Text(
-                text.localOnlyWarning,
-                style: context.theme.typography.labelSmall.onSurfaceVariant,
-              ),
-            ),
+            if (!compact) notice,
             const Divider(height: 1),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
