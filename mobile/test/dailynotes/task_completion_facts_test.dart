@@ -560,6 +560,130 @@ void main() {
     },
   );
 
+  testWidgets(
+    'DN-314 weekly completion keeps its original identity on the day and in history',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final now = DateTime(2027, 1, 5, 12);
+      final store = DailyNotesStore(db, clock: () => now);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        store.dispose();
+        await db.close();
+      });
+      await store.open();
+      final first = await store.saveTask(
+        title: '项目回顾',
+        listName: '研究组',
+        createWeekly: true,
+        dueAt: DateTime(2027, 1, 4),
+      );
+      final t = l10n.dailynotes;
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            home: DailyNotesTodosPage(store: store),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      // Complete Monday's overdue occurrence on Tuesday and rename the live row.
+      await tap(find.byKey(const ValueKey('todo-overdue-shortcut')));
+      await tap(find.byType(Checkbox));
+      final fact = (await store.taskCompletions()).single;
+      expect(fact.snapshot.id, first.id);
+      expect(fact.snapshot.completedAt!.toLocal(), now);
+      final fold = find.text('${t.completed} · 1');
+      Finder inFold(String label) => find.descendant(
+        of: find.byType(ExpansionTile),
+        matching: find.text(label),
+      );
+      await tap(fold);
+      await tap(inFold(first.title));
+      await tester.enterText(find.byType(TextField).first, '后来改名');
+      await tap(find.widgetWithText(TextButton, t.save));
+      expect(
+        store.tasks.singleWhere((task) => task.id == first.id).title,
+        '后来改名',
+      );
+      final next = store.tasks.singleWhere((task) => !task.completed);
+      expect(next.id, isNot(first.id));
+      expect(next.weeklySeriesId, first.weeklySeriesId);
+      expect(next.dueAt, DateTime(2027, 1, 11));
+
+      Future<int> writes() async =>
+          (await db.customSelect('SELECT total_changes() AS n').getSingle())
+              .read<int>('n');
+      Future<void> readOccurrence(Finder row) async {
+        await tap(row);
+        final dialog = find.byType(AlertDialog);
+        final context = tester.element(dialog);
+        final dates = MaterialLocalizations.of(context);
+        final time = TimeOfDay.fromDateTime(now).format(context);
+        for (final text in [
+          first.title,
+          first.listName,
+          '${t.dueDate} · ${dates.formatFullDate(first.dueAt!)}',
+          '${t.completed} · ${dates.formatFullDate(now)} $time',
+        ]) {
+          expect(
+            find.descendant(of: dialog, matching: find.text(text)),
+            findsOneWidget,
+          );
+        }
+        expect(
+          find.descendant(of: dialog, matching: find.byType(Checkbox)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: dialog, matching: find.byType(TextField)),
+          findsNothing,
+        );
+        await tap(find.text(l10n.common.close));
+      }
+
+      final before = await writes();
+      await tap(find.widgetWithText(Tab, t.todayTodos));
+      await tap(fold);
+      expect(inFold(first.title), findsOneWidget);
+      expect(inFold('后来改名'), findsNothing);
+      await readOccurrence(inFold(first.title));
+      await tap(find.byTooltip(t.todoHistory));
+      expect(find.text(first.title), findsOneWidget);
+      expect(find.text('后来改名'), findsNothing);
+      await readOccurrence(find.text(first.title));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(inFold(first.title), findsOneWidget);
+      expect(await writes(), before);
+
+      // Removing the live task does not erase the recorded occurrence.
+      await store.deleteTask(first.id);
+      await store.refresh();
+      await tester.pumpAndSettle();
+      expect(store.tasks.single.id, next.id);
+      expect(fold, findsOneWidget);
+      expect(inFold(first.title), findsOneWidget);
+      final afterRemoval = await writes();
+      await readOccurrence(inFold(first.title));
+      expect(await writes(), afterRemoval);
+      expect(
+        (await store.taskCompletions()).single.operationId,
+        fact.operationId,
+      );
+    },
+  );
+
   testWidgets('DN-056 weekly creation, today retry and overdue successor', (tester) async {
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     var now = DateTime(2027, 1, 4, 12);

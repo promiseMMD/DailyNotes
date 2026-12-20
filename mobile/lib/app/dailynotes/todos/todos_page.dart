@@ -7,6 +7,7 @@ import 'fixed_weekly.dart';
 import 'task_groups.dart';
 import 'todo_completion_history_page.dart';
 import 'todo_editor_page.dart';
+import 'weekly_completion.dart';
 
 /// Both views read the same records. Creating a task never creates a second
 /// record for its date or list grouping.
@@ -27,6 +28,17 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
   bool _calendarVisible = false;
   final Set<String> _mutating = {};
   final _groupScroll = ScrollController(keepScrollOffset: false);
+  (DailyNotesStore, int)? _completionSource;
+  late Future<List<DailyTask>> _weekly;
+
+  Future<List<DailyTask>> _readWeekly() {
+    final source = (widget.store, widget.store.completionGeneration);
+    if (_completionSource != source) {
+      _completionSource = source;
+      _weekly = widget.store.taskCompletions().then(weeklyCompletions);
+    }
+    return _weekly;
+  }
 
   @override
   void initState() {
@@ -163,20 +175,25 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
                 !task.completed &&
                 taskDateGroup(task.dueAt, today) == TaskDateGroup.overdue,
           );
-          return TabBarView(
-            controller: _tabs,
-            children: [
-              _todayView(
-                tasks,
-                today,
-                overdue.length,
-                onOverdue: () {
-                  if (_groupScroll.hasClients) _groupScroll.jumpTo(0);
-                  _tabs.animateTo(1);
-                },
-              ),
-              _groupedView(tasks, today),
-            ],
+          return FutureBuilder<List<DailyTask>>(
+            key: ObjectKey(widget.store),
+            future: _readWeekly(),
+            builder: (context, weekly) => TabBarView(
+              controller: _tabs,
+              children: [
+                _todayView(
+                  tasks,
+                  today,
+                  overdue.length,
+                  weekly,
+                  onOverdue: () {
+                    if (_groupScroll.hasClients) _groupScroll.jumpTo(0);
+                    _tabs.animateTo(1);
+                  },
+                ),
+                _groupedView(tasks, today),
+              ],
+            ),
           );
         },
       ),
@@ -186,7 +203,8 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
   Widget _todayView(
     List<DailyTask> tasks,
     DateTime today,
-    int overdueCount, {
+    int overdueCount,
+    AsyncSnapshot<List<DailyTask>> weekly, {
     required VoidCallback onOverdue,
   }) {
     final selectedDay = _pickedDay ?? today;
@@ -204,9 +222,8 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
         ? _sorted(active.where((task) => task.dueAt == null))
         : <DailyTask>[];
     final completed = _sorted(
-      tasks.where(
+      completedTasks(tasks, weekly.data ?? const []).where(
         (task) =>
-            task.completed &&
             task.completedAt != null &&
             taskCalendarDay(task.completedAt!.toLocal()) == selectedDay,
       ),
@@ -283,13 +300,24 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
           ),
         if (undated.isNotEmpty)
           _section(context.l10n.dailynotes.noDate, undated, hints),
-        if (onDay.isEmpty &&
+        if (!weekly.hasData && weekly.connectionState != ConnectionState.done)
+          const LinearProgressIndicator()
+        else if (weekly.hasError)
+          ListTile(
+            title: Text(context.l10n.dailynotes.storeOpenFailed),
+            trailing: TextButton(
+              onPressed: () => setState(() => _completionSource = null),
+              child: Text(context.l10n.common.retry),
+            ),
+          )
+        else if (onDay.isEmpty &&
             undated.isEmpty &&
             completed.isEmpty &&
             upcomingCount == 0 &&
             (selectedDay != today || overdueCount == 0))
           _empty(),
-        if (completed.isNotEmpty) _completedSection(completed, hints),
+        if (completed.isNotEmpty)
+          _completedSection(completed, hints, useWeeklyFacts: true),
       ],
     );
   }
@@ -420,15 +448,20 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
 
   Widget _completedSection(
     List<DailyTask> tasks,
-    Map<String, String> hints,
-  ) => ExpansionTile(
+    Map<String, String> hints, {
+    bool useWeeklyFacts = false,
+  }) => ExpansionTile(
     tilePadding: const EdgeInsets.symmetric(horizontal: 4),
     title: Text(
       '${context.l10n.dailynotes.completed} · ${tasks.length}',
       style: context.theme.typography.labelLarge.onSurfaceVariant,
     ),
     children: [
-      for (final task in tasks) _taskRow(task, listHint: hints[task.id]),
+      for (final task in tasks)
+        if (useWeeklyFacts && task.isWeekly)
+          WeeklyCompletionTile(task: task)
+        else
+          _taskRow(task, listHint: hints[task.id]),
     ],
   );
 

@@ -449,6 +449,11 @@ class DailyNotesStore extends ChangeNotifier {
   Future<void> _tail = Future.value();
   _State _state = _State({}, {}, 0);
   bool _opened = false;
+
+  // Invalidate the day view's completion read only after a committed fact or
+  // a full reload. Draft notifications must not rescan the completion history.
+  int _completionGeneration = 0;
+  int get completionGeneration => _completionGeneration;
   final Map<String, Map<String, Object?>> _drafts = {};
 
   DailyNotesStore(
@@ -680,6 +685,7 @@ class DailyNotesStore extends ChangeNotifier {
   Future<void> refresh() => _serialize(() async {
     if (!_opened) throw StateError('dailynotes_not_open');
     _state = await database.transaction(_readState);
+    _completionGeneration++;
     notifyListeners();
   });
 
@@ -728,6 +734,7 @@ class DailyNotesStore extends ChangeNotifier {
       ) as Map<String, dynamic>).cast<String, Object?>();
     }
     _opened = true;
+    _completionGeneration++;
     notifyListeners();
   });
 
@@ -912,6 +919,7 @@ class DailyNotesStore extends ChangeNotifier {
           return state;
         });
         _state = next;
+        if (next.completedTaskWrites.isNotEmpty) _completionGeneration++;
         notifyListeners();
         return result;
       });

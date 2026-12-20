@@ -2,6 +2,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
+import 'weekly_completion.dart';
 
 enum _HistoryType {
   all,
@@ -117,12 +118,13 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
         }
         if (_collapsed.contains(key)) continue;
       }
-      final number = task.isWeekly ? numbers[id] : null;
+      if (task.isWeekly) {
+        yield () => WeeklyCompletionTile(task: task, number: numbers[id]);
+        continue;
+      }
       final type = types[task];
       yield () => ListTile(
-        leading: number == null
-            ? const Icon(LucideIcons.check)
-            : Text('#$number'),
+        leading: const Icon(LucideIcons.check),
         title: Text(task.title),
         subtitle: type == null && task.body.trim().isEmpty
             ? null
@@ -164,27 +166,16 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
               ],
             ));
           }
-          final weekly = [
-            for (final fact in snapshot.requireData)
-              if (fact.snapshot.isWeekly && fact.snapshot.completed)
-                fact.snapshot,
-          ];
-          final frozenIds = weekly.map((task) => task.id).toSet();
-          final tasks = [
-            ...weekly,
-            for (final task in widget.store.tasks)
-              if (task.completed && !task.isWeekly && !frozenIds.contains(task.id))
-                task,
-          ]..sort((a, b) {
-                  final first = a.completedAt;
-                  final second = b.completedAt;
-                  if (first == null && second != null) return 1;
-                  if (second == null && first != null) return -1;
-                  final dateOrder = first == null
-                      ? 0
-                      : second!.compareTo(first);
-                  return dateOrder == 0 ? a.id.compareTo(b.id) : dateOrder;
-                });
+          final weekly = weeklyCompletions(snapshot.requireData);
+          final tasks = completedTasks(widget.store.tasks, weekly).toList()
+            ..sort((a, b) {
+              final first = a.completedAt;
+              final second = b.completedAt;
+              if (first == null && second != null) return 1;
+              if (second == null && first != null) return -1;
+              final dateOrder = first == null ? 0 : second!.compareTo(first);
+              return dateOrder == 0 ? a.id.compareTo(b.id) : dateOrder;
+            });
           // A later edit can change recurrence. Match the current completion
           // to its frozen type without adding undone or deleted rows.
           final latest = <String, DailyTaskCompletion>{
