@@ -748,7 +748,16 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get editorCodeClearSearch => 'Clear search';
 	@override String get editorCodeNoMatches => 'No matching languages';
 	@override String get editorCodeChanged => 'The code block changed. Reopen the language picker to try again.';
-	@override String get editorTextLeafGuard => 'Editing across code blocks or callouts or merging their boundaries is not supported yet. Edit each block separately.';
+	@override String get editorEquation => 'Math equation';
+	@override String get editorEquationEdit => 'Edit equation';
+	@override String get editorEquationSource => 'LaTeX source';
+	@override String get editorEquationPreview => 'Preview';
+	@override String get editorEquationEmpty => 'Enter a formula without surrounding dollar signs.';
+	@override String get editorEquationInvalid => 'Cannot display this formula. Check the LaTeX and matching braces.';
+	@override String get editorEquationLimit => 'This formula is too long or complex to display. Shorten it or use simpler notation.';
+	@override String get editorEquationChanged => 'The note changed. Copy the formula before returning to the note.';
+	@override String get editorEquationLarge => 'The note would exceed its size limit. Shorten the formula or cancel to return.';
+	@override String get editorTextLeafGuard => 'Edit this block separately. Merging across code blocks, callouts or equations is not supported.';
 	@override String get editorAddTableRow => 'Add table row';
 	@override String get editorAddTableColumn => 'Add table column';
 	@override String get editorTableRowActions => 'Current row actions';

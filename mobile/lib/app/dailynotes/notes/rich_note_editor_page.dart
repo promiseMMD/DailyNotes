@@ -16,6 +16,7 @@ import '../data/rich_document_guard.dart';
 import '../editor/document_canvas.dart';
 import '../editor/document_text_safety.dart';
 import '../editor/document_editor_back_controller.dart';
+import '../editor/document_equation_model.dart';
 import '../editor/document_history_actions.dart';
 import '../editor/document_outline_navigation.dart';
 import '../editor/document_reading_position.dart';
@@ -231,7 +232,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
             startNode: _editor!.document.root,
           )
           .toList()
-          .map((node) => node.delta?.toPlainText())
+          .map(DocumentEquation.noteText)
           .whereType<String>()
           .join('\n');
 
@@ -1270,6 +1271,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                         onPointerUp: _finishCursorTap,
                         child: DailyNotesDocumentCanvas(
                         tableMode: DocumentTableMode.note,
+                        enableEquations: true,
                         backController: _editorBack,
                         outlineNavigation: _outlineNavigation,
                         editor: editor,

@@ -10,6 +10,8 @@ import 'package:mui/mui.dart';
 import '../editor/document_callout_model.dart';
 import '../editor/document_code_model.dart';
 import '../editor/document_editor_back_controller.dart';
+import '../editor/document_equation_block.dart';
+import '../editor/document_equation_model.dart';
 import '../editor/document_limits.dart';
 import '../editor/document_simple_table.dart';
 import '../editor/document_toggle_block.dart';
@@ -33,6 +35,7 @@ class RichEditorToolbar extends StatefulWidget {
     this.backController,
     this.toggleNesting,
     this.tableMode = DocumentTableMode.disabled,
+    this.enableEquations = false,
     this.enableClipboardPreview = false,
     this.enableSelectionPaste = false,
     this.preserveAaLinkKeyboard = false,
@@ -46,6 +49,7 @@ class RichEditorToolbar extends StatefulWidget {
   final DocumentEditorBackController? backController;
   final DocumentToggleNesting? toggleNesting;
   final DocumentTableMode tableMode;
+  final bool enableEquations;
   final bool enableClipboardPreview;
   final bool enableSelectionPaste;
   final bool preserveAaLinkKeyboard;
@@ -341,6 +345,7 @@ enum _InsertBlock {
   callout,
   code,
   simpleTable,
+  equation,
 }
 
 enum _FormatSubpanel { color, font }
@@ -851,7 +856,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           ? 6
           : 5;
       final clipboardItems = widget.enableClipboardPreview ? 2 : 1;
-      final itemCount = baseItemCount +
+      final itemCount =
+          baseItemCount +
           (_canPasteText(session.selection) ? clipboardItems : 0);
       final maxColumns = (bounds.width / itemWidth).floor();
       if (maxColumns < 1) {
@@ -1112,12 +1118,15 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
   }
 
   bool _sessionValid(_SelectionSession session, {bool allowReadOnly = false}) =>
+      _anchorValid(session, allowReadOnly: allowReadOnly) &&
+      widget.editor.selection == session.selection &&
+      session.selectionRevision == _selectionRevision;
+
+  bool _anchorValid(_SelectionSession session, {bool allowReadOnly = false}) =>
       mounted &&
       !session.expired &&
       _validSelection(session.selection, allowReadOnly: allowReadOnly) &&
-      widget.editor.selection == session.selection &&
       session.revision == _revision &&
-      session.selectionRevision == _selectionRevision &&
       session.transactionRevision == widget.editor.transactionRevision &&
       identical(session.folds, widget.toggleNesting?.folds) &&
       session.foldRevision == widget.toggleNesting?.folds.revision &&
@@ -1515,6 +1524,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       showDragHandle: true,
       useSafeArea: true,
       builder: (sheet) => _InsertSheet(
+        enableEquations:
+            widget.enableEquations && session.selection.end.path.length == 1,
         tableMode: session.selection.end.path.length == 1
             ? widget.tableMode
             : DocumentTableMode.disabled,
@@ -1522,11 +1533,78 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       ),
     );
     if (chosen == null || !mounted) return;
+    if (chosen == _InsertBlock.equation) {
+      await _insertEquation(session);
+      return;
+    }
     final success = await _runSession(
       session,
       (selection) => _insert(selection, chosen),
       allowMovedSelection: true,
     );
+    if (!success && mounted) _selectionExpired();
+  }
+
+  Future<void> _insertEquation(_SelectionSession session) async {
+    final editor = widget.editor;
+    final target = session.endNode;
+    final editableRevision = _editableRevision;
+    final focusRevision = _focusRevision;
+    final route = ModalRoute.of(context);
+    // The SDK clears the body selection once when the source field takes
+    // keyboard focus. Any real movement, edit, relock or fold invalidates it.
+    bool clearedByFocus() =>
+        _focusRevision > focusRevision &&
+        editor.selection == null &&
+        _selectionRevision == session.selectionRevision + 1;
+    bool current() =>
+        mounted &&
+        widget.enableEquations &&
+        _editableRevision == editableRevision &&
+        identical(editor, widget.editor) &&
+        !editor.isDisposed &&
+        (_sessionValid(session) ||
+            (clearedByFocus() && _anchorValid(session))) &&
+        (editor.service.keyboardService?.isInputSettled ?? true);
+    if (!current() || session.selection.end.path.length != 1) {
+      _selectionExpired();
+      return;
+    }
+    // Keep the original blank paragraph as the typing position after
+    // the formula. Don't replace any text or descendants.
+    final reuse =
+        target.type == af.ParagraphBlockKeys.type &&
+        target.delta?.isEmpty == true &&
+        target.children.isEmpty;
+    final index = session.selection.end.path.single + (reuse ? 0 : 1);
+    final source = await editDocumentEquation(
+      context,
+      editor: editor,
+      isCurrent: current,
+      index: index,
+      addParagraph: !reuse,
+    );
+    if (!mounted || route?.isCurrent != true) return;
+    if (!current()) {
+      if (source != null) _selectionExpired();
+      return;
+    }
+    if (clearedByFocus()) {
+      editor.selection = session.selection;
+      session.selectionRevision = _selectionRevision;
+    }
+    if (source == null) return;
+    final success = await _runSession(session, (_) async {
+      final transaction = editor.transaction
+        ..insertNodes(
+          [index],
+          [DocumentEquation.node(source), if (!reuse) af.paragraphNode()],
+        )
+        ..afterSelection = af.Selection.collapsed(
+          af.Position(path: [index + 1]),
+        );
+      await _applyInsertedBlock(transaction);
+    }, allowMovedSelection: true);
     if (!success && mounted) _selectionExpired();
   }
 
@@ -1564,7 +1642,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           blocks.map((block) => block.toJson()),
         );
         try {
-          DocumentLimits.checkWithTables({
+          DocumentLimits.checkStructuredNote({
             'document': {...root, 'children': children},
           });
         } on FormatException {
@@ -1648,6 +1726,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       _InsertBlock.divider => throw StateError('unreachable'),
       _InsertBlock.callout ||
       _InsertBlock.code => throw StateError('unreachable'),
+      _InsertBlock.equation ||
       _InsertBlock.simpleTable => throw StateError('unreachable'),
     };
     final emptyParagraph =
@@ -3194,9 +3273,11 @@ class _InsertSheet extends StatelessWidget {
   const _InsertSheet({
     required this.onSelect,
     required this.tableMode,
+    required this.enableEquations,
   });
   final ValueChanged<_InsertBlock> onSelect;
   final DocumentTableMode tableMode;
+  final bool enableEquations;
   @override
   Widget build(BuildContext context) {
     final e = context.l10n.editor.toolbar;
@@ -3219,6 +3300,8 @@ class _InsertSheet extends StatelessWidget {
       (_InsertBlock.divider, e.divider, LucideIcons.minus),
       (_InsertBlock.callout, t.editorCallout, LucideIcons.pin),
       (_InsertBlock.code, t.editorCodeBlock, LucideIcons.code),
+      if (enableEquations)
+        (_InsertBlock.equation, t.editorEquation, LucideIcons.sigma),
       if (tableMode == DocumentTableMode.preview)
         (
           _InsertBlock.simpleTable,

@@ -1,15 +1,15 @@
 import 'dart:convert';
 
-/// Existing local document bounds shared by the envelope and note tables.
+/// Existing local document bounds shared by the envelope and structured notes.
 /// These limits do not apply to the separate, smaller LAN request budget.
 abstract final class DocumentLimits {
   static const maxBytes = 2 * 1024 * 1024;
   static const maxNodes = 4000;
   static const maxDepth = 64;
 
-  /// Check the complete native document before inserting or saving a grid.
+  /// Check the complete native document before inserting or saving a structured block.
   /// Count actual blocks separately from the JSON complexity budget.
-  static void checkWithTables(Map document, {String? serialized}) {
+  static void checkStructuredNote(Map document, {String? serialized}) {
     check(document);
     if (utf8.encode(serialized ?? jsonEncode(document)).length > maxBytes) {
       throw const FormatException('document_too_large');

@@ -19,6 +19,8 @@ import 'document_callout_model.dart';
 import 'document_code_block.dart';
 import 'document_code_model.dart';
 import 'document_editor_back_controller.dart';
+import 'document_equation_block.dart';
+import 'document_equation_model.dart';
 import 'document_markdown_shortcuts.dart';
 import 'document_metadata_save_controller.dart';
 import 'document_outline_navigation.dart';
@@ -52,6 +54,7 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
     this.metadataSaveController,
     this.outlineNavigation,
     this.tableMode = DocumentTableMode.disabled,
+    this.enableEquations = false,
     this.enableClipboardPreview = false,
     this.enableSelectionPaste = false,
     this.preserveAaLinkKeyboard = false,
@@ -81,6 +84,7 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
 
   /// Formal notes edit cell text only. Structural actions are preview-only.
   final DocumentTableMode tableMode;
+  final bool enableEquations;
 
   /// Enables experimental clipboard controls only on a disposable canvas.
   final bool enableClipboardPreview;
@@ -424,6 +428,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       focusNode: widget.focusNode,
       editable: widget.editable,
       tableMode: widget.tableMode,
+      enableEquations: widget.enableEquations,
       enableClipboardPreview: widget.enableClipboardPreview,
       enableSelectionPaste: widget.enableSelectionPaste,
       preserveAaLinkKeyboard: widget.preserveAaLinkKeyboard,
@@ -443,14 +448,20 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
         },
         child: af.AppFlowyEditor(
           // The upstream renderer is created in initState. Recreate it when
-          // the table builder set changes for the same editor state.
-          key: ValueKey(widget.tableMode),
+          // a builder or the editor instance it refers to changes.
+          key: ValueKey((
+            widget.editor,
+            widget.tableMode,
+            widget.enableEquations,
+          )),
           editorState: widget.editor,
           blockComponentBuilders: {
             ...af.standardBlockComponentBuilderMap,
             DocumentToggleKeys.type: DocumentToggleBuilder(_folds),
             DocumentCalloutKeys.type: DocumentCalloutBuilder(),
             DocumentCodeKeys.type: DocumentCodeBuilder(),
+            if (widget.enableEquations)
+              DocumentEquation.type: DocumentEquationBuilder(widget.editor),
             if (widget.tableMode.enabled)
               ...simpleTableBuilders(
                 context,

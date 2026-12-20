@@ -55,6 +55,7 @@ dependencies:
   platform_image_converter: 2.2.0
 
   flutter_displaymode: 0.7.0
+  flutter_math_fork: 0.7.4
   flutter_svg: 2.3.0
   url_launcher: 6.3.2
 

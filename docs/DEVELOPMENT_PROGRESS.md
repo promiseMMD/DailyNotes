@@ -18,6 +18,12 @@ R259 核对 DN-203 时，[AppFlowy 0.15.3](https://github.com/AppFlowy-IO/AppFlo
 
 R260 再查 DN-203，最新正式版与 Android 发行资产摘要同上。依据该标签的[移动端菜单](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.3/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/mobile_toolbar_v3/add_block_menu_item_builder.dart)和[提示块](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.3/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/callout/callout_block_component.dart)，「+」在分隔线和代码块之间新增提示块。基础版使用原生 `callout` 文本节点、默认图钉和主题底色，支持换行、Aa 行内排版及撤销。保留末尾正文入口，避免退格合并相邻正文。未开放自选图标、区块底色和嵌套子块。遇到不支持的变体保留原文，沿用恢复页。仅对照公开元数据和源码，未做 Android 实机比对。
 
+R262 按 DN-203 复核，AppFlowy 最新正式版为 0.15.3，Android 发行资产摘要仍与 R259 记录一致。[移动端「+」菜单](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.3/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/mobile_toolbar_v3/add_block_menu_item_builder.dart)在代码块后列出数学公式，[公式组件](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.3/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/math_equation/math_equation_block_component.dart)使用原生 `math_equation` 节点和 `formula` 字符串。本轮只对照发行信息与源码，未做官方 APK 或 Android 真机对照。
+
+普通笔记在顶层正文点「+ → 数学公式」可输入 LaTeX、查看预览并确认插入。公式源码随版本 1 原生文档保存，并写入该笔记的正文摘要。锁定阅读时无编辑按钮，解锁后点公式旁的铅笔可修改。使用已锁定的 `flutter_math_fork 0.7.4` 本地渲染。输入为空、语法有误、渲染超限或编辑目标已失效时保留输入，不覆盖原文。显示保护限制为 2048 个 UTF-16 码元、48 层花括号与 128 次宏展开，超限不截断原文。未知字段、损坏结构或正文摘要不符时保留原始文档供恢复。日记和长期记录的正文封装及其阅读页尚未接入公式。
+
+R262 在 Flutter 3.47.8 下用合成 SQLite 数据验证普通笔记正式「+」入口。修前菜单缺少公式项。修后 `document_code_persistence_test.dart` 覆盖分式和根式两轮保存重开、仅有公式的新笔记、无效输入与编辑目标失效、未知字段原样保留。8 个相关测试文件共 209 项通过，含 4 项公式用例。
+
 表格方面，AppFlowy 0.15.1 的[简单表格](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_block_component.dart)采用表格、行、单元格的嵌套结构，移动端「+」默认[插入 2 × 2](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/mobile_toolbar_v3/add_block_menu_item_builder.dart)。项目当前依赖自带的旧 `table` 使用带坐标的单元格，不能直接视为同一种结构；独立体验页现可插入简单表格、编辑单元格、设置基础行内样式和表头，通过行列菜单插入、复制、清空或删除，并经二次确认删除整表。不可编辑原文的恢复界面可只读预览部分小型纯文本简单表格及其表头，明确提示其他内容可能未显示。菜单与表头参考 AppFlowy 0.15.1 的[移动操作面板](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_widgets/_simple_table_bottom_sheet_actions.dart)和[表头样式](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_constants.dart)，目前仍是功能子集。
 
 当前差异：体验页表头开关操作后会关闭面板，以便重新核验焦点、选区和输入状态；上游标签源码保持面板打开，后续需在会话状态保护成熟后对齐。行列复制、清空和纯文本复制只支持每格一个普通段落，复杂结构会提示并保留原内容；上游[清空实现](https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.1/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_operations/simple_table_content_operation.dart)重建单元格，体验页目前只清除受支持的段落文字并保留段落属性。行列纯文本复制以换行连接单元格，与上游纯文本回退一致，但不支持上游富格式表格剪贴板；行列颜色、附件、正式持久历史及真实 Android 交互仍未完成，不作为最终能力删减。
@@ -50,7 +56,7 @@ R260 再查 DN-203，最新正式版与 Android 发行资产摘要同上。依�
 | DN-041 | 普通笔记在编辑页单独移动时只更新归属及修订元数据，保留原 ID、正文格式与标签，事务内校验原文件夹、版本及目标路径。`note_move_safety_test.dart` 覆盖旧纯文本笔记移动后格式不变，以及移动与正文编辑合并保存。批量及跨设备冲突待完善 | 部分实现 |
 | DN-042 | 笔记支持多标签及跨文件夹标签搜索，移动后标签保留；标签管理细节待完善 | 部分实现 |
 | DN-043 | 笔记可关联多个知识主题；移动时保留原始笔记和多个引用，不复制正文 | 部分实现 |
-| DN-044 | 普通笔记、日记和长期记录使用同一个 `DailyNotesDocumentCanvas`、代码块和提示块。普通笔记已在共享画布中启用基础表格。`document_code_persistence_test.dart` 从三类编辑页经「+」插入代码并选择 Python，另测提示块在笔记重开后续写、日记重开后加粗所选内容、长期记录明确提交后才生成新修订。其他高级区块和实机交互待验 | 部分实现 |
+| DN-044 | 普通笔记、日记和长期记录使用同一个 `DailyNotesDocumentCanvas`、代码块和提示块。普通笔记已在共享画布中启用基础表格和数学公式。`document_code_persistence_test.dart` 从三类编辑页经「+」插入代码并选择 Python，另测提示块在笔记重开后续写、日记重开后加粗所选内容、长期记录明确提交后才生成新修订。其他高级区块和实机交互待验 | 部分实现 |
 | DN-045 | `rich_note_editor_test.dart` 覆盖笔记自动本机持久化及与 WebDAV 状态区分；同步尚未接入 | 部分实现 |
 | DN-046 | `mobile_root_contextual_create_test.dart` 覆盖从知识库进入主题详情，同屏找到子主题和恢复后改名的关联笔记，打开后核对原笔记 ID、正文和目录。本次未测子主题继续下钻 | 部分实现 |
 | DN-047 | `rich_note_editor_test.dart` 覆盖保存失败保留内容、风险提示与恢复入口；崩溃恢复和真机待验 | 部分实现 |
@@ -102,16 +108,16 @@ R260 再查 DN-203，最新正式版与 Android 发行资产摘要同上。依�
 | DN-181 | Aa 的标题顺序、格式选中态和链接/行内代码组合入口已按官方标签源码实现并测试；后续 DN-205/262 的面板与工具栏规则优先，完整原版能力及真机待验 | 部分实现 |
 | DN-182 | 移动端「+」支持普通 Toggle、1～3 级 Toggle Heading 和基础代码块；无子块段落和标题可用 `> ` 快捷创建 Toggle；媒体等原版能力和真机对照仍未完成 | 部分实现 |
 | DN-183 | 笔记、日记和长期追加使用 AppFlowy JSON；不支持的笔记、日记、长期草稿及已提交长期记录提供原文复制和受限只读表格预览，不回写原文；长期月份加载失败时需经只读入口，异常版本归属会拒绝展示；完整事务历史、附件及跨端恢复待完成 | 部分实现 |
-| DN-193 | 日记、笔记和长期追加使用共享正文画布。基础表格仅在普通笔记启用，日记和长期记录仍沿用原有格式保护。`unified_editor_entry_test.dart` 分别覆盖正式保存、笔记保存和长期草稿/提交边界；完整编辑能力及真机待验 | 部分实现 |
-| DN-194 | `document_code_block_test.dart` 与 `document_code_persistence_test.dart` 覆盖代码块输入、语言搜索与切换、撤销、过期选择保护、Python 代码着色和三类记录的保存边界。另测图钉提示块的换行、撤销、边界保护和不支持结构的原文保留。普通笔记复用简单表格的网格渲染与单元格输入保护。其他语法逐项核对、复杂区块和 Android 设备对照待验 | 部分实现 |
+| DN-193 | 日记、笔记和长期追加使用共享正文画布。基础表格和数学公式仅在普通笔记启用，日记和长期记录仍沿用原有格式保护。`unified_editor_entry_test.dart` 分别覆盖正式保存、笔记保存和长期草稿/提交边界；完整编辑能力及真机待验 | 部分实现 |
+| DN-194 | `document_code_block_test.dart` 与 `document_code_persistence_test.dart` 覆盖代码块输入、语言搜索与切换、撤销、过期选择保护、Python 代码着色和三类记录的保存边界。另测图钉提示块的换行、撤销、边界保护和不支持结构的原文保留。普通笔记复用简单表格的网格渲染与单元格输入保护，支持公式预览和源码编辑。其他语法逐项核对、复杂区块和 Android 设备对照待验 | 部分实现 |
 | DN-195 | 日记、笔记和长期追加保留各自业务标题/日期及共享正文画布；编辑器完整视觉及真机待验 | 部分实现 |
 | DN-196 | 自动测试覆盖三类记录业务头部与正文共同滚动；笔记文件夹和标签也随正文滚动；中文输入法及真机待验 | 部分实现 |
-| DN-197 | `rich_note_editor_test.dart`、`unified_editor_entry_test.dart` 覆盖新建编辑和已有记录只读。普通笔记锁定时选中标题、解锁后移动标题光标均不再触发保存，实际改名仍自动落盘（DN-045）。普通笔记表格锁定时只读，解锁后可点另一格输入并保存。锁定日记的链接点击/长按另有控件测试，各类型设备行为待验 | 部分实现 |
+| DN-197 | `rich_note_editor_test.dart`、`unified_editor_entry_test.dart` 覆盖新建编辑和已有记录只读。普通笔记锁定时选中标题、解锁后移动标题光标均不再触发保存，实际改名仍自动落盘（DN-045）。普通笔记表格和公式锁定时只读，解锁后可修改单元格或公式，重开仍保留修改。锁定日记的链接点击/长按另有控件测试，各类型设备行为待验 | 部分实现 |
 | DN-171 | 在普通笔记首页新建文件夹，选中后用底栏加号创建笔记。卡片将换行显示为空格，按卡片所示的跨段短语也能搜索并打开原笔记。`mobile_root_contextual_create_test.dart` 通过合成 SQLite 核对原 ID、目录、两段正文和修订，排除其他目录的同名笔记，查阅不增加写入（DN-155、DN-045）。首页其余布局和真机体验仍需单独验收。 | 部分实现 |
 | DN-175 | 数据健康检查提供四类状态、异常及待确认计数、最近检查时间与诊断详情。已接入本机数据库快速校验和日记附件原文件存在性检查。附件详情分别显示找到、缺失和无法确认的数量，最多展示 10 个缺失文件名。备份卡片可由用户选择本机未加密日记备份 ZIP，核对目录和必需条目，显示文件名、条目数与检查时间。同步卡片可手动探测当前 WebDAV 清单的元数据，并单独显示本机记录的同步历史时间。检查结果限当前页面，附件内容、备份可恢复性与端到端同步一致性仍待验证 | 部分实现 |
 | DN-198 | `rich_editor_toolbar_test.dart` 覆盖锁定、解锁和输入连接。普通笔记长按选中只读标题后，解锁不主动弹键盘，再点标题可改名。`unified_editor_entry_test.dart` 已验证改名仅保存一次，重新锁定收起键盘。中文输入法及实机手势待验 | 部分实现 |
 | DN-199 | 覆盖输入隔离、组合输入保护、跨 Toggle 回车及文字替换保护、折叠内容边界删除保护；Markdown 快捷转换保护子树及未知段落属性，常见段落属性随标题、列表及待办转换保留，区块起点退格和空列表回车转换也保留通用属性及子内容；跨层格式、对齐及复制跳过折叠后代；实际中文输入法和完整列表语义仍待验 | 部分实现 |
-| DN-200 | 「+」可插入基础提示块，重开后只读，解锁可继续输入或选字排版。Aa 已有标题、链接/行内代码组合入口和面板内颜色、字体页；可跨层级为受支持的可见文本设置或移除链接，包括有子块的段落与列表，折叠后代保持不变；普通笔记「+ → 表格」支持插入并保存基础 2 × 2 网格。媒体和高级表格操作待完善。主面板按 DN-205 使用半屏展开方式，完整控件及实机待验 | 部分实现 |
+| DN-200 | 「+」可插入基础提示块，重开后只读，解锁可继续输入或选字排版。Aa 已有标题、链接/行内代码组合入口和面板内颜色、字体页；可跨层级为受支持的可见文本设置或移除链接，包括有子块的段落与列表，折叠后代保持不变；普通笔记「+ → 表格」支持插入并保存基础 2 × 2 网格。「+ → 数学公式」覆盖插入、修改、只含公式的新笔记、无效输入与原文保护。媒体和高级表格操作待完善。主面板按 DN-205 使用半屏展开方式，完整控件及实机待验 | 部分实现 |
 | DN-201 | 格式会话可识别本地及远端事务、折叠状态变化导致的过期选区；体验页剪贴板操作另检查焦点、页面及已观察输入状态，正式记录尚未开放，完整 IME 和实机待验 | 部分实现 |
 | DN-202 | 颜色、高亮及字体子界面在 Aa 面板内替换内容；自动化测试覆盖返回、锁定、切换上下文及延迟字体加载，真机输入法待验 | 部分实现 |
 | DN-203 | 已核对上游 tag 源码中的键盘区 Aa、颜色底部弹层和字体独立路由；DailyNotes 主面板按后续 DN-205 采用半屏展开，与上游 tag 不同；双方 APK 真机操作仍未对照 | 部分实现 |
@@ -415,7 +421,7 @@ R261 使用 Flutter 3.47.8 和 `DAILYNOTES_PREVIEW=true`。修前普通笔记打
 | 跨层可见文字链接（基础） | 已实现并自动化测试 | 支持选中带子块的段落或列表，以及跨 Toggle 父级和折叠标题设置或移除链接，隐藏后代不变；折叠变化中止旧操作，复杂区块及 Android 待验 |
 | 跨层选区的可见格式与对齐 | 已实现并自动化测试 | 粗体、颜色、字体和对齐跳过折叠内容；颜色及字体选中态只依据可见文字，折叠状态变化会使旧面板操作失效，Android 待验 |
 | Aa 其余控件与视觉 | 部分实现 | 字体资源、色板以外的控件和精确视觉布局仍待对齐；实机长按滑动手势待验 |
-| 「+」原版插入菜单完整项 | 部分实现 | 已有基础文本区块、普通/标题 Toggle、图钉提示块和基础代码块；普通笔记另支持基础 2 × 2 表格。其他记录的表格、媒体和附件等仍待接入 |
+| 「+」原版插入菜单完整项 | 部分实现 | 已有基础文本区块、普通/标题 Toggle、图钉提示块和基础代码块；普通笔记另支持基础 2 × 2 表格和数学公式。其他记录的表格与公式、媒体和附件等仍待接入 |
 
 ## 单篇笔记移动：已跟踪的 6 项验收点
 

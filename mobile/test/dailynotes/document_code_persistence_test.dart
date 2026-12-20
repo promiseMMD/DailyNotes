@@ -305,6 +305,242 @@ void main() {
   setUp(() => getIt.registerSingleton<IKVStorage>(MemoryKVStorage()));
   tearDown(() => getIt.reset());
 
+  testWidgets(
+    'DN-200 note equation survives locked reopens and a second edit',
+    (tester) async {
+      final (store, original) = await _openNote(tester);
+      final input = find.byKey(const ValueKey('equation-source'));
+      final apply = find.byKey(const ValueKey('equation-apply'));
+      final edit = find.byKey(const ValueKey('equation-edit'));
+      final rendered = find.byKey(const ValueKey('equation-rendered'));
+      const first = r'\frac{1}{2}x^2';
+      const second = r'\sqrt{x^2 + y^2}';
+      Future<void> submit(String source) async {
+        await tester.enterText(input, source);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('equation-preview')), findsOneWidget);
+        await tester.tap(apply);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.pumpAndSettle();
+        expect(input, findsNothing);
+        expect(rendered, findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics &&
+                widget.properties.label ==
+                    '${l10n.dailynotes.editorEquation}  $source',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(l10n.dailynotes.editorEquationInvalid),
+          findsNothing,
+        );
+      }
+
+      Future<int> reopen(String source) async {
+        await tester.pumpWidget(const SizedBox());
+        final fresh = DailyNotesStore(store.database);
+        await fresh.open();
+        addTearDown(fresh.dispose);
+        final note = fresh.notes.single;
+        expect(note.id, original.id);
+        expect(note.body, '已有\n$source\n');
+        final nodes =
+            jsonDecode(note.documentJson!)['document']['children'] as List;
+        expect(nodes, hasLength(3));
+        expect(nodes[1], {
+          'type': 'math_equation',
+          'data': {'formula': source},
+        });
+        await tester.pumpWidget(
+          _app(RichNoteEditorPage(store: fresh, note: note)),
+        );
+        await tester.pumpAndSettle();
+        expect(_canvas(tester).editable, isFalse);
+        expect(
+          _canvas(tester).editor.document.root.children.first.delta!
+              .toPlainText(),
+          '已有',
+        );
+        expect(rendered, findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics &&
+                widget.properties.label ==
+                    '${l10n.dailynotes.editorEquation}  $source',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(l10n.dailynotes.editorEquationInvalid),
+          findsNothing,
+        );
+        expect(edit, findsNothing);
+        await tester.tap(rendered);
+        await tester.pumpAndSettle();
+        expect(input, findsNothing);
+        expect(fresh.notes.single.storageRevision, note.storageRevision);
+        return note.storageRevision!;
+      }
+
+      await _insertBlock(tester, 'equation');
+      expect(input, findsOneWidget);
+      expect(find.text('数学公式'), findsOneWidget);
+      await submit(first);
+      final revision = await reopen(first);
+      await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+      await tester.pumpAndSettle();
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input).controller!.text, first);
+      await submit(second);
+      expect(await reopen(second), greaterThan(revision));
+    },
+  );
+
+  testWidgets(
+    'DN-200 note equation rejects invalid or stale input without losing the draft',
+    (tester) async {
+      final (store, saved) = await _openNote(tester);
+      final editor = _canvas(tester).editor;
+      final before = store.pendingOperationCount;
+      final t = l10n.dailynotes;
+      final input = find.byKey(const ValueKey('equation-source'));
+      final apply = find.byKey(const ValueKey('equation-apply'));
+      await _insertBlock(tester, 'equation');
+      for (final (source, error) in [
+        ('  ', t.editorEquationEmpty),
+        (r'\frac{', t.editorEquationInvalid),
+        ('x' * 2100, t.editorEquationLimit),
+      ]) {
+        await tester.enterText(input, source);
+        await tester.pumpAndSettle();
+        final field = tester.widget<TextField>(input);
+        expect(field.controller!.text, source);
+        expect(field.decoration!.errorText, error);
+        expect(tester.widget<TextButton>(apply).onPressed, isNull);
+      }
+      const composing = TextEditingValue(
+        text: 'x^2',
+        selection: TextSelection.collapsed(offset: 3),
+        composing: TextRange(start: 0, end: 3),
+      );
+      tester.testTextInput.updateEditingValue(composing);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextButton>(apply).onPressed, isNull);
+      tester.testTextInput.updateEditingValue(
+        composing.copyWith(composing: TextRange.empty),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextButton>(apply).onPressed, isNotNull);
+      editor.editable = false;
+      editor.editable = true;
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(input).decoration!.errorText,
+        t.editorEquationChanged,
+      );
+      expect(tester.widget<TextField>(input).controller!.text, 'x^2');
+      await tester.tap(find.byTooltip(t.cancel));
+      await tester.pumpAndSettle();
+      expect(editor.document.root.children.single.delta!.toPlainText(), '已有');
+      expect(store.notes.single.documentJson, saved.documentJson);
+      expect(store.notes.single.storageRevision, saved.storageRevision);
+      expect(store.pendingOperationCount, before);
+    },
+  );
+
+  testWidgets('DN-200 note equation alone can create a note without a title', (
+    tester,
+  ) async {
+    final (store, original) = await _openNote(tester);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(_app(RichNoteEditorPage(store: store)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-insert')));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).last, const Offset(0, -650));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-insert-equation')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('equation-source')),
+      'a^2+b^2=c^2',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('equation-apply')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pumpAndSettle();
+    final note = store.notes.singleWhere((note) => note.id != original.id);
+    expect(note.body, 'a^2+b^2=c^2\n');
+    expect(
+      _canvas(tester).editor.document.root.children.first.type,
+      'math_equation',
+    );
+    expect(_canvas(tester).editor.selection!.start.path, [1]);
+    expect(
+      () => DailyNotesDocumentEnvelope.encode(_canvas(tester).editor.document),
+      throwsFormatException,
+    );
+    expect(
+      store.notes.singleWhere((n) => n.id == original.id).documentJson,
+      original.documentJson,
+    );
+  });
+
+  testWidgets(
+    'DN-200 note equation with future metadata retains the exact original',
+    (tester) async {
+      final (store, saved) = await _openNote(tester);
+      final before = store.pendingOperationCount;
+      const raw =
+          '{"document":{"type":"page","children":[{"type":"math_equation",'
+          '"data":{"formula":"x^2","future":"保留原文"}}]}}';
+      await tester.pumpWidget(const SizedBox());
+      final note = DailyNote(
+        id: saved.id,
+        title: saved.title,
+        body: 'x^2',
+        documentVersion: 1,
+        documentJson: raw,
+        createdAt: saved.createdAt,
+        updatedAt: saved.updatedAt,
+      );
+      await tester.pumpWidget(
+        _app(RichNoteEditorPage(store: store, note: note)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<UnsupportedDocumentRecoveryView>(
+              find.byType(UnsupportedDocumentRecoveryView),
+            )
+            .raw,
+        raw,
+      );
+      expect(find.byType(DailyNotesDocumentCanvas), findsNothing);
+      await expectLater(
+        store.saveRichNote(
+          id: saved.id,
+          title: saved.title,
+          plainText: 'x^2',
+          documentJson: raw,
+          documentVersion: 1,
+        ),
+        throwsFormatException,
+      );
+      expect(store.notes.single.documentJson, saved.documentJson);
+      expect(store.pendingOperationCount, before);
+    },
+  );
+
   testWidgets('unknown callout data keeps the original note in recovery', (
     tester,
   ) async {

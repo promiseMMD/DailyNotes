@@ -2073,8 +2073,35 @@ class Translations$dailynotes$zh {
 	/// zh: '代码块已变化，未更改语言。请重新打开选择。'
 	String get editorCodeChanged => '代码块已变化，未更改语言。请重新打开选择。';
 
-	/// zh: '请单独编辑代码块或提示块，暂不支持跨块编辑和合并。'
-	String get editorTextLeafGuard => '请单独编辑代码块或提示块，暂不支持跨块编辑和合并。';
+	/// zh: '数学公式'
+	String get editorEquation => '数学公式';
+
+	/// zh: '编辑公式'
+	String get editorEquationEdit => '编辑公式';
+
+	/// zh: 'LaTeX 源码'
+	String get editorEquationSource => 'LaTeX 源码';
+
+	/// zh: '预览'
+	String get editorEquationPreview => '预览';
+
+	/// zh: '请输入公式，无需在两端加美元符号。'
+	String get editorEquationEmpty => '请输入公式，无需在两端加美元符号。';
+
+	/// zh: '无法显示此公式，请检查 LaTeX 语法和括号是否配对。'
+	String get editorEquationInvalid => '无法显示此公式，请检查 LaTeX 语法和括号是否配对。';
+
+	/// zh: '公式过长或过于复杂，请缩短公式或简化写法。'
+	String get editorEquationLimit => '公式过长或过于复杂，请缩短公式或简化写法。';
+
+	/// zh: '笔记已变化，请先复制公式再返回笔记。'
+	String get editorEquationChanged => '笔记已变化，请先复制公式再返回笔记。';
+
+	/// zh: '笔记将超出文档大小限制，请缩短公式或取消返回。'
+	String get editorEquationLarge => '笔记将超出文档大小限制，请缩短公式或取消返回。';
+
+	/// zh: '请单独编辑此区块，暂不支持跨代码块、提示块或公式合并编辑。'
+	String get editorTextLeafGuard => '请单独编辑此区块，暂不支持跨代码块、提示块或公式合并编辑。';
 
 	/// zh: '添加表格行'
 	String get editorAddTableRow => '添加表格行';

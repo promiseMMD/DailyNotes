@@ -6,13 +6,15 @@ import 'package:mui/mui.dart';
 
 import 'document_callout_model.dart';
 import 'document_code_model.dart';
+import 'document_equation_model.dart';
 import 'document_text_safety.dart';
 
 bool _isProtectedLeaf(af.Node? node) =>
+    node?.type == DocumentEquation.type ||
     node?.type == DocumentCodeKeys.type ||
     node?.type == DocumentCalloutKeys.type;
 
-/// Code and callout blocks share a single text field. Never merge their
+/// Equations are atomic. Code and callouts have one field. Never merge their
 /// boundaries or run a structural shortcut that drops their block metadata.
 class DocumentTextLeafGuard extends af.AppFlowyKeyboardServiceInterceptor {
   DocumentTextLeafGuard({required this.onBlocked});
@@ -75,13 +77,21 @@ class DocumentTextLeafGuard extends af.AppFlowyKeyboardServiceInterceptor {
     if (backward && selection.start.offset == 0) {
       return protected ||
           _isProtectedLeaf(
-            node.previousNodeWhere((candidate) => candidate.delta != null),
+            node.previousNodeWhere(
+              (candidate) =>
+                  candidate.delta != null ||
+                  candidate.type == DocumentEquation.type,
+            ),
           );
     }
     if (forward && selection.start.offset == node.delta?.length) {
       return protected ||
           _isProtectedLeaf(
-            node.findDownward((candidate) => candidate.delta != null),
+            node.findDownward(
+              (candidate) =>
+                  candidate.delta != null ||
+                  candidate.type == DocumentEquation.type,
+            ),
           );
     }
     return false;

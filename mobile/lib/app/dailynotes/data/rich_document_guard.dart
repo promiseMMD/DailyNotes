@@ -4,6 +4,7 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 
 import '../editor/document_callout_model.dart';
 import '../editor/document_code_model.dart';
+import '../editor/document_equation_model.dart';
 import '../editor/document_limits.dart';
 import '../editor/document_simple_table.dart';
 import '../editor/document_text_safety.dart';
@@ -168,7 +169,7 @@ void _validateNoteTable(Map<String, dynamic> table) {
 Map<String, dynamic> validateRichDocument(String raw) =>
     _validateRichDocument(raw, null);
 
-/// Only ordinary notes have a renderer and save path for simple tables.
+/// Only ordinary notes have renderers and save paths for grids and equations.
 /// The stored text is checked against the entire native document, never
 /// used to reconstruct it.
 Map<String, dynamic> validateRichNoteDocument(String raw, String plainText) =>
@@ -183,16 +184,18 @@ Map<String, dynamic> _validateRichDocument(String raw, String? noteText) {
   }
   final root = decoded['document'] as Map<String, dynamic>;
   final children = root['children'];
-  final hasNoteTables =
+  final structuredNote =
       noteText != null &&
       root['type'] == PageBlockKeys.type &&
       children is List &&
       children.any(
         (child) =>
-            child is Map && child['type'] == DocumentSimpleTableKeys.type,
+            child is Map &&
+            (child['type'] == DocumentSimpleTableKeys.type ||
+                child['type'] == DocumentEquation.type),
       );
-  if (hasNoteTables) {
-    DocumentLimits.checkWithTables(decoded, serialized: raw);
+  if (structuredNote) {
+    DocumentLimits.checkStructuredNote(decoded, serialized: raw);
   }
 
   void validateNode(
@@ -207,7 +210,13 @@ Map<String, dynamic> _validateRichDocument(String raw, String? noteText) {
       throw const FormatException('unsupported_node_fields');
     }
     final type = value['type'];
-    if (hasNoteTables && topLevel && type == DocumentSimpleTableKeys.type) {
+    if (structuredNote && topLevel && type == DocumentEquation.type) {
+      if (value.length != 2 || !DocumentEquation.supports(value['data'])) {
+        throw const FormatException('unsupported_note_equation');
+      }
+      return;
+    }
+    if (structuredNote && topLevel && type == DocumentSimpleTableKeys.type) {
       _validateNoteTable(value);
       return;
     }
@@ -298,11 +307,15 @@ Map<String, dynamic> _validateRichDocument(String raw, String? noteText) {
   }
 
   validateNode(root);
-  if (hasNoteTables) {
+  if (structuredNote) {
     // Match the editor's pre-order text projection, including empty cells,
     // without constructing a second live editor document on every save.
     final lines = <String>[];
     void collect(Map node) {
+      if (node['type'] == DocumentEquation.type) {
+        lines.add(node['data'][DocumentEquation.formula] as String);
+        return;
+      }
       final delta = node['data']?[blockComponentDelta];
       if (delta is List) {
         lines.add(delta.map((op) => op['insert'] as String).join());
@@ -314,7 +327,7 @@ Map<String, dynamic> _validateRichDocument(String raw, String? noteText) {
 
     collect(root);
     if (lines.join('\n') != noteText) {
-      throw const FormatException('invalid_note_table_projection');
+      throw const FormatException('invalid_note_projection');
     }
   }
   return decoded;
