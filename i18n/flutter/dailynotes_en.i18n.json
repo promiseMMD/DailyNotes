@@ -15,6 +15,8 @@
   "todoHistoryAllTypes": "All",
   "todoHistoryOrdinary": "Non-repeating",
   "todoHistoryOrdinaryHint": "Only tasks confirmed as non-repeating when completed are shown. Select All to see tasks of unknown type.",
+  "todoHistoryFixedCalendar": "Fixed schedule",
+  "todoHistoryFixedCalendarHint": "Includes weekly tasks. Select Weekly to see just those tasks.",
   "todoHistoryWeekly": "Weekly",
   "todoHistoryInterval": "Repeat after completion",
   "todoHistoryNoMatches": "No matching completed tasks",

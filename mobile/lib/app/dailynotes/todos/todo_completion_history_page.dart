@@ -3,7 +3,27 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 
-enum _HistoryType { all, ordinary, weekly, interval }
+enum _HistoryType {
+  all,
+  ordinary,
+  fixedCalendar,
+  weekly,
+  interval;
+
+  bool includes(_HistoryType? type) =>
+      this == all || this == type || (this == fixedCalendar && type == weekly);
+
+  String label(BuildContext context) {
+    final t = context.l10n.dailynotes;
+    return switch (this) {
+      all => t.todoHistoryAllTypes,
+      ordinary => t.todoHistoryOrdinary,
+      fixedCalendar => t.todoHistoryFixedCalendar,
+      weekly => t.todoHistoryWeekly,
+      interval => t.todoHistoryInterval,
+    };
+  }
+}
 
 class TodoCompletionHistoryPage extends StatefulWidget {
   const TodoCompletionHistoryPage({super.key, required this.store});
@@ -66,6 +86,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
   Iterable<Widget Function()> _monthRows(
     DateTime? month,
     List<DailyTask> tasks,
+    Map<DailyTask, _HistoryType?> types,
   ) sync* {
     final counts = <String, int>{};
     for (final task in tasks) {
@@ -97,10 +118,27 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
         if (_collapsed.contains(key)) continue;
       }
       final number = task.isWeekly ? numbers[id] : null;
+      final type = types[task];
       yield () => ListTile(
-        leading: number == null ? const Icon(LucideIcons.check) : Text('#$number'),
+        leading: number == null
+            ? const Icon(LucideIcons.check)
+            : Text('#$number'),
         title: Text(task.title),
-        subtitle: task.body.trim().isEmpty ? null : Text(task.body),
+        subtitle: type == null && task.body.trim().isEmpty
+            ? null
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (type != null)
+                    Text(
+                      type.label(context),
+                      style:
+                          context.theme.typography.labelMedium.onSurfaceVariant,
+                    ),
+                  if (task.body.trim().isNotEmpty) Text(task.body),
+                ],
+              ),
       );
     }
   }
@@ -164,23 +202,33 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
               return null;
             }
             if (fact.isOrdinary) return _HistoryType.ordinary;
-            if (fact.snapshot.recurrence == TaskRecurrence.afterCompletion) {
-              return _HistoryType.interval;
-            }
-            return null;
+            return switch (fact.snapshot.recurrence) {
+              TaskRecurrence.fixedCalendar => _HistoryType.fixedCalendar,
+              TaskRecurrence.afterCompletion => _HistoryType.interval,
+              null => null,
+            };
           }
 
+          final types = {for (final task in tasks) task: completedType(task)};
           final filters = [
             _HistoryType.all,
             _HistoryType.ordinary,
+            // With only weekly facts, the existing weekly chip covers them all.
+            if (_type == _HistoryType.fixedCalendar ||
+                types.containsValue(_HistoryType.fixedCalendar))
+              _HistoryType.fixedCalendar,
             if (weekly.isNotEmpty || _type == _HistoryType.weekly)
               _HistoryType.weekly,
             if (_type == _HistoryType.interval ||
-                tasks.any(
-                  (task) => completedType(task) == _HistoryType.interval,
-                ))
+                types.containsValue(_HistoryType.interval))
               _HistoryType.interval,
           ];
+          final hint = switch (_type) {
+            _HistoryType.ordinary => t.todoHistoryOrdinaryHint,
+            _HistoryType.fixedCalendar when weekly.isNotEmpty =>
+              t.todoHistoryFixedCalendarHint,
+            _ => null,
+          };
           final months = tasks
               .map(_completionMonth)
               .whereType<DateTime>()
@@ -190,9 +238,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
           final query = _search.text.trim().toLowerCase();
           final groups = <DateTime?, List<DailyTask>>{};
           for (final task in tasks) {
-            if (_type != _HistoryType.all && completedType(task) != _type) {
-              continue;
-            }
+            if (!_type.includes(types[task])) continue;
             final month = _completionMonth(task);
             if (selectedMonth != null && month != selectedMonth) continue;
             if (!task.title.toLowerCase().contains(query) &&
@@ -212,7 +258,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                   style: context.theme.typography.titleSmall.onSurface,
                 ),
               ),
-              ..._monthRows(group.key, group.value),
+              ..._monthRows(group.key, group.value, types),
             ],
           ];
           if (tasks.isEmpty &&
@@ -278,22 +324,17 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                 children: [
                   for (final type in filters)
                     ChoiceChip(
-                      label: Text(switch (type) {
-                        _HistoryType.all => t.todoHistoryAllTypes,
-                        _HistoryType.ordinary => t.todoHistoryOrdinary,
-                        _HistoryType.weekly => t.todoHistoryWeekly,
-                        _HistoryType.interval => t.todoHistoryInterval,
-                      }),
+                      label: Text(type.label(context)),
                       selected: _type == type,
                       onSelected: (_) => _filter(() => _type = type),
                     ),
                 ],
               ),
-              if (_type == _HistoryType.ordinary)
+              if (hint != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                   child: Text(
-                    t.todoHistoryOrdinaryHint,
+                    hint,
                     style: context.theme.typography.bodySmall.onSurfaceVariant,
                   ),
                 ),
@@ -309,7 +350,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
             child: LayoutBuilder(
               builder: (context, bounds) {
                 // Reserve a row for search, each possible chip line and a result.
-                final hintLines = _type == _HistoryType.ordinary ? 1 : 0;
+                final hintLines = hint == null ? 0 : 1;
                 final pin =
                     bounds.maxHeight >=
                     (filters.length + hintLines + 2) * kToolbarHeight;

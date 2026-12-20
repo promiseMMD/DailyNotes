@@ -305,6 +305,135 @@ void main() {
     expect(await changes(), before);
   });
 
+  testWidgets(
+    'DN-315 fixed calendar combines proven occurrences with weekly history',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      var now = DateTime(2027, 1, 25, 12);
+      final store = DailyNotesStore(db, clock: () => now);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        store.dispose();
+        await db.close();
+      });
+      await store.open();
+      Future<DailyTask> finish(String title, TaskRecurrence? type) async {
+        final task = await store.saveTask(title: title, recurrence: type);
+        await store.setTaskCompleted(task.id, true);
+        return task;
+      }
+
+      const calendar = TaskRecurrence.fixedCalendar;
+      const interval = TaskRecurrence.afterCompletion;
+      await finish('Review January', calendar);
+      now = DateTime(2027, 2, 1, 12);
+      final fixed = await finish('Review calendar', calendar);
+      await finish('Other', calendar);
+      final after = await finish('Review interval', interval);
+      final legacy = await finish('Review legacy', null);
+      // The current recurrence can be stale evidence in either direction.
+      for (final task in [fixed, after, legacy]) {
+        await store.saveTask(
+          id: task.id,
+          title: task.title,
+          recurrence: task == fixed ? interval : calendar,
+          preserveExistingCompletion: true,
+        );
+      }
+      final weekly = await store.saveTask(
+        title: 'Review weekly',
+        createWeekly: true,
+        dueAt: DateTime(2027, 2, 1),
+      );
+      final original = store.tasks.singleWhere((task) => task.id == weekly.id);
+      expect(
+        await store.completeFixedWeekly(
+          weekly.id,
+          seriesId: weekly.weeklySeriesId!,
+          expectedRevision: original.storageRevision!,
+          operationId: weekly.id,
+        ),
+        isTrue,
+      );
+      Future<int> changes() async =>
+          (await db.customSelect('SELECT total_changes() AS n').getSingle())
+              .read<int>('n');
+      final before = await changes();
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            home: DailyNotesTodosPage(store: store),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder target) async {
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      final t = l10n.dailynotes;
+      await tap(find.byTooltip(t.todoHistory));
+      final filter = find.widgetWithText(ChoiceChip, '固定日历重复');
+      expect(filter, findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, after.title),
+          matching: find.text(t.todoHistoryInterval),
+        ),
+        findsOneWidget,
+      );
+      await tap(filter);
+      expect(find.text('Review January'), findsOneWidget);
+      expect(find.text('Other'), findsOneWidget);
+      expect(find.text(after.title), findsNothing);
+      expect(find.text(legacy.title), findsNothing);
+      final field = find.byType(TextField);
+      final feb = MaterialLocalizations.of(tester.element(field))
+          .formatMonthYear(DateTime(2027, 2));
+      await tap(find.byTooltip(t.todoHistoryAllMonths));
+      await tap(find.widgetWithText(CheckedPopupMenuItem<DateTime>, feb));
+      await tester.enterText(field, 'review');
+      await tester.pumpAndSettle();
+      expect(find.text('Review January'), findsNothing);
+      expect(find.text('Other'), findsNothing);
+      expect(find.text(fixed.title), findsOneWidget);
+      expect(find.text(weekly.title), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, fixed.title),
+          matching: find.text('固定日历重复'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, weekly.title),
+          matching: find.text(t.todoHistoryWeekly),
+        ),
+        findsOneWidget,
+      );
+      await tap(find.widgetWithText(ChoiceChip, t.todoHistoryWeekly));
+      expect(find.text(fixed.title), findsNothing);
+      expect(find.text(weekly.title), findsOneWidget);
+      await tap(filter);
+      await tester.enterText(field, 'legacy');
+      await tester.pumpAndSettle();
+      expect(find.text(t.todoHistoryNoMatches), findsOneWidget);
+      await tap(find.widgetWithText(ChoiceChip, t.todoHistoryAllTypes));
+      expect(find.text(legacy.title), findsOneWidget);
+      expect(find.byTooltip(feb), findsOneWidget);
+      expect(await changes(), before);
+    },
+  );
+
   testWidgets('DN-315 weekly history uses frozen occurrences and combines filters', (tester) async {
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     var now = DateTime(2027, 1, 25, 12);
