@@ -153,7 +153,11 @@ class DailyFolder {
 class DailyFolderRemovalPlan {
   final String folderId, folderName;
   final String? parentId;
-  final int noteCount, trashedNoteCount, childFolderCount;
+  final int noteCount, trashedNoteCount;
+  // These identities and original names belong to the fingerprinted preview.
+  // Only the committed state can tell us their final names and paths.
+  final List<({String id, String name})> childFolders;
+  int get childFolderCount => childFolders.length;
   final String _fingerprint;
 
   const DailyFolderRemovalPlan._({
@@ -162,7 +166,7 @@ class DailyFolderRemovalPlan {
     required this.parentId,
     required this.noteCount,
     required this.trashedNoteCount,
-    required this.childFolderCount,
+    required this.childFolders,
     required this._fingerprint,
   });
 }
@@ -1178,14 +1182,16 @@ class DailyNotesStore extends ChangeNotifier {
     if (parentId != null) state.require(parentId, 'folder');
     var noteCount = 0;
     var trashedNoteCount = 0;
-    var childFolderCount = 0;
+    final children = <({String id, String name})>[];
     final fingerprint = <String>[];
     for (final entry in state.records.entries) {
       final row = entry.value;
       final value = row.value;
       var relevant = entry.key == id || entry.key == parentId;
       if (row.kind == 'folder' && value['deletedAt'] == null) {
-        if (value['parentId'] == id) childFolderCount++;
+        if (value['parentId'] == id) {
+          children.add((id: entry.key, name: value['name'] as String));
+        }
         relevant =
             relevant ||
             value['parentId'] == id ||
@@ -1208,7 +1214,7 @@ class DailyNotesStore extends ChangeNotifier {
       parentId: parentId,
       noteCount: noteCount,
       trashedNoteCount: trashedNoteCount,
-      childFolderCount: childFolderCount,
+      childFolders: List.unmodifiable(children),
       fingerprint: jsonEncode(fingerprint),
     );
   }

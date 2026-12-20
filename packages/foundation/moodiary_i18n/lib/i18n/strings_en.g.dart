@@ -850,6 +850,9 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String removeFolderTitle({required Object name}) => 'Delete folder “${name}”?';
 	@override String removeFolderImpact({required Object notes, required Object trashed, required Object destination, required Object folders}) => 'Move ${notes} notes and ${trashed} trashed notes to “${destination}”, and promote ${folders} direct subfolders to the parent. Note contents and folder contents remain; duplicate folder names are adjusted.';
 	@override String get folderChangedRetry => 'The folder contents changed. Review the impact and confirm again.';
+	@override String promotedFolders({required Object name}) => 'Subfolders of “${name}” moved up one level';
+	@override String promotedFolderOriginal({required Object name}) => 'Previously “${name}”';
+	@override String get promotedFolderUnavailable => 'Can’t open this folder because its location can’t be verified.';
 	@override String get noteLocalHistory => 'Local version history';
 	@override String get noteVersionScope => 'Shows local saves up to the version in the editor. There may be gaps. Unsaved edits are excluded.';
 	@override String get noteVersionBase => 'Version in editor';

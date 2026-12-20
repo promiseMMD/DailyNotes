@@ -2812,8 +2812,9 @@ class _FolderBrowserState extends State<_FolderBrowser> {
       }
       return;
     }
+    final DailyFolderRemovalPlan plan;
     try {
-      final plan = await widget.store.planFolderRemoval(folder.id);
+      plan = await widget.store.planFolderRemoval(folder.id);
       if (!mounted) return;
       final parentPath = _folderBranchPath(widget.store, plan.parentId);
       final destination = parentPath.isEmpty
@@ -2852,7 +2853,87 @@ class _FolderBrowserState extends State<_FolderBrowser> {
       final changed =
           error is StateError && error.message == 'folder_removal_plan_changed';
       _showError(changed: changed);
+      return;
     }
+    if (!mounted ||
+        plan.childFolders.isEmpty ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    await _showPromotedFolders(plan);
+  }
+
+  Future<void> _showPromotedFolders(DailyFolderRemovalPlan plan) async {
+    final store = widget.store;
+    final selected = await showModalBottomSheet<DailyFolderPathSnapshot>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheet) => ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          final t = context.l10n.dailynotes;
+          final siblings = {
+            for (final folder in store.folders)
+              if (folder.parentId == plan.parentId) folder.id: folder.name,
+          };
+          return SafeArea(
+            top: false,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: plan.childFolderCount + 1,
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return ListTile(
+                    title: Text(
+                      t.promotedFolders(name: plan.folderName),
+                      style: context.theme.typography.titleMedium.onSurface,
+                    ),
+                    trailing: IconButton(
+                      tooltip: context.l10n.common.close,
+                      onPressed: () => Navigator.pop(sheet),
+                      icon: const Icon(LucideIcons.x),
+                    ),
+                  );
+                }
+                final child = plan.childFolders[index - 1];
+                final name = siblings[child.id];
+                final path = name == null
+                    ? null
+                    : store.folderPathSnapshot(child.id);
+                return ListTile(
+                  key: ValueKey('promoted-folder-${child.id}'),
+                  enabled: path != null,
+                  leading: const Icon(LucideIcons.folder),
+                  title: Text(path?.path ?? child.name),
+                  subtitle: path == null
+                      ? Text(t.promotedFolderUnavailable)
+                      : name == child.name
+                      ? null
+                      : Text(t.promotedFolderOriginal(name: child.name)),
+                  trailing: path == null
+                      ? null
+                      : const Icon(LucideIcons.chevronRight),
+                  onTap: path == null
+                      ? null
+                      : () {
+                          if (ModalRoute.of(sheet)?.isCurrent == true) {
+                            Navigator.pop(sheet, path);
+                          }
+                        },
+                );
+              },
+            ),
+          );
+        },
+      ),
+    );
+    if (!mounted || selected == null) return;
+    final id = selected.folderId;
+    if (id == null || !selected.matches(store.folderPathSnapshot(id))) {
+      _showError(changed: true);
+      return;
+    }
+    _selectFolder(id);
   }
 
   void _showError({bool changed = false}) {

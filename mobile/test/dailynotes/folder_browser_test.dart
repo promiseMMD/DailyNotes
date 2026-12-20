@@ -694,6 +694,8 @@ void main() {
       await tester.tap(find.text(l10n.dailynotes.cancel).last);
       await tester.pumpAndSettle();
       expect(store.notes.single.folderId, folder.id);
+      final result = find.byKey(ValueKey('promoted-folder-${child.id}'));
+      expect(result, findsNothing);
       await showRemoval();
       await tester.tap(find.text(l10n.dailynotes.delete).last);
       await tester.runAsync(() async {
@@ -710,6 +712,30 @@ void main() {
         isNull,
       );
       expect(store.notes.single.body, 'Text');
+      expect(tester.widget<ListTile>(result).enabled, isTrue);
+      expect(
+        find.descendant(of: result, matching: find.text('Child')),
+        findsOneWidget,
+      );
+
+      // A same-name replacement must not inherit the result's open action.
+      await tester.runAsync(() async {
+        await store.removeFolder(await store.planFolderRemoval(child.id));
+        await store.createFolder(child.name);
+      });
+      await tester.pumpAndSettle();
+      final pending = store.pendingOperationCount;
+      expect(tester.widget<ListTile>(result).enabled, isFalse);
+      expect(tester.widget<ListTile>(result).onTap, isNull);
+      expect(
+        find.text(l10n.dailynotes.promotedFolderUnavailable),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip(l10n.common.close));
+      await tester.pumpAndSettle();
+      expect(result, findsNothing);
+      expect(find.byKey(ValueKey(store.folders.single.id)), findsOneWidget);
+      expect(store.pendingOperationCount, pending);
       await tester.pumpWidget(const SizedBox());
     },
   );

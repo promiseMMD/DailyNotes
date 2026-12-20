@@ -813,6 +813,115 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets(
+    'DN-085 DN-088 open the promoted folder by ID from the removal result',
+    (tester) async {
+      final seed = DailyNotesStore(database);
+      await seed.open();
+      final root = await seed.createFolder('项目');
+      final removed = await seed.createFolder('旧目录', parentId: root.id);
+      final existing = await seed.createFolder('资料', parentId: root.id);
+      final promoted = await seed.createFolder('资料', parentId: removed.id);
+      final other = await seed.createFolder('图纸', parentId: removed.id);
+      final nested = await seed.createFolder('现场', parentId: promoted.id);
+      final direct = await seed.saveNote(
+        title: '概览',
+        body: '转入上一级',
+        folderId: removed.id,
+      );
+      final original = await seed.saveNote(
+        title: '记录',
+        body: '原件',
+        folderId: promoted.id,
+      );
+      final sibling = await seed.saveNote(
+        title: '记录',
+        body: '另一份',
+        folderId: existing.id,
+      );
+      seed.dispose();
+
+      await mount(tester, size: const Size(360, 740));
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.notesTitle, 2);
+      final store = tester
+          .widget<DailyNotesNotesPage>(find.byType(DailyNotesNotesPage))
+          .store;
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip(t.folderTree));
+      await tap(find.byTooltip(t.searchFolders));
+      await tester.enterText(find.byType(TextField), '旧目录');
+      await tester.pumpAndSettle();
+      await tap(
+        find.descendant(
+          of: find.byKey(ValueKey('folder-search-${removed.id}')),
+          matching: find.byTooltip(t.folderMore),
+        ),
+      );
+      await tap(find.text(t.delete));
+      expect(
+        find.text(t.removeFolderTitle(name: removed.name)),
+        findsOneWidget,
+      );
+      await tap(find.widgetWithText(TextButton, t.delete));
+
+      DailyFolder current(DailyFolder f) =>
+          store.folders.singleWhere((item) => item.id == f.id);
+      DailyNote note(DailyNote n) =>
+          store.notes.singleWhere((item) => item.id == n.id);
+      expect(store.folders.any((item) => item.id == removed.id), isFalse);
+      final renamed = current(promoted);
+      expect(renamed.parentId, root.id);
+      expect(renamed.name, isNot(existing.name));
+      expect(current(existing).name, existing.name);
+      expect(current(nested).parentId, promoted.id);
+      expect(note(direct).folderId, root.id);
+      expect(note(direct).body, direct.body);
+      expect(note(sibling).folderId, existing.id);
+      expect(note(sibling).body, sibling.body);
+      final pending = store.pendingOperationCount;
+      final result = find.byKey(ValueKey('promoted-folder-${promoted.id}'));
+      expect(result, findsOneWidget);
+      expect(
+        find.descendant(
+          of: result,
+          matching: find.text('项目 / ${renamed.name}'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('原名“资料”'), findsOneWidget);
+      expect(find.text('项目 / 图纸'), findsOneWidget);
+      expect(current(other).parentId, root.id);
+      expect(
+        find.byKey(ValueKey('promoted-folder-${nested.id}')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(ValueKey('promoted-folder-${existing.id}')),
+        findsNothing,
+      );
+      await tap(result);
+      expect(
+        tester.widget<DailyNoteCard>(find.byType(DailyNoteCard)).note.id,
+        original.id,
+      );
+      await tap(find.widgetWithText(DailyNoteCard, original.title));
+      final editor = tester.widget<RichNoteEditorPage>(
+        find.byType(RichNoteEditorPage),
+      );
+      expect(editor.note!.id, original.id);
+      expect(editor.note!.folderId, promoted.id);
+      expect(editor.note!.body, original.body);
+      await tap(find.byIcon(LucideIcons.arrowLeft));
+      expect(store.pendingOperationCount, pending);
+      await expectTabAndUnmount(tester, 2, t.create);
+    },
+  );
+
   testWidgets('frequent folders distinguish matching names by path', (
     tester,
   ) async {

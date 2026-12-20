@@ -2379,6 +2379,15 @@ class Translations$dailynotes$zh {
 	/// zh: '文件夹内容已变化，请重新查看影响范围后确认。'
 	String get folderChangedRetry => '文件夹内容已变化，请重新查看影响范围后确认。';
 
+	/// zh: '“{name}”的子文件夹已移至上一级'
+	String promotedFolders({required Object name}) => '“${name}”的子文件夹已移至上一级';
+
+	/// zh: '原名“{name}”'
+	String promotedFolderOriginal({required Object name}) => '原名“${name}”';
+
+	/// zh: '当前位置无法核实，暂时无法打开。'
+	String get promotedFolderUnavailable => '当前位置无法核实，暂时无法打开。';
+
 	/// zh: '本机版本历史'
 	String get noteLocalHistory => '本机版本历史';
 
