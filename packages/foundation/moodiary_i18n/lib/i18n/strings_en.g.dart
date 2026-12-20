@@ -881,6 +881,7 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get editorFontMono => 'Monospace';
 	@override String get editorFontLoadFailed => 'Some fonts could not be loaded. Check the font files.';
 	@override String get editorLinkAddress => 'Link address';
+	@override String get editorLinkMixedHint => 'The selection contains mixed links. Saving a new address applies it to the entire selection.';
 	@override String get editorLinkMultipleBlocksHint => 'The link applies to selected visible text. Content and formatting are preserved, and folded content is skipped.';
 	@override String get editorLinkTextInvalid => 'Link text cannot contain a line break.';
 	@override String get editorLinkInvalid => 'Enter a valid web, email, or telephone link.';

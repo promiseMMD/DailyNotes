@@ -106,14 +106,18 @@ List<DocumentTextSpan>? _linkSpans(
   }
 }
 
-({String? existing, bool hasAny})? _linkSelectionInfo(
+typedef _LinkInfo = ({String? existing, bool hasAny});
+
+_LinkInfo? _linkSelectionInfo(
   af.EditorState editor,
   af.Selection selection, {
   DocumentToggleNesting? nesting,
 }) {
   final spans = _linkSpans(editor, selection, nesting: nesting);
   if (spans == null) return null;
-  if (selection.isSingle) {
+  // AppFlowy's lookup returns the first address it encounters. Only use
+  // that behavior at a caret. Even one paragraph can contain mixed links.
+  if (selection.isCollapsed) {
     final existing = editor.getDeltaAttributeValueInSelection<String>(
       af.AppFlowyRichTextKeys.href,
       selection,
@@ -2369,7 +2373,11 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
                     align: _align,
                     scrollController: widget.scrollController,
                     canConvert: () => _canConvert(session.selection),
-                    canLink: (selection) => _linkSpansFor(selection) != null,
+                    linkInfo: (selection) => _linkSelectionInfo(
+                      widget.editor,
+                      selection,
+                      nesting: widget.toggleNesting,
+                    ),
                     canIndent: _canIndent,
                     canOutdent: _canOutdent,
                     indent: _indent,
@@ -3292,15 +3300,25 @@ class _LinkDialogState extends State<_LinkDialog> {
         errorText: _textError,
       ),
     );
-    final field = TextField(
-      key: const ValueKey('rich-link-address'),
-      controller: _controller,
-      autofocus: widget.autofocusAddress,
-      keyboardType: TextInputType.url,
-      decoration: InputDecoration(
-        labelText: context.l10n.dailynotes.editorLinkAddress,
-        errorText: _error,
-      ),
+    final field = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.hasLink && widget.existing == null) ...[
+          Text(context.l10n.dailynotes.editorLinkMixedHint),
+          const SizedBox(height: 12),
+        ],
+        TextField(
+          key: const ValueKey('rich-link-address'),
+          controller: _controller,
+          autofocus: widget.autofocusAddress,
+          keyboardType: TextInputType.url,
+          decoration: InputDecoration(
+            labelText: context.l10n.dailynotes.editorLinkAddress,
+            errorText: _error,
+          ),
+        ),
+      ],
     );
     final actions = <Widget>[
       TextButton(
@@ -3389,7 +3407,7 @@ class _FormatSheet extends StatefulWidget {
     required this.align,
     required this.scrollController,
     required this.canConvert,
-    required this.canLink,
+    required this.linkInfo,
     required this.canIndent,
     required this.canOutdent,
     required this.indent,
@@ -3412,7 +3430,7 @@ class _FormatSheet extends StatefulWidget {
   final af.EditorScrollController? scrollController;
   final bool Function() valid;
   final bool Function() canConvert;
-  final bool Function(af.Selection) canLink;
+  final _LinkInfo? Function(af.Selection) linkInfo;
   final bool Function() canIndent;
   final bool Function() canOutdent;
   final Future<void> Function(af.Selection) indent;
@@ -3637,7 +3655,12 @@ class _FormatSheetState extends State<_FormatSheet> {
     unawaited(_perform((s) => widget.toggle(s, af.AppFlowyRichTextKeys.code)));
   }
 
-  Widget _linkAndCode(bool enabled, bool canLink, bool codeSelected) {
+  Widget _linkAndCode({
+    required bool enabled,
+    required _LinkInfo? linkInfo,
+    required bool codeSelected,
+  }) {
+    final linkSelected = linkInfo?.existing != null;
     final e = context.l10n.editor.toolbar;
     final controller = widget.inlineMenuController;
     return MenuAnchor(
@@ -3704,7 +3727,16 @@ class _FormatSheetState extends State<_FormatSheet> {
                   child: IconButton(
                     key: const ValueKey('rich-format-link'),
                     icon: const Icon(LucideIcons.link, size: 20),
-                    onPressed: canLink ? widget.openLink : null,
+                    isSelected: linkSelected,
+                    style: linkSelected
+                        ? IconButton.styleFrom(
+                            backgroundColor:
+                                context.theme.colors.secondaryContainer,
+                          )
+                        : null,
+                    onPressed: enabled && linkInfo != null
+                        ? widget.openLink
+                        : null,
                   ),
                 ),
               ),
@@ -3768,7 +3800,6 @@ class _FormatSheetState extends State<_FormatSheet> {
     final enabled = !_running && selectionValid;
     final canBlock = enabled && widget.canConvert();
     final selection = selectionValid ? widget.editor.selection : null;
-    final canLink = enabled && selection != null && widget.canLink(selection);
     bool blockSelected(String type, {int? level}) =>
         selection != null &&
         _blockTypeActive(widget.editor, selection, type, level: level);
@@ -4033,9 +4064,10 @@ class _FormatSheetState extends State<_FormatSheet> {
         ),
         option(
           _linkAndCode(
-            enabled,
-            canLink,
-            selection != null &&
+            enabled: enabled,
+            linkInfo: selection == null ? null : widget.linkInfo(selection),
+            codeSelected:
+                selection != null &&
                 _styleActive(
                   widget.editor,
                   selection,

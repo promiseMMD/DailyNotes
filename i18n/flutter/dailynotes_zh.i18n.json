@@ -312,6 +312,7 @@
   "editorFontMono": "等宽字体",
   "editorFontLoadFailed": "部分字体无法加载，请检查字体文件。",
   "editorLinkAddress": "链接地址",
+  "editorLinkMixedHint": "选中文字的链接不一致。保存新地址会将它应用到整个选区。",
   "editorLinkMultipleBlocksHint": "链接将应用于选中的可见文字，原有文字和格式保持不变；折叠内容不会更改。",
   "editorLinkTextInvalid": "显示文字不能换行。",
   "editorLinkInvalid": "请输入有效的网址、邮箱或电话号码链接。",

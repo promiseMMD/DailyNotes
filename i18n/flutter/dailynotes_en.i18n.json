@@ -312,6 +312,7 @@
   "editorFontMono": "Monospace",
   "editorFontLoadFailed": "Some fonts could not be loaded. Check the font files.",
   "editorLinkAddress": "Link address",
+  "editorLinkMixedHint": "The selection contains mixed links. Saving a new address applies it to the entire selection.",
   "editorLinkMultipleBlocksHint": "The link applies to selected visible text. Content and formatting are preserved, and folded content is skipped.",
   "editorLinkTextInvalid": "Link text cannot contain a line break.",
   "editorLinkInvalid": "Enter a valid web, email, or telephone link.",

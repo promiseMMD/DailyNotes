@@ -2472,6 +2472,9 @@ class Translations$dailynotes$zh {
 	/// zh: '链接地址'
 	String get editorLinkAddress => '链接地址';
 
+	/// zh: '选中文字的链接不一致。保存新地址会将它应用到整个选区。'
+	String get editorLinkMixedHint => '选中文字的链接不一致。保存新地址会将它应用到整个选区。';
+
 	/// zh: '链接将应用于选中的可见文字，原有文字和格式保持不变；折叠内容不会更改。'
 	String get editorLinkMultipleBlocksHint => '链接将应用于选中的可见文字，原有文字和格式保持不变；折叠内容不会更改。';
 

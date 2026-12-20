@@ -25,6 +25,141 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
+  Widget app(Widget home) => TranslationProvider(
+    child: MaterialApp(
+      theme: buildMuiTheme(brightness: Brightness.light),
+      localizationsDelegates: const [
+        AppFlowyEditorLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+        GlobalMuiLocalizations.delegate,
+      ],
+      builder: (context, child) =>
+          // The application still uses this bridge during migration.
+          // ignore: deprecated_member_use
+          MaterialUiCompatibilityBridge(child: child!),
+      home: home,
+    ),
+  );
+
+  testWidgets(
+    'DN-320 narrow note Aa keeps mixed links distinct until explicit replacement',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      await store.open();
+      addTearDown(() async {
+        store.dispose();
+        await db.close();
+      });
+      final href = AppFlowyRichTextKeys.href;
+      final bold = AppFlowyRichTextKeys.bold;
+      const left = 'https://example.test/left';
+      const right = 'https://example.test/right';
+      const replacement = 'https://example.test/both';
+      final editor = EditorState(
+        document: Document(
+          root: pageNode(
+            children: [
+              paragraphNode(
+                delta: Delta()
+                  ..insert('前')
+                  ..insert('甲', attributes: {href: left, bold: true})
+                  ..insert('乙', attributes: {href: right})
+                  ..insert('后'),
+              ),
+            ],
+          ),
+        ),
+      );
+      tester.view.physicalSize = const Size(320, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        app(RichNoteEditorPage(store: store, testEditor: editor)),
+      );
+      await tester.pumpAndSettle();
+      final selection = Selection.single(
+        path: [0],
+        startOffset: 1,
+        endOffset: 3,
+      );
+      editor.selection = selection;
+      await tester.pumpAndSettle();
+      final original = jsonEncode(editor.document.toJson());
+      Finder key(String name) => find.byKey(ValueKey(name));
+      Future<void> tap(String name) async {
+        final button = key(name);
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      final address = key('rich-link-address');
+      String input(Finder field) =>
+          tester.widget<TextField>(field).controller!.text;
+
+      await tap('rich-floating-format');
+      expect(key('rich-format-link'), findsNothing);
+      await tap('rich-format-expand');
+      final link = key('rich-format-link');
+      expect(tester.widget<IconButton>(link).isSelected, isFalse);
+      await tap('rich-format-link');
+      expect(input(key('rich-link-text')), '甲乙');
+      expect(input(address), isEmpty);
+      expect(find.text(l10n.dailynotes.editorLinkMixedHint), findsOneWidget);
+      expect(key('rich-link-remove'), findsOneWidget);
+      await tap('rich-link-save');
+      expect(find.text(l10n.dailynotes.editorLinkInvalid), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(key('rich-format-extra'), findsOneWidget);
+      expect(editor.selection, selection);
+      expect(jsonEncode(editor.document.toJson()), original);
+      expect(store.notes, isEmpty);
+
+      await tap('rich-format-link');
+      await tester.enterText(address, replacement);
+      await tap('rich-link-save');
+      expect(key('rich-format-extra'), findsOneWidget);
+      expect(editor.selection, selection);
+      expect(tester.widget<IconButton>(link).isSelected, isTrue);
+      await tap('rich-format-link');
+      expect(input(address), replacement);
+      expect(find.text(l10n.dailynotes.editorLinkMixedHint), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tap('rich-format-${l10n.editor.toolbar.italic}');
+      await tap('rich-format-done');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      final saved = store.notes.single;
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        app(RichNoteEditorPage(store: store, note: saved)),
+      );
+      await tester.pumpAndSettle();
+      final reopened = tester.widget<AppFlowyEditor>(
+        find.byType(AppFlowyEditor),
+      );
+      expect(reopened.editorState.editable, isFalse);
+      final delta = reopened.editorState.document.root.children.single.delta!;
+      expect(delta.toPlainText(), '前甲乙后');
+      expect(delta.slice(0, 1).first.attributes?[href], isNull);
+      expect(delta.slice(3, 4).first.attributes?[href], isNull);
+      for (final i in [1, 2]) {
+        final attributes = delta.slice(i, i + 1).first.attributes!;
+        expect(attributes[href], replacement);
+        expect(attributes[AppFlowyRichTextKeys.italic], isTrue);
+        expect(attributes[bold], i == 1 ? isTrue : isNull);
+      }
+      expect(store.notes.single.id, saved.id);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   for (final visible in [true, false]) {
     testWidgets('note Aa link preserves keyboard on cancel (visible=$visible)', (
       tester,
@@ -45,21 +180,6 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetViewInsets);
-      Widget app(Widget home) => TranslationProvider(
-        child: MaterialApp(
-          theme: buildMuiTheme(brightness: Brightness.light),
-          localizationsDelegates: const [
-            AppFlowyEditorLocalizations.delegate,
-            ...GlobalMaterialLocalizations.delegates,
-            GlobalMuiLocalizations.delegate,
-          ],
-          builder: (context, child) =>
-              // The application still uses this bridge during migration.
-              // ignore: deprecated_member_use
-              MaterialUiCompatibilityBridge(child: child!),
-          home: home,
-        ),
-      );
       await tester.pumpWidget(
         app(RichNoteEditorPage(store: store, testEditor: editor)),
       );
@@ -144,21 +264,6 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetViewInsets);
-      Widget app(Widget home) => TranslationProvider(
-        child: MaterialApp(
-          theme: buildMuiTheme(brightness: Brightness.light),
-          localizationsDelegates: const [
-            AppFlowyEditorLocalizations.delegate,
-            ...GlobalMaterialLocalizations.delegates,
-            GlobalMuiLocalizations.delegate,
-          ],
-          builder: (context, child) =>
-              // The application still uses this bridge during migration.
-              // ignore: deprecated_member_use
-              MaterialUiCompatibilityBridge(child: child!),
-          home: home,
-        ),
-      );
       await tester.pumpWidget(
         app(RichNoteEditorPage(store: store, testEditor: editor)),
       );

@@ -4898,6 +4898,55 @@ void main() {
     editor.dispose();
   });
 
+  testWidgets(
+    'partial link selection can remove only its linked text and undo',
+    (tester) async {
+      final href = af.AppFlowyRichTextKeys.href;
+      const address = 'https://example.test/original';
+      final editor = af.EditorState(
+        document: af.Document(
+          root: af.pageNode(
+            children: [
+              af.paragraphNode(
+                delta: af.Delta()
+                  ..insert('ab', attributes: {href: address})
+                  ..insert('cd'),
+              ),
+            ],
+          ),
+        ),
+      );
+      await mount(tester, editor);
+      final original = jsonEncode(editor.document.toJson());
+      editor.selection = af.Selection.single(
+        path: [0],
+        startOffset: 1,
+        endOffset: 3,
+      );
+      await tester.pumpAndSettle();
+      final link = find.byKey(const ValueKey('rich-toolbar-link'));
+      await tester.ensureVisible(link);
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.dailynotes.editorLinkMixedHint), findsOneWidget);
+      final field = find.byKey(const ValueKey('rich-link-address'));
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('rich-link-remove')));
+      await tester.pumpAndSettle();
+      final delta = editor.document.root.children.single.delta!;
+      expect(delta.toPlainText(), 'abcd');
+      expect(delta.slice(0, 1).first.attributes?[href], address);
+      for (final operation in delta.slice(1, 4)) {
+        expect(operation.attributes?[href], isNull);
+      }
+      editor.undoManager.undo();
+      await tester.pumpAndSettle();
+      expect(jsonEncode(editor.document.toJson()), original);
+      await tester.pumpWidget(const SizedBox());
+      editor.dispose();
+    },
+  );
+
   testWidgets('multi-block link can remove mixed existing links', (
     tester,
   ) async {
