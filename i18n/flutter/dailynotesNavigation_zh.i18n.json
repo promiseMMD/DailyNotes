@@ -1,4 +1,6 @@
 {
+  "checkCurrentLinks": "核对当前关联",
+  "linkCurrentlyChanged": "当前已关联，关联记录已变化。",
   "linkCurrentlyAbsent": "当前未关联",
   "lanAddressTitle": "本次绑定的电脑访问地址",
   "lanAddressChanged": "工作台地址已更换，请停用旧地址。",

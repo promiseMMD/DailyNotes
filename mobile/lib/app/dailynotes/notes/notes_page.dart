@@ -2142,6 +2142,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final succeeded = <MapEntry<String, String>>[];
     final failed = <({MapEntry<String, String> item, String reason})>[];
     final retrySnapshots = <String, TopicUnlinkSnapshot>{};
+    final originalLinks = <String, TopicUnlinkSnapshot>{};
 
     final store = widget.store;
     final batchId = store.newLinkBatchId();
@@ -2175,6 +2176,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       }
 
       final snapshot = widget.store.topicUnlinkSnapshot(item.key, topicId);
+      if (snapshot != null) originalLinks[item.key] = snapshot;
       try {
         await widget.store.unlinkNote(item.key, topicId);
       } catch (_) {
@@ -2239,11 +2241,59 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       );
     }
 
+    final navigation = context.l10n.dailynotesNavigation;
+    // A later read describes the current relation only. Never replace the
+    // guarded retry snapshots or reclassify an earlier write from this read.
+    Future<Map<String, String>> checkLinks() async {
+      await store.refresh();
+      final visible = store.unarchivedNotes.map((note) => note.id).toSet();
+      final available = store.topics.any((topic) => topic.id == topicId);
+      final linked = store.notesForTopic(topicId).map((note) => note.id).toSet();
+      String status(String id) {
+        if (!available || !visible.contains(id)) return l10n.topicUnlinkReadFailed;
+        if (!linked.contains(id)) return navigation.linkCurrentlyAbsent;
+        final current = store.topicUnlinkSnapshot(id, topicId);
+        final original = originalLinks[id];
+        if (current == null || original == null) return l10n.topicUnlinkReadFailed;
+        if (current.linkId != original.linkId ||
+            current.linkRevision != original.linkRevision) {
+          return navigation.linkCurrentlyChanged;
+        }
+        return l10n.topicUnlinkStillLinked;
+      }
+
+      return {for (final item in selectedItems) item.key: status(item.key)};
+    }
+
     while (mounted && currentTopicId == topicId) {
       var latest = false;
+      var checking = false;
+      var checkFailed = false;
+      var statuses = <String, String>{};
       final wantsRetry = await showDialog<bool>(
       context: context,
       builder: (_) => StatefulBuilder(builder: (dialogContext, update) {
+        Future<void> check() async {
+          if (checking) return;
+          update(() {
+            checking = true;
+            checkFailed = false;
+            statuses.clear();
+          });
+          Map<String, String>? result;
+          try {
+            result = await checkLinks();
+          } catch (_) {
+            // Do not fall back to stale membership after a failed read.
+          }
+          if (!dialogContext.mounted) return;
+          update(() {
+            checking = false;
+            checkFailed = result == null;
+            statuses = result ?? {};
+          });
+        }
+
         final shownSuccess = latest
             ? succeeded.where((item) => retried.contains(item.key)).toList()
             : succeeded;
@@ -2279,6 +2329,15 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                 ),
               if (latest)
                 Text(english ? 'Skipped: ${skipped.length}' : '跳过: ${skipped.length}'),
+              if (!latest && failed.isNotEmpty) ...[
+                TextButton.icon(
+                  onPressed: checking ? null : check,
+                  icon: const Icon(Icons.refresh),
+                  label: Text(navigation.checkCurrentLinks),
+                ),
+                if (checking) const LinearProgressIndicator(),
+                if (checkFailed) Text(l10n.topicUnlinkReadFailed),
+              ],
               Text(
                 '${l10n.unlink}: ${shownSuccess.length}',
                 key: const Key('topic-links-success'),
@@ -2292,6 +2351,8 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                     children: [
                       Text(item.value),
                       ?resultSubtitles[item.key],
+                      if (statuses[item.key] case final message? when !latest)
+                        Text(message),
                     ],
                   ),
                 ),
@@ -2319,6 +2380,8 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                             Text(entry.item.value),
                             ?resultSubtitles[entry.item.key],
                             SelectableText(entry.reason),
+                            if (statuses[entry.item.key] case final message? when !latest)
+                              Text(message),
                           ],
                         ),
                       ),
@@ -2341,7 +2404,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             if (!latest && retrySnapshots.isNotEmpty)
               TextButton(
                 key: const ValueKey('topic-links-retry'),
-                onPressed: () => Navigator.of(dialogContext).pop(true),
+                onPressed: checking || checkFailed
+                    ? null
+                    : () => Navigator.of(dialogContext).pop(true),
                 child: Text(retryLabel),
               ),
             TextButton(

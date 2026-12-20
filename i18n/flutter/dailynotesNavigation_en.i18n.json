@@ -1,4 +1,6 @@
 {
+  "checkCurrentLinks": "Check current links",
+  "linkCurrentlyChanged": "Currently linked. The link has changed.",
   "linkCurrentlyAbsent": "Currently unlinked",
   "lanAddressTitle": "Computer access address for this session",
   "lanAddressChanged": "The workspace address has changed. Stop using the old address.",

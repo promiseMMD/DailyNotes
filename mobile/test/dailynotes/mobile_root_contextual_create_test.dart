@@ -111,6 +111,18 @@ class _IdleSyncRunner implements SyncRunner {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _UnlinkReviewStore extends DailyNotesStore {
+  _UnlinkReviewStore(super.database, {super.beforeOutboxWrite});
+
+  bool failCheck = false;
+
+  @override
+  Future<void> refresh() async {
+    if (failCheck) throw StateError('synthetic read failure');
+    await super.refresh();
+  }
+}
+
 class _PausedUnlinkStore extends DailyNotesStore {
   _PausedUnlinkStore(super.database);
 
@@ -7687,7 +7699,7 @@ void main() {
         const topicTitle = 'Selected topic';
         var armed = false;
         var attempted = 0;
-        final store = DailyNotesStore(
+        final store = _UnlinkReviewStore(
           database,
           beforeOutboxWrite: () async {
             if (armed && (++attempted == 2 || (pick && attempted == 3))) {
@@ -7895,6 +7907,18 @@ void main() {
           findsWidgets,
         );
         expect(inside(failureDetails, realWriteFailure), findsOneWidget);
+        final check = inside(result, find.text('核对当前关联'));
+        expect(check, findsOneWidget);
+        store.failCheck = true;
+        await tap(check);
+        expect(inside(result, find.text(text.topicUnlinkReadFailed)), findsOneWidget);
+        expect(inside(result, find.text(text.topicUnlinkStillLinked)), findsNothing);
+        store.failCheck = false;
+        await tap(check);
+        expect(inside(failureDetails, find.text(text.topicUnlinkStillLinked)), findsOneWidget);
+        expect(inside(result, find.text('当前未关联')), findsOneWidget);
+        expectCount('success', 1);
+        expectCount('failure', 1);
         expect(
           inside(failureDetails, find.textContaining(unlinked.title)),
           findsNothing,
@@ -7938,6 +7962,11 @@ void main() {
           expectCount('success', 0);
           expectCount('failure', 0);
           expect(inside(result, find.text('跳过: 1')), findsOneWidget);
+          await tap(inside(result, find.text('累计结果')));
+          await tap(inside(failureDetails, find.text('查看失败详情')));
+          await tap(check);
+          expect(inside(failureDetails, find.text('当前已关联，关联记录已变化。')), findsOneWidget);
+          expect(inside(failureDetails, find.text(text.topicUnlinkStillLinked)), findsNothing);
           expect(inside(result, retry), findsNothing);
           expect(idsFor(topic.id), {fixed.id, kept.id});
           expect(idsFor(other.id), allIds);

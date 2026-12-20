@@ -2760,6 +2760,12 @@ class Translations$dailynotesNavigation$zh {
 
 	// Translations
 
+	/// zh: '核对当前关联'
+	String get checkCurrentLinks => '核对当前关联';
+
+	/// zh: '当前已关联，关联记录已变化。'
+	String get linkCurrentlyChanged => '当前已关联，关联记录已变化。';
+
 	/// zh: '当前未关联'
 	String get linkCurrentlyAbsent => '当前未关联';
 

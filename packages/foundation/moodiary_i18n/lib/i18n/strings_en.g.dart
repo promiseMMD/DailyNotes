@@ -983,6 +983,8 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	final TranslationsEn _root; // ignore: unused_field
 
 	// Translations
+	@override String get checkCurrentLinks => 'Check current links';
+	@override String get linkCurrentlyChanged => 'Currently linked. The link has changed.';
 	@override String get linkCurrentlyAbsent => 'Currently unlinked';
 	@override String get lanAddressTitle => 'Computer access address for this session';
 	@override String get lanAddressChanged => 'The workspace address has changed. Stop using the old address.';
