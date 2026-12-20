@@ -15,6 +15,138 @@ import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
 
 void main() {
+  testWidgets('DN-035 inspect a trashed long record without restoring it', (
+    tester,
+  ) async {
+    await LocaleSettings.setLocale(AppLocale.zh);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final diaries = DiaryRepository(db);
+    final store = DailyNotesStore(db);
+    final repo = ModNativeMonthRepository(
+      store: ModMonthStore(db),
+      diaries: diaries,
+    );
+    getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
+    getIt.registerSingleton<DiaryRepository>(diaries);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await getIt.reset();
+      store.dispose();
+      await db.close();
+    });
+    final parent = Diary.empty(type: DiaryType.tiptap)
+        .copyWith(title: '阅读日志', tags: [ModDiary.topicTag]);
+    final day = DateTime(2026, 11, 7, 12);
+    final legacy = Diary.empty(type: DiaryType.tiptap).copyWith(
+      time: day.toUtc(),
+      tags: ['${ModDiary.entryPrefix}${parent.id}'],
+    );
+    await tester.runAsync(() async {
+      await store.open();
+      await diaries.insertDiaries([
+        parent,
+        legacy,
+        legacy.copyWith(id: 'unrelated', tags: ['${ModDiary.entryPrefix}other']),
+      ], index: .skip);
+      final entry = await repo.commit(
+        ModMonthMutation(
+          operationId: 'add-entry',
+          revisionId: 'first-revision',
+          blockId: 'impact-entry',
+          topicId: parent.id,
+          monthKey: '2026-11',
+          kind: 'entry',
+          parentRevisionId: null,
+          dayKey: '2026-11-07',
+          occurredAtMs: day.millisecondsSinceEpoch,
+          tiptapJson:
+              '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph"}]}',
+        ),
+      );
+      await repo.commit(
+        ModMonthMutation.fromBlock(
+          entry,
+          operationId: 'trash-entry',
+          revisionId: 'second-revision',
+          deleted: true,
+        ),
+      );
+      await diaries.setVisibility(parent, show: false);
+    });
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesRecyclePage(store: store),
+        ),
+      ),
+    );
+    Future<void> open(Finder target, Finder ready) async {
+      await tester.runAsync(() async {
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+        for (var i = 0; i < 40 && ready.evaluate().isEmpty; i++) {
+          await diaries.getRecycleBinDiaries();
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(ready, findsOneWidget);
+    }
+
+    Future<int> changes() async => (await tester.runAsync(
+      () async =>
+          (await db.customSelect('SELECT total_changes() AS n').getSingle())
+              .read<int>('n'),
+    ))!;
+    final text = l10n.month;
+    final row = find.byKey(ValueKey(parent.id));
+    await open(find.text(l10n.dailynotesNavigation.longRecycle), row);
+    final inspect = find.descendant(
+      of: row,
+      matching: find.text(text.impactTitle),
+    );
+    expect(inspect, findsOneWidget);
+    final before = await changes();
+    for (var i = 0; i < 2; i++) {
+      await open(inspect, find.text(text.impactDays));
+      expect(find.text(parent.title), findsOneWidget);
+      for (final label in [
+        text.impactDays,
+        text.impactActiveAppends,
+        text.impactTrashedItems,
+        text.impactHistory,
+      ]) {
+        expect(
+          find.descendant(
+            of: find.widgetWithText(ListTile, label),
+            matching: find.text('1'),
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(find.text(text.impactRecycleTitle), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(inspect.hitTestable(), findsOneWidget);
+    }
+    expect(await changes(), before);
+
+    // Another operation restored the parent after this list was displayed.
+    await tester.runAsync(() async {
+      final hidden = (await diaries.getDiaryByBusinessId(parent.id))!;
+      expect(await repo.restoreTopic(hidden), isTrue);
+    });
+    final restored = await changes();
+    await open(inspect, find.text(text.impactUnknown));
+    expect(find.text(text.impactDays), findsNothing);
+    expect(await changes(), restored);
+  });
+
   testWidgets('DN-028 resolve the exact parent then resume the blocked entry', (
     tester,
   ) async {

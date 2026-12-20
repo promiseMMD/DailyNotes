@@ -10,10 +10,12 @@ class LongRecordImpactPage extends StatefulWidget {
     super.key,
     required this.topic,
     required this.repository,
+    this.fromRecycleBin = false,
   });
 
   final Diary topic;
   final ModNativeMonthRepository repository;
+  final bool fromRecycleBin;
 
   @override
   State<LongRecordImpactPage> createState() => _LongRecordImpactPageState();
@@ -24,7 +26,10 @@ class _LongRecordImpactPageState extends State<LongRecordImpactPage> {
 
   Future<ModTopicImpact> _load() async {
     try {
-      return await widget.repository.readDeletionImpact(widget.topic.id);
+      return await widget.repository.readDeletionImpact(
+        widget.topic.id,
+        expectedTrashedTopic: widget.fromRecycleBin ? widget.topic : null,
+      );
     } catch (error, stack) {
       logger.e(
         'Long record impact check failed',
@@ -80,10 +85,11 @@ class _LongRecordImpactPageState extends State<LongRecordImpactPage> {
                     title: Text(label),
                     trailing: Text('$count'),
                   ),
-              ListTile(
-                title: Text(text.impactRecycleTitle),
-                subtitle: Text(text.impactRecycleHint),
-              ),
+              if (!widget.fromRecycleBin)
+                ListTile(
+                  title: Text(text.impactRecycleTitle),
+                  subtitle: Text(text.impactRecycleHint),
+                ),
               ListTile(
                 title: Text(text.impactPermanentTitle),
                 subtitle: Text(text.impactPermanentHint),

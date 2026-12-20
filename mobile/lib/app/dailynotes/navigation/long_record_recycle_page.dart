@@ -5,6 +5,7 @@ import 'package:moodiary_utils/moodiary_utils.dart';
 import 'package:mui/mui.dart';
 
 import '../../home/long_record_identity.dart';
+import '../../home/long_record_impact_page.dart';
 import '../../home/mod_continuous.dart' show ModDiary;
 import '../../home/mod_month_native.dart';
 import '../../home/mod_month_order.dart' show modValidArchiveDay;
@@ -554,6 +555,18 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
                   key: ValueKey(topic.id),
                   dense: true,
                   title: Text(label(topic)),
+                  subtitle: Text(context.l10n.month.impactTitle),
+                  onTap: _restoring
+                      ? null
+                      : () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => LongRecordImpactPage(
+                              topic: topic,
+                              repository: widget.repository,
+                              fromRecycleBin: true,
+                            ),
+                          ),
+                        ),
                   trailing: TextButton(
                     onPressed: _restoring ? null : () => _restoreTopic(topic),
                     child: Text(text.restore),

@@ -264,9 +264,21 @@ class ModNativeMonthRepository {
       });
 
   /// Counts the local records associated with a topic without changing them.
-  Future<ModTopicImpact> readDeletionImpact(String topicId) =>
+  Future<ModTopicImpact> readDeletionImpact(String topicId, {Diary? expectedTrashedTopic}) =>
       store.db.transaction(() async {
-        final topic = await _topic(topicId);
+        // Only this read-only count may use a recycle-bin snapshot. Never
+        // relax the visible-topic check for loading, editing or restoring.
+        final Diary topic;
+        if (expectedTrashedTopic == null) {
+          topic = await _topic(topicId);
+        } else {
+          final current = await diaries.getDiaryByBusinessId(topicId);
+          if (current == null || current.show || !ModDiary.isTopic(current) ||
+              ModDiary.isChild(current) || current != expectedTrashedTopic) {
+            throw const ModMonthStoreException('topic_not_available');
+          }
+          topic = current;
+        }
         final rows = await store.db.customSelect(
           """
           SELECT b.block_id, b.kind, b.month_key, r.month_key AS revision_month,
