@@ -1,44 +1,51 @@
 // W4 LAN web console. Only simple Tiptap text can be edited.
 // Month aggregates and complex rich text remain read-only for data safety.
+import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
 import 'mod_lan_service.dart';
 
-class ModLanWebPage extends StatefulWidget {
-  const ModLanWebPage({super.key});
-  @override
-  State<ModLanWebPage> createState() => _ModLanWebPageState();
-}
+class ModLanWebPage extends StatelessWidget {
+  const ModLanWebPage({super.key}) : _server = null;
+  @visibleForTesting
+  const ModLanWebPage.forTesting(ModLanServer server, {super.key})
+    : _server = server;
+  final ModLanServer? _server;
+  ModLanServer get service => _server ?? ModLanServer.instance;
 
-class _ModLanWebPageState extends State<ModLanWebPage> {
-  final service = ModLanServer.instance;
-  bool busy = false;
-  String? error;
-
-  Future<void> start() async {
-    if (busy) return;
-    setState(() { busy = true; error = null; });
-    try { await service.start(); }
-    catch (e) { if (mounted) setState(() => error = '启动失败：$e'); }
-    finally { if (mounted) setState(() => busy = false); }
-  }
-
-  Future<void> stop() async {
-    if (busy) return;
-    setState(() { busy = true; error = null; });
-    try { await service.stop(); }
-    catch (e) { if (mounted) setState(() => error = '停止失败：$e'); }
-    finally { if (mounted) setState(() => busy = false); }
+  Future<void> changeRunning(bool enable) async {
+    try {
+      if (enable) {
+        await service.start();
+      } else {
+        await service.stop();
+      }
+    } catch (_) {
+      // The service publishes the failure. Never render platform exceptions.
+    }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('局域网 Web 工作台（W4）')),
     body: AnimatedBuilder(
-      animation: Listenable.merge([service.running, service.pendingPair, service.connections, service.tagChanges]),
+      animation: Listenable.merge([service.phase, service.pendingPair, service.connections, service.tagChanges]),
       builder: (context, _) {
+        final text = context.l10n.dailynotesNavigation;
+        final phase = service.phase.value;
+        final running = phase == ModLanPhase.running;
+        final retry = phase == ModLanPhase.stopFailed;
+        final busy = phase == ModLanPhase.starting || phase == ModLanPhase.stopping;
+        final status = switch (phase) {
+          ModLanPhase.idle => text.lanIdle,
+          ModLanPhase.starting => text.lanStarting,
+          ModLanPhase.running => text.lanActive(count: service.connections.value),
+          ModLanPhase.stopping => text.lanStopping,
+          ModLanPhase.stopped => text.lanStopped,
+          ModLanPhase.startFailed => text.lanStartFailed,
+          ModLanPhase.stopFailed => text.lanStopFailed,
+        };
         final tags = service.noteTagControl;
-        final running = service.isRunning;
         final pending = service.pendingPair.value;
         return ListView(padding: const EdgeInsets.all(16), children: [
           const Card(child: Padding(padding: EdgeInsets.all(14), child: Text(
@@ -48,27 +55,32 @@ class _ModLanWebPageState extends State<ModLanWebPage> {
           Card(child: Column(children: [
             SwitchListTile(
               title: const Text('开启局域网 Web 服务'),
-              subtitle: Text(running ? '已运行：${service.address} · PC 可编辑简单文本日记' : '默认关闭；需同一可信 Wi-Fi'),
-              value: running, onChanged: busy ? null : (v) => v ? start() : stop(),
+              subtitle: Semantics(liveRegion: true, child: Text(status)),
+              value: running,
+              onChanged: busy || retry ? null : changeRunning,
             ),
+            if (running || retry)
+              FilledButton.icon(
+                onPressed: () => changeRunning(false),
+                icon: const Icon(Icons.stop_circle_outlined),
+                label: Text(retry ? text.lanRetryStop : text.lanStop),
+              ),
             if (running) ...[
               ListTile(title: const Text('在电脑浏览器输入'),
                 subtitle: SelectableText(service.address ?? ''),
                 trailing: const Icon(Icons.monitor)),
-              ListTile(title: const Text('已授权会话'),
-                trailing: Text('${service.connections.value}')),
               SwitchListTile(
                 title: const Text('允许这台电脑给笔记加标签'),
                 subtitle: const Text('仅本次配对，可查看未归档笔记标题和文件夹路径，不能读取正文。HTTP 未加密，仅限可信局域网。'),
                 value: tags?.enabled ?? false,
-                onChanged: busy ? null : tags?.change,
+                onChanged: tags?.change,
               ),
               TextButton.icon(onPressed: service.revokeAll,
                 icon: const Icon(Icons.phonelink_erase),
                 label: const Text('撤销全部电脑授权')),
             ],
           ])),
-          if (pending != null) Card(child: Padding(
+          if (running && pending != null) Card(child: Padding(
             padding: const EdgeInsets.all(16), child: Column(
               crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('电脑请求连接', style: context.theme.typography.titleMedium.emphasized.onSurface),
@@ -84,8 +96,6 @@ class _ModLanWebPageState extends State<ModLanWebPage> {
               ],
             ),
           )),
-          if (error != null) Padding(padding: const EdgeInsets.all(10),
-            child: Text(error!, style: context.theme.typography.bodyMedium.error)),
           Padding(padding: const EdgeInsets.all(12), child: Text(
             '隐私提示：HTTP 连接未加密，配对无法阻止局域网流量窃听或篡改。'
             '仅在完全可信的私人 Wi-Fi 使用，不要在公共 Wi-Fi 使用。'

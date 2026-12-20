@@ -983,6 +983,15 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	final TranslationsEn _root; // ignore: unused_field
 
 	// Translations
+	@override String get lanIdle => 'Not started · Use only on trusted private Wi-Fi';
+	@override String get lanStarting => 'Starting LAN service…';
+	@override String lanActive({required Object count}) => 'Running · Authorized sessions: ${count}';
+	@override String get lanStopping => 'Stopping the service and disconnecting computers…';
+	@override String get lanStopped => 'LAN web service stopped';
+	@override String get lanStartFailed => 'Could not start. Check your private Wi-Fi and service status, then try again.';
+	@override String get lanStopFailed => 'Could not confirm that the service stopped. Try stopping it again.';
+	@override String get lanStop => 'Stop service and disconnect';
+	@override String get lanRetryStop => 'Retry stop';
 	@override String get manageDiaryCategories => 'Diary categories';
 	@override String get manageTaskLists => 'Task lists';
 	@override String get manageNoteFolders => 'Note folders';

@@ -1,4 +1,13 @@
 {
+  "lanIdle": "Not started · Use only on trusted private Wi-Fi",
+  "lanStarting": "Starting LAN service…",
+  "lanActive": "Running · Authorized sessions: {count}",
+  "lanStopping": "Stopping the service and disconnecting computers…",
+  "lanStopped": "LAN web service stopped",
+  "lanStartFailed": "Could not start. Check your private Wi-Fi and service status, then try again.",
+  "lanStopFailed": "Could not confirm that the service stopped. Try stopping it again.",
+  "lanStop": "Stop service and disconnect",
+  "lanRetryStop": "Retry stop",
   "manageDiaryCategories": "Diary categories",
   "manageTaskLists": "Task lists",
   "manageNoteFolders": "Note folders",

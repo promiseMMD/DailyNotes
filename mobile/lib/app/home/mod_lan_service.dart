@@ -92,6 +92,8 @@ class ModLanPolicy {
   }
 }
 
+enum ModLanPhase { idle, starting, running, stopping, stopped, startFailed, stopFailed }
+
 /// Runs on the same Flutter engine as DiaryRepository. A native foreground
 /// service retains the process during ordinary lock-screen use; this is NOT
 /// a claim of survival after a system force-stop or engine termination.
@@ -104,6 +106,7 @@ class ModLanServer {
     _server = server;
     _localIp = server.address.address;
     running.value = true;
+    _phase.value = ModLanPhase.running;
     unawaited(_accept(server));
   }
 
@@ -167,6 +170,9 @@ class ModLanServer {
   final int _port;
 
   final ValueNotifier<bool> running = ValueNotifier(false);
+  // This state outlives the route. Revocation begins before close completes.
+  final _phase = ValueNotifier(ModLanPhase.idle);
+  ValueListenable<ModLanPhase> get phase => _phase;
   final ValueNotifier<ModLanPairingRequest?> pendingPair = ValueNotifier(null);
   final ValueNotifier<int> connections = ValueNotifier(0);
   HttpServer? _server;
@@ -179,7 +185,8 @@ class ModLanServer {
   static String get _imageStagingCache =>
       AppFiles.getCachePath('moodiary-v3-lan-stage');
   final Map<String, List<DateTime>> _attempts = {};
-  bool _stopping = false;
+  bool get _stopping => _phase.value == ModLanPhase.stopping;
+  Future<void> Function()? _pendingStop;
   ModLanEventHub _hub = ModLanEventHub();
   StreamSubscription<DiaryEvent>? _diaryEventsSubscription;
   final Map<WebSocket, String> _webSockets = {};
@@ -233,7 +240,22 @@ class ModLanServer {
   }
 
   Future<String> start() async {
+    if (_phase.value == ModLanPhase.starting || _stopping || _pendingStop != null) {
+      throw StateError('LAN service transition pending');
+    }
     if (_server != null) return address!;
+    _phase.value = ModLanPhase.starting;
+    try {
+      return await _start();
+    } catch (_) {
+      if (_phase.value != ModLanPhase.stopFailed) {
+        _phase.value = ModLanPhase.startFailed;
+      }
+      rethrow;
+    }
+  }
+
+  Future<String> _start() async {
     final ip = await _wifiAddress();
     // The user pressed Start in the visible app; background starts are blocked.
     await _serviceChannel.invokeMethod<void>('start');
@@ -251,57 +273,68 @@ class ModLanServer {
       final server = await HttpServer.bind(ip, _port, shared: false);
       _server = server;
       _localIp = ip.address;
-      _stopping = false;
       _hub = ModLanEventHub();
       _diaryEventsSubscription = getIt<DiaryRepository>()
           .diaryEvents.listen(_publishDiaryEvent);
       running.value = true;
+      _phase.value = ModLanPhase.running;
       unawaited(_accept(server));
       return address!;
     } catch (_) {
-      _imageStaging = null;
-      try { await _serviceChannel.invokeMethod<void>('stop'); } catch (_) {}
+      // If binding succeeded but setup failed, also close the bound listener.
+      await _finishStop();
       rethrow;
     }
   }
 
   Future<void> stop() async {
-    if (_stopping) return;
-    _stopping = true;
+    if (_stopping || (_server == null && _pendingStop == null)) return;
+    await _finishStop();
+  }
+
+  Future<void> _finishStop() async {
+    _phase.value = ModLanPhase.stopping;
+    try {
+      _pendingStop ??= _beginStop();
+      await _pendingStop!();
+      _pendingStop = null;
+      _phase.value = ModLanPhase.stopped;
+    } catch (_) {
+      _phase.value = ModLanPhase.stopFailed;
+      rethrow;
+    }
+  }
+
+  // Revoke once, retaining only unfinished cleanup for an explicit retry.
+  Future<void> Function() _beginStop() {
     running.value = false;
-    final server = _server;
+    var server = _server;
     final loopback = server?.address.isLoopback == true;
     _server = null;
     _localIp = null;
     _pairs.clear();
     _closeWebSockets();
     _sessions.clear();
-    final imageStaging = _imageStaging;
+    var imageStaging = _imageStaging;
     _imageStaging = null;
     _attempts.clear();
     connections.value = 0;
     pendingPair.value = null;
-    await _diaryEventsSubscription?.cancel();
-    _diaryEventsSubscription = null;
-    await server?.close(force: true);
-    // In-flight interrupted requests are rejected by the revoked session.
-    // The staging service deletes its pending files; a new start also
-    // removes orphaned bytes left by abrupt process death.
-    if (imageStaging != null) {
+    return () async {
+      await _diaryEventsSubscription?.cancel();
+      _diaryEventsSubscription = null;
+      await server?.close(force: true);
+      server = null;
       try {
-        await imageStaging.close();
+        await imageStaging?.close();
       } on ModLanImagePolicyException {
         // A request is still finishing; its stream owns temporary cleanup.
         // Do not delete a directory while a stream may still write into it.
       }
-    }
-    await _hub.close();
-    if (loopback) {
-      _stopping = false;
-      return;
-    }
-    try { await _serviceChannel.invokeMethod<void>('stop'); } catch (_) {}
-    _stopping = false;
+      imageStaging = null;
+      await _hub.close();
+      if (!loopback) await _serviceChannel.invokeMethod<void>('stop');
+    };
   }
 
   void approve(String id) {
@@ -352,7 +385,11 @@ class ModLanServer {
         }));
       }
     } catch (_) {
-      if (!_stopping && identical(server, _server)) await stop();
+      // Both an interrupted stream and an unexpected end require shutdown.
+    } finally {
+      if (!_stopping && identical(server, _server)) {
+        try { await stop(); } catch (_) { /* Reported through phase. */ }
+      }
     }
   }
 

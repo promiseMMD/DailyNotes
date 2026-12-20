@@ -1,4 +1,13 @@
 {
+  "lanIdle": "未启动 · 仅在可信的私人 Wi-Fi 下开启",
+  "lanStarting": "正在启动局域网服务…",
+  "lanActive": "运行中 · 已授权会话 {count} 个",
+  "lanStopping": "正在停止服务并断开电脑连接…",
+  "lanStopped": "局域网 Web 服务已停止",
+  "lanStartFailed": "启动失败，请检查私人 Wi-Fi 连接和服务状态后重试。",
+  "lanStopFailed": "未能确认服务已停止，请重试停止。",
+  "lanStop": "停止服务并断开连接",
+  "lanRetryStop": "重试停止",
   "manageDiaryCategories": "日记分类",
   "manageTaskLists": "待办清单",
   "manageNoteFolders": "笔记文件夹",

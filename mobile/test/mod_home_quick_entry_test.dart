@@ -694,6 +694,7 @@ void main() {
     await tester.tap(shortcut);
     await tester.pumpAndSettle();
     expect(find.byType(ModLanWebPage), findsOneWidget);
+    expect(find.text(l10n.dailynotesNavigation.lanIdle), findsOneWidget);
     expect(
       tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
       isFalse,

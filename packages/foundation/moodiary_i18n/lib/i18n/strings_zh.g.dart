@@ -2760,6 +2760,33 @@ class Translations$dailynotesNavigation$zh {
 
 	// Translations
 
+	/// zh: '未启动 · 仅在可信的私人 Wi-Fi 下开启'
+	String get lanIdle => '未启动 · 仅在可信的私人 Wi-Fi 下开启';
+
+	/// zh: '正在启动局域网服务…'
+	String get lanStarting => '正在启动局域网服务…';
+
+	/// zh: '运行中 · 已授权会话 {count} 个'
+	String lanActive({required Object count}) => '运行中 · 已授权会话 ${count} 个';
+
+	/// zh: '正在停止服务并断开电脑连接…'
+	String get lanStopping => '正在停止服务并断开电脑连接…';
+
+	/// zh: '局域网 Web 服务已停止'
+	String get lanStopped => '局域网 Web 服务已停止';
+
+	/// zh: '启动失败，请检查私人 Wi-Fi 连接和服务状态后重试。'
+	String get lanStartFailed => '启动失败，请检查私人 Wi-Fi 连接和服务状态后重试。';
+
+	/// zh: '未能确认服务已停止，请重试停止。'
+	String get lanStopFailed => '未能确认服务已停止，请重试停止。';
+
+	/// zh: '停止服务并断开连接'
+	String get lanStop => '停止服务并断开连接';
+
+	/// zh: '重试停止'
+	String get lanRetryStop => '重试停止';
+
 	/// zh: '日记分类'
 	String get manageDiaryCategories => '日记分类';
 
