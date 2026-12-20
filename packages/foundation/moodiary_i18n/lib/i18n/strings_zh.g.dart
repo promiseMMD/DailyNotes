@@ -1884,6 +1884,24 @@ class Translations$dailynotes$zh {
 	/// zh: '保存失败，请重试'
 	String get saveFailed => '保存失败，请重试';
 
+	/// zh: '只读查阅其他笔记'
+	String get browseNoteReferences => '只读查阅其他笔记';
+
+	/// zh: '只读查阅'
+	String get noteReferencesTitle => '只读查阅';
+
+	/// zh: '原稿尚未保存，仍留在编辑器中。这里只显示其他笔记的本机文本。'
+	String get noteReferencesHint => '原稿尚未保存，仍留在编辑器中。这里只显示其他笔记的本机文本。';
+
+	/// zh: '暂无其他可查阅的笔记。'
+	String get noteReferencesEmpty => '暂无其他可查阅的笔记。';
+
+	/// zh: '这篇笔记已不在普通笔记列表中。'
+	String get noteReferenceUnavailable => '这篇笔记已不在普通笔记列表中。';
+
+	/// zh: '返回原稿'
+	String get returnToNoteDraft => '返回原稿';
+
 	/// zh: '这篇新日记还没有写入本机。输入标题或正文后会自动保存。'
 	String get diarySaveEmptyHint => '这篇新日记还没有写入本机。输入标题或正文后会自动保存。';
 

@@ -27,6 +27,7 @@ import '../recovery/emergency_document_exporter.dart';
 import '../recovery/emergency_note_export.dart';
 import 'document_bookmarks.dart';
 import 'note_local_history_page.dart';
+import 'note_reference_browser.dart';
 import 'rich_note_outline.dart';
 
 String _cursorKey(String id) => 'dailynotes.noteCursor.v1.$id';
@@ -117,6 +118,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
   bool _failed = false, _allowPop = false, _leaving = false;
   bool _revisionConflict = false, _folderConflict = false;
   bool _deletedWithDraft = false;
+  bool _browsingReferences = false;
   late bool _editing;
   late final _exporter =
       widget.testEmergencyExporter ?? EmergencyDocumentExporter();
@@ -239,7 +241,8 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
           .join('\n');
 
   Future<void> _save() async {
-    if (_editor == null) return;
+    // A lifecycle change while consulting references must not retry a failed draft.
+    if (_editor == null || _browsingReferences) return;
     if (_pending != null) {
       await _pending;
       if (_revision != _savedRevision && !_failed) await _save();
@@ -310,6 +313,33 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       if (mounted) setState(() {});
     }
     if ((_revision != _savedRevision) && succeeded) await _save();
+  }
+
+  bool get _canBrowseReferences =>
+      _failed &&
+      !_leaving &&
+      !_allowPop &&
+      !_browsingReferences &&
+      _pending == null &&
+      _timer?.isActive != true;
+
+  Future<void> _browseReferences() async {
+    if (!_canBrowseReferences || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _browsingReferences = true;
+    try {
+      FocusScope.of(context).unfocus();
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) =>
+              NoteReferenceBrowser(store: widget.store, draftId: _id),
+        ),
+      );
+    } finally {
+      _browsingReferences = false;
+      if (mounted) setState(() {});
+    }
   }
 
   Future<void> _emergencyExport() async {
@@ -1268,16 +1298,31 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                   children: [
                     if (_failed)
                       Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Row(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Expanded(child: Text(status)),
-                            TextButton(onPressed: _save, child: Text(t.retry)),
-                            IconButton(
-                              key: const ValueKey('note-emergency-export'),
-                              tooltip: t.emergencyExport,
-                              onPressed: _emergencyExport,
-                              icon: const Icon(LucideIcons.download),
+                            Row(
+                              children: [
+                                Expanded(child: Text(status)),
+                                TextButton(
+                                  onPressed: _save,
+                                  child: Text(t.retry),
+                                ),
+                                IconButton(
+                                  key: const ValueKey('note-emergency-export'),
+                                  tooltip: t.emergencyExport,
+                                  onPressed: _emergencyExport,
+                                  icon: const Icon(LucideIcons.download),
+                                ),
+                              ],
+                            ),
+                            TextButton.icon(
+                              onPressed: _canBrowseReferences
+                                  ? _browseReferences
+                                  : null,
+                              icon: const Icon(LucideIcons.bookOpenText, size: 18),
+                              label: Text(t.browseNoteReferences),
                             ),
                           ],
                         ),

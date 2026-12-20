@@ -685,6 +685,12 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get saving => 'Saving…';
 	@override String get savedLocally => 'Saved locally';
 	@override String get saveFailed => 'Could not save. Please retry.';
+	@override String get browseNoteReferences => 'Browse other notes read-only';
+	@override String get noteReferencesTitle => 'Read-only notes';
+	@override String get noteReferencesHint => 'Your unsaved draft is still in the editor. Only local text from other notes is shown here.';
+	@override String get noteReferencesEmpty => 'No other notes are available to read.';
+	@override String get noteReferenceUnavailable => 'This note is no longer in the active notes list.';
+	@override String get returnToNoteDraft => 'Back to draft';
 	@override String get diarySaveEmptyHint => 'This new diary entry is not on this device yet. Enter a title or body to start autosaving.';
 	@override String get diarySaveQueuedHint => 'Your latest changes are in the editor and queued for autosave.';
 	@override String get diarySaveWritingHint => 'Writing or checking the local entry. Your latest changes are not yet confirmed.';

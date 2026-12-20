@@ -7,7 +7,10 @@ import '../data/daily_notes_store.dart';
 import 'appflowy_preview_page.dart';
 import 'batch_move_conflicts_page.dart';
 import 'folder_pinyin_match.dart';
+import 'note_card.dart';
 import 'rich_note_editor_page.dart';
+
+export 'note_card.dart' show DailyNoteCard;
 
 class DailyNotesNotesPage extends StatefulWidget {
   const DailyNotesNotesPage({
@@ -608,19 +611,12 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           if (duplicates.contains(entry.folder.name)) entry.folder.id: entry.path,
     };
     final query = _noteSearchOpen ? _noteSearch.text.trim().toLowerCase() : '';
-    final tagQuery = query.startsWith('#') ? query.substring(1).trim() : query;
-    final checkExcerpt = query.contains(' ');
+    final matches = noteCardMatcher(query, l10n.dailynotes.untitledNote);
     final notes = widget.store.unarchivedNotes.where((n) {
       if (query.isEmpty) return _allNotes || n.folderId == _folderId;
-      return _cardTitle(n, l10n.dailynotes.untitledNote)
-              .toLowerCase()
-              .contains(query) ||
-          n.body.toLowerCase().contains(query) ||
-          (checkExcerpt && _cardExcerpt(n.body).toLowerCase().contains(query)) ||
-          (tagQuery.isNotEmpty &&
-              n.tags.any((tag) => tag.toLowerCase().contains(tagQuery)));
+      return matches(n);
     }).toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    String titleOf(DailyNote n) => _cardTitle(n, l10n.dailynotes.untitledNote);
+    String titleOf(DailyNote n) => noteCardTitle(n, l10n.dailynotes.untitledNote);
     final seenTitles = <String>{};
     final repeated = <String>{};
     if (query.isNotEmpty) {
@@ -842,7 +838,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       );
     }
 
-    String titleOf(DailyNote n) => _cardTitle(n, l10n.dailynotes.untitledNote);
+    String titleOf(DailyNote n) => noteCardTitle(n, l10n.dailynotes.untitledNote);
     final foldersByTitle = <String, Set<String?>>{};
     for (final note in notes) {
       foldersByTitle.putIfAbsent(titleOf(note), () => <String?>{}).add(note.folderId);
@@ -1129,7 +1125,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                 contentPadding: EdgeInsets.zero,
                 title: Text(note == null
                     ? (en ? 'Note unavailable' : '笔记暂不可用')
-                    : _cardTitle(note, t.untitledNote)),
+                    : noteCardTitle(note, t.untitledNote)),
                 subtitle: Text([
                   if (note != null) path ?? t.uncategorized,
                   if (resolved)
@@ -1204,7 +1200,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     if (target == null) return;
     Map<String, Widget?> pickerSubtitles() => _linkSubtitles(
       candidates,
-      (note) => _cardTitle(note, context.l10n.dailynotes.untitledNote),
+      (note) => noteCardTitle(note, context.l10n.dailynotes.untitledNote),
       linked: existing,
     );
     var subtitles = pickerSubtitles();
@@ -1334,7 +1330,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final picked = store.unarchivedNotes
         .where((n) => selected.contains(n.id))
         .toList();
-    String shownTitle(DailyNote note) => _cardTitle(note, t.untitledNote);
+    String shownTitle(DailyNote note) => noteCardTitle(note, t.untitledNote);
     final titles = {for (final note in picked) note.id: shownTitle(note)};
     final subtitles = _linkSubtitles(picked, shownTitle);
     final batchId = resumed?.batchId ?? store.newLinkBatchId();
@@ -1675,7 +1671,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       selectedIds.retainAll(notes.map((note) => note.id));
       subtitles = _linkSubtitles(
         notes,
-        (n) => _cardTitle(n, t.untitledNote),
+        (n) => noteCardTitle(n, t.untitledNote),
         showDetails: true,
       );
     }
@@ -1750,7 +1746,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                           contentPadding: EdgeInsets.zero,
                           value: selectedIds.contains(note.id),
                           controlAffinity: ListTileControlAffinity.leading,
-                          title: Text(_cardTitle(note, t.untitledNote)),
+                          title: Text(noteCardTitle(note, t.untitledNote)),
                           subtitle: subtitles[note.id],
                           onChanged: reading
                               ? null
@@ -1816,7 +1812,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     if (!mounted || currentTopicId != topicId || picked == null || picked.isEmpty) {
       return;
     }
-    String titleOf(DailyNote n) => _cardTitle(n, l10n.untitledNote);
+    String titleOf(DailyNote n) => noteCardTitle(n, l10n.untitledNote);
     final subtitles = _linkSubtitles(picked, titleOf, showDetails: true);
     // Determine collisions across both outcomes before splitting the result.
     final resultSubtitles = _linkSubtitles(picked, titleOf);
@@ -2201,7 +2197,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final topic = widget.store.topics.where((t) => t.id == topicId).firstOrNull;
     if (topic == null) return;
     final t = context.l10n.dailynotes;
-    String titleOf(DailyNote n) => _cardTitle(n, t.untitledNote);
+    String titleOf(DailyNote n) => noteCardTitle(n, t.untitledNote);
     final details = _linkSubtitles([note], titleOf, showDetails: true);
     final confirmed = await showDialog<bool>(
       context: context,
@@ -2280,113 +2276,6 @@ class _SectionTitle extends StatelessWidget {
     text,
     style: context.theme.typography.titleSmall.emphasized.onSurface,
   );
-}
-
-String _cardTitle(DailyNote note, String untitled) =>
-    note.title.trim().isEmpty ? untitled : note.title;
-
-// A phrase visible on a card can span several paragraphs in the document.
-final _cardWhitespace = RegExp(r'\s+');
-String _cardExcerpt(String body) => body.replaceAll(_cardWhitespace, ' ');
-
-class DailyNoteCard extends StatelessWidget {
-  const DailyNoteCard({
-    super.key,
-    required this.note,
-    required this.onTap,
-    this.trailing,
-    this.folderPath,
-  });
-  final DailyNote note;
-  final VoidCallback onTap;
-  final Widget? trailing;
-  final String? folderPath;
-
-  @override
-  Widget build(BuildContext context) {
-    final date = note.updatedAt.toLocal();
-    final time =
-        '${date.month.toString().padLeft(2, '0')}/${date.day.toString().padLeft(2, '0')}';
-    return Card(
-      margin: EdgeInsets.zero,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _cardTitle(note, context.l10n.dailynotes.untitledNote),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.theme.typography.titleSmall.onSurface,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    time,
-                    style: context.theme.typography.labelSmall.onSurfaceVariant,
-                  ),
-                  ?trailing,
-                ],
-              ),
-              if (folderPath case final path?)
-                Text(
-                  path,
-                  style: context.theme.typography.labelSmall.onSurfaceVariant,
-                ),
-              if (note.body.trim().isNotEmpty) ...[
-                const SizedBox(height: 5),
-                Text(
-                  _cardExcerpt(note.body),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.theme.typography.bodyMedium.onSurfaceVariant,
-                ),
-              ],
-              if (note.tags.isNotEmpty) ...[
-                const SizedBox(height: 7),
-                if (note.tags.length <= 2)
-                  Text(
-                    [for (final tag in note.tags.take(2)) '#$tag'].join('  '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.theme.typography.labelSmall.primary,
-                  )
-                else
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          [for (final tag in note.tags.take(2)) '#$tag']
-                              .join('  '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.theme.typography.labelSmall.primary,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '+${note.tags.length - 2}',
-                        maxLines: 1,
-                        softWrap: false,
-                        style: context.theme.typography.labelSmall.primary,
-                      ),
-                    ],
-                  ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class DailyNotesEmptyState extends StatelessWidget {
