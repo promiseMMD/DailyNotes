@@ -877,6 +877,78 @@ void main() {
   }
 
   testWidgets(
+    'DN-106/120 deep search matches full parent path and final pinyin by ID',
+    (tester) async {
+      store.dispose();
+      store = DailyNotesStore(db);
+      await store.open();
+      final branch = <DailyFolder>[];
+      for (final name in ['北线', '现场', '桥梁', '图纸', '归档', '六月', '书籍']) {
+        branch.add(
+          await store.createFolder(name, parentId: branch.lastOrNull?.id),
+        );
+      }
+      final south = await store.createFolder('南线');
+      final archive = await store.createFolder('归档', parentId: south.id);
+      final month = await store.createFolder('六月', parentId: archive.id);
+      final target = await store.createFolder('书籍', parentId: month.id);
+      // A slash inside a single name must not stand in for two ancestors.
+      final literal = await store.createFolder('南线 / 归档');
+      final other = await store.createFolder('六月', parentId: literal.id);
+      await store.createFolder('书籍', parentId: other.id);
+      final note = await store.saveNote(
+        title: '手记',
+        body: '南线原件',
+        folderId: target.id,
+      );
+      await store.saveNote(
+        title: note.title,
+        body: '北线原件',
+        folderId: branch.last.id,
+      );
+      final pending = store.pendingOperationCount;
+      final t = l10n.dailynotes;
+      await openDeepPath(tester, branch);
+      await tester.tap(find.byKey(const ValueKey('folder-path-search-toggle')));
+      await tester.pumpAndSettle();
+      final input = find.byKey(const ValueKey('folder-path-search'));
+      await tester.enterText(input, '归档/六月/shuji');
+      await tester.pumpAndSettle();
+      expect(find.text(t.similarFolders), findsNothing);
+      await tester.enterText(input, '南线/归档 / 六月/SHU JI');
+      await tester.pumpAndSettle();
+      final hit = find.byKey(ValueKey('folder-suggestion-${target.id}'));
+      expect(find.text(t.similarFolders), findsOneWidget);
+      expect(hit.hitTestable(), findsNothing);
+      await tester.tap(find.text(t.similarFolders));
+      await tester.pumpAndSettle();
+      expect(resultKeys(tester, 'folder-suggestion-'), [
+        'folder-suggestion-${target.id}',
+      ]);
+      const path = '南线 / 归档 / 六月 / 书籍';
+      expect(
+        find.descendant(of: hit, matching: find.textContaining(path)),
+        findsOneWidget,
+      );
+      await tester.tap(hit.hitTestable());
+      await tester.pumpAndSettle();
+      final current = find.byKey(ValueKey('current-folder-${target.id}'));
+      expect(
+        find.descendant(of: current, matching: find.text(path)),
+        findsOneWidget,
+      );
+      await tester.tap(current.hitTestable());
+      await tester.pumpAndSettle();
+      final card = tester.widget<DailyNoteCard>(find.byType(DailyNoteCard));
+      expect(card.note.id, note.id);
+      expect(card.note.folderId, target.id);
+      expect(store.pendingOperationCount, pending);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'DN-079 collapsed path search opens and manages the selected leaf itself',
     (tester) async {
       store.dispose();

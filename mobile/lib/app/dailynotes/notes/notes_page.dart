@@ -2692,21 +2692,34 @@ List<_FolderPath> _suggestFolderPaths(
       matches.any((entry) => _exactFolderPath(entry, query, pathQuery))) {
     return const [];
   }
-  final name = query.split('/').last.trim();
+  final parts = query.split('/').map((part) => part.trim()).toList();
+  final name = parts.last;
+  final parentCount = parts.length - 1;
   final input = name.runes.toList();
   if (input.length < 2 || input.length > 40) return const [];
   final limit = input.length >= 6 ? 2 : 1;
   final matchedIds = matches.map((entry) => entry.folder.id).toSet();
   final suggestions = <(int, int, _FolderPath)>[];
   final indexed = _folderPaths(store);
+  // Parents precede children. Follow actual IDs for the literal prefix:
+  // a slash in a single folder name is not a level in the tree.
+  final matchedDepth = <String?, int>{null: 0};
   for (var index = 0; index < indexed.length; index++) {
     final entry = indexed[index];
-    if (matchedIds.contains(entry.folder.id)) continue;
-    if (matchesFullFolderPinyin(entry.folder.name, query)) {
+    final folder = entry.folder;
+    final depth = matchedDepth[folder.parentId];
+    if (depth != null &&
+        depth < parentCount &&
+        folder.name.toLowerCase() == parts[depth]) {
+      matchedDepth[folder.id] = depth + 1;
+    }
+    if (matchedIds.contains(folder.id)) continue;
+    if ((parentCount == 0 || depth == parentCount) &&
+        matchesFullFolderPinyin(folder.name, name)) {
       suggestions.add((0, index, entry));
       continue;
     }
-    final candidate = entry.folder.name.toLowerCase().runes.toList();
+    final candidate = folder.name.toLowerCase().runes.toList();
     if (candidate.length > 40 ||
         (candidate.length - input.length).abs() > limit) {
       continue;
