@@ -3528,6 +3528,109 @@ test('DN-187: failed reopen keeps the draft and conflict visible until a valid p
   assert.deepEqual(writes[1], {title:latest.title,text:'新版本上的修改',revision:latest.revision})
 })
 
+test('DN-187: inspect phone content before discarding a conflicting browser draft', async t => {
+  const original = {id:'a',title:'原题',text:'原文',editable:true,revision:'a'.repeat(64)}
+  const phone = {...original,title:'手机标题',text:'<b>手机原文</b>\n第二段',revision:'b'.repeat(64)}
+  const latest = {...phone,text:'再次修改',revision:'c'.repeat(64)}
+  const reads = [
+    {json:original}, {json:{...phone,id:'b',text:'其他日记'}},
+    {json:phone}, {json:latest}, {json:latest},
+  ]
+  const writes = [], prompts = []
+  const page = await fixture(t, {
+    diaries:[{id:'a',title:original.title,preview:original.text,date:'2027-01-01'}],
+    async handle(route,req,path) {
+      if (path !== '/api/diaries/a') return false
+      if (req.method() === 'GET' && reads.length) await route.fulfill(reads.shift())
+      else if (req.method() === 'PUT') {
+        writes.push(req.postDataJSON())
+        await route.fulfill({status:409,json:{error:'stale_revision'}})
+      } else return false
+      return true
+    },
+  })
+  page.on('dialog',d => { prompts.push(d.message()); return d.accept() })
+  const title = page.locator('#editTitle'), body = page.locator('#editText')
+  const status = page.locator('#editStatus')
+  const view = page.getByRole('button',{name:'查看手机内容（只读）'})
+  const panel = page.getByRole('region',{name:'手机内容（只读）'})
+  await page.locator('[data-diary-id=a]').click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  assert.ok(await view.isHidden())
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await title.fill('电脑标题')
+  await body.fill('电脑草稿')
+  await page.locator('#saveEntry').click()
+  await status.filter({hasText:'编辑冲突'}).waitFor()
+  assert.ok(await view.isVisible(),'inspect without agreeing to discard the local draft')
+  await view.press('Enter')
+  await panel.getByText(/读取失败/).waitFor()
+  assert.doesNotMatch(await panel.innerText(),/其他日记|手机标题/)
+  await panel.getByRole('button',{name:'重试'}).click()
+  await panel.getByText(phone.title,{exact:true}).waitFor()
+  assert.equal(await panel.locator('p').last().textContent(),phone.text)
+  assert.equal(await panel.locator('b,input,textarea,[contenteditable]').count(),0)
+  await body.fill('继续编辑的草稿')
+  await page.getByRole('button',{name:'收起手机内容'}).click()
+  assert.ok(await panel.isHidden())
+  await view.click()
+  await panel.getByText(latest.text,{exact:true}).waitFor()
+  await page.clock.runFor(3000)
+  assert.equal(await title.inputValue(),'电脑标题')
+  assert.equal(await body.inputValue(),'继续编辑的草稿')
+  assert.match(await status.innerText(),/编辑冲突.*未提交草稿/)
+  assert.deepEqual(prompts,[])
+  assert.deepEqual(writes,[{title:'电脑标题',text:'电脑草稿',revision:original.revision}])
+  await page.locator('#reloadConflict').click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  assert.equal(prompts.length,1)
+  assert.match(prompts[0],/放弃.*草稿/)
+  assert.ok(await panel.isHidden() && await view.isHidden())
+  assert.equal(await body.inputValue(),latest.text)
+  assert.equal(reads.length,0)
+  assert.equal(writes.length,1)
+})
+
+test('DN-187: phone inspection expires on a new phone edit and on revocation', async t => {
+  const original = {id:'a',title:'日记',text:'原文',editable:true,revision:'a'.repeat(64)}
+  const phone = {...original,text:'旧手机快照',revision:'b'.repeat(64)}
+  const latest = {...phone,text:'新手机快照',revision:'c'.repeat(64)}
+  let socket, reads = 0
+  const page = await fixture(t,{
+    diaries:[{id:'a',title:original.title,preview:original.text,date:'2027-01-01'}],
+    onSocket: ws => { socket = ws },
+    async handle(route,req,path) {
+      if (path !== '/api/diaries/a' || req.method() !== 'GET') return false
+      reads++
+      await route.fulfill({json:reads === 1 ? original : reads <= 3 ? phone : latest})
+      return true
+    },
+  })
+  await page.locator('[data-diary-id=a]').click()
+  await page.locator('#editStatus').filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await page.locator('#editText').fill('我的草稿')
+  const view = page.getByRole('button',{name:'查看手机内容（只读）'})
+  const snapshot = page.locator('#phoneSnapshot')
+  for (const [sequence,record] of [[1,phone],[2,latest]]) {
+    const refresh = page.waitForResponse('**/api/diaries/a')
+    socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence,id:'a',kind:'updated'}))
+    await (await refresh).finished()
+    await view.waitFor()
+    assert.equal(await snapshot.textContent(),'')
+    await view.click()
+    await snapshot.getByText(record.text,{exact:true}).waitFor()
+    assert.equal(await page.locator('#editText').inputValue(),'我的草稿')
+  }
+  await socket.close({code:1008,reason:'session revoked'})
+  await page.locator('#pair').waitFor()
+  assert.equal(await snapshot.textContent(),'')
+  assert.equal(await page.locator('#editText').inputValue(),'我的草稿')
+  assert.equal(reads,5)
+})
+
 test('DN-187: a conflicted draft can reopen its phone version beyond the latest 200', async t => {
   const original = {id:'a',title:'同名',text:'旧原文',editable:true,revision:'a'.repeat(64)}
   const latest = {...original,title:'手机标题',text:'手机新正文',revision:'b'.repeat(64)}

@@ -953,14 +953,22 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <div id="lengthWarning" role="alert"></div>
 <div><button id="newEntry">新建</button><button id="saveEntry">保存到手机</button>
 <button type="button" id="retryPreview" hidden>重试读取当前日记</button>
+<button type="button" id="viewPhone" aria-expanded="false" aria-controls="phonePreview" hidden>查看手机内容（只读）</button>
 <button type="button" id="reloadConflict" hidden>重新读取手机版本</button>
-<span id="editStatus" class="notice" role="status">新建或选择普通日记编辑</span></div></section>
+<span id="editStatus" class="notice" role="status">新建或选择普通日记编辑</span></div>
+<section id="phonePreview" aria-labelledby="phoneHeading" hidden>
+<h3 id="phoneHeading">手机内容（只读）</h3>
+<div id="phoneState" role="status"></div>
+<button type="button" id="retryPhone" hidden>重试</button>
+<div id="phoneSnapshot" tabindex="0"></div>
+</section></section>
 <div id="records"></div></div><p class="notice">W4：简单无格式文本可安全新建和编辑；含图片、格式或其它节点的旧日记保持只读。完整 Tiptap 与图片上传尚未开放。</p></section>
 <p class="notice">仅在可信私人局域网使用。HTTP 无传输加密，不能防止同网段流量窃听或篡改。</p></main>
 <script src="/app.js" defer></script></body></html>''';
 
 const _css = '''*{box-sizing:border-box}body{margin:0;background:#f6f7f8;color:#1b2734;font:16px system-ui,-apple-system,sans-serif}main{max-width:1000px;margin:4vh auto;padding:24px}header{display:flex;gap:24px;align-items:center;justify-content:space-between}h1{margin:0}section{background:white;border:1px solid #e2e7eb;border-radius:16px;padding:22px;margin:18px 0}button{border:1px solid #ccd5db;background:white;border-radius:10px;padding:12px 18px;font:inherit;cursor:pointer;margin:4px}button:hover{background:#edf5ff}.notice,small{color:#63727d;font-size:13px}.entry{padding:16px;border-bottom:1px solid #eee}.entry strong{display:block;margin-bottom:5px}.entry p{white-space:pre-wrap;word-break:break-word;color:#3c4b58}.entry time{color:#7a8893;font-size:12px}nav{margin:10px 0}#pairState{white-space:pre-wrap}label{display:block;margin:10px 0}input,textarea{display:block;width:100%;padding:10px;margin-top:5px;border:1px solid #ccd5db;border-radius:8px;font:inherit}#editZone[hidden]{display:none}button:disabled{opacity:.5;cursor:not-allowed}
 .entry [role=group]{border-inline-start:2px solid #ccd5db;padding-inline-start:12px}
+#phoneSnapshot{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}
 .entry time:not([hidden]) + .preview-day{display:none}
 #workspace:not(:has(#records button[aria-current=true]:not([inert]))) #locateDiary{display:none}
 button.entry{display:block;width:100%;margin:0;border-width:0 0 1px;border-radius:0;text-align:start;color:inherit;overflow-wrap:anywhere}
@@ -1030,10 +1038,56 @@ const conflictNotice='编辑冲突：自动保存已暂停。当前显示的是�
 let editorReadOnly=false, draftSerial=0, bindingSerial=0, openSerial=0, autoSaveTimer=null;
 const editorZone=q('editZone'),editStatus=q('editStatus');
 const reloadConflict=q('reloadConflict');
+const viewPhone=q('viewPhone'),phonePreview=q('phonePreview'),phoneSnapshot=q('phoneSnapshot');
+let phoneRead=null;
+function closePhonePreview(){
+ if(phonePreview.hidden)return;
+ phoneRead?.abort();
+ phoneRead=null;
+ phonePreview.hidden=true;
+ viewPhone.setAttribute('aria-expanded','false');
+ viewPhone.textContent='查看手机内容（只读）';
+ clear(phoneSnapshot);
+}
+// Inspect the phone without binding its revision or accepting a draft discard.
+async function inspectPhone(){
+ if(!authorized || currentView!=='diaries' || viewPhone.hidden || viewPhone.disabled || phoneRead)return;
+ const id=openedId, controller=new AbortController();
+ phoneRead=controller;
+ viewPhone.setAttribute('aria-expanded','true');
+ viewPhone.textContent='收起手机内容';
+ phonePreview.hidden=false;
+ if(document.activeElement===q('retryPhone'))viewPhone.focus();
+ q('retryPhone').hidden=true;
+ q('phoneState').textContent='正在读取手机内容…';
+ const deadline=setTimeout(()=>controller.abort(),30000);
+ try{
+  const d=await api('/api/diaries/'+encodeURIComponent(id),{signal:controller.signal});
+  if(phoneRead!==controller)return;
+  if(!validDiary(d,id))throw Error('invalid_diary');
+  if(!d.editable){lockReadOnlyDraft('此日记在简易编辑器中已变为只读');return}
+  q('phoneState').textContent='本次从手机读取的内容，上方草稿未替换。';
+  paragraph(d.title||'（无标题）',phoneSnapshot,'h4');
+  paragraph(d.text||'（正文为空）',phoneSnapshot);
+ }catch(e){
+  if(phoneRead!==controller)return;
+  if(missingDiary(e)){stopUnavailableEntry('手机端原日记不可用');return}
+  if(e.status===401 || e.status===403){resetListSession();return}
+  q('phoneState').textContent='手机内容读取失败，未替换草稿。';
+  q('retryPhone').hidden=false;
+ }finally{
+  clearTimeout(deadline);
+  if(phoneRead===controller)phoneRead=null;
+ }
+}
+viewPhone.addEventListener('click',()=>phonePreview.hidden?inspectPhone():closePhonePreview());
+q('retryPhone').addEventListener('click',inspectPhone);
 let editTitle=q('editTitle'),editText=q('editText');
 function updateEditor(text){
  // The current diary can leave the latest 200. A pending create has no bound ID.
  reloadConflict.hidden=!revisionConflict || !openedId || editorReadOnly;
+ viewPhone.hidden=reloadConflict.hidden || writeBusy;
+ if(viewPhone.hidden)closePhonePreview();
  if(editStatus.textContent!==text)editStatus.textContent=text;
 }
 const uuidPattern='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx';
@@ -1128,6 +1182,8 @@ q('locateDiary').addEventListener('click',()=>{
 let entryRead=null;
 function markEntryRead(){
  reloadConflict.disabled=!!entryRead && entryRead.id===openedId && !entryRead.failed;
+ viewPhone.disabled=!!entryRead && !entryRead.failed;
+ if(viewPhone.disabled)closePhonePreview();
  const previous=records.querySelector('[data-read-state]');
  if(previous){
   previous.parentElement.removeAttribute('aria-busy');
@@ -1482,6 +1538,7 @@ async function saveEntry(manual=false){
  }finally{
   clearTimeout(deadline);
   writeBusy=false;q('saveEntry').disabled=editorReadOnly;
+  viewPhone.hidden=reloadConflict.hidden;
   // A queued event may be our own write or a later phone edit, even with no new draft.
   const ws=updateDuringSave;updateDuringSave=null;
   if(ws && ws===socket && !editorReadOnly)checkLiveUpdate(ws);
@@ -1554,6 +1611,7 @@ function resetListSession(){
  q('pairState').textContent='请重新连接手机';
 }
 function closeConnection(){
+  closePhonePreview();
   clearTimeout(autoSaveTimer);
   if(socket){const s=socket;socket=null;s.onclose=null;s.close()}
   clearInterval(heartbeat);clearTimeout(reconnectTimer);
@@ -1649,6 +1707,7 @@ function connectEvents(resumeGeneration=null){
     show(currentView,true);
    }
   }else if(payload.type==='reset'){
+   closePhonePreview();
    if(writeBusy && openedId && !editorReadOnly){
      // A reset can include our own PUT. Compare against the acknowledged revision.
      updateDuringSave=ws;
@@ -1662,6 +1721,7 @@ function connectEvents(resumeGeneration=null){
    }else if(editorReadOnly)refreshReadOnlyDiary(ws);else checkLiveUpdate(ws);
    epoch=payload.epoch;cursor=Math.max(cursor,Number(payload.sequence)||0);scheduleRefresh();
   }else if(payload.type==='invalidate'){
+   if(payload.id===openedId)closePhonePreview();
    if(payload.epoch!==epoch){epoch=payload.epoch;cursor=0;scheduleRefresh()}
    cursor=Math.max(cursor,Number(payload.sequence)||0);
    scheduleRefresh();
@@ -1699,6 +1759,7 @@ function connectEvents(resumeGeneration=null){
  ws.onclose=async event=>{
   clearInterval(heartbeat);
   if(socket!==ws)return;
+  closePhonePreview();
   socket=null;
   if(event.code===1008 && event.reason==='session revoked'){resetListSession();return}
   const cycle=pageCycle;
@@ -1907,6 +1968,7 @@ function focusDiaryRefresh(){
 async function show(which,automatic=false){
  if(!authorized)return;
  if(which!==currentView){
+  closePhonePreview();
   toggleAppendTime.hidden=true;
   // Only a pending user selection needs cancellation. Live refreshes of the
   // bound diary already check the socket, record ID and binding before applying.
