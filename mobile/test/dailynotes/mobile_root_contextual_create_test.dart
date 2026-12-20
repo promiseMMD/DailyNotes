@@ -137,6 +137,36 @@ class _PausedUnlinkStore extends DailyNotesStore {
   }
 }
 
+class _CategoryReadProbe extends DiaryRepository {
+  _CategoryReadProbe(super.database);
+
+  var unavailable = true;
+  final reads = <String>[];
+
+  @override
+  Future<List<Diary>> getDiaryByCategory({
+    String? categoryId,
+    bool uncategorized = false,
+    int? offset,
+    int? limit,
+    DiarySort sort = .timeDesc,
+    bool? archived,
+  }) {
+    if (archived == false && categoryId != null && offset == 0) {
+      reads.add(categoryId);
+      if (unavailable) throw StateError('synthetic category read failure');
+    }
+    return super.getDiaryByCategory(
+      categoryId: categoryId,
+      uncategorized: uncategorized,
+      offset: offset,
+      limit: limit,
+      sort: sort,
+      archived: archived,
+    );
+  }
+}
+
 class _FailOneDiaryDeletion extends DiaryRepository {
   _FailOneDiaryDeletion(super.database);
 
@@ -4747,6 +4777,96 @@ void main() {
   );
 
   for (final mode in [ViewModeType.timeline, ViewModeType.feed]) {
+    testWidgets(
+      'DN-003 retry the ordinary home list beside long records in ${mode.name}',
+      (tester) async {
+        final source = _CategoryReadProbe(database);
+        await getIt.unregister<DiaryRepository>();
+        getIt.registerSingleton<DiaryRepository>(source);
+        final category = Category.create(categoryName: '田野');
+        final doc = af.Document(
+          root: af.pageNode(children: [af.paragraphNode(text: '河边观察')]),
+        );
+        final entry = Diary.empty(type: DiaryType.tiptap).copyWith(
+          title: '观察日记',
+          categoryId: category.id,
+          content: DailyNotesDocumentEnvelope.encode(doc),
+        );
+        doc.dispose();
+        final other = Diary.empty(type: DiaryType.tiptap).copyWith(
+          title: '未分类日记',
+          content: entry.content,
+        );
+        final topic = Diary.empty(type: DiaryType.tiptap).copyWith(
+          title: '采样进度',
+          tags: [longRecordTopicTag],
+        );
+        await tester.runAsync(() async {
+          await getIt<CategoryRepository>().insertACategory(category);
+          await source.insertDiaries([entry, other, topic], index: .skip);
+        });
+        MoodiaryKVs.homeViewMode.set(mode.number);
+        await mount(tester, size: const Size(360, 800));
+        Future<void> waitFor(Finder target) async {
+          for (var i = 0; i < 60 && target.evaluate().isEmpty; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 15)),
+            );
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          expect(target, findsOneWidget);
+          await tester.pumpAndSettle();
+        }
+
+        final preview = find.byKey(ValueKey('long-record-${topic.id}-home'));
+        final row = find.byKey(ValueKey(entry.id));
+        final filter = find.byTooltip(l10n.dailynotesNavigation.categoryFilter);
+        await waitFor(preview);
+        await waitFor(row);
+        await tester.tap(filter);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(category.categoryName).last);
+        await waitFor(find.text(l10n.common.loadFailed));
+        expect(row, findsNothing);
+        expect(find.text(l10n.diary.tabViewEmpty), findsNothing);
+        expect(preview, findsOneWidget);
+        expect(find.byTooltip(l10n.month.append), findsOneWidget);
+        expect(source.reads, [category.id]);
+        final retry = find.widgetWithText(TextButton, l10n.common.retry);
+        expect(retry.hitTestable(), findsOneWidget);
+        source.unavailable = false;
+        await tester.tap(retry);
+        await waitFor(row);
+        expect(source.reads, [category.id, category.id]);
+        expect(find.byKey(ValueKey(other.id)), findsNothing);
+        expect(find.text(l10n.common.loadFailed), findsNothing);
+        await tester.tap(
+          find.descendant(
+            of: row,
+            matching: find.textContaining(entry.title, findRichText: true),
+          ),
+        );
+        await waitFor(find.byType(RichDiaryPage));
+        expect(
+          tester.widget<RichDiaryPage>(find.byType(RichDiaryPage)).diary?.id,
+          entry.id,
+        );
+        await tester.binding.handlePopRoute();
+        await waitFor(row);
+        expect(preview, findsOneWidget);
+        expect(find.byKey(ValueKey(other.id)), findsNothing);
+        expect(
+          find.descendant(
+            of: filter,
+            matching: find.text(category.categoryName),
+          ),
+          findsOneWidget,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+
     testWidgets(
       'DN-005 home category filters ordinary diaries only in ${mode.name}',
       (tester) async {

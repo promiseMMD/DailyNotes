@@ -7,6 +7,7 @@ import 'package:moodiary_diary/src/application/diary_selection.dart';
 import 'package:moodiary_diary/src/application/timeline_controller.dart';
 import 'package:moodiary_diary/src/application/timeline_group.dart';
 import 'package:moodiary_diary/src/presentation/widget/diary_layout_viewport.dart';
+import 'package:moodiary_diary/src/presentation/widget/diary_list_failure.dart';
 import 'package:moodiary_diary/src/presentation/widget/diary_nav.dart';
 import 'package:moodiary_diary/src/presentation/widget/diary_tile_frame.dart';
 import 'package:moodiary_diary/src/presentation/widget/timeline_tile.dart';
@@ -40,6 +41,7 @@ class DiaryTimelineView extends ConsumerWidget {
     final selecting = selection.isNotEmpty;
 
     return diaryAsync.buildLoading(
+      error: (_) => DiaryListFailure(provider: provider),
       data: (diaries) {
         return ListenableBuilder(
           listenable: .merge([
