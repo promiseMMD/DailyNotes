@@ -1171,6 +1171,94 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'DN-154 retry local open before switching tabs and creating a dated task',
+    (tester) async {
+      final seed = DailyNotesStore(database);
+      await seed.open();
+      final note = await seed.saveNote(title: '已有笔记', body: '保留原记录');
+      final pending = seed.pendingOperationCount;
+      seed.dispose();
+      // Fail only the local store's open transaction on this in-memory DB.
+      await database.customStatement(
+        'CREATE TEMP TRIGGER unavailable_store BEFORE INSERT ON dn_metadata '
+        "WHEN NEW.key = 'schema_version' BEGIN SELECT RAISE(ABORT, 'busy'); END",
+      );
+      await mount(tester);
+      final t = l10n.dailynotes;
+      final retry = find.widgetWithText(TextButton, t.retry);
+      expect(find.text(t.storeOpenFailed), findsOneWidget);
+      expect(find.byType(MNavBar), findsNothing);
+      expect(retry.hitTestable(), findsOneWidget);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(find.text(t.storeOpenFailed), findsOneWidget);
+      expect(find.byType(MNavBar), findsNothing);
+      expect(retry.hitTestable(), findsOneWidget);
+
+      await database.customStatement('DROP TRIGGER unavailable_store');
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(find.text(t.storeOpenFailed), findsNothing);
+      expect(
+        navItem(find.byTooltip(l10n.app.homePageAddDiaryButton)),
+        findsOneWidget,
+      );
+      await tapTab(tester, t.todosTitle, 1);
+      final now = DateTime.now();
+      final day = now.day == 15 ? 14 : 15;
+      final selected = DateTime(now.year, now.month, day);
+      final chooser = find.byTooltip(t.chooseDate);
+      await tester.tap(chooser);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(CalendarDatePicker),
+          matching: find.text(day.toString()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(chooser);
+      await tester.pumpAndSettle();
+      await tapTab(tester, t.notesTitle, 2);
+      expect(find.text(note.title), findsOneWidget);
+      expect(navItem(find.byTooltip(t.create)), findsOneWidget);
+      await tapTab(tester, t.todosTitle, 1);
+      await tapAction(tester, t.addTask);
+      final editor = find.byType(DailyNotesTodoEditorPage);
+      final page = tester.widget<DailyNotesTodoEditorPage>(editor);
+      expect(page.task, isNull);
+      expect(page.initialDueDate, selected);
+      expect(page.store.pendingOperationCount, pending);
+      const title = '恢复后新建待办';
+      await tester.enterText(
+        find.descendant(of: editor, matching: find.byType(TextField)).first,
+        title,
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.widgetWithText(TextButton, t.save),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(editor, findsNothing);
+      expect(tester.widget<MNavBar>(find.byType(MNavBar)).selectedIndex, 1);
+      final saved = page.store.tasks.single;
+      expect(saved.title, title);
+      expect(taskCalendarDay(saved.dueAt!), selected);
+      expect(page.store.notes.single.id, note.id);
+      expect(page.store.pendingOperationCount, pending + 1);
+      await tester.tap(find.text(title).hitTestable());
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<DailyNotesTodoEditorPage>(editor).task?.id,
+        saved.id,
+      );
+      await backToTab(tester, 1, t.addTask);
+    },
+  );
+
   testWidgets('bottom todo action opens a new task for the selected day', (
     tester,
   ) async {

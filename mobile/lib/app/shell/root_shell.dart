@@ -65,13 +65,19 @@ class _MobileRootShellState extends ConsumerState<MobileRootShell> {
 
   final _notesKey = GlobalKey<DailyNotesNotesPageState>();
   final _todosKey = GlobalKey<DailyNotesTodosPageState>();
-  late Future<DailyNotesStore> _storeFuture;
+  late Future<DailyNotesStore?> _storeFuture;
   DailyNotesStore? _store;
   List<Widget>? _pages;
 
-  Future<DailyNotesStore> _openStore() async {
+  Future<DailyNotesStore?> _openStore() async {
     final store = DailyNotesStore(getIt<MoodiaryDatabase>());
-    await store.open();
+    try {
+      await store.open();
+    } catch (_) {
+      store.dispose();
+      // A retry may fail before FutureBuilder subscribes on the next frame.
+      return null;
+    }
     if (mounted) {
       _store = store;
       ModLanServer.instance.attachNoteStore(store);
@@ -136,24 +142,41 @@ class _MobileRootShellState extends ConsumerState<MobileRootShell> {
     final style = ref.watch(dailyNotesStyleProvider);
     final selecting = ref.watch(diarySelectionProvider).isNotEmpty;
     final drawerUsable = _tab == .diary && !selecting;
-    return FutureBuilder<DailyNotesStore>(
-      future: _storeFuture,
+    final attempt = _storeFuture;
+    return FutureBuilder<DailyNotesStore?>(
+      future: attempt,
       builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Scaffold(
-            appBar: AppBar(title: const Text('DailyNotes')),
-            body: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(context.l10n.dailynotes.storeOpenFailed),
-              ),
-            ),
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
           );
         }
         final store = snapshot.data;
         if (store == null) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
+          return Scaffold(
+            appBar: AppBar(title: const Text('DailyNotes')),
+            body: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: .min,
+                  children: [
+                    Text(context.l10n.dailynotes.storeOpenFailed),
+                    TextButton(
+                      onPressed: () {
+                        // Accept only one tap for this failed attempt.
+                        if (!identical(attempt, _storeFuture)) return;
+                        final retry = _openStore();
+                        setState(() {
+                          _storeFuture = retry;
+                        });
+                      },
+                      child: Text(context.l10n.dailynotes.retry),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           );
         }
         return Scaffold(
