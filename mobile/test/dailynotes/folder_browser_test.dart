@@ -7,6 +7,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_category_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
@@ -31,7 +32,11 @@ void main() {
     await db.close();
   });
 
-  Future<void> mountNotes(WidgetTester tester, {DailyNotesStore? source}) async {
+  Future<void> mountNotes(
+    WidgetTester tester, {
+    DailyNotesStore? source,
+    bool viaCategories = false,
+  }) async {
     tester.view.physicalSize = const Size(430, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -46,7 +51,9 @@ void main() {
           ],
           builder: (context, child) =>
               MaterialUiCompatibilityBridge(child: child!),
-          home: DailyNotesNotesPage(store: source ?? store),
+          home: viaCategories
+              ? DailyNotesCategoryPage(store: source ?? store)
+              : DailyNotesNotesPage(store: source ?? store),
         ),
       ),
     );
@@ -521,6 +528,72 @@ void main() {
     expect(store.pendingOperationCount, pending);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final viaCategories in [false, true]) {
+    testWidgets(
+      'folder search is reachable after scrolling (categories=$viaCategories)',
+      (tester) async {
+        late DailyFolder target, child;
+        late DailyNote note;
+        await tester.runAsync(() async {
+          final work = await store.createFolder('工作');
+          final home = await store.createFolder('家庭');
+          target = await store.createFolder('资料', parentId: work.id);
+          child = await store.createFolder('项目', parentId: target.id);
+          final other = await store.createFolder('资料', parentId: home.id);
+          note = await store.saveNote(
+            title: '清单',
+            body: '甲',
+            folderId: target.id,
+          );
+          await store.saveNote(title: '清单', body: '乙', folderId: other.id);
+          for (var i = 0; i < 32; i++) {
+            await store.createFolder('目录$i');
+          }
+        });
+        final pending = store.pendingOperationCount;
+        await mountNotes(tester, viaCategories: viaCategories);
+        final labels = l10n.dailynotes;
+        await tester.tap(
+          viaCategories
+              ? find.text(l10n.dailynotesNavigation.manageNoteFolders)
+              : find.byTooltip(labels.folderTree),
+        );
+        await tester.pumpAndSettle();
+        final list = find.byType(ListView);
+        await tester.drag(list, const Offset(0, -650));
+        await tester.pumpAndSettle();
+        final scroll = find.descendant(
+          of: list,
+          matching: find.byType(Scrollable),
+        );
+        expect(
+          tester.state<ScrollableState>(scroll.first).position.pixels,
+          greaterThan(400),
+        );
+        expect(find.byType(TextField), findsNothing);
+        await tester.tap(find.byTooltip(labels.searchFolders));
+        await tester.pumpAndSettle();
+        final input = find.byType(TextField).hitTestable();
+        expect(input, findsOneWidget);
+        await tester.enterText(input, '资料');
+        await tester.pumpAndSettle();
+        expect(find.text('${labels.folderTree} / 家庭 / 资料'), findsOneWidget);
+        await tester.tap(
+          find.text('${labels.folderTree} / 工作 / 资料').hitTestable(),
+        );
+        await tester.pumpAndSettle();
+        if (viaCategories) {
+          expect(find.byKey(ValueKey(child.id)).hitTestable(), findsOneWidget);
+        } else {
+          final card = tester.widget<DailyNoteCard>(find.byType(DailyNoteCard));
+          expect(card.note.id, note.id);
+        }
+        expect(store.pendingOperationCount, pending);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 
   testWidgets('folder search spans the tree and displays complete paths', (
     tester,

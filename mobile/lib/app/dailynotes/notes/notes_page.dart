@@ -2430,13 +2430,25 @@ class _FolderSuggestions extends StatelessWidget {
 
 class _FolderBrowserState extends State<_FolderBrowser> {
   final _search = TextEditingController();
+  final _folderScroll = ScrollController();
   bool _searchOpen = false;
   String? _branchId;
 
   @override
   void dispose() {
     _search.dispose();
+    _folderScroll.dispose();
     super.dispose();
+  }
+
+  void _toggleSearch() {
+    if (!_searchOpen && _folderScroll.hasClients) {
+      _folderScroll.jumpTo(0);
+    }
+    setState(() {
+      _searchOpen = !_searchOpen;
+      if (!_searchOpen) _search.clear();
+    });
   }
 
   List<DailyFolder> _branchPath() => _folderBranchPath(widget.store, _branchId);
@@ -2624,10 +2636,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
         title: Text(context.l10n.dailynotes.folderTree),
         actions: [
           IconButton(
-            onPressed: () => setState(() {
-              _searchOpen = !_searchOpen;
-              if (!_searchOpen) _search.clear();
-            }),
+            onPressed: _toggleSearch,
             tooltip: context.l10n.dailynotes.searchFolders,
             icon: Icon(_searchOpen ? LucideIcons.x : LucideIcons.search),
           ),
@@ -2659,6 +2668,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
             userAliases: widget.userFolderAliases,
           );
           return ListView(
+            controller: _folderScroll,
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
             children: [
               if (branchId != null && query.isEmpty) _breadcrumbs(branchPath),
