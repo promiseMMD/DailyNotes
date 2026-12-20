@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moodiary_components/moodiary_components.dart'
+    show lightCodeTheme;
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
@@ -90,6 +92,47 @@ void _checkDocument(af.Document document) {
   expect(nodes.last.type, af.ParagraphBlockKeys.type);
 }
 
+Finder _languageButton(WidgetTester tester) {
+  final code = _canvas(tester).editor.document.root.children[1];
+  return find.byKey(ValueKey('code-language-${code.id}'));
+}
+
+void _expectHighlightedCode(WidgetTester tester) {
+  final code = _canvas(tester).editor.document.root.children[1];
+  final rendered = tester
+      .widgetList<RichText>(
+        find.descendant(
+          of: find.byKey(code.key),
+          matching: find.byType(RichText),
+        ),
+      )
+      .singleWhere((text) => text.text.toPlainText() == 'print("你好😀")');
+  final colors = <Color?>{};
+  rendered.text.visitChildren((span) {
+    colors.add(span.style?.color);
+    return true;
+  });
+  expect(colors, contains(lightCodeTheme['string']!.color));
+}
+
+Future<void> _choosePython(WidgetTester tester) async {
+  final button = _languageButton(tester);
+  expect(button, findsOneWidget);
+  await tester.ensureVisible(button);
+  await tester.tap(button);
+  await tester.pumpAndSettle();
+  final search = find.byKey(const ValueKey('code-language-search'));
+  await tester.enterText(search, 'pYtHon');
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('code-language-option-python')));
+  await tester.pumpAndSettle();
+  expect(search, findsNothing);
+  expect(find.text('Python'), findsOneWidget);
+  _expectHighlightedCode(tester);
+  await tester.pump(const Duration(milliseconds: 800));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUpAll(() async {
     await setupPluralResolvers();
@@ -121,11 +164,16 @@ void main() {
     await tester.pumpWidget(_app(RichNoteEditorPage(store: store, note: note)));
     await tester.pumpAndSettle();
     await _insertCode(tester);
+    await _choosePython(tester);
     final saved = store.notes.single;
     final reopened = af.Document.fromJson(
       jsonDecode(saved.documentJson!) as Map<String, dynamic>,
     );
     _checkDocument(reopened);
+    expect(
+      reopened.root.children[1].attributes[DocumentCodeKeys.language],
+      'python',
+    );
     reopened.dispose();
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(
@@ -133,6 +181,36 @@ void main() {
     );
     await tester.pumpAndSettle();
     _checkDocument(_canvas(tester).editor.document);
+    expect(_languageButton(tester), findsNothing);
+    expect(find.text('Python'), findsOneWidget);
+    _expectHighlightedCode(tester);
+
+    // Unlocking the same record allows the user to return to plain text.
+    await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+    await tester.pumpAndSettle();
+    final button = _languageButton(tester);
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    final python = find.byKey(const ValueKey('code-language-option-python'));
+    expect(tester.widget<ListTile>(python).selected, isTrue);
+    await tester.tap(
+      find.byKey(const ValueKey('code-language-option-plaintext')),
+    );
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pumpAndSettle();
+    final updated = store.notes.single;
+    expect(updated.id, note.id);
+    final plain = af.Document.fromJson(
+      jsonDecode(updated.documentJson!) as Map<String, dynamic>,
+    );
+    _checkDocument(plain);
+    expect(
+      plain.root.children[1].attributes[DocumentCodeKeys.language],
+      isNull,
+    );
+    plain.dispose();
   });
 
   testWidgets('diary autosaves an inserted code block and reopens it', (
@@ -165,9 +243,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     await _insertCode(tester);
+    await _choosePython(tester);
     final saved = (await repository.getDiaryByBusinessId(diary.id))!;
     final reopened = DailyNotesDocumentEnvelope.decode(saved.content);
     _checkDocument(reopened);
+    expect(
+      reopened.root.children[1].attributes[DocumentCodeKeys.language],
+      'python',
+    );
     reopened.dispose();
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(
@@ -175,6 +258,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     _checkDocument(_canvas(tester).editor.document);
+    expect(_languageButton(tester), findsNothing);
+    expect(find.text('Python'), findsOneWidget);
+    _expectHighlightedCode(tester);
   });
 
   testWidgets('long record persists inserted code only on explicit save', (
@@ -244,6 +330,7 @@ void main() {
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     await _insertCode(tester);
+    await _choosePython(tester);
     expect(
       (await repository.load(topic.id, '2026-11')).blocks.single.revisionId,
       block.revisionId,
@@ -254,6 +341,10 @@ void main() {
     expect(saved.revisionId, isNot(block.revisionId));
     final reopened = DailyNotesDocumentEnvelope.decode(saved.tiptapJson);
     _checkDocument(reopened);
+    expect(
+      reopened.root.children[1].attributes[DocumentCodeKeys.language],
+      'python',
+    );
     reopened.dispose();
   });
 }

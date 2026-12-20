@@ -1,9 +1,12 @@
 import 'dart:async';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
+import 'package:moodiary_components/moodiary_components.dart'
+    show TextSpanRenderer, codeHighlighter, darkCodeTheme, lightCodeTheme;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
+import 'document_code_language.dart';
 import 'document_code_model.dart';
 import 'document_text_safety.dart';
 
@@ -56,6 +59,148 @@ class _DocumentCodeWidgetState extends State<_DocumentCodeWidget>
   @override
   af.Node get node => widget.node;
 
+  bool _choosingLanguage = false;
+
+  Future<void> _chooseLanguage() async {
+    final editor = editorState;
+    final target = node;
+    final route = ModalRoute.of(context);
+    if (_choosingLanguage ||
+        editor.isDisposed ||
+        !editor.editable ||
+        route?.isCurrent != true ||
+        !(editor.service.keyboardService?.isInputSettled ?? true)) {
+      return;
+    }
+    final revision = editor.transactionRevision;
+    final path = [...target.path];
+    final current = target.attributes[DocumentCodeKeys.language] as String?;
+    var lockChanged = false;
+    void invalidate() => lockChanged = true;
+    editor.editableNotifier.addListener(invalidate);
+    _choosingLanguage = true;
+    try {
+      final choice = await Navigator.of(context)
+          .push<DocumentCodeLanguageChoice>(
+            MaterialPageRoute(
+              builder: (_) => DocumentCodeLanguagePage(current: current),
+            ),
+          );
+      if (choice == null ||
+          choice.language == current ||
+          !mounted ||
+          !identical(ModalRoute.of(context), route) ||
+          route?.isCurrent != true) {
+        return;
+      }
+      if (lockChanged ||
+          editor.isDisposed ||
+          !editor.editable ||
+          !identical(editorState, editor) ||
+          !identical(node, target) ||
+          revision != editor.transactionRevision ||
+          !identical(editor.document.nodeAtPath(path), target) ||
+          !(editor.service.keyboardService?.isInputSettled ?? true)) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(context.l10n.dailynotes.editorCodeChanged)),
+        );
+        return;
+      }
+      final transaction = editor.transaction
+        ..updateNode(target, {DocumentCodeKeys.language: choice.language});
+      if (editor.undoManager.undoStack.isNonEmpty) {
+        editor.undoManager.undoStack.last.seal();
+      }
+      await editor.apply(
+        transaction,
+        withUpdateSelection: false,
+        skipHistoryDebounce: true,
+      );
+    } finally {
+      editor.editableNotifier.removeListener(invalidate);
+      _choosingLanguage = false;
+    }
+  }
+
+  // Selection and copy controls rebuild independently of text changes.
+  // Only keep the current block's last rendering; never cache user code globally.
+  ({String source, String language, TextStyle style, bool dark})? _renderKey;
+  TextSpan? _highlighted;
+
+  // Syntax colors are presentation only. Never replace the editor's delta or
+  // discard inline attributes, and keep expensive parsing off long documents.
+  TextSpan _decorate(TextSpan span, TextStyle style, String? language) {
+    final plain = span.updateTextStyle(style);
+    if (language == null ||
+        language.isEmpty ||
+        language == 'plaintext' ||
+        codeHighlighter.getLanguage(language) == null ||
+        node.delta!.length > 8192 ||
+        node.delta!.any((op) => op.attributes?.isNotEmpty == true)) {
+      return plain;
+    }
+    final source = span.toPlainText();
+    if (source.isEmpty) return plain;
+    final key = (
+      source: source,
+      language: language,
+      style: style,
+      dark: context.theme.isDark,
+    );
+    if (key == _renderKey) return _highlighted ?? plain;
+    _renderKey = key;
+    _highlighted = null;
+    final theme = key.dark ? darkCodeTheme : lightCodeTheme;
+    try {
+      final renderer = TextSpanRenderer(style, theme);
+      codeHighlighter
+          .highlight(code: source, language: language)
+          .render(renderer);
+      final rendered = renderer.span;
+      if (rendered != null && rendered.toPlainText() == source) {
+        final result = TextSpan(style: style, children: [rendered]);
+        _highlighted = result;
+        return result;
+      }
+    } catch (_) {
+      // A grammar failure must not make the code unreadable or uneditable.
+    }
+    return plain;
+  }
+
+  Widget _languageHeader(BuildContext context, String? language) {
+    final label = Text(
+      documentCodeLanguageLabel(context, language),
+      style: context.theme.typography.labelMedium.onSurface,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return ValueListenableBuilder<bool>(
+      valueListenable: editorState.editableNotifier,
+      builder: (context, editable, _) {
+        if (!editable) return label;
+        return Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Tooltip(
+            message: context.l10n.dailynotes.editorCodeLanguage,
+            child: TextButton(
+              key: ValueKey('code-language-${node.id}'),
+              onPressed: _chooseLanguage,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: label),
+                  const SizedBox(width: 6),
+                  const Icon(LucideIcons.chevronDown, size: 16),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _copy() async {
     final delta = node.delta;
     if (delta == null || !isSafeDocumentTextRange(node, 0, delta.length)) {
@@ -93,7 +238,7 @@ class _DocumentCodeWidgetState extends State<_DocumentCodeWidget>
     final textStyle = context.theme.typography.bodyMedium.onSurface.copyWith(
       fontFamily: 'monospace',
     );
-    final language = node.attributes[DocumentCodeKeys.language];
+    final language = node.attributes[DocumentCodeKeys.language] as String?;
     final child = Container(
       decoration: BoxDecoration(
         color: context.theme.colors.surfaceContainerHigh,
@@ -106,14 +251,7 @@ class _DocumentCodeWidgetState extends State<_DocumentCodeWidget>
         children: [
           Row(
             children: [
-              Expanded(
-                child: Text(
-                  language is String && language.isNotEmpty
-                      ? language
-                      : context.l10n.dailynotes.editorCodeBlock,
-                  style: context.theme.typography.labelMedium.onSurface,
-                ),
-              ),
+              Expanded(child: _languageHeader(context, language)),
               IconButton(
                 key: ValueKey('code-copy-${node.id}'),
                 tooltip: context.l10n.editor.toolbar.copyCode,
@@ -129,7 +267,7 @@ class _DocumentCodeWidgetState extends State<_DocumentCodeWidget>
             node: node,
             editorState: editorState,
             placeholderText: placeholderText,
-            textSpanDecorator: (span) => span.updateTextStyle(textStyle),
+            textSpanDecorator: (span) => _decorate(span, textStyle, language),
             placeholderTextSpanDecorator: (span) =>
                 span.updateTextStyle(textStyle),
             textDirection: direction,

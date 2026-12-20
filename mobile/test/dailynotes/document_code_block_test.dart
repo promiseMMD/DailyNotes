@@ -222,6 +222,104 @@ void main() {
   );
 
   testWidgets(
+    'language picker preserves imported data, supports undo and rejects stale choices',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final first = documentCodeNode(
+        language: 'legacy-mode',
+        delta: af.Delta()..insert('旧内容'),
+      );
+      final second = documentCodeNode(
+        language: 'py',
+        delta: af.Delta()..insert('print(42)'),
+      );
+      final editor = af.EditorState(
+        document: af.Document(root: af.pageNode(children: [first, second])),
+      );
+      final focus = FocusNode();
+      final scroll = af.EditorScrollController(editorState: editor);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        scroll.dispose();
+        editor.dispose();
+        focus.dispose();
+      });
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: DailyNotesDocumentCanvas(
+              editor: editor,
+              focusNode: focus,
+              scrollController: scroll,
+              editable: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String key) async {
+        final control = find.byKey(ValueKey(key));
+        await tester.ensureVisible(control);
+        await tester.tap(control.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      final original = jsonEncode(editor.document.toJson());
+      final revision = editor.transactionRevision;
+      await tap('code-language-${first.id}');
+      final search = find.byKey(const ValueKey('code-language-search'));
+      await tester.enterText(search, 'no-match-language');
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.dailynotes.editorCodeNoMatches), findsOneWidget);
+      await tester.tap(find.byTooltip(l10n.dailynotes.editorCodeClearSearch));
+      await tester.pumpAndSettle();
+      expect(find.text('legacy-mode'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await tap('code-language-${second.id}');
+      expect(find.text('Python'), findsOneWidget);
+      await tap('code-language-option-python');
+      expect(editor.transactionRevision, revision);
+      expect(jsonEncode(editor.document.toJson()), original);
+
+      await tap('code-language-${second.id}');
+      await tap('code-language-option-plaintext');
+      expect(second.attributes[DocumentCodeKeys.language], isNull);
+      expect(second.delta!.toPlainText(), 'print(42)');
+      expect(first.attributes[DocumentCodeKeys.language], 'legacy-mode');
+      editor.undoManager.undo();
+      await tester.pumpAndSettle();
+      expect(jsonEncode(editor.document.toJson()), original);
+
+      await tap('code-language-${first.id}');
+      await editor.apply(
+        editor.transaction
+          ..updateNode(first, {DocumentCodeKeys.language: 'sql'}),
+        isRemote: true,
+      );
+      await tester.pumpAndSettle();
+      await tap('code-language-option-plaintext');
+      expect(find.text(l10n.dailynotes.editorCodeChanged), findsOneWidget);
+      expect(first.attributes[DocumentCodeKeys.language], 'sql');
+      expect(second.attributes[DocumentCodeKeys.language], 'py');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      await tap('code-language-${second.id}');
+      editor.editable = false;
+      editor.editable = true;
+      await tap('code-language-option-plaintext');
+      expect(second.attributes[DocumentCodeKeys.language], 'py');
+      expect(second.delta!.toPlainText(), 'print(42)');
+      expect(find.text(l10n.dailynotes.editorCodeChanged), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'code newline preserves indentation and selected text boundaries',
     (tester) async {
       final code = documentCodeNode(delta: af.Delta()..insert('  foo😀'));
