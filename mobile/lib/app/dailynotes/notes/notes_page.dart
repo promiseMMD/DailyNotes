@@ -2770,7 +2770,8 @@ class _FolderBrowserState extends State<_FolderBrowser> {
 
   List<DailyFolder> _branchPath() => _folderBranchPath(widget.store, _branchId);
 
-  void _enterBranch(String id) {
+  void _enterBranch(String? id) {
+    // A whole-tree query hides the current path and its folder actions.
     if (_folderScroll.hasClients) _folderScroll.jumpTo(0);
     setState(() {
       _branchId = id;
@@ -2781,9 +2782,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
 
   void _goUp() {
     final path = _branchPath();
-    setState(
-      () => _branchId = path.length > 1 ? path[path.length - 2].id : null,
-    );
+    _enterBranch(path.length > 1 ? path[path.length - 2].id : null);
   }
 
   void _selectFolder(String id) {
@@ -2810,7 +2809,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
       child: Row(
         children: [
           TextButton(
-            onPressed: () => setState(() => _branchId = null),
+            onPressed: () => _enterBranch(null),
             child: Text(context.l10n.dailynotes.folderTree),
           ),
           for (var i = 0; i < shown.length; i++) ...[
@@ -2818,7 +2817,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
               TextButton(onPressed: _openPathList, child: const Text('…')),
             const Icon(LucideIcons.chevronRight, size: 14),
             TextButton(
-              onPressed: () => setState(() => _branchId = shown[i].id),
+              onPressed: () => _enterBranch(shown[i].id),
               child: Text(shown[i].name),
             ),
           ],

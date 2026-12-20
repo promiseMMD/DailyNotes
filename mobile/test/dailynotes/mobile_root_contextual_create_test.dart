@@ -1229,6 +1229,97 @@ void main() {
 
 
   testWidgets(
+    'DN-172 all folders returns from deep search to the actual parent',
+    (tester) async {
+      final seed = DailyNotesStore(database);
+      await seed.open();
+      final north = await seed.createFolder('北线');
+      final parent = await seed.createFolder('资料', parentId: north.id);
+      final branch = await seed.createFolder('采集', parentId: parent.id);
+      await seed.createFolder('照片', parentId: branch.id);
+      final south = await seed.createFolder('南线');
+      final other = await seed.createFolder('资料', parentId: south.id);
+      final original = await seed.saveNote(
+        title: '样本',
+        body: '北线观察',
+        folderId: parent.id,
+      );
+      await seed.saveNote(
+        title: original.title,
+        body: '南线观察',
+        folderId: other.id,
+      );
+      final pending = seed.pendingOperationCount;
+      seed.dispose();
+
+      await mount(tester, size: const Size(390, 900));
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.notesTitle, 2);
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.byType(ActionChip), findsNWidgets(4));
+      await tap(find.text(t.allFolders));
+      for (final folder in [north, parent, branch]) {
+        await tap(
+          find
+              .descendant(
+                of: find.byKey(ValueKey(folder.id)),
+                matching: find.byIcon(LucideIcons.chevronDown),
+              )
+              .first,
+        );
+      }
+      await tap(find.text(t.enterFolderBranch));
+      expect(
+        find.byKey(ValueKey('current-folder-${branch.id}')),
+        findsOneWidget,
+      );
+      await tap(find.byTooltip(t.searchFolders));
+      await tester.enterText(find.byType(TextField), '资料');
+      await tester.pumpAndSettle();
+      expect(find.text('${t.folderTree} / 南线 / 资料'), findsOneWidget);
+      expect(find.text('${t.folderTree} / 北线 / 资料'), findsOneWidget);
+
+      await tap(find.byType(BackButton));
+      final current = find.byKey(ValueKey('current-folder-${parent.id}'));
+      expect(current.hitTestable(), findsOneWidget);
+      expect(
+        find.descendant(of: current, matching: find.text('北线 / 资料')),
+        findsOneWidget,
+      );
+      expect(find.byKey(ValueKey('folder-search-${other.id}')), findsNothing);
+      await tap(
+        find.descendant(of: current, matching: find.text(t.viewFolderNotes)),
+      );
+
+      final card = find.byType(DailyNoteCard);
+      expect(
+        tester.widgetList<DailyNoteCard>(card).single.note.id,
+        original.id,
+      );
+      final top = tester.getTopLeft(card).dy;
+      await tap(card);
+      final editor = tester.widget<RichNoteEditorPage>(
+        find.byType(RichNoteEditorPage),
+      );
+      expect(editor.note!.id, original.id);
+      expect(editor.note!.folderId, parent.id);
+      expect(editor.note!.body, original.body);
+      expect(editor.store.pendingOperationCount, pending);
+      await tap(find.byIcon(LucideIcons.arrowLeft));
+      expect(
+        tester.widgetList<DailyNoteCard>(card).single.note.id,
+        original.id,
+      );
+      expect(tester.getTopLeft(card).dy, closeTo(top, 1));
+      await expectTabAndUnmount(tester, 2, t.create);
+    },
+  );
+
+  testWidgets(
     'DN-071/077 folder, tag results and topic keep independent places',
     (tester) async {
       var tick = 0;
