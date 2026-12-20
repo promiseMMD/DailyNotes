@@ -2732,6 +2732,15 @@ class _FolderBrowserState extends State<_FolderBrowser> {
 
   List<DailyFolder> _branchPath() => _folderBranchPath(widget.store, _branchId);
 
+  void _enterBranch(String id) {
+    if (_folderScroll.hasClients) _folderScroll.jumpTo(0);
+    setState(() {
+      _branchId = id;
+      _search.clear();
+      _searchOpen = false;
+    });
+  }
+
   void _goUp() {
     final path = _branchPath();
     setState(
@@ -2741,11 +2750,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
 
   void _selectFolder(String id) {
     if (widget.manage) {
-      setState(() {
-        _branchId = id;
-        _search.clear();
-        _searchOpen = false;
-      });
+      _enterBranch(id);
       return;
     }
     if (_branchId == null) {
@@ -2798,7 +2803,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
       _showError(changed: true);
       return;
     }
-    setState(() => _branchId = selected);
+    _enterBranch(selected);
   }
 
   Future<void> _act(DailyFolder folder, _FolderAction action) async {
@@ -2965,24 +2970,77 @@ class _FolderBrowserState extends State<_FolderBrowser> {
     );
   }
 
-  Widget _menu(DailyFolder folder) => PopupMenuButton<_FolderAction>(
-    tooltip: context.l10n.dailynotes.folderMore,
-    onSelected: (action) => _act(folder, action),
-    itemBuilder: (context) => [
-      PopupMenuItem(
-        value: _FolderAction.add,
-        child: Text(context.l10n.dailynotes.newFolder),
-      ),
-      PopupMenuItem(
-        value: _FolderAction.rename,
-        child: Text(context.l10n.dailynotes.rename),
-      ),
-      PopupMenuItem(
-        value: _FolderAction.remove,
-        child: Text(context.l10n.dailynotes.delete),
-      ),
-    ],
-  );
+  Future<bool> _checkBranch(DailyFolderPathSnapshot path) async {
+    try {
+      await widget.store.refresh();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(context.l10n.dailynotes.batchMoveLocationUnknown),
+          ),
+        );
+      }
+      return false;
+    }
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return false;
+    if (_branchId != path.folderId ||
+        !path.matches(widget.store.folderPathSnapshot(path.folderId))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.dailynotes.moveTargetChanged)),
+      );
+      return false;
+    }
+    return true;
+  }
+
+  Widget _currentFolder(DailyFolder folder, DailyFolderPathSnapshot path) {
+    final t = context.l10n.dailynotes;
+    return ListTile(
+      key: ValueKey('current-folder-${folder.id}'),
+      leading: const Icon(LucideIcons.folder),
+      title: Text(widget.manage ? t.currentFolder : t.viewFolderNotes),
+      subtitle: Text(path.path),
+      trailing: _menu(folder, branch: path),
+      onTap: widget.manage
+          ? null
+          : () async {
+              if (await _checkBranch(path)) _selectFolder(folder.id);
+            },
+    );
+  }
+
+  Widget _menu(DailyFolder folder, {DailyFolderPathSnapshot? branch}) =>
+      PopupMenuButton<(_FolderAction, DailyFolderPathSnapshot?)>(
+        tooltip: branch == null
+            ? context.l10n.dailynotes.folderMore
+            : context.l10n.dailynotes.currentFolderMore(path: branch.path),
+        icon: branch == null ? null : const Icon(LucideIcons.ellipsis),
+        onSelected: (choice) async {
+          final (action, path) = choice;
+          if (path != null &&
+              (path.folderId != folder.id || !await _checkBranch(path))) {
+            return;
+          }
+          await _act(folder, action);
+        },
+        // Keep the path the user saw when the menu opened, even if the folder
+        // list rebuilds while the popup is on screen.
+        itemBuilder: (context) => [
+          PopupMenuItem(
+            value: (_FolderAction.add, branch),
+            child: Text(context.l10n.dailynotes.newFolder),
+          ),
+          PopupMenuItem(
+            value: (_FolderAction.rename, branch),
+            child: Text(context.l10n.dailynotes.rename),
+          ),
+          PopupMenuItem(
+            value: (_FolderAction.remove, branch),
+            child: Text(context.l10n.dailynotes.delete),
+          ),
+        ],
+      );
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -3031,7 +3089,11 @@ class _FolderBrowserState extends State<_FolderBrowser> {
             controller: _folderScroll,
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
             children: [
-              if (branchId != null && query.isEmpty) _breadcrumbs(branchPath),
+              if (branchId != null && query.isEmpty) ...[
+                _breadcrumbs(branchPath),
+                if (widget.store.folderPathSnapshot(branchId) case final path?)
+                  _currentFolder(branchPath.last, path),
+              ],
               if (_searchOpen)
                 TextField(
                   controller: _search,
@@ -3116,7 +3178,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
                   ListTile(
                     title: Text(context.l10n.dailynotes.enterFolderBranch),
                     trailing: const Icon(LucideIcons.chevronRight),
-                    onTap: () => setState(() => _branchId = folder.id),
+                    onTap: () => _enterBranch(folder.id),
                   ),
                 ]
               : _children(context, folder.id, {

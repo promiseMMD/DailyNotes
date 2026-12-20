@@ -847,6 +847,9 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get clearFolderSearch => 'Clear search';
 	@override String get noFolderMatches => 'No matching folders';
 	@override String get folderMore => 'More folder actions';
+	@override String get currentFolder => 'Current folder';
+	@override String get viewFolderNotes => 'View notes in this folder';
+	@override String currentFolderMore({required Object path}) => 'More actions for “${path}”';
 	@override String get renameFolder => 'Rename folder';
 	@override String folderRenamedTo({required Object name}) => 'Renamed to “${name}” to avoid a duplicate name.';
 	@override String removeFolderTitle({required Object name}) => 'Delete folder “${name}”?';

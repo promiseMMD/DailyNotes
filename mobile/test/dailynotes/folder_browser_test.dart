@@ -852,6 +852,175 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  Future<void> openDeepPath(
+    WidgetTester tester,
+    List<DailyFolder> folders,
+  ) async {
+    await openFolders(tester);
+    for (final group in [folders.take(3), folders.skip(3).take(3)]) {
+      for (final folder in group) {
+        await tester.tap(
+          find
+              .descendant(
+                of: find.byKey(ValueKey(folder.id)),
+                matching: find.byIcon(LucideIcons.folder),
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text(l10n.dailynotes.enterFolderBranch));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('…'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'DN-079 collapsed path search opens and manages the selected leaf itself',
+    (tester) async {
+      store.dispose();
+      store = DailyNotesStore(db);
+      await store.open();
+      final branch = <DailyFolder>[];
+      for (final name in ['北线', '现场', '桥梁', '图纸', '归档', '六月', '资料']) {
+        branch.add(
+          await store.createFolder(name, parentId: branch.lastOrNull?.id),
+        );
+      }
+      final target = branch.last;
+      final south = await store.createFolder('南线');
+      final other = await store.createFolder(target.name, parentId: south.id);
+      final note = await store.saveNote(
+        title: '图集',
+        body: '北线原件',
+        folderId: target.id,
+      );
+      await store.saveNote(title: note.title, body: '南线原件', folderId: other.id);
+      final pending = store.pendingOperationCount;
+      final t = l10n.dailynotes;
+      await openDeepPath(tester, branch);
+      await tester.tap(find.byKey(const ValueKey('folder-path-search-toggle')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('folder-path-search')),
+        target.name,
+      );
+      await tester.pumpAndSettle();
+      final hit = find.byKey(ValueKey('folder-path-result-${target.id}'));
+      expect(
+        find.byKey(ValueKey('folder-path-result-${other.id}')),
+        findsOneWidget,
+      );
+      await tester.tap(hit);
+      await tester.pumpAndSettle();
+
+      final current = find.byKey(ValueKey('current-folder-${target.id}'));
+      final path = branch.map((f) => f.name).join(' / ');
+      expect(find.text(t.viewFolderNotes).hitTestable(), findsOneWidget);
+      expect(
+        find.descendant(of: current, matching: find.text(path)).hitTestable(),
+        findsOneWidget,
+      );
+      expect(store.pendingOperationCount, pending);
+      await tester.tap(
+        find.descendant(
+          of: current,
+          matching: find.byTooltip(t.currentFolderMore(path: path)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.rename));
+      await tester.pumpAndSettle();
+      expect(find.text(t.renameFolder), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField), '竣工资料');
+      await tester.tap(find.widgetWithText(TextButton, t.confirm));
+      await tester.pumpAndSettle();
+      const updatedPath = '北线 / 现场 / 桥梁 / 图纸 / 归档 / 六月 / 竣工资料';
+      final updated = find.descendant(
+        of: current,
+        matching: find.text(updatedPath),
+      );
+      await tester.tap(updated.hitTestable());
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<DailyNoteCard>(find.byType(DailyNoteCard)).note.id,
+        note.id,
+      );
+      final persisted = DailyNotesStore(db);
+      addTearDown(persisted.dispose);
+      await persisted.open();
+      expect(persisted.folderPathSnapshot(target.id)!.path, updatedPath);
+      expect(persisted.folderPathSnapshot(other.id)!.path, '南线 / 资料');
+      expect(
+        persisted.notes.singleWhere((n) => n.id == note.id).folderId,
+        target.id,
+      );
+      expect(persisted.pendingOperationCount, pending + 1);
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'DN-079 category management rejects stale branch actions and can reopen the menu',
+    (tester) async {
+      store.dispose();
+      store = DailyNotesStore(db);
+      await store.open();
+      final parent = await store.createFolder('项目');
+      final target = await store.createFolder('资料', parentId: parent.id);
+      final other = DailyNotesStore(db);
+      await other.open();
+      addTearDown(other.dispose);
+      await mountNotes(tester, viaCategories: true);
+      final t = l10n.dailynotes;
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text(l10n.dailynotesNavigation.manageNoteFolders));
+      await tap(find.text(parent.name));
+      await tap(find.text(target.name));
+      final current = find.byKey(ValueKey('current-folder-${target.id}'));
+      expect(
+        find.descendant(of: current, matching: find.text('项目 / 资料')),
+        findsOneWidget,
+      );
+      expect(tester.widget<ListTile>(current).onTap, isNull);
+      expect(find.text(t.viewFolderNotes), findsNothing);
+      final more = find.descendant(
+        of: current,
+        matching: find.byIcon(LucideIcons.ellipsis),
+      );
+      await tap(more);
+      await other.renameFolder(parent.id, '新项目');
+      final pending = other.pendingOperationCount;
+      await tap(find.text(t.rename));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text(t.moveTargetChanged), findsOneWidget);
+      expect(
+        find.descendant(of: current, matching: find.text('新项目 / 资料')),
+        findsOneWidget,
+      );
+      expect(store.pendingOperationCount, pending);
+      await tap(more);
+      await tap(find.text(t.newFolder));
+      await tester.enterText(find.byType(TextFormField), '测量');
+      await tap(find.widgetWithText(TextButton, t.confirm));
+      await other.refresh();
+      expect(
+        other.folders.singleWhere((f) => f.name == '测量').parentId,
+        target.id,
+      );
+      expect(other.pendingOperationCount, pending + 1);
+      expect(find.text('测量'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'collapsed deep path opens an ancestor list for direct navigation',
     (tester) async {
@@ -864,24 +1033,7 @@ void main() {
           parent = folder.id;
         }
       });
-      await openFolders(tester);
-      for (final group in [folders.take(3), folders.skip(3).take(3)]) {
-        for (final folder in group) {
-          await tester.tap(
-            find
-                .descendant(
-                  of: find.byKey(ValueKey(folder.id)),
-                  matching: find.byIcon(LucideIcons.folder),
-                )
-                .first,
-          );
-          await tester.pumpAndSettle();
-        }
-        await tester.tap(find.text(l10n.dailynotes.enterFolderBranch));
-        await tester.pumpAndSettle();
-      }
-      await tester.tap(find.text('…'));
-      await tester.pumpAndSettle();
+      await openDeepPath(tester, folders);
       expect(find.text('B'), findsOneWidget);
       await tester.tap(find.text('B'));
       await tester.pumpAndSettle();
@@ -913,24 +1065,7 @@ void main() {
           parentId: exact.id,
         );
       });
-      await openFolders(tester);
-      for (final group in [folders.take(3), folders.skip(3).take(3)]) {
-        for (final folder in group) {
-          await tester.tap(
-            find
-                .descendant(
-                  of: find.byKey(ValueKey(folder.id)),
-                  matching: find.byIcon(LucideIcons.folder),
-                )
-                .first,
-          );
-          await tester.pumpAndSettle();
-        }
-        await tester.tap(find.text(l10n.dailynotes.enterFolderBranch));
-        await tester.pumpAndSettle();
-      }
-      await tester.tap(find.text('…'));
-      await tester.pumpAndSettle();
+      await openDeepPath(tester, folders);
       expect(find.byKey(const ValueKey('folder-path-search')), findsNothing);
       expect(
         find.byKey(ValueKey('folder-path-ancestor-${folders[1].id}')),

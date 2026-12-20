@@ -2370,6 +2370,15 @@ class Translations$dailynotes$zh {
 	/// zh: '文件夹更多操作'
 	String get folderMore => '文件夹更多操作';
 
+	/// zh: '当前文件夹'
+	String get currentFolder => '当前文件夹';
+
+	/// zh: '查看此文件夹的笔记'
+	String get viewFolderNotes => '查看此文件夹的笔记';
+
+	/// zh: '“{path}”的更多操作'
+	String currentFolderMore({required Object path}) => '“${path}”的更多操作';
+
 	/// zh: '重命名文件夹'
 	String get renameFolder => '重命名文件夹';
 
