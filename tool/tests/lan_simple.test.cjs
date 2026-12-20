@@ -1786,6 +1786,102 @@ test('DN-184/DN-187: retry the original read-only preview outside the latest 200
   assert.deepEqual(reads,Array(4).fill('/api/diaries/a'))
 })
 
+test('DN-186: a draft can retry a notified phone revision independently of list and save results', async t => {
+  const diary = {id:'a',title:'原题',text:'原文',revision:'a'.repeat(64),editable:true}
+  const replies = [{json:diary},{status:503,json:{error:'offline'}},
+    {json:{...diary,revision:null,text:'无法核对'}},{json:diary}]
+  const writes = []
+  let socket
+  const page = await fixture(t, {
+    diaries:[{id:'a',title:diary.title,preview:'摘要',date:'2027-01-01'}],
+    onSocket:ws => { socket = ws },
+    async handle(route,req,path) {
+      if (path !== '/api/diaries/a') return false
+      if (req.method() === 'GET' && replies.length) await route.fulfill(replies.shift())
+      else if (req.method() === 'PUT') {
+        writes.push(req.postDataJSON())
+        await route.fulfill({json:{id:'a',revision:'b'.repeat(64)}})
+      } else return false
+      return true
+    },
+  })
+  const body = page.locator('#editText'), status = page.locator('#editStatus')
+  const check = page.locator('#liveReadState')
+  const retry = page.getByRole('button',{name:'重试读取当前日记'})
+  await page.locator('[data-diary-id=a]').click()
+  await status.filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await body.fill('草稿')
+  const failed = page.waitForResponse('**/api/diaries/a')
+  const list = page.waitForResponse('**/api/diaries')
+  socket.send(JSON.stringify({type:'invalidate',epoch:'fixture',sequence:1,id:'a',kind:'updated'}))
+  await (await failed).finished()
+  await page.clock.runFor(250)
+  await (await list).finished()
+  await page.locator('#lastSync').filter({hasText:'列表已刷新'}).waitFor()
+  assert.ok(await retry.isVisible(),'a refreshed list does not confirm the current diary revision')
+  assert.match(await check.innerText(),/读取失败.*未确认/)
+  await body.fill('继续补写')
+  await retry.press('Enter')
+  await check.filter({hasText:/无法核对.*未知/}).waitFor()
+  assert.doesNotMatch(await status.innerText(),/已保存|冲突|删除/)
+  await retry.click()
+  await check.filter({hasText:/已读取.*修订一致/}).waitFor()
+  assert.ok(await retry.isHidden())
+  assert.equal(await body.inputValue(),'继续补写')
+  assert.match(await status.innerText(),/未保存/)
+  assert.equal(replies.length,0)
+  assert.deepEqual(writes,[])
+  await page.locator('#saveEntry').click()
+  await status.filter({hasText:'已保存至手机'}).waitFor()
+  assert.deepEqual(writes,[{title:diary.title,text:'继续补写',revision:diary.revision}])
+  assert.equal(await check.textContent(),'')
+})
+
+test('DN-186: a late manual phone check cannot clear a newer revision warning or replace input', async t => {
+  const original = {id:'a',title:'日记',text:'原文',revision:'a'.repeat(64),editable:true}
+  let socket, hold, reads = 0
+  const retryRoute = new Promise(resolve => { hold = resolve })
+  const page = await fixture(t, {
+    diaries:[{id:'a',title:original.title,preview:'摘要',date:'2027-01-01'}],
+    onSocket:ws => { socket = ws },
+    async handle(route,req,path) {
+      if (req.method() !== 'GET' || path !== '/api/diaries/a') return false
+      if (++reads === 1) await route.fulfill({json:original})
+      else if (reads === 2) await route.fulfill({status:503,json:{error:'offline'}})
+      else if (reads === 3) hold(route)
+      else await route.fulfill({json:{...original,text:'手机改写',revision:'b'.repeat(64)}})
+      return true
+    },
+  })
+  const body = page.locator('#editText'), check = page.locator('#liveReadState')
+  const notify = sequence => socket.send(JSON.stringify({
+    type:'invalidate',epoch:'fixture',sequence,id:'a',kind:'updated',
+  }))
+  await page.locator('[data-diary-id=a]').click()
+  await page.locator('#editStatus').filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await body.fill('电脑草稿')
+  notify(1)
+  await page.getByRole('button',{name:'重试读取当前日记'}).click()
+  const held = await retryRoute
+  assert.match(await check.innerText(),/正在核对/)
+  await body.fill('等待时的新输入')
+  notify(2)
+  await check.filter({hasText:/修订不同/}).waitFor()
+  const late = page.waitForResponse('**/api/diaries/a')
+  await held.fulfill({json:original})
+  await (await late).finished()
+  await page.clock.runFor(3000)
+  assert.match(await check.innerText(),/修订不同/)
+  assert.match(await page.locator('#editStatus').innerText(),/编辑冲突/)
+  assert.equal(await body.inputValue(),'等待时的新输入')
+  assert.equal(await page.locator('[aria-current=true]').getAttribute('data-diary-id'),'a')
+  assert.equal(reads,4)
+})
+
 test('DN-186/DN-187: failed live editable refresh exposes stale text and retries the original diary', async t => {
   const diaries = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
   let socket

@@ -951,6 +951,7 @@ const _page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <label>标题<input id="editTitle" aria-describedby="lengthWarning" autocomplete="off"></label>
 <label>正文（本阶段仅支持无格式文本）<textarea id="editText" rows="9" aria-describedby="lengthWarning"></textarea></label>
 <div id="lengthWarning" role="alert"></div>
+<div id="liveReadState" class="notice" role="status"></div>
 <div><button id="newEntry">新建</button><button id="saveEntry">保存到手机</button>
 <button type="button" id="retryPreview" hidden>重试读取当前日记</button>
 <button type="button" id="viewPhone" aria-expanded="false" aria-controls="phonePreview" hidden>查看手机内容（只读）</button>
@@ -1119,6 +1120,11 @@ function checkLength(focusInvalid=false){
  return !issues.length;
 }
 const retryPreview=q('retryPreview');
+// A list refresh and a successful revision check are not save receipts.
+function liveRead(message='',retry=false){
+ q('liveReadState').textContent=message;
+ retryPreview.hidden=!retry;
+}
 reloadConflict.addEventListener('click',()=>{
  if(authorized && currentView==='diaries' && openedId && revisionConflict && !editorReadOnly){
   requestEntry(openedId,reloadConflict);
@@ -1127,10 +1133,11 @@ reloadConflict.addEventListener('click',()=>{
 retryPreview.addEventListener('click',()=>{
  if(!authorized || currentView!=='diaries' || retryPreview.hidden || (entryRead && !entryRead.failed))return;
  if(editorReadOnly)refreshReadOnlyDiary(socket);
- else if(!dirty && !writeBusy && !pendingUpdate)checkLiveUpdate(socket);
+ else if(!writeBusy && pendingUpdate?.serial!==bindingSerial)checkLiveUpdate(socket);
 });
 function setReadOnly(lock,unavailable=false,keepDraft=false){
- retryPreview.hidden=true;
+ liveRead();
+ retryPreview.disabled=false;
  composition=null;
  q('lengthWarning').textContent='';
  editorReadOnly=lock;
@@ -1183,6 +1190,7 @@ let entryRead=null;
 function markEntryRead(){
  reloadConflict.disabled=!!entryRead && entryRead.id===openedId && !entryRead.failed;
  viewPhone.disabled=!!entryRead && !entryRead.failed;
+ if(!editorReadOnly)retryPreview.disabled=writeBusy || viewPhone.disabled;
  if(viewPhone.disabled)closePhonePreview();
  const previous=records.querySelector('[data-read-state]');
  if(previous){
@@ -1273,6 +1281,7 @@ function bindDiary(d){
   updateEditor(d.editable?'已载入 · 可安全编辑文字':'此日记包含富文本/图片等复杂内容，W4 为保护原始格式禁止编辑');
 }
 function pauseForConflict(){
+ liveRead();
  revisionConflict=true;
  clearTimeout(autoSaveTimer);
  updateEditor(conflictNotice);
@@ -1309,44 +1318,60 @@ async function refreshReadOnlyDiary(ws){
   if(request===previewRequest)retryPreview.disabled=false;
  }
 }
-async function checkBoundDiary(ws,check){
+async function checkBoundDiary(ws,check,notified){
  // A list snapshot is capped at 200. Only the original ID can confirm absence.
  const id=openedId, serial=bindingSerial, load=openSerial;
  if(!id || editorReadOnly)return;
  unverifiedBinding=serial;
+ const retrying=!retryPreview.hidden;
+ const current=()=>pendingUpdate===check && socket===ws && authorized && !editorReadOnly &&
+  serial===bindingSerial && id===openedId;
+ function unconfirmed(message){
+  liveRead(message,true);
+  if(!dirty && !writeBusy && load===openSerial && (!entryRead || entryRead.failed)){
+   updateEditor('正文刷新失败，当前显示旧内容，请重试读取');
+  }
+ }
+ liveRead(notified?'收到手机更新通知，正在核对正文…':'正在核对手机正文…');
+ const controller=new AbortController();
+ const deadline=setTimeout(()=>controller.abort(),30000);
  try{
-  const d=await api('/api/diaries/'+encodeURIComponent(id));
-  if(pendingUpdate!==check)return;
-  if(socket!==ws || editorReadOnly || serial!==bindingSerial || id!==openedId)return;
-  if(!validDiary(d,id))throw Error('invalid_diary');
+  const d=await api('/api/diaries/'+encodeURIComponent(id),{signal:controller.signal});
+  if(!current())return;
+  if(!validDiary(d,id)){
+   unconfirmed('无法核对返回的日记，手机修订未知，可重试读取。');
+   return;
+  }
   unverifiedBinding=null;
   if(dirty && !d.editable){
    lockReadOnlyDraft('此日记在简易编辑器中已变为只读');
    return;
   }
   if(d.revision===openedRevision){
-   if(!retryPreview.hidden && !dirty && !writeBusy && load===openSerial){
-    retryPreview.hidden=true;
+   liveRead('已读取手机正文，与本页编辑起点的修订一致。');
+   if(retrying && !dirty && !writeBusy && load===openSerial){
     clearRecoveredRead(id);
     updateEditor('已核对手机正文 · 可安全编辑文字');
    }
    return;
   }
-  if(dirty)pauseForConflict();
-  else if(!writeBusy && load===openSerial)bindDiary(d);
+  if(dirty){
+   pauseForConflict();
+   liveRead('已读取手机正文，修订不同，未替换本页草稿。');
+  }else if(!writeBusy && load===openSerial){
+   bindDiary(d);
+   if(d.editable)liveRead('已读取并显示手机更新的正文。');
+  }else liveRead('已读取手机正文，尚未更新本页，可重试读取。',true);
  }catch(e){
-  if(pendingUpdate!==check || socket!==ws || editorReadOnly || serial!==bindingSerial || id!==openedId)return;
+  if(!current())return;
   if(missingDiary(e))stopUnavailableEntry('手机端原日记不可用');
-  else if(authorized && !dirty && !writeBusy && load===openSerial && (!entryRead || entryRead.failed)){
-   retryPreview.hidden=false;
-   updateEditor('正文刷新失败，当前显示旧内容，请重试读取');
-  }
- }
+  else unconfirmed('手机正文读取失败，修订未确认，可重试读取。');
+ }finally{clearTimeout(deadline)}
 }
-async function checkLiveUpdate(ws){
+async function checkLiveUpdate(ws,notified=false){
  const check={serial:bindingSerial};
  pendingUpdate=check;
- try{await checkBoundDiary(ws,check)}
+ try{await checkBoundDiary(ws,check,notified)}
  finally{if(pendingUpdate===check)pendingUpdate=null}
 }
 function makeUuid(){
@@ -1448,8 +1473,8 @@ async function saveEntry(manual=false){
   updateEditor('请填写标题或正文，新日记尚未提交。');
   return;
  }
- retryPreview.hidden=true;
  invalidateOpen({keepFailedSwitch:true});
+ retryPreview.disabled=true;
  // A lost ACK could mean the phone already advanced. Do not infer a clean
  // draft from the previous version until another validated ACK or read.
  if(confirmed)confirmed.awaitingAck=true;
@@ -1485,6 +1510,7 @@ async function saveEntry(manual=false){
    return;
   }
   ++bindingSerial;
+  liveRead();
   openedId=result.id;openedRevision=result.revision;pendingCreateId=null;
   if(!existing)q('editHeading').textContent='编辑普通日记';
   markOpenDiary();
@@ -1538,6 +1564,7 @@ async function saveEntry(manual=false){
  }finally{
   clearTimeout(deadline);
   writeBusy=false;q('saveEntry').disabled=editorReadOnly;
+  retryPreview.disabled=false;
   viewPhone.hidden=reloadConflict.hidden;
   // A queued event may be our own write or a later phone edit, even with no new draft.
   const ws=updateDuringSave;updateDuringSave=null;
@@ -1551,7 +1578,6 @@ function queueAutoSave(){
  }
 }
 function markChanged(){
- retryPreview.hidden=true;
  dirty=true;++draftSerial;clearEntryRead({keepFailedSwitch:true});
  const valid=checkLength();
  if(revisionConflict){updateEditor(conflictNotice);return}
@@ -1611,6 +1637,8 @@ function resetListSession(){
  q('pairState').textContent='请重新连接手机';
 }
 function closeConnection(){
+  pendingUpdate=null;
+  if(!editorReadOnly)liveRead();
   closePhonePreview();
   clearTimeout(autoSaveTimer);
   if(socket){const s=socket;socket=null;s.onclose=null;s.close()}
@@ -1747,7 +1775,7 @@ function connectEvents(resumeGeneration=null){
      if(editorReadOnly){
        refreshReadOnlyDiary(ws);
      }else if(payload.kind==='updated' || (entryRead && !entryRead.failed && entryRead.id!==openedId)){
-       checkLiveUpdate(ws);
+       checkLiveUpdate(ws,payload.kind==='updated');
      }else if(dirty){
        updateEditor('手机端有新的修改，当前电脑草稿保留；保存时将进行版本检查');
      }else{
@@ -1760,6 +1788,10 @@ function connectEvents(resumeGeneration=null){
   clearInterval(heartbeat);
   if(socket!==ws)return;
   closePhonePreview();
+  if(!editorReadOnly && pendingUpdate?.serial===bindingSerial){
+   pendingUpdate=null;
+   liveRead('手机正文读取中断，修订未确认，可重试读取。',true);
+  }
   socket=null;
   if(event.code===1008 && event.reason==='session revoked'){resetListSession();return}
   const cycle=pageCycle;
