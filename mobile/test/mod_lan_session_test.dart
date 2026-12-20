@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/home/mod_lan_page.dart';
 import 'package:moodiary_mobile/app/home/mod_lan_service.dart';
+import 'package:moodiary_utils/moodiary_utils.dart';
 import 'package:mui/mui.dart';
 
 // A synthetic stream only. No bind, interface lookup or native service.
@@ -34,7 +35,7 @@ class _Listener extends Stream<HttpRequest> implements HttpServer {
 
   @override
   Future<void> close({bool force = false}) async {
-    expect(force, isTrue);
+    expectSync(force, isTrue);
     final attempt = Completer<void>();
     attempts.add(attempt);
     await attempt.future;
@@ -45,7 +46,144 @@ class _Listener extends Stream<HttpRequest> implements HttpServer {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _PairHeaders extends Fake implements HttpHeaders {
+  @override
+  String? value(String name) => switch (name) {
+    'host' => '127.0.0.1:11220',
+    'origin' => 'http://127.0.0.1:11220',
+    'user-agent' => 'Synthetic browser',
+    _ => null,
+  };
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+  @override
+  set contentType(ContentType? value) {}
+}
+
+class _PairResponse extends Fake implements HttpResponse {
+  @override
+  final headers = _PairHeaders();
+  @override
+  int statusCode = 0;
+  @override
+  void write(Object? object) {}
+  @override
+  Future<void> close() async {}
+}
+
+class _PairClient extends Fake implements HttpConnectionInfo {
+  @override
+  InternetAddress get remoteAddress => InternetAddress.loopbackIPv4;
+}
+
+class _PairRequest extends Fake implements HttpRequest {
+  @override
+  String get method => 'POST';
+  @override
+  Uri get uri => Uri.parse('/api/pair/request');
+  @override
+  final connectionInfo = _PairClient();
+  @override
+  final headers = _PairHeaders();
+  @override
+  final response = _PairResponse();
+}
+
 void main() {
+  testWidgets(
+    'DN-191: review the phone request time and approve only the current request',
+    (tester) async {
+      final listener = _Listener();
+      final service = ModLanServer.loopback(listener);
+      tester.view.physicalSize = const Size(340, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: .light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            builder: (_, child) => MaterialUiCompatibilityBridge(child: child!),
+            home: Scaffold(
+              body: ListView(
+                children: [
+                  ModLanShortcut(page: ModLanWebPage.forTesting(service)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      final labels = l10n.dailynotesNavigation;
+      Future<ModLanPairingRequest> request() async {
+        final input = _PairRequest();
+        listener.requests.add(input);
+        await tester.pumpAndSettle();
+        expect(input.response.statusCode, 202);
+        return service.pendingPair.value!;
+      }
+
+      final first = await request();
+      expect(find.text(labels.lanReviewRequest), findsOneWidget);
+      expect(find.textContaining(first.code), findsNothing);
+      await tester.tap(find.text(labels.lanReviewRequest));
+      await tester.pumpAndSettle();
+      expect(service.connections.value, 0);
+      expect(find.text('IP 127.0.0.1'), findsOneWidget);
+      final time = first.receivedAt;
+      expect(first.expiresAt.difference(time), const Duration(seconds: 60));
+      expect(
+        find.text(
+          labels.lanRequestedAt(
+            time: '${TimeFormat.isoDate(time)} ${TimeFormat.timeHms(time)}',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(labels.lanCode(code: first.code)), findsOneWidget);
+      final allow = find.widgetWithText(FilledButton, labels.lanAllowOnce);
+      final oldAction = tester.widget<FilledButton>(allow).onPressed!;
+      await tester.tap(find.text(labels.lanReject));
+      await tester.pumpAndSettle();
+      expect(service.pendingPair.value, isNull);
+      expect(service.connections.value, 0);
+      final second = await request();
+      expect(second.id, isNot(first.id));
+      oldAction();
+      expect(service.pendingPair.value, same(second));
+      expect(service.connections.value, 0);
+      await tester.tap(allow);
+      await tester.pumpAndSettle();
+      expect(service.pendingPair.value, isNull);
+      expect(find.text(labels.lanActive(count: 1)), findsOneWidget);
+      service.revokeAll();
+      final expired = await request();
+      final expiredAction = tester.widget<FilledButton>(allow).onPressed!;
+      await tester.pump(const Duration(seconds: 61));
+      await tester.pumpAndSettle();
+      expect(find.text(labels.lanRequestExpired), findsOneWidget);
+      expect(find.textContaining(expired.code), findsNothing);
+      expect(allow, findsNothing);
+      expect(find.text(labels.lanReject), findsNothing);
+      expiredAction();
+      expect(service.connections.value, 0);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text(labels.lanRequestExpired), findsOneWidget);
+      final stopped = service.stop();
+      await tester.pump();
+      listener.attempts.single.complete();
+      await tester.pumpAndSettle();
+      await stopped;
+      expect(find.text(labels.lanRequestExpired), findsNothing);
+    },
+  );
+
   testWidgets(
     'DN-188: closing the LAN listener survives leaving and reopening the page',
     (tester) async {

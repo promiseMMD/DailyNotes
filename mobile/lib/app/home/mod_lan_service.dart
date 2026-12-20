@@ -40,9 +40,11 @@ class ModLanPairingRequest {
   final String code;
   final String address;
   final String userAgent;
+  final DateTime receivedAt;
   final DateTime expiresAt;
   const ModLanPairingRequest({required this.id, required this.code,
-    required this.address, required this.userAgent, required this.expiresAt});
+    required this.address, required this.userAgent, required this.receivedAt,
+    required this.expiresAt});
 }
 
 class _PairState {
@@ -567,6 +569,7 @@ class ModLanServer {
       final id = modLanRandomHex(16);
       final request = ModLanPairingRequest(
         id: id, code: code,
+        receivedAt: now,
         address: r.connectionInfo?.remoteAddress.address ?? 'unknown',
         userAgent: (r.headers.value('user-agent') ?? '未知浏览器').substring(
           0, min((r.headers.value('user-agent') ?? '未知浏览器').length, 100)),

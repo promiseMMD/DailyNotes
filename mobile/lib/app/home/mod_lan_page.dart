@@ -1,6 +1,9 @@
 // W4 LAN web console. Only simple Tiptap text can be edited.
 // Month aggregates and complex rich text remain read-only for data safety.
+import 'dart:async';
+
 import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_utils/moodiary_utils.dart';
 import 'package:mui/mui.dart';
 
 import 'mod_lan_service.dart';
@@ -48,6 +51,8 @@ class ModLanWebPage extends StatelessWidget {
         final tags = service.noteTagControl;
         final pending = service.pendingPair.value;
         return ListView(padding: const EdgeInsets.all(16), children: [
+          if (running && pending != null)
+            _PairPrompt(service: service, request: pending),
           const Card(child: Padding(padding: EdgeInsets.all(14), child: Text(
             '当前为 W4 安全测试版：电脑经手机配对后可新建和编辑简单文本日记。'
             '原有含图片、复杂富文本及月度聚合日记仍然只读，避免不完整编辑器破坏内容。'))),
@@ -80,22 +85,6 @@ class ModLanWebPage extends StatelessWidget {
                 label: const Text('撤销全部电脑授权')),
             ],
           ])),
-          if (running && pending != null) Card(child: Padding(
-            padding: const EdgeInsets.all(16), child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('电脑请求连接', style: context.theme.typography.titleMedium.emphasized.onSurface),
-                const SizedBox(height: 8),
-                Text('IP：${pending.address}'),
-                Text('浏览器：${pending.userAgent}', maxLines: 2, overflow: TextOverflow.ellipsis),
-                Text('验证码：${pending.code}', style: context.theme.typography.titleLarge.onSurface),
-                const Text('核对电脑浏览器的验证码；确认后此浏览器才可以查看日记。'),
-                Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                  TextButton(onPressed: () => service.reject(pending.id), child: const Text('拒绝')),
-                  FilledButton(onPressed: () => service.approve(pending.id), child: const Text('允许本次连接')),
-                ]),
-              ],
-            ),
-          )),
           Padding(padding: const EdgeInsets.all(12), child: Text(
             '隐私提示：HTTP 连接未加密，配对无法阻止局域网流量窃听或篡改。'
             '仅在完全可信的私人 Wi-Fi 使用，不要在公共 Wi-Fi 使用。'
@@ -105,4 +94,144 @@ class ModLanWebPage extends StatelessWidget {
       },
     ),
   );
+}
+
+/// Show a pending request at the existing entry point, without exposing its
+/// verification code or making the shortcut itself an approval action.
+class ModLanShortcut extends StatelessWidget {
+  const ModLanShortcut({super.key, this.page = const ModLanWebPage()});
+
+  final ModLanWebPage page;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    leading: const Icon(Icons.computer),
+    title: const Text('局域网 Web 工作台'),
+    subtitle: ValueListenableBuilder(
+      valueListenable: page.service.pendingPair,
+      builder: (context, request, _) => request == null
+          ? const Text('仅在可信 Wi-Fi 使用 · 配对后可编辑简单文本日记')
+          : _PairPrompt(service: page.service, request: request, summary: true),
+    ),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () => Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => page),
+    ),
+  );
+}
+
+class _PairPrompt extends StatefulWidget {
+  _PairPrompt({required this.service, required this.request, this.summary = false})
+    : super(key: ObjectKey(request));
+
+  final ModLanServer service;
+  final ModLanPairingRequest request;
+  final bool summary;
+
+  @override
+  State<_PairPrompt> createState() => _PairPromptState();
+}
+
+class _PairPromptState extends State<_PairPrompt> with WidgetsBindingObserver {
+  Timer? _timer;
+  bool _expired = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final remaining = widget.request.expiresAt.difference(DateTime.now());
+    _expired = remaining <= Duration.zero;
+    if (!_expired) _timer = Timer(remaining, _expire);
+  }
+
+  void _expire() {
+    if (mounted && !_expired) setState(() => _expired = true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        !DateTime.now().isBefore(widget.request.expiresAt)) {
+      _expire();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void _decide(bool allow) {
+    if (!mounted || _expired) return;
+    final service = widget.service;
+    final request = widget.request;
+    if (!identical(service.pendingPair.value, request) ||
+        service.phase.value != ModLanPhase.running) {
+      return;
+    }
+    if (!DateTime.now().isBefore(request.expiresAt)) {
+      _expire();
+      return;
+    }
+    if (allow) {
+      service.approve(request.id);
+    } else {
+      service.reject(request.id);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = context.l10n.dailynotesNavigation;
+    if (widget.summary) {
+      return Semantics(
+        liveRegion: true,
+        child: Text(_expired ? labels.lanRequestExpired : labels.lanReviewRequest),
+      );
+    }
+    if (_expired) {
+      return Card(
+        child: ListTile(
+          leading: const Icon(Icons.timer_off_outlined),
+          title: Semantics(liveRegion: true, child: Text(labels.lanRequestExpired)),
+        ),
+      );
+    }
+    final request = widget.request;
+    final time = request.receivedAt;
+    final stamp = '${TimeFormat.isoDate(time)} ${TimeFormat.timeHms(time)}';
+    final typography = context.theme.typography;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: Text(labels.lanRequestTitle, style: typography.titleMedium.emphasized.onSurface),
+            ),
+            const SizedBox(height: 8),
+            Text('IP ${request.address}'),
+            Text(labels.lanRequestedAt(time: stamp)),
+            Text(labels.lanBrowser(browser: request.userAgent), maxLines: 2, overflow: TextOverflow.ellipsis),
+            Text(labels.lanCode(code: request.code), style: typography.titleLarge.onSurface),
+            Text(labels.lanCheckRequest),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(onPressed: () => _decide(false), child: Text(labels.lanReject)),
+                FilledButton(onPressed: () => _decide(true), child: Text(labels.lanAllowOnce)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

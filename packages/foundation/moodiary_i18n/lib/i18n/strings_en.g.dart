@@ -992,6 +992,15 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get lanStopFailed => 'Could not confirm that the service stopped. Try stopping it again.';
 	@override String get lanStop => 'Stop service and disconnect';
 	@override String get lanRetryStop => 'Retry stop';
+	@override String get lanReviewRequest => 'Connection requested. Tap to review.';
+	@override String lanRequestedAt({required Object time}) => 'Requested at ${time}';
+	@override String get lanRequestExpired => 'This request has expired. Request a new connection on the computer.';
+	@override String get lanRequestTitle => 'Computer connection request';
+	@override String lanBrowser({required Object browser}) => 'Browser ${browser}';
+	@override String lanCode({required Object code}) => 'Verification code ${code}';
+	@override String get lanCheckRequest => 'Check the code on your computer. Approval gives this browser access to your diaries.';
+	@override String get lanAllowOnce => 'Allow this connection';
+	@override String get lanReject => 'Reject';
 	@override String get manageDiaryCategories => 'Diary categories';
 	@override String get manageTaskLists => 'Task lists';
 	@override String get manageNoteFolders => 'Note folders';

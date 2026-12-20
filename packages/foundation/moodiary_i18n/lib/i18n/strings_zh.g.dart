@@ -2787,6 +2787,33 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '重试停止'
 	String get lanRetryStop => '重试停止';
 
+	/// zh: '有电脑请求连接，点此核对'
+	String get lanReviewRequest => '有电脑请求连接，点此核对';
+
+	/// zh: '请求时间 {time}'
+	String lanRequestedAt({required Object time}) => '请求时间 ${time}';
+
+	/// zh: '连接请求已过期。如需连接，请在电脑上重新申请。'
+	String get lanRequestExpired => '连接请求已过期。如需连接，请在电脑上重新申请。';
+
+	/// zh: '电脑请求连接'
+	String get lanRequestTitle => '电脑请求连接';
+
+	/// zh: '浏览器 {browser}'
+	String lanBrowser({required Object browser}) => '浏览器 ${browser}';
+
+	/// zh: '验证码 {code}'
+	String lanCode({required Object code}) => '验证码 ${code}';
+
+	/// zh: '请核对电脑上的验证码。允许后，此浏览器可访问日记。'
+	String get lanCheckRequest => '请核对电脑上的验证码。允许后，此浏览器可访问日记。';
+
+	/// zh: '允许本次连接'
+	String get lanAllowOnce => '允许本次连接';
+
+	/// zh: '拒绝'
+	String get lanReject => '拒绝';
+
 	/// zh: '日记分类'
 	String get manageDiaryCategories => '日记分类';
 

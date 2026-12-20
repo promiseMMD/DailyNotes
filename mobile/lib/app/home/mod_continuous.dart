@@ -507,13 +507,7 @@ class _ModHubPageState extends State<ModHubPage> {
       ]),
       floatingActionButton: FloatingActionButton.extended(onPressed: _busy ? null : _newTopic, icon: const Icon(Icons.add), label: const Text('长期主题')),
       body: ListView(children: [
-        ListTile(leading: const Icon(Icons.computer),
-          title: const Text('局域网 Web 工作台'),
-          subtitle: const Text('仅在可信 Wi-Fi 使用 · 配对后可编辑简单文本日记'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.push(context, MaterialPageRoute<void>(
-            builder: (_) => const ModLanWebPage())),
-        ),
+        const ModLanShortcut(),
         ?widget.dailyRecords,
         const ListTile(title: Text('长期记录 · 月度视图'),
           subtitle: Text('按月份显示旧独立记录；真实月度日记迁移尚未启用')),
