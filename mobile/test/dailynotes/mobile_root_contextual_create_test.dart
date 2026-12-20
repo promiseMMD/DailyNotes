@@ -6668,6 +6668,94 @@ void main() {
     (tester) => checkAssistantPaths(tester, organize: true),
   );
 
+  testWidgets('DN-040 assistant opens the original note via its topic paths', (
+    tester,
+  ) async {
+    final assistant = _OfflineAssistantProbe();
+    getIt.registerSingleton<AssistantService>(assistant);
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final east = await seed.createTopic('东岸');
+    final west = await seed.createTopic('西岸');
+    final a = await seed.createTopic('观察', parentId: east.id);
+    final b = await seed.createTopic('观察', parentId: west.id);
+    final removed = await seed.createTopic('失效主题');
+    final original = await seed.saveNote(title: '现场速记', body: '见到白鹭');
+    final sibling = await seed.saveNote(title: '潮汐表', body: '西岸潮位');
+    final hidden = await seed.saveNote(title: '归档资料', body: '白鹭');
+    for (final topic in [a, b, removed]) {
+      await seed.linkNote(original.id, topic.id);
+    }
+    await seed.deleteTopic(removed.id);
+    await seed.linkNote(sibling.id, b.id);
+    await seed.linkNote(hidden.id, b.id);
+    await seed.setNoteArchived(hidden.id, archived: true);
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    Future<void> tap(Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    await mount(tester, size: const Size(360, 800));
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    final t = l10n.dailynotes;
+    await tap(find.text(t.assistantKnowledgeSearch));
+    await tester.enterText(find.byType(TextField), '白鹭');
+    await tester.pumpAndSettle();
+    expect(find.text(sibling.title), findsNothing);
+    expect(find.text(hidden.title), findsNothing);
+    final paths = find.descendant(
+      of: find.widgetWithText(ListTile, original.title),
+      matching: find.byTooltip(t.topicPath),
+    );
+    expect(paths, findsOneWidget);
+    await tap(paths);
+    expect(find.text('东岸 / 观察'), findsOneWidget);
+    expect(find.text('失效主题'), findsNothing);
+    await tap(find.text('西岸 / 观察'));
+    expect(find.text(sibling.title), findsOneWidget);
+    expect(find.text(hidden.title), findsNothing);
+    await tap(find.widgetWithText(ListTile, original.title));
+    final editor = tester.widget<RichNoteEditorPage>(
+      find.byType(RichNoteEditorPage),
+    );
+    expect(editor.note!.id, original.id);
+    expect(editor.note!.body, original.body);
+    expect(find.byTooltip(t.unlockEditing), findsOneWidget);
+    await tap(find.byIcon(LucideIcons.arrowLeft));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '白鹭',
+    );
+    final store = editor.store;
+    expect(store.pendingOperationCount, pending);
+    await tap(paths);
+    final stale = find.text('西岸 / 观察');
+    await tester.runAsync(() => store.unlinkNote(original.id, b.id));
+    // The painted choice must no longer open the old destination.
+    await tap(stale);
+    expect(find.text(sibling.title), findsNothing);
+    expect(stale, findsNothing);
+    expect(find.text('东岸 / 观察'), findsOneWidget);
+    await tester.runAsync(
+      () => store.setNoteArchived(original.id, archived: true),
+    );
+    final afterArchive = store.pendingOperationCount;
+    await tester.pumpAndSettle();
+    expect(find.text('东岸 / 观察'), findsNothing);
+    expect(find.text(original.title), findsNothing);
+    await tap(find.byTooltip(l10n.common.close));
+    expect(find.text(t.assistantKnowledgeNoMatches), findsOneWidget);
+    expect(store.pendingOperationCount, afterArchive);
+    expect(assistant.calls, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('assistant finds linked notes across matching topics', (
     tester,
   ) async {

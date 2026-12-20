@@ -4,6 +4,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
+import '../notes/knowledge_topic_path.dart';
 import '../notes/rich_note_editor_page.dart';
 
 /// These entry points only query the app's local knowledge store.
@@ -112,9 +113,7 @@ class _KnowledgePageState extends State<_KnowledgePage> {
                   return Center(child: Text(t.assistantKnowledgeSearchHint));
                 }
                 final allTopics = widget.store.topics;
-                final activeIds = widget.search
-                    ? const <String>{}
-                    : {for (final topic in allTopics) topic.id};
+                final activeIds = {for (final topic in allTopics) topic.id};
                 final topics = allTopics.where(
                   (topic) => widget.search
                       ? topic.title.toLowerCase().contains(_query)
@@ -123,8 +122,13 @@ class _KnowledgePageState extends State<_KnowledgePage> {
                 final topicPaths = widget.search
                     ? _duplicateTopicPaths(topics, allTopics)
                     : const <String, String>{};
+                // One pass over active links serves both directions. Only
+                // matching topics can contribute extra notes to the results.
+                final links = widget.search
+                    ? widget.store.unarchivedNoteTopicIds(activeIds)
+                    : const <String, Set<String>>{};
                 final hits = widget.search
-                    ? _searchNotes(widget.store, _query, topics, topicPaths)
+                    ? _searchNotes(widget.store, _query, topics, topicPaths, links)
                     : (
                         notes: const <DailyNote>[],
                         via: const <String, _TopicMatch>{},
@@ -159,7 +163,11 @@ class _KnowledgePageState extends State<_KnowledgePage> {
                       parentPath: topicPaths[topic.id],
                     ),
                   for (final note in notes)
-                    rows.build(note, via: hits.via[note.id]),
+                    rows.build(
+                      note,
+                      via: hits.via[note.id],
+                      hasTopics: links.containsKey(note.id),
+                    ),
                 ];
                 return entries.isEmpty
                     ? Center(
@@ -189,13 +197,13 @@ typedef _TopicMatch = ({Set<String> ids, String paths});
   String query,
   List<KnowledgeTopic> topics,
   Map<String, String> parentPaths,
+  Map<String, Set<String>> links,
 ) {
   final tagQuery = query.startsWith('#') ? query.substring(1).trim() : query;
   final paths = {
     for (final topic in topics)
       topic.id: [?parentPaths[topic.id], topic.title].join(' / '),
   };
-  final links = store.unarchivedNoteTopicIds(paths.keys.toSet());
   final direct = <DailyNote>[];
   final related = <DailyNote>[];
   final via = <String, _TopicMatch>{};
@@ -207,7 +215,9 @@ typedef _TopicMatch = ({Set<String> ids, String paths});
         (tagQuery.isNotEmpty &&
             note.tags.any((tag) => tag.toLowerCase().contains(tagQuery)))) {
       direct.add(note);
-    } else if (links[note.id] case final ids?) {
+    } else if (links[note.id] case final linked?) {
+      final ids = linked.where(paths.containsKey).toSet();
+      if (ids.isEmpty) continue;
       related.add(note);
       via[note.id] = (ids: ids, paths: ids.map((id) => paths[id]!).join(' · '));
     }
@@ -293,16 +303,24 @@ class _TopicResult extends StatelessWidget {
     trailing: const Icon(LucideIcons.chevronRight),
     onTap: () {
       if (!store.topics.any((current) => current.id == topic.id)) return;
-      Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => _TopicNotesPage(
-            store: store,
-            topicId: topic.id,
-            title: topic.title,
-          ),
-        ),
-      );
+      _openTopic(context, store, topic);
     },
+  );
+}
+
+void _openTopic(
+  BuildContext context,
+  DailyNotesStore store,
+  KnowledgeTopic topic,
+) {
+  Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => _TopicNotesPage(
+        store: store,
+        topicId: topic.id,
+        title: topic.title,
+      ),
+    ),
   );
 }
 
@@ -421,7 +439,12 @@ class _NoteRows {
   String title(DailyNote note) =>
       note.title.trim().isEmpty ? _untitled : note.title;
 
-  Widget build(DailyNote note, {String? topicId, _TopicMatch? via}) {
+  Widget build(
+    DailyNote note, {
+    String? topicId,
+    _TopicMatch? via,
+    bool hasTopics = false,
+  }) {
     final label = title(note);
     final path = !_duplicates.contains(label)
         ? null
@@ -437,6 +460,7 @@ class _NoteRows {
       folderPath: path,
       topicId: topicId,
       via: via,
+      hasTopics: hasTopics,
     );
   }
 }
@@ -450,20 +474,102 @@ class _NoteResult extends StatelessWidget {
     required this.title,
     this.folderPath,
     this.via,
+    required this.hasTopics,
   });
 
   final String title;
   final String? topicId;
   final String? folderPath;
   final _TopicMatch? via;
+  final bool hasTopics;
 
   final DailyNotesStore store;
   final DailyNote note;
+
+  // Resolve only the selected note's direct links. Ancestors label a path,
+  // but are not implicitly linked. An indirect hit also needs its search link.
+  Map<String, String> _linkedPaths() {
+    final byId = {for (final topic in store.topics) topic.id: topic};
+    final linked = store.unarchivedNoteTopicIds(byId.keys.toSet())[note.id];
+    final match = via;
+    if (linked == null || (match != null && !linked.any(match.ids.contains))) {
+      return const {};
+    }
+    final paths = <String, String>{};
+    for (final id in linked) {
+      final branch = knowledgeTopicBranch(byId, id);
+      if (branch.isNotEmpty) {
+        paths[id] = branch.map((t) => t.title).join(' / ');
+      }
+    }
+    return paths;
+  }
+
+  Future<void> _showTopics(BuildContext context) async {
+    FocusScope.of(context).unfocus();
+    final choice = await showModalBottomSheet<({String id, String path})>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheet) => ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          final paths = _linkedPaths();
+          final codes = topicDisplayCodes(paths);
+          final labels = context.l10n.dailynotes;
+          return SafeArea(
+            top: false,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                ListTile(
+                  title: Text(labels.topicPath),
+                  trailing: IconButton(
+                    tooltip: context.l10n.common.close,
+                    icon: const Icon(LucideIcons.x),
+                    onPressed: () => Navigator.pop(sheet),
+                  ),
+                ),
+                if (paths.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(labels.batchMoveNoteChanged),
+                  ),
+                for (final MapEntry(key: id, value: path) in paths.entries)
+                  ListTile(
+                    title: Text(path),
+                    subtitle: codes[id] == null ? null : Text('#${codes[id]}'),
+                    leading: const Icon(LucideIcons.network),
+                    trailing: const Icon(LucideIcons.chevronRight),
+                    onTap: () {
+                      if (ModalRoute.of(sheet)?.isCurrent == true &&
+                          _linkedPaths()[id] == path) {
+                        Navigator.pop(sheet, (id: id, path: path));
+                      }
+                    },
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (!context.mounted || choice == null) return;
+    if (_linkedPaths()[choice.id] != choice.path) return;
+    final topic = store.topics.firstWhere((t) => t.id == choice.id);
+    _openTopic(context, store, topic);
+  }
 
   @override
   Widget build(BuildContext context) => ListTile(
     leading: const Icon(LucideIcons.notebookPen),
     title: Text(title),
+    trailing: hasTopics
+        ? IconButton(
+            tooltip: context.l10n.dailynotes.topicPath,
+            icon: const Icon(LucideIcons.listTree),
+            onPressed: () => _showTopics(context),
+          )
+        : null,
     subtitle: folderPath == null && via == null
         ? (note.body.trim().isEmpty
             ? null
