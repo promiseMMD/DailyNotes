@@ -2355,6 +2355,51 @@ class Translations$dailynotes$zh {
 	/// zh: '文件夹内容已变化，请重新查看影响范围后确认。'
 	String get folderChangedRetry => '文件夹内容已变化，请重新查看影响范围后确认。';
 
+	/// zh: '本机版本历史'
+	String get noteLocalHistory => '本机版本历史';
+
+	/// zh: '从编辑页已保存的版本往前查看本机记录，编号可能不连续。未保存的修改不在其中。'
+	String get noteVersionScope => '从编辑页已保存的版本往前查看本机记录，编号可能不连续。未保存的修改不在其中。';
+
+	/// zh: '编辑页所载版本'
+	String get noteVersionBase => '编辑页所载版本';
+
+	/// zh: '点按可预览，勾选两个版本可对比。'
+	String get noteVersionGuide => '点按可预览，勾选两个版本可对比。';
+
+	/// zh: '没有可查的本机保存记录。'
+	String get noteVersionEmpty => '没有可查的本机保存记录。';
+
+	/// zh: '此版本无法核实，未显示内容。'
+	String get noteVersionUnavailable => '此版本无法核实，未显示内容。';
+
+	/// zh: '本机版本 {revision}'
+	String noteVersionName({required Object revision}) => '本机版本 ${revision}';
+
+	/// zh: '对比版本'
+	String get noteVersionCompare => '对比版本';
+
+	/// zh: '标题已更改'
+	String get noteVersionFieldTitle => '标题已更改';
+
+	/// zh: '正文文字已更改'
+	String get noteVersionFieldBody => '正文文字已更改';
+
+	/// zh: '文档数据不同，文字预览无法显示全部格式或区块变化。'
+	String get noteVersionFieldDoc => '文档数据不同，文字预览无法显示全部格式或区块变化。';
+
+	/// zh: '标签已更改'
+	String get noteVersionFieldTags => '标签已更改';
+
+	/// zh: '所属文件夹已更改'
+	String get noteVersionFieldFolder => '所属文件夹已更改';
+
+	/// zh: '标题、正文、标签和所属文件夹相同。'
+	String get noteVersionSame => '标题、正文、标签和所属文件夹相同。';
+
+	/// zh: '无正文文字'
+	String get noteVersionNoText => '无正文文字';
+
 	/// zh: '文档目录'
 	String get documentOutline => '文档目录';
 

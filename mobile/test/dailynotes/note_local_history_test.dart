@@ -1,0 +1,209 @@
+import 'dart:convert';
+
+import 'package:appflowy_editor/appflowy_editor.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_di/moodiary_di.dart';
+import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
+import 'package:moodiary_storage/moodiary_storage.dart';
+import 'package:moodiary_storage/testing.dart';
+import 'package:mui/mui.dart';
+
+void main() {
+  setUpAll(() async {
+    getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
+    await setupPluralResolvers();
+    await LocaleSettings.setLocale(AppLocale.zh);
+  });
+  tearDownAll(() => getIt.reset());
+
+  late MoodiaryDatabase db;
+  late DailyNotesStore store;
+  Future<void> openStore() async {
+    db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    store = DailyNotesStore(db, clock: () => DateTime(2027, 3, 8, 13, 30));
+    await store.open();
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+  }
+
+  Future<int> changes() async =>
+      (await db.customSelect('SELECT total_changes() AS n').getSingle())
+          .read<int>('n');
+
+  Future<DailyNote> save(String body, {DailyNote? prior}) {
+    final document = Document(
+      root: pageNode(
+        children: [
+          for (final line in body.split('\n')) paragraphNode(text: line),
+        ],
+      ),
+    );
+    return store.saveRichNote(
+      id: prior?.id,
+      expectedRevision: prior?.storageRevision,
+      title: '计划',
+      plainText: body,
+      documentJson: jsonEncode(document.toJson()),
+      documentVersion: 1,
+    );
+  }
+
+  Future<void> tap(WidgetTester tester, String key) async {
+    final button = find.byKey(ValueKey(key));
+    expect(button, findsOneWidget);
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> history(WidgetTester tester, DailyNote note) async {
+    await tester.binding.setSurfaceSize(const Size(360, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            AppFlowyEditorLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          // Match the compatibility wrapper used by the mobile app.
+          builder: (context, child) =>
+              // ignore: deprecated_member_use
+              MaterialUiCompatibilityBridge(child: child!),
+          home: Scaffold(body: DailyNotesNotesPage(store: store)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, note.id);
+    expect(find.byTooltip('解锁编辑'), findsOneWidget);
+    await tap(tester, 'note-document-more');
+    await tap(tester, 'note-document-history');
+  }
+
+  testWidgets(
+    'DN-112 DN-115 inspect and compare nonadjacent saves from a locked note',
+    (tester) async {
+      await openStore();
+      final first = await save('首段\n第一版 📚\n末段');
+      await save('同名的另一篇');
+      final middle = await save('过渡稿', prior: first);
+      final last = await save('首段\n第三版 🌱\n末段', prior: middle);
+      final before = await changes();
+      await history(tester, last);
+      final firstRow = find.byKey(const ValueKey('note-version-1'));
+      final lastRow = find.byKey(const ValueKey('note-version-3'));
+      expect(
+        tester.getTopLeft(lastRow).dy,
+        lessThan(tester.getTopLeft(firstRow).dy),
+      );
+      await tap(tester, 'note-version-2');
+      expect(find.text('过渡稿'), findsOneWidget);
+      expect(find.text('本机版本 2'), findsOneWidget);
+      expect(find.text('同名的另一篇'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap(tester, 'note-select-version-3');
+      final compare = find.byKey(const ValueKey('note-compare'));
+      expect(tester.widget<FilledButton>(compare).onPressed, isNull);
+      await tap(tester, 'note-select-version-1');
+      await tap(tester, 'note-compare');
+      expect(find.text('本机版本 1'), findsOneWidget);
+      expect(find.text('本机版本 3'), findsOneWidget);
+      expect(find.text('第一版 📚'), findsOneWidget);
+      expect(find.text('第三版 🌱'), findsOneWidget);
+      expect(find.text('过渡稿'), findsNothing);
+      expect(find.text('同名的另一篇'), findsNothing);
+      expect(find.text('正文文字已更改'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Checkbox>(
+              find.byKey(const ValueKey('note-select-version-1')),
+            )
+            .value,
+        isTrue,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final editor = tester
+          .widget<AppFlowyEditor>(find.byType(AppFlowyEditor))
+          .editorState;
+      expect(editor.editable, isFalse);
+      expect(jsonEncode(editor.document.toJson()), last.documentJson);
+      expect(await changes(), before);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'A mismatched historical payload never exposes another note or substitutes current text',
+    (tester) async {
+      await openStore();
+      final first = await save('旧正文');
+      final other = await save('不可串入的同名正文');
+      final last = await save('新正文', prior: first);
+      await db.customStatement(
+        'UPDATE dn_outbox SET payload = ? WHERE entity_id = ? AND revision = 1',
+        [jsonEncode(other.toJson()), first.id],
+      );
+      final before = await changes();
+      await history(tester, last);
+      await tap(tester, 'note-version-1');
+      expect(find.text('此版本无法核实，未显示内容。'), findsOneWidget);
+      expect(find.text('不可串入的同名正文'), findsNothing);
+      expect(find.text('新正文'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap(tester, 'note-version-2');
+      expect(find.text('新正文'), findsOneWidget);
+      expect(await changes(), before);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Formatting-only edits remain distinguishable without inventing a missing version',
+    (tester) async {
+      await openStore();
+      final first = await save('同一段文字');
+      final middle = await save('中间版本', prior: first);
+      final doc = Document(
+        root: pageNode(children: [headingNode(level: 1, text: first.body)]),
+      );
+      final last = await store.saveRichNote(
+        id: first.id,
+        expectedRevision: middle.storageRevision,
+        title: first.title,
+        plainText: first.body,
+        documentJson: jsonEncode(doc.toJson()),
+        documentVersion: 1,
+      );
+      // Simulate an unavailable event in this in-memory fixture, not a rebuilt revision.
+      await db.customStatement(
+        "UPDATE dn_outbox SET operation = 'unavailable' WHERE entity_id = ? AND revision = 2",
+        [first.id],
+      );
+      final before = await changes();
+      await history(tester, last);
+      expect(find.byKey(const ValueKey('note-version-2')), findsNothing);
+      await tap(tester, 'note-select-version-1');
+      await tap(tester, 'note-select-version-3');
+      await tap(tester, 'note-compare');
+      expect(find.text(l10n.dailynotes.noteVersionFieldDoc), findsOneWidget);
+      expect(find.text(l10n.dailynotes.noteVersionSame), findsNothing);
+      expect(find.text(first.body), findsNWidgets(2));
+      expect(await changes(), before);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+}

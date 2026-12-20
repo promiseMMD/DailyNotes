@@ -26,6 +26,7 @@ import '../navigation/recent_visits.dart';
 import '../recovery/emergency_document_exporter.dart';
 import '../recovery/emergency_note_export.dart';
 import 'document_bookmarks.dart';
+import 'note_local_history_page.dart';
 import 'rich_note_outline.dart';
 
 String _cursorKey(String id) => 'dailynotes.noteCursor.v1.$id';
@@ -85,6 +86,7 @@ enum _NoteDocumentAction {
   cursor,
   outline,
   bookmarks,
+  history,
   folder,
   tags,
   linkTopics,
@@ -526,6 +528,13 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                   Navigator.pop(dialog, _NoteDocumentAction.bookmarks),
               child: Text(context.l10n.dailynotes.documentBookmarks),
             ),
+            if (_storageRevision != null && !_deletedWithDraft)
+              SimpleDialogOption(
+                key: const ValueKey('note-document-history'),
+                onPressed: () =>
+                    Navigator.pop(dialog, _NoteDocumentAction.history),
+                child: Text(context.l10n.dailynotes.noteLocalHistory),
+              ),
             SimpleDialogOption(
               key: const ValueKey('note-document-folder'),
               onPressed: _editing
@@ -593,6 +602,17 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         await _openOutline(editor);
       case _NoteDocumentAction.bookmarks:
         await _openBookmarks(editor);
+      case _NoteDocumentAction.history:
+        final note = _savedNote;
+        if (note == null || note.storageRevision == null || _deletedWithDraft) {
+          return;
+        }
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) =>
+                NoteLocalHistoryPage(store: widget.store, note: note),
+          ),
+        );
       case _NoteDocumentAction.folder:
         if (_editing && editor.editable) await _chooseFolder();
       case _NoteDocumentAction.tags:
