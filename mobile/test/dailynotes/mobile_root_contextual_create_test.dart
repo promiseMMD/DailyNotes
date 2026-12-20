@@ -5277,6 +5277,100 @@ void main() {
     (tester) => checkAssistantPaths(tester, organize: true),
   );
 
+  testWidgets('assistant finds linked notes across matching topics', (
+    tester,
+  ) async {
+    final assistant = _OfflineAssistantProbe();
+    getIt.registerSingleton<AssistantService>(assistant);
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final east = await seed.createTopic('东区');
+    final west = await seed.createTopic('西区');
+    final first = await seed.createTopic('雨林观察', parentId: east.id);
+    final second = await seed.createTopic('雨林观察', parentId: west.id);
+    final child = await seed.createTopic('未命中的子主题', parentId: first.id);
+    final direct = await seed.saveNote(title: '雨林简报', body: '直接命中');
+    await seed.linkNote(direct.id, first.id);
+    final linked = await seed.saveNote(title: '物种清单', body: '树蛙和兰花');
+    await seed.linkNote(linked.id, first.id);
+    await seed.linkNote(linked.id, second.id);
+    for (final title in ['已归档', '已回收', '已解除', '仅关联子主题']) {
+      final note = await seed.saveNote(title: title, body: '不应出现');
+      await seed.linkNote(note.id, title == '仅关联子主题' ? child.id : first.id);
+      if (title == '已归档') await seed.setNoteArchived(note.id, archived: true);
+      if (title == '已回收') await seed.deleteNote(note.id);
+      if (title == '已解除') await seed.unlinkNote(note.id, first.id);
+    }
+    await seed.saveTask(title: '雨林待办');
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    await mount(tester, size: const Size(360, 900));
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    final labels = l10n.dailynotes;
+    await tester.tap(find.text(labels.assistantKnowledgeSearch));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '雨林');
+    await tester.pumpAndSettle();
+    final row = find.widgetWithText(ListTile, linked.title);
+    expect(row, findsOneWidget);
+    expect(find.widgetWithText(ListTile, direct.title), findsOneWidget);
+    expect(find.text('不应出现'), findsNothing);
+    expect(find.text('雨林待办'), findsNothing);
+    expect(find.text('[3]'), findsNothing);
+    for (final path in ['东区 / 雨林观察', '西区 / 雨林观察']) {
+      expect(
+        find.descendant(of: row, matching: find.textContaining(path)),
+        findsOneWidget,
+      );
+    }
+
+    final preview = find.byType(LocalNoteCitationBody);
+    for (final (i, note) in [direct, linked].indexed) {
+      await tester.tap(find.text('[${i + 1}]'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: preview, matching: find.text(note.body)),
+        findsOneWidget,
+      );
+    }
+    await tester.tap(row.hitTestable());
+    await tester.pumpAndSettle();
+    final page = tester.widget<RichNoteEditorPage>(
+      find.byType(RichNoteEditorPage),
+    );
+    expect(page.note!.id, linked.id);
+    expect(page.note!.body, linked.body);
+    expect(find.byTooltip(labels.unlockEditing), findsOneWidget);
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
+    await tester.pumpAndSettle();
+    final store = page.store;
+    expect(store.pendingOperationCount, pending);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '雨林',
+    );
+
+    await tester.runAsync(() => store.unlinkNote(linked.id, first.id));
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
+    expect(find.textContaining('东区 / 雨林观察'), findsNothing);
+    await tester.runAsync(() => store.deleteTopic(second.id));
+    final afterChange = store.pendingOperationCount;
+    // The last matching link is no longer valid, even before the next frame.
+    await tester.tap(row.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(RichNoteEditorPage), findsNothing);
+    expect(row, findsNothing);
+    expect(find.text('[2]'), findsNothing);
+    expect(find.text(linked.body), findsNothing);
+    expect(find.widgetWithText(ListTile, direct.title), findsOneWidget);
+    expect(store.pendingOperationCount, afterChange);
+    expect(assistant.calls, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('knowledge excerpt reveals a late body match and opens its note', (
     tester,
   ) async {

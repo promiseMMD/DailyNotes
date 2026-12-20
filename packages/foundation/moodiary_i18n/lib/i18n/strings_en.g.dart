@@ -571,7 +571,8 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get assistantHistory => 'Conversation history';
 	@override String get assistantKnowledgeSearch => 'Search knowledge';
 	@override String get assistantKnowledgeOrganize => 'Organize knowledge';
-	@override String get assistantKnowledgeSearchHint => 'Search notes and topics on this device';
+	@override String get assistantKnowledgeSearchHint => 'Search notes, topics and linked notes on this device';
+	@override String assistantKnowledgeLinkedVia({required Object topics}) => 'Linked via ${topics}';
 	@override String get assistantKnowledgeExcerpts => 'Local excerpts';
 	@override String get assistantKnowledgeNoMatches => 'No matching notes or topics';
 	@override String get todoHistory => 'Completed task history';

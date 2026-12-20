@@ -536,6 +536,29 @@ class DailyNotesStore extends ChangeNotifier {
     );
   }
 
+  /// Active direct links only. Scan links once even when a search matches
+  /// several topics, without rebuilding the full note list for each topic.
+  Map<String, Set<String>> unarchivedNoteTopicIds(Set<String> topicIds) {
+    if (topicIds.isEmpty) return const {};
+    final matches = <String, Set<String>>{};
+    for (final link in _state.links.values) {
+      if (link.deletedAt != null || !topicIds.contains(link.topicId)) continue;
+      final topic = _state.records[link.topicId];
+      final note = _state.records[link.noteId];
+      if (topic == null ||
+          topic.kind != 'topic' ||
+          topic.value['deletedAt'] != null ||
+          note == null ||
+          note.kind != 'note' ||
+          note.value['deletedAt'] != null ||
+          isNoteArchived(link.noteId)) {
+        continue;
+      }
+      (matches[link.noteId] ??= <String>{}).add(link.topicId);
+    }
+    return matches;
+  }
+
   List<DailyNote> archivedNotesForTopic(String topicId) {
     if (!topics.any((t) => t.id == topicId)) return const [];
     final ids = _state.links.values

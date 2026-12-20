@@ -1542,8 +1542,11 @@ class Translations$dailynotes$zh {
 	/// zh: '知识整理'
 	String get assistantKnowledgeOrganize => '知识整理';
 
-	/// zh: '输入关键词检索本机笔记和知识主题'
-	String get assistantKnowledgeSearchHint => '输入关键词检索本机笔记和知识主题';
+	/// zh: '输入关键词，查找本机笔记、知识主题和主题关联的笔记'
+	String get assistantKnowledgeSearchHint => '输入关键词，查找本机笔记、知识主题和主题关联的笔记';
+
+	/// zh: '关联主题 · {topics}'
+	String assistantKnowledgeLinkedVia({required Object topics}) => '关联主题 · ${topics}';
 
 	/// zh: '本地摘录'
 	String get assistantKnowledgeExcerpts => '本地摘录';

@@ -123,20 +123,13 @@ class _KnowledgePageState extends State<_KnowledgePage> {
                 final topicPaths = widget.search
                     ? _duplicateTopicPaths(topics, allTopics)
                     : const <String, String>{};
-                final tagQuery = _query.startsWith('#')
-                    ? _query.substring(1).trim()
-                    : _query;
-                final notes = widget.search
-                    ? widget.store.unarchivedNotes.where(
-                        (note) =>
-                            note.title.toLowerCase().contains(_query) ||
-                            note.body.toLowerCase().contains(_query) ||
-                            (tagQuery.isNotEmpty &&
-                                note.tags.any(
-                                  (tag) => tag.toLowerCase().contains(tagQuery),
-                                )),
-                      ).toList(growable: false)
-                    : const <DailyNote>[];
+                final hits = widget.search
+                    ? _searchNotes(widget.store, _query, topics, topicPaths)
+                    : (
+                        notes: const <DailyNote>[],
+                        via: const <String, _TopicMatch>{},
+                      );
+                final notes = hits.notes;
                 final rows = _NoteRows(context, widget.store, notes);
                 final sources = <int, AssistantNoteSource>{
                   for (final (index, note) in notes.take(5).indexed)
@@ -165,7 +158,8 @@ class _KnowledgePageState extends State<_KnowledgePage> {
                       topic: topic,
                       parentPath: topicPaths[topic.id],
                     ),
-                  for (final note in notes) rows.build(note),
+                  for (final note in notes)
+                    rows.build(note, via: hits.via[note.id]),
                 ];
                 return entries.isEmpty
                     ? Center(
@@ -186,6 +180,39 @@ class _KnowledgePageState extends State<_KnowledgePage> {
       ),
     );
   }
+}
+
+typedef _TopicMatch = ({Set<String> ids, String paths});
+
+({List<DailyNote> notes, Map<String, _TopicMatch> via}) _searchNotes(
+  DailyNotesStore store,
+  String query,
+  List<KnowledgeTopic> topics,
+  Map<String, String> parentPaths,
+) {
+  final tagQuery = query.startsWith('#') ? query.substring(1).trim() : query;
+  final paths = {
+    for (final topic in topics)
+      topic.id: [?parentPaths[topic.id], topic.title].join(' / '),
+  };
+  final links = store.unarchivedNoteTopicIds(paths.keys.toSet());
+  final direct = <DailyNote>[];
+  final related = <DailyNote>[];
+  final via = <String, _TopicMatch>{};
+  // Keep direct hits first, including their existing excerpt numbers.
+  // Walking the notes once preserves recency and avoids duplicates.
+  for (final note in store.unarchivedNotes) {
+    if (note.title.toLowerCase().contains(query) ||
+        note.body.toLowerCase().contains(query) ||
+        (tagQuery.isNotEmpty &&
+            note.tags.any((tag) => tag.toLowerCase().contains(tagQuery)))) {
+      direct.add(note);
+    } else if (links[note.id] case final ids?) {
+      related.add(note);
+      via[note.id] = (ids: ids, paths: ids.map((id) => paths[id]!).join(' · '));
+    }
+  }
+  return (notes: [...direct, ...related], via: via);
 }
 
 String _searchExcerpt(String body, String query) {
@@ -394,7 +421,7 @@ class _NoteRows {
   String title(DailyNote note) =>
       note.title.trim().isEmpty ? _untitled : note.title;
 
-  Widget build(DailyNote note, {String? topicId}) {
+  Widget build(DailyNote note, {String? topicId, _TopicMatch? via}) {
     final label = title(note);
     final path = !_duplicates.contains(label)
         ? null
@@ -409,6 +436,7 @@ class _NoteRows {
       title: label,
       folderPath: path,
       topicId: topicId,
+      via: via,
     );
   }
 }
@@ -421,11 +449,13 @@ class _NoteResult extends StatelessWidget {
     required this.note,
     required this.title,
     this.folderPath,
+    this.via,
   });
 
   final String title;
   final String? topicId;
   final String? folderPath;
+  final _TopicMatch? via;
 
   final DailyNotesStore store;
   final DailyNote note;
@@ -434,7 +464,7 @@ class _NoteResult extends StatelessWidget {
   Widget build(BuildContext context) => ListTile(
     leading: const Icon(LucideIcons.notebookPen),
     title: Text(title),
-    subtitle: folderPath == null
+    subtitle: folderPath == null && via == null
         ? (note.body.trim().isEmpty
             ? null
             : Text(note.body, maxLines: 2, overflow: TextOverflow.ellipsis))
@@ -442,7 +472,15 @@ class _NoteResult extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(folderPath!, maxLines: 2, overflow: TextOverflow.ellipsis),
+              if (folderPath != null)
+                Text(folderPath!, maxLines: 2, overflow: TextOverflow.ellipsis),
+              if (via case final match?)
+                Text(
+                  context.l10n.dailynotes.assistantKnowledgeLinkedVia(
+                    topics: match.paths,
+                  ),
+                  style: context.theme.typography.labelMedium.onSurface,
+                ),
               if (note.body.trim().isNotEmpty)
                 Text(note.body, maxLines: 2, overflow: TextOverflow.ellipsis),
             ],
@@ -452,8 +490,15 @@ class _NoteResult extends StatelessWidget {
       final topic = topicId;
       final current = topic == null
           ? store.unarchivedNotes.where((n) => n.id == note.id).firstOrNull
-          : store.unarchivedNotesForTopic(topic).where((n) => n.id == note.id).firstOrNull;
-      if (current == null) {
+          : store
+                .unarchivedNotesForTopic(topic)
+                .where((n) => n.id == note.id)
+                .firstOrNull;
+      // A removed link can invalidate a result before the next rebuild.
+      final match = via;
+      if (current == null ||
+          (match != null &&
+              !store.unarchivedNoteTopicIds(match.ids).containsKey(note.id))) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(context.l10n.dailynotes.batchMoveNoteChanged)),
         );
