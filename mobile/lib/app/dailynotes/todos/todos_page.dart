@@ -20,9 +20,10 @@ class DailyNotesTodosPage extends StatefulWidget {
 }
 
 class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final TabController _tabs;
-  late DateTime _selectedDay = taskCalendarDay(widget.store.taskNow);
+  // Only an explicit calendar choice pins a date. Otherwise follow today.
+  DateTime? _pickedDay;
   bool _calendarVisible = false;
   final Set<String> _mutating = {};
   final _groupScroll = ScrollController(keepScrollOffset: false);
@@ -31,19 +32,26 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
   void initState() {
     super.initState();
     _tabs = TabController(length: 2, vsync: this);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The local day can change in the background without a store notification.
+    if (state == AppLifecycleState.resumed) setState(() {});
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tabs.dispose();
     _groupScroll.dispose();
     super.dispose();
   }
 
   Future<void> createTodo() => _openEditor(
-    initialDueDate: _tabs.index == 0
-        ? _selectedDay
-        : taskCalendarDay(widget.store.taskNow),
+    initialDueDate: (_tabs.index == 0 ? _pickedDay : null) ??
+        taskCalendarDay(widget.store.taskNow),
   );
 
   Future<void> _openEditor({DailyTask? task, DateTime? initialDueDate}) async {
@@ -167,17 +175,18 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     int overdueCount, {
     required VoidCallback onOverdue,
   }) {
+    final selectedDay = _pickedDay ?? today;
     final active = tasks.where((task) => !task.completed);
     final onDay = _sorted(
       active.where(
         (task) =>
-            task.dueAt != null && taskCalendarDay(task.dueAt!) == _selectedDay,
+            task.dueAt != null && taskCalendarDay(task.dueAt!) == selectedDay,
       ),
     );
-    final upcomingCount = _selectedDay == today
+    final upcomingCount = selectedDay == today
         ? _upcoming(tasks, today).length
         : 0;
-    final undated = _selectedDay == today
+    final undated = selectedDay == today
         ? _sorted(active.where((task) => task.dueAt == null))
         : <DailyTask>[];
     final completed = _sorted(
@@ -185,7 +194,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
         (task) =>
             task.completed &&
             task.completedAt != null &&
-            taskCalendarDay(task.completedAt!.toLocal()) == _selectedDay,
+            taskCalendarDay(task.completedAt!.toLocal()) == selectedDay,
       ),
     );
     return ListView(
@@ -200,7 +209,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
           children: [
             Expanded(
               child: Text(
-                MaterialLocalizations.of(context).formatFullDate(_selectedDay),
+                MaterialLocalizations.of(context).formatFullDate(selectedDay),
                 style: context.theme.typography.titleSmall.emphasized.onSurface,
               ),
             ),
@@ -214,14 +223,14 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
               onPressed: () =>
                   setState(() => _calendarVisible = !_calendarVisible),
             ),
-            if (_selectedDay != today)
+            if (selectedDay != today)
               TextButton(
-                onPressed: () => setState(() => _selectedDay = today),
+                onPressed: () => setState(() => _pickedDay = null),
                 child: Text(context.l10n.dailynotes.today),
               ),
           ],
         ),
-        if (_selectedDay == today && overdueCount > 0)
+        if (selectedDay == today && overdueCount > 0)
           ListTile(
             key: const ValueKey('todo-overdue-shortcut'),
             contentPadding: const EdgeInsets.symmetric(horizontal: 4),
@@ -241,18 +250,18 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
           ),
         if (_calendarVisible)
           CalendarDatePicker(
-            key: ValueKey(_selectedDay),
-            initialDate: _selectedDay,
+            key: ValueKey(selectedDay),
+            initialDate: selectedDay,
             firstDate: DateTime(2000),
             lastDate: DateTime(2100, 12, 31),
-            onDateChanged: (date) => setState(() => _selectedDay = date),
+            onDateChanged: (date) => setState(() => _pickedDay = date),
           ),
         if (onDay.isNotEmpty)
           _section(
-            _selectedDay == today
+            selectedDay == today
                 ? context.l10n.dailynotes.today
                 : MaterialLocalizations.of(context)
-                      .formatShortDate(_selectedDay),
+                      .formatShortDate(selectedDay),
             onDay,
           ),
         if (undated.isNotEmpty)
@@ -261,7 +270,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
             undated.isEmpty &&
             completed.isEmpty &&
             upcomingCount == 0 &&
-            (_selectedDay != today || overdueCount == 0))
+            (selectedDay != today || overdueCount == 0))
           _empty(),
         if (completed.isNotEmpty) _completedSection(completed),
       ],

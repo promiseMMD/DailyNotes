@@ -4,6 +4,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/todos/todo_editor_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todos_page.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
@@ -16,6 +17,100 @@ void main() {
     await LocaleSettings.setLocale(AppLocale.zh);
   });
   tearDownAll(() => getIt.reset());
+
+  testWidgets(
+    'DN-169 today follows the local day on resume but a picked date stays put',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      var now = DateTime(2026, 12, 31, 23, 55);
+      final store = DailyNotesStore(db, clock: () => now);
+      addTearDown(() async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpWidget(const SizedBox());
+        store.dispose();
+        await db.close();
+      });
+      await store.open();
+      final old = await store.saveTask(
+        title: 'Year end',
+        dueAt: DateTime(2026, 12, 31),
+      );
+      final next = await store.saveTask(
+        title: 'New year',
+        dueAt: DateTime(2027, 1, 1),
+      );
+      final pending = store.pendingOperationCount;
+      final key = GlobalKey<DailyNotesTodosPageState>();
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: Brightness.light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            home: DailyNotesTodosPage(key: key, store: store),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> resumeOn(DateTime day) async {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        now = day;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      final t = l10n.dailynotes;
+      expect(find.text(old.title).hitTestable(), findsOneWidget);
+      expect(find.text(next.title), findsNothing);
+      await resumeOn(DateTime(2027, 1, 1, 8));
+      expect(find.text(next.title).hitTestable(), findsOneWidget);
+      expect(find.text(old.title), findsNothing);
+      expect(find.text('${t.overdue} · 1').hitTestable(), findsOneWidget);
+      final route = key.currentState!.createTodo();
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DailyNotesTodoEditorPage>(
+              find.byType(DailyNotesTodoEditorPage),
+            )
+            .initialDueDate,
+        next.dueAt,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await route;
+
+      await tester.tap(find.byTooltip(t.chooseDate));
+      await tester.pumpAndSettle();
+      final picker = find.byType(CalendarDatePicker);
+      await tester.tap(find.descendant(of: picker, matching: find.text('10')));
+      await tester.pumpAndSettle();
+      await resumeOn(DateTime(2027, 1, 2, 8));
+      expect(
+        tester.widget<CalendarDatePicker>(picker).initialDate,
+        DateTime(2027, 1, 10),
+      );
+      await tester.tap(find.widgetWithText(TextButton, t.today));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<CalendarDatePicker>(picker).initialDate,
+        DateTime(2027, 1, 2),
+      );
+      expect(find.text('${t.overdue} · 2'), findsOneWidget);
+      expect(
+        store.tasks.map((task) => (task.id, task.dueAt)),
+        unorderedEquals([(old.id, old.dueAt), (next.id, next.dueAt)]),
+      );
+      expect(store.pendingOperationCount, pending);
+    },
+  );
 
   for (final offset in [-1, 1]) {
     testWidgets('shortcut prevents false empty state: $offset', (tester) async {
