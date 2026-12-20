@@ -69,8 +69,9 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
             final sort = DiarySort.getType(sortMode);
             return AnimatedSwitcher(
               duration: Durations.short3,
-              child: KeyedSubtree(
-                key: ValueKey('$viewMode-$sortMode-$filter-$_dateLayout'),
+              child: DiaryLayoutViewport(
+                key: ValueKey((viewMode, sortMode, filter)),
+                layout: _dateLayout,
                 child: switch ((_dateLayout, viewModeType)) {
                   (final layout?, _) => DiaryTimelineView(
                     filter: filter,

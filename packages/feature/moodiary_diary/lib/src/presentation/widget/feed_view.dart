@@ -6,6 +6,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_diary/src/application/diary_filter.dart';
 import 'package:moodiary_diary/src/application/diary_selection.dart';
+import 'package:moodiary_diary/src/presentation/widget/diary_layout_viewport.dart';
 import 'package:moodiary_diary/src/presentation/widget/diary_nav.dart';
 import 'package:moodiary_diary/src/presentation/widget/diary_tile_frame.dart';
 import 'package:moodiary_diary/src/presentation/widget/feed_tile.dart';
@@ -78,7 +79,7 @@ class DiaryFeedView extends ConsumerWidget {
                         final place = ref.watch(
                           placeByIdProvider(diary.placeId),
                         );
-                        return DiaryFeedTile(
+                        final tile = DiaryFeedTile(
                           key: ValueKey(diary.id),
                           diary: diary,
                           sort: sort,
@@ -100,6 +101,11 @@ class DiaryFeedView extends ConsumerWidget {
                           onLongPress: selecting
                               ? null
                               : () => selNotifier.enter(diary.id),
+                        );
+                        return DiaryLayoutEntry(
+                          diaries: diaries,
+                          index: index,
+                          child: tile,
                         );
                       },
                     );

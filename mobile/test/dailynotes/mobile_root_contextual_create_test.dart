@@ -3826,6 +3826,113 @@ void main() {
     await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
   });
 
+  testWidgets('DN-290/292 keep the original diary across month layouts', (
+    tester,
+  ) async {
+    final records = List.generate(
+      29,
+      (i) => Diary.empty(type: DiaryType.tiptap).copyWith(
+        title: '同名日记',
+        content:
+            '{"type":"doc","content":[{"type":"paragraph","content":'
+            '[{"type":"text","text":"观察记录 $i"}]}]}',
+        time: DateTime(2026, 11, 14 - i, 12),
+      ),
+    );
+    await tester.runAsync(() => diaries.insertDiaries(records, index: .skip));
+    // Compare persisted values: insertion normalizes the envelope and UTC time.
+    final before = (await tester.runAsync(diaries.getAllDiaries))!;
+    MoodiaryKVs.homeViewMode.set(ViewModeType.feed.number);
+    MoodiaryKVs.homeSortMode.set(DiarySort.timeDesc.number);
+    await mount(tester, size: const Size(360, 800));
+    final target = records[20]; // October 25, well below the first viewport.
+    final row = find.byKey(ValueKey(target.id));
+    final first = find.byKey(ValueKey(records.first.id)).hitTestable();
+
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 60 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      expect(finder, findsOneWidget);
+    }
+
+    Future<void> selectLayout(DiaryDateLayout layout) async {
+      await tester.tap(find.byTooltip(l10n.diary.sortTitle));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l10n.dailynotes.diaryDateLayout));
+      await tester.pumpAndSettle();
+      final choice = find.byWidgetPredicate(
+        (w) =>
+            w is MSheetOptionTile<DiaryDateLayout> && w.option.value == layout,
+      );
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(MoodiaryKVs.homeSortMode.get(), DiarySort.timeDesc.number);
+    }
+
+    await waitFor(first);
+    final list = find
+        .descendant(
+          of: find.byType(MRefresh),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(row, 320, scrollable: list);
+    await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(row.hitTestable(), findsOneWidget);
+    expect(first, findsNothing);
+    await selectLayout(.continuous);
+    expect(row.hitTestable(), findsOneWidget);
+    final day = find.byKey(
+      const ValueKey(('diary-date-heading', 2026, 10, 25)),
+    );
+    expect(day.hitTestable(), findsOneWidget);
+
+    for (final layout in [
+      DiaryDateLayout.dateRail,
+      DiaryDateLayout.monthHierarchy,
+    ]) {
+      await selectLayout(layout);
+      expect(row.hitTestable(), findsOneWidget, reason: layout.name);
+      expect(first, findsNothing);
+      if (layout == DiaryDateLayout.dateRail) {
+        final date = MaterialLocalizations.of(tester.element(row))
+            .formatShortMonthDay(target.time);
+        expect(
+          find.descendant(of: row, matching: find.text(date)),
+          findsOneWidget,
+        );
+      } else {
+        expect(day.hitTestable(), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey(('diary-month-heading', 2026, 10))),
+          findsOneWidget,
+        );
+      }
+      await tester.tap(row);
+      final page = find.byType(RichDiaryPage);
+      await waitFor(page);
+      final opened = tester.widget<RichDiaryPage>(page).diary!;
+      expect(opened.id, target.id);
+      expect(
+        opened.content,
+        before.singleWhere((d) => d.id == target.id).content,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(row.hitTestable(), findsOneWidget);
+    }
+    final stored = await tester.runAsync(diaries.getAllDiaries);
+    expect(stored, unorderedEquals(before));
+    await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+  });
+
   testWidgets('large text diary layouts keep dates and original records', (
     tester,
   ) async {

@@ -6,15 +6,13 @@ import 'package:moodiary_diary/src/application/diary_filter.dart';
 import 'package:moodiary_diary/src/application/diary_selection.dart';
 import 'package:moodiary_diary/src/application/timeline_controller.dart';
 import 'package:moodiary_diary/src/application/timeline_group.dart';
+import 'package:moodiary_diary/src/presentation/widget/diary_layout_viewport.dart';
 import 'package:moodiary_diary/src/presentation/widget/diary_nav.dart';
 import 'package:moodiary_diary/src/presentation/widget/diary_tile_frame.dart';
 import 'package:moodiary_diary/src/presentation/widget/timeline_tile.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
-
-/// Requested presentation only; this never changes the diary query or sort.
-enum DiaryDateLayout { continuous, dateRail, monthHierarchy }
 
 class DiaryTimelineView extends ConsumerWidget {
   final DiaryFilter filter;
@@ -110,7 +108,7 @@ class DiaryTimelineView extends ConsumerWidget {
                         final next = flatIndex == flat.length - 1
                             ? null
                             : flat[flatIndex + 1];
-                        final tile = DiaryTimelineTile(
+                        final card = DiaryTimelineTile(
                           key: ValueKey(diary.id),
                           diary: diary,
                           stamp: entry.stamp,
@@ -141,6 +139,11 @@ class DiaryTimelineView extends ConsumerWidget {
                           onLongPress: selecting
                               ? null
                               : () => selNotifier.enter(diary.id),
+                        );
+                        final tile = DiaryLayoutEntry(
+                          diaries: diaries,
+                          index: flatIndex,
+                          child: card,
                         );
                         if (showRail || !entry.dayStart) return tile;
                         return Column(
