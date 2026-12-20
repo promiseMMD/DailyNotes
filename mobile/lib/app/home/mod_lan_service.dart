@@ -1238,8 +1238,12 @@ async function openEntry(id,discardConfirmed=false,source=null){
  entryRead=source?{id,source,discardConfirmed,failed:false}:null;
  markEntryRead();
  let failed=false;
+ // A stalled read would keep the selected row and the conflict reload button
+ // busy indefinitely. Use the LAN client's deadline, without automatic retries.
+ const controller=new AbortController();
+ const deadline=setTimeout(()=>controller.abort(),30000);
  try{
-  const d=await api('/api/diaries/'+encodeURIComponent(id));
+  const d=await api('/api/diaries/'+encodeURIComponent(id),{signal:controller.signal});
   // A switch cannot discard input made after the user requested it.
   if(load!==openSerial || draftAtOpen!==draftSerial)return;
   if(!validDiary(d,id)){
@@ -1266,12 +1270,17 @@ async function openEntry(id,discardConfirmed=false,source=null){
   if(id===openedId && missingDiary(e))stopUnavailableEntry('手机端原日记不可用');
   else if(draftAtOpen===draftSerial){
    if(missingDiary(e))reportOpenFailure('所选日记在手机端不可用，当前内容不变');
+   else if(controller.signal.aborted){
+    failed=true;
+    reportOpenFailure(dirty?'读取手机日记超时，草稿仍保留，请重试':'读取手机日记超时，当前内容不变，请重试');
+   }
    else{
     failed=true;
     reportOpenFailure(e instanceof SyntaxError?'未能读取所选日记，当前内容不变':e.message);
    }
   }
  }finally{
+  clearTimeout(deadline);
   if(load===openSerial && entryRead){
    if(failed){entryRead={id,failed:true};markEntryRead()}
    else clearEntryRead();

@@ -2830,6 +2830,57 @@ test('DN-184: pending diary opens coalesce and failed reads retry on the same ro
   assert.deepEqual(reads, ['a','a','a','b','a'])
 })
 
+test('DN-184/DN-187: a stalled diary open releases the selected row for retry without dropping the draft', {timeout:15000}, async t => {
+  const diaries = ['a','b'].map(id => ({id,title:'同名',preview:id,date:'2027-01-01'}))
+  const reads = []
+  let held
+  const pending = new Promise(resolve => { held = resolve })
+  const page = await fixture(t, {
+    diaries,
+    async handle(route,req,path) {
+      const item = diaries.find(d => path === '/api/diaries/'+d.id)
+      if (!item || req.method() !== 'GET') return false
+      reads.push(item.id)
+      if (reads.length === 2) held(route)
+      else await route.fulfill({json:{...item,editable:true,text:'正文 '+item.id,revision:item.id.repeat(64)}})
+      return true
+    },
+  })
+  const a = page.locator('[data-diary-id=a]'), b = page.locator('[data-diary-id=b]')
+  const body = page.locator('#editText'), status = page.locator('#editStatus')
+  await a.press('Enter')
+  await status.filter({hasText:'已载入'}).waitFor()
+  await page.clock.install({time:new Date('2027-01-01T00:00:00Z')})
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:01Z'))
+  await body.fill('甲的未提交草稿')
+  page.once('dialog',d => d.accept())
+  await b.press('Enter')
+  const late = await pending
+  await page.clock.fastForward(29999)
+  assert.equal(await b.getAttribute('aria-busy'),'true')
+  await b.press('Enter')
+  assert.deepEqual(reads,['a','b'])
+  await page.clock.runFor(1001)
+  assert.equal(await b.getAttribute('aria-busy'),null,await b.innerText())
+  assert.match(await b.innerText(),/打开失败，点击重试/)
+  assert.match(await status.innerText(),/超时.*草稿/)
+  assert.doesNotMatch(await status.innerText(),/已删除|已保存/)
+  assert.equal(await a.getAttribute('aria-current'),'true')
+  assert.equal(await body.inputValue(),'甲的未提交草稿')
+  page.once('dialog',d => d.dismiss())
+  await b.press('Enter')
+  assert.deepEqual(reads,['a','b'])
+  assert.equal(await body.inputValue(),'甲的未提交草稿')
+  page.once('dialog',d => d.accept())
+  await b.press('Enter')
+  await page.locator('[data-diary-id=b][aria-current=true]').waitFor()
+  await late.fulfill({json:{...diaries[1],editable:true,text:'过时正文',revision:'c'.repeat(64)}})
+  await page.clock.runFor(3000)
+  assert.equal(await body.inputValue(),'正文 b')
+  assert.doesNotMatch(await b.innerText(),/重试|正在读取/)
+  assert.deepEqual(reads,['a','b','b'])
+})
+
 test('DN-186/DN-187: editing and saving the original diary keeps a failed switch retry on the selected ID', async t => {
   const diaries = ['a','b','c'].map(key => ({
     id:key.repeat(8)+'-1111-4111-8111-111111111111', title:'同名', preview:'原文', date:'2027-01-01',
