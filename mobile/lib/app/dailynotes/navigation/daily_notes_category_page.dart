@@ -71,8 +71,22 @@ class DailyNotesCategoryPage extends StatelessWidget {
 }
 
 class DailyNotesTaskListsPage extends StatelessWidget {
-  const DailyNotesTaskListsPage({super.key, required this.store});
+  const DailyNotesTaskListsPage({
+    super.key,
+    required this.store,
+    this.listName,
+  });
   final DailyNotesStore store;
+  final String? listName;
+
+  static Map<String, List<DailyTask>> groupTasks(Iterable<DailyTask> tasks) {
+    final groups = <String, List<DailyTask>>{};
+    for (final task in tasks) {
+      if (task.listName.trim().isEmpty) continue;
+      (groups[task.listName] ??= []).add(task);
+    }
+    return groups;
+  }
 
   void _openTask(BuildContext context, DailyTask shown) {
     // A store change can commit before the previous list row is repainted.
@@ -87,18 +101,39 @@ class DailyNotesTaskListsPage extends StatelessWidget {
     );
   }
 
+  Widget _taskTile(BuildContext context, DailyTask task) => ListTile(
+    key: ValueKey(task.id),
+    leading: Icon(task.completed ? LucideIcons.check : LucideIcons.circle),
+    title: Text(task.title),
+    subtitle: Text(
+      task.dueAt == null
+          ? context.l10n.dailynotes.noDate
+          : MaterialLocalizations.of(context).formatShortDate(task.dueAt!),
+    ),
+    trailing: const Icon(LucideIcons.chevronRight),
+    onTap: () => _openTask(context, task),
+  );
+
   @override
   Widget build(BuildContext context) {
     final t = context.l10n;
     return Scaffold(
-      appBar: AppBar(title: Text(t.dailynotesNavigation.manageTaskLists)),
+      appBar: AppBar(
+        title: Text(listName ?? t.dailynotesNavigation.manageTaskLists),
+      ),
       body: ListenableBuilder(
         listenable: store,
         builder: (context, _) {
-          final groups = <String, List<DailyTask>>{};
-          for (final task in store.tasks) {
-            if (task.listName.trim().isEmpty) continue;
-            (groups[task.listName] ??= []).add(task);
+          final groups = groupTasks(store.tasks);
+          if (listName != null) {
+            final tasks = groups[listName];
+            if (tasks == null) {
+              return Center(child: Text(t.dailynotes.noTodos));
+            }
+            return ListView.builder(
+              itemCount: tasks.length,
+              itemBuilder: (context, index) => _taskTile(context, tasks[index]),
+            );
           }
           if (groups.isEmpty) {
             return Center(
@@ -112,17 +147,7 @@ class DailyNotesTaskListsPage extends StatelessWidget {
                   key: PageStorageKey(group.key),
                   title: Text(group.key),
                   children: [
-                    for (final task in group.value)
-                      ListTile(
-                        leading: Icon(
-                          task.completed
-                              ? LucideIcons.check
-                              : LucideIcons.circle,
-                        ),
-                        title: Text(task.title),
-                        trailing: const Icon(LucideIcons.chevronRight),
-                        onTap: () => _openTask(context, task),
-                      ),
+                    for (final task in group.value) _taskTile(context, task),
                   ],
                 ),
             ],

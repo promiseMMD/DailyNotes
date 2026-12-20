@@ -689,6 +689,106 @@ void main() {
     }
   });
 
+  testWidgets(
+    'DN-054 and DN-169 open a named list from Today and follow a moved task',
+    (tester) async {
+      const from = '行前准备';
+      const to = '工作';
+      const title = '检查清单';
+      final reader = DailyNotesStore(database);
+      addTearDown(reader.dispose);
+      await reader.open();
+      final today = taskCalendarDay(DateTime.now());
+      DateTime day(int n) => DateTime(today.year, today.month, today.day + n);
+      final target = await reader.saveTask(
+        title: title,
+        listName: from,
+        dueAt: day(2),
+      );
+      final other = await reader.saveTask(
+        title: title,
+        listName: to,
+        dueAt: day(1),
+      );
+      final pending = reader.pendingOperationCount;
+      await mount(tester, size: const Size(360, 800));
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.todosTitle, 1);
+      final dates = MaterialLocalizations.of(
+        tester.element(find.byType(TabBar)),
+      );
+      final originalDate = dates.formatShortDate(target.dueAt!);
+      final otherDate = dates.formatShortDate(other.dueAt!);
+      final editor = find.byType(DailyNotesTodoEditorPage);
+      Finder shortcut(String name, int count) =>
+          find.widgetWithText(ActionChip, '$name · $count');
+      Future<void> tap(Finder finder) async {
+        expect(finder, findsOneWidget);
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> back() async {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+
+      // Neither task is on today's agenda. Go straight to one existing list.
+      expect(find.text(title), findsNothing);
+      expect(
+        find.byKey(const ValueKey('todo-upcoming-shortcut')),
+        findsOneWidget,
+      );
+      await tap(shortcut(from, 1));
+      expect(find.text(from), findsOneWidget);
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(otherDate), findsNothing);
+      await tap(find.text(originalDate));
+      final opened = tester.widget<DailyNotesTodoEditorPage>(editor);
+      expect(opened.task!.id, target.id);
+      expect(opened.store.pendingOperationCount, pending);
+      await tap(find.byKey(const ValueKey('todo-list-membership')));
+      await tap(find.byKey(const ValueKey(('todo-list-choice', to))));
+      await tap(find.widgetWithText(TextButton, t.save));
+
+      // Moving the last task must not show the other list under the old name.
+      expect(find.text(from), findsOneWidget);
+      expect(find.text(t.noTodos), findsOneWidget);
+      expect(find.text(title), findsNothing);
+      await back();
+      expect(shortcut(from, 1), findsNothing);
+      await tap(shortcut(to, 2));
+      expect(find.text(title), findsNWidgets(2));
+      expect(find.text(otherDate), findsOneWidget);
+      await tap(find.text(originalDate));
+      final moved = tester.widget<DailyNotesTodoEditorPage>(editor).task!;
+      expect((moved.id, moved.listName), (target.id, to));
+      await back();
+      await back();
+
+      await tap(find.widgetWithText(Tab, t.groupedTodos));
+      expect(find.text(title), findsNWidgets(2));
+      await tap(find.text(originalDate));
+      expect(
+        tester.widget<DailyNotesTodoEditorPage>(editor).task!.id,
+        target.id,
+      );
+      await back();
+      await reader.refresh();
+      expect(reader.tasks, hasLength(2));
+      expect(reader.pendingOperationCount, pending + 1);
+      expect(
+        reader.tasks.singleWhere((task) => task.id == other.id).toJson(),
+        other.toJson(),
+      );
+      final saved = reader.tasks.singleWhere((task) => task.id == target.id);
+      expect((saved.title, saved.listName, saved.dueAt), (title, to, day(2)));
+      await expectTabAndUnmount(tester, 1, t.addTask);
+    },
+  );
+
   testWidgets('today opens only unfinished tasks in the next seven days', (
     tester,
   ) async {

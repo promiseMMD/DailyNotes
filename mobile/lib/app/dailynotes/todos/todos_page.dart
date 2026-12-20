@@ -132,11 +132,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
           IconButton(
             tooltip: context.l10n.dailynotesNavigation.manageTaskLists,
             icon: const Icon(LucideIcons.listTodo),
-            onPressed: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => DailyNotesTaskListsPage(store: widget.store),
-              ),
-            ),
+            onPressed: () => _openLists(),
           ),
           IconButton(
             tooltip: context.l10n.dailynotes.todoHistory,
@@ -267,6 +263,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
             trailing: const Icon(LucideIcons.chevronRight),
             onTap: _openUpcoming,
           ),
+        if (selectedDay == today) _listShortcuts(tasks),
         if (_calendarVisible)
           CalendarDatePicker(
             key: ValueKey(selectedDay),
@@ -294,6 +291,44 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
           _empty(),
         if (completed.isNotEmpty) _completedSection(completed, hints),
       ],
+    );
+  }
+
+  Future<void> _openLists([String? listName]) =>
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) =>
+              DailyNotesTaskListsPage(store: widget.store, listName: listName),
+        ),
+      );
+
+  Widget _listShortcuts(List<DailyTask> tasks) {
+    final groups = DailyNotesTaskListsPage.groupTasks(tasks);
+    if (groups.isEmpty) return const SizedBox.shrink();
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        spacing: 8,
+        children: [
+          for (final entry in groups.entries)
+            ActionChip(
+              key: ValueKey(entry.key),
+              avatar: const Icon(LucideIcons.listTodo, size: 16),
+              tooltip: entry.key,
+              label: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * .6,
+                ),
+                child: Text(
+                  '${entry.key} · ${entry.value.length}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              onPressed: () => _openLists(entry.key),
+            ),
+        ],
+      ),
     );
   }
 
