@@ -18,6 +18,81 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
+  Future<void> mount(WidgetTester tester, DailyNotesStore store) async {
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesCategoryPage(store: store),
+        ),
+      ),
+    );
+  }
+
+  for (final moved in [false, true]) {
+    testWidgets('DN-327 rechecks list membership (moved=$moved)', (
+      tester,
+    ) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        store.dispose();
+        await db.close();
+      });
+      await store.open();
+      final task = await store.saveTask(
+        title: 'Plan',
+        body: 'Original details',
+        listName: 'Work',
+      );
+      await store.saveTask(title: 'Stay here', listName: 'Work');
+      await store.saveTask(title: task.title, listName: 'Home');
+      await store.saveTask(title: 'Another task', listName: 'Travel');
+      await mount(tester, store);
+      Future<void> tap(String label) async {
+        await tester.tap(find.text(label).hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tap(l10n.dailynotesNavigation.manageTaskLists);
+      await tap('Work');
+      expect(find.text(task.title), findsOneWidget);
+      // Commit a change while the previous list row is still on screen.
+      final latest = await store.saveTask(
+        id: task.id,
+        title: task.title,
+        body: 'Updated details',
+        listName: moved ? 'Travel' : 'Work',
+      );
+      final pending = store.pendingOperationCount;
+      await tap(task.title);
+      final page = find.byType(DailyNotesTodoEditorPage);
+      if (moved) {
+        expect(page, findsNothing);
+        expect(find.text('Stay here'), findsOneWidget);
+        expect(find.text(task.title), findsNothing);
+        await tap('Travel');
+        await tap(task.title);
+      }
+      final editor = tester.widget<DailyNotesTodoEditorPage>(page);
+      expect(editor.task!.id, task.id);
+      expect(editor.task!.listName, latest.listName);
+      expect(editor.task!.body, latest.body);
+      expect(find.text(latest.body), findsOneWidget);
+      expect(find.text(task.body), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(DailyNotesTaskListsPage), findsOneWidget);
+      expect(find.text(task.title).hitTestable(), findsOneWidget);
+      expect(store.pendingOperationCount, pending);
+    });
+  }
+
   testWidgets(
     'category sections use the actual folder, topic and task records',
     (tester) async {
@@ -36,18 +111,7 @@ void main() {
         return store.saveTask(title: 'Original task', listName: 'Trip list');
       });
       final pending = store.pendingOperationCount;
-      await tester.pumpWidget(
-        TranslationProvider(
-          child: MaterialApp(
-            theme: buildMuiTheme(brightness: Brightness.light),
-            localizationsDelegates: const [
-              ...GlobalMaterialLocalizations.delegates,
-              GlobalMuiLocalizations.delegate,
-            ],
-            home: DailyNotesCategoryPage(store: store),
-          ),
-        ),
-      );
+      await mount(tester, store);
       final t = l10n.dailynotesNavigation;
       expect(find.text(t.manageDiaryCategories), findsOneWidget);
 

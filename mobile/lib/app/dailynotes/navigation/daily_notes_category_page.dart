@@ -74,6 +74,19 @@ class DailyNotesTaskListsPage extends StatelessWidget {
   const DailyNotesTaskListsPage({super.key, required this.store});
   final DailyNotesStore store;
 
+  void _openTask(BuildContext context, DailyTask shown) {
+    // A store change can commit before the previous list row is repainted.
+    final current = store.tasks
+        .where((task) => task.id == shown.id)
+        .firstOrNull;
+    if (current == null || current.listName != shown.listName) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DailyNotesTodoEditorPage(store: store, task: current),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.l10n;
@@ -108,14 +121,7 @@ class DailyNotesTaskListsPage extends StatelessWidget {
                         ),
                         title: Text(task.title),
                         trailing: const Icon(LucideIcons.chevronRight),
-                        onTap: () => Navigator.of(context).push<void>(
-                          MaterialPageRoute(
-                            builder: (_) => DailyNotesTodoEditorPage(
-                              store: store,
-                              task: task,
-                            ),
-                          ),
-                        ),
+                        onTap: () => _openTask(context, task),
                       ),
                   ],
                 ),
