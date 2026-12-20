@@ -2477,6 +2477,83 @@ void main() {
   });
 
   testWidgets(
+    'DN-220 drawer deep check finds broken links a quick check misses',
+    (tester) async {
+      final text = l10n.dailynotesNavigation;
+      // This disposable in-memory fixture simulates two old dangling rows.
+      await tester.runAsync(() async {
+        await database.customStatement('''
+          INSERT INTO diary_tags (diary_id, seq, tag) VALUES
+            ('missing-diary', 0, 'private-tag-a'),
+            ('missing-diary', 1, 'private-tag-b')
+        ''');
+        await database.customStatement('PRAGMA foreign_keys = ON');
+        final quick = await database.customSelect('PRAGMA quick_check').get();
+        expect(quick.single.data.values.single, 'ok');
+        final broken = await database
+            .customSelect('PRAGMA foreign_key_check')
+            .get();
+        expect(broken, hasLength(2));
+      });
+      await mount(tester, size: const Size(360, 760));
+      await tester.tap(find.byTooltip(l10n.diary.allCategories));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(text.health));
+      await tester.tap(find.text(text.health));
+      await tester.pumpAndSettle();
+
+      Future<int> changes() async =>
+          (await database
+                  .customSelect('SELECT total_changes() AS n')
+                  .getSingle())
+              .read<int>('n');
+
+      Future<void> inspect(String label) async {
+        await tester.tap(find.text(text.localDatabase));
+        await tester.pumpAndSettle();
+        expect(find.text(label), findsOneWidget);
+        await tester.runAsync(() async {
+          await tester.tap(find.text(label));
+          await tester.pump();
+          await changes();
+          await tester.pumpAndSettle();
+        });
+        await tester.pumpAndSettle();
+      }
+
+      final before = await tester.runAsync(changes);
+      expect(find.text(text.healthPending(count: 4)), findsOneWidget);
+      await inspect(text.runDeepCheck);
+      expect(find.text(text.healthIssues(count: 1)), findsOneWidget);
+      expect(
+        find.text(text.deepCheckReferencesIssue(count: 2)),
+        findsOneWidget,
+      );
+      // A later quick check cannot clear a known relational issue.
+      await inspect(text.runLocalCheck);
+      expect(find.text(text.healthIssues(count: 1)), findsOneWidget);
+      expect(
+        find.text(text.deepCheckReferencesIssue(count: 2)),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(text.localDatabase));
+      await tester.pumpAndSettle();
+      final details = tester.widget<SelectableText>(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(SelectableText),
+        ),
+      );
+      expect(details.data, contains(text.deepCheckStructureOk));
+      expect(details.data, contains('diary_tags → diaries'));
+      expect(details.data, isNot(contains('private-tag')));
+      expect(details.data, isNot(contains('missing-diary')));
+      expect(await tester.runAsync(changes), before);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'drawer style applies on tap and stays separate from diary dates',
     (tester) async {
       const key = 'dailynotes.theme-style.v1';

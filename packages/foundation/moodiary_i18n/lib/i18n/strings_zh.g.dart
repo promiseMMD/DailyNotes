@@ -2727,6 +2727,39 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '本地数据库'
 	String get localDatabase => '本地数据库';
 
+	/// zh: '深度检查'
+	String get runDeepCheck => '深度检查';
+
+	/// zh: '深度检查会读取整个本机数据库，分别核对表与索引结构、外键关联。大型数据库可能需要较长时间。此检查不验证正文内容或备份可恢复性。'
+	String get deepCheckScope => '深度检查会读取整个本机数据库，分别核对表与索引结构、外键关联。大型数据库可能需要较长时间。此检查不验证正文内容或备份可恢复性。';
+
+	/// zh: '尚未进行深度检查'
+	String get deepCheckPending => '尚未进行深度检查';
+
+	/// zh: '深度检查未完成，无法确认当前状态。请重试。'
+	String get deepCheckFailed => '深度检查未完成，无法确认当前状态。请重试。';
+
+	/// zh: '数据库结构、索引与外键检查通过'
+	String get deepCheckPassed => '数据库结构、索引与外键检查通过';
+
+	/// zh: '结构与索引检查通过'
+	String get deepCheckStructureOk => '结构与索引检查通过';
+
+	/// zh: '发现结构或索引异常'
+	String get deepCheckStructureIssue => '发现结构或索引异常';
+
+	/// zh: '未发现外键关联异常'
+	String get deepCheckReferencesOk => '未发现外键关联异常';
+
+	/// zh: '发现 {count} 处外键关联异常'
+	String deepCheckReferencesIssue({required Object count}) => '发现 ${count} 处外键关联异常';
+
+	/// zh: '上次完成的深度检查'
+	String get deepCheckPrevious => '上次完成的深度检查';
+
+	/// zh: '关联异常明细（引用表 → 目标表）'
+	String get deepCheckPairs => '关联异常明细（引用表 → 目标表）';
+
 	/// zh: '范围：当前打开数据库的 SQLite quick_check。此结果不代表附件、备份或远端同步健康。'
 	String get databaseScope => '范围：当前打开数据库的 SQLite quick_check。此结果不代表附件、备份或远端同步健康。';
 
@@ -2811,8 +2844,8 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '尚未验证'
 	String get unverified => '尚未验证';
 
-	/// zh: '执行本地数据库检查'
-	String get runLocalCheck => '执行本地数据库检查';
+	/// zh: '快速检查'
+	String get runLocalCheck => '快速检查';
 
 	/// zh: '检查时间和结果仅用于当前页面展示；完整检查历史与四类诊断继续开发。'
 	String get healthLimits => '检查时间和结果仅用于当前页面展示；完整检查历史与四类诊断继续开发。';

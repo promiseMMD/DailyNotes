@@ -972,6 +972,17 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get quickCheckPassed => 'Local database quick check passed';
 	@override String get notChecked => 'Not checked';
 	@override String get localDatabase => 'Local database';
+	@override String get runDeepCheck => 'Deep check';
+	@override String get deepCheckScope => 'This reads the entire local database to check tables, indexes and foreign keys. Large databases may take a while. It does not validate document contents or backup recoverability.';
+	@override String get deepCheckPending => 'Deep check not yet run';
+	@override String get deepCheckFailed => 'Deep check incomplete. Current status unknown. Please try again.';
+	@override String get deepCheckPassed => 'Database structure, indexes and foreign keys passed';
+	@override String get deepCheckStructureOk => 'Structure and indexes passed';
+	@override String get deepCheckStructureIssue => 'Structure or index issues found';
+	@override String get deepCheckReferencesOk => 'No foreign key violations found';
+	@override String deepCheckReferencesIssue({required Object count}) => 'Foreign key violations: ${count}';
+	@override String get deepCheckPrevious => 'Last completed deep check';
+	@override String get deepCheckPairs => 'Foreign key violations (referencing table → referenced table)';
 	@override String get databaseScope => 'Scope: SQLite quick_check on the open database. This does not validate attachments, backups or remote sync.';
 	@override String get attachments => 'Attachment integrity';
 	@override String get runAttachmentFileCheck => 'Check local diary attachment files';
@@ -1000,7 +1011,7 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get syncManifestCheckFailed => 'Failed to read WebDAV manifest metadata';
 	@override String get syncNoRecordedSuccess => 'No successful sync recorded on this device';
 	@override String get unverified => 'Not verified';
-	@override String get runLocalCheck => 'Check local database';
+	@override String get runLocalCheck => 'Quick check';
 	@override String get healthLimits => 'Inspection time and results are shown for this page session. Persistent inspection history and complete diagnostics remain in development.';
 	@override String get footprint => 'Writing footprint';
 	@override String get refresh => 'Refresh';

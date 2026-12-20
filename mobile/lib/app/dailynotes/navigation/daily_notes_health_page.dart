@@ -8,7 +8,9 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 import 'local_attachment_inspection.dart';
+import 'local_database_inspection.dart';
 
+typedef _CheckAction = (String label, Future<void> Function() run);
 typedef _DatabaseCheck = ({DateTime at, List<String> rows, Object? error});
 typedef _BackupCheck = ({
   DateTime at,
@@ -43,6 +45,9 @@ class DailyNotesHealthPage extends StatefulWidget {
 
 class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
   _DatabaseCheck? _database;
+  LocalDatabaseInspection? _deep;
+  DateTime? _deepAt;
+  DateTime? _deepFailureAt;
   LocalAttachmentInspection? _attachments;
   DateTime? _attachmentCheckAt;
   _BackupCheck? _backup;
@@ -74,6 +79,30 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
     if (!mounted) return;
     setState(() {
       _database = result;
+      _checkingDatabase = false;
+    });
+  }
+
+  Future<void> _checkDeep() async {
+    if (_checkingDatabase) return;
+    setState(() => _checkingDatabase = true);
+    LocalDatabaseInspection? result;
+    try {
+      result = await LocalDatabaseInspection.run(widget.store.database);
+    } catch (_) {
+      // An interrupted or unsupported scan is not evidence of corruption.
+    }
+    if (!mounted) return;
+    setState(() {
+      if (result == null) {
+        _deepFailureAt = DateTime.now();
+      } else {
+        _deep = result;
+        _deepAt = DateTime.now();
+        _deepFailureAt = null;
+        // A completed full check supersedes the narrower quick check.
+        _database = null;
+      }
       _checkingDatabase = false;
     });
   }
@@ -166,9 +195,10 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
     BuildContext context,
     String title,
     String message, {
-    (String label, Future<void> Function() run)? action,
+    _CheckAction? action,
+    _CheckAction? secondary,
   }) async {
-    final requested = await showDialog<bool>(
+    final requested = await showDialog<Future<void> Function()>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),
@@ -178,32 +208,44 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
             onPressed: () => Navigator.pop(context),
             child: Text(context.l10n.common.close),
           ),
+          if (secondary != null)
+            OutlinedButton(
+              onPressed: () => Navigator.pop(context, secondary.$2),
+              child: Text(secondary.$1),
+            ),
           if (action != null)
             FilledButton(
-              onPressed: () => Navigator.pop(context, true),
+              onPressed: () => Navigator.pop(context, action.$2),
               child: Text(action.$1),
             ),
         ],
       ),
     );
-    if (requested == true && mounted && action != null) await action.$2();
+    if (requested != null && mounted) await requested();
   }
 
   @override
   Widget build(BuildContext context) {
     final text = context.l10n.dailynotesNavigation;
     final database = _database;
+    final deep = _deep;
+    final quickIssue =
+        database != null && database.rows.any((row) => row != 'ok');
+    final quickVerified = database != null && database.rows.isNotEmpty;
     final databaseVerified =
-        !_checkingDatabase && database != null && database.rows.isNotEmpty;
-    final databaseIssue =
-        databaseVerified && database.rows.any((row) => row != 'ok');
-    final databaseStatus = _checkingDatabase
-        ? text.checking
-        : database == null
-        ? text.notChecked
-        : databaseVerified && !databaseIssue
+        !_checkingDatabase &&
+        _deepFailureAt == null &&
+        (database == null ? deep != null : quickVerified);
+    final databaseIssue = quickIssue || (deep?.hasIssues ?? false);
+    final quickStatus = quickVerified && !quickIssue
         ? text.quickCheckPassed
         : text.checkFailed;
+    final structure = deep?.structurePassed == true
+        ? text.deepCheckStructureOk
+        : text.deepCheckStructureIssue;
+    final references = deep == null || deep.brokenReferences.isEmpty
+        ? text.deepCheckReferencesOk
+        : text.deepCheckReferencesIssue(count: deep.violationCount);
     final attachments = _checkingAttachments ? null : _attachments;
     final attachmentIssue = attachments != null && attachments.missing > 0;
     final attachmentStatus = _checkingAttachments
@@ -243,6 +285,8 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
     DateTime? lastCheckAt;
     for (final at in [
       databaseAt,
+      _deepAt,
+      _deepFailureAt,
       attachmentAt,
       backup?.at,
       sync?.at,
@@ -264,6 +308,7 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (databaseVerified ||
+                      databaseIssue ||
                       attachments != null ||
                       backup?.inspection.entryCount != null)
                     Text(
@@ -291,24 +336,69 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
             child: ListTile(
               leading: const Icon(LucideIcons.database),
               title: Text(text.localDatabase),
-              subtitle: Text(databaseStatus),
-              trailing: const Icon(LucideIcons.chevronRight),
-              onTap: () => _showDetails(
-                context,
-                text.localDatabase,
-                [
-                  databaseStatus,
-                  text.databaseScope,
-                  if (database != null && !_checkingDatabase) ...[
-                    text.healthLastCheck(time: checkTime(databaseAt)),
-                    if (database.error case final error?) error.toString(),
-                    ...database.rows,
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_checkingDatabase)
+                    Text(text.checking)
+                  else ...[
+                    if (database != null &&
+                        (_deepFailureAt == null || quickIssue))
+                      Text(quickStatus),
+                    if (_deepFailureAt != null)
+                      Text(text.deepCheckFailed)
+                    else if (deep == null)
+                      Text(
+                        database == null
+                            ? text.notChecked
+                            : text.deepCheckPending,
+                      )
+                    else if (!deep.hasIssues && database == null)
+                      Text(text.deepCheckPassed)
+                    else if (deep.hasIssues) ...[
+                      if (!deep.structurePassed) Text(structure),
+                      if (deep.brokenReferences.isNotEmpty) Text(references),
+                    ],
                   ],
-                ].join('\n\n'),
-                action: _checkingDatabase
-                    ? null
-                    : (text.runLocalCheck, _checkDatabase),
+                ],
               ),
+              trailing: const Icon(LucideIcons.chevronRight),
+              onTap: _checkingDatabase
+                  ? null
+                  : () => _showDetails(
+                      context,
+                      text.localDatabase,
+                      [
+                        text.databaseScope,
+                        if (database != null) ...[
+                          quickStatus,
+                          text.healthLastCheck(time: checkTime(databaseAt)),
+                          if (database.error case final error?)
+                            error.toString(),
+                          ...database.rows,
+                        ],
+                        text.deepCheckScope,
+                        if (_deepFailureAt != null) ...[
+                          text.deepCheckFailed,
+                          text.healthLastCheck(time: checkTime(_deepFailureAt)),
+                        ],
+                        if (deep != null) ...[
+                          text.deepCheckPrevious,
+                          text.healthLastCheck(time: checkTime(_deepAt)),
+                          structure,
+                          references,
+                          if (deep.brokenReferences.isNotEmpty)
+                            [
+                              text.deepCheckPairs,
+                              for (final pair in deep.brokenReferences)
+                                '${pair.child} → ${pair.parent} × ${pair.count}',
+                            ].join('\n'),
+                        ],
+                      ].join('\n\n'),
+                      action: (text.runLocalCheck, _checkDatabase),
+                      secondary: (text.runDeepCheck, _checkDeep),
+                    ),
             ),
           ),
           Card.filled(

@@ -634,6 +634,7 @@ void main() {
       reason: displayed.join(' | '),
     );
     expect(find.text(text.healthPending(count: 3)), findsOneWidget);
+    expect(find.text(text.deepCheckPending), findsOneWidget);
     expect(find.text(text.unverified), findsNWidgets(3));
     expect(
       find.text(text.healthLastCheck(time: text.notChecked)),
@@ -645,6 +646,74 @@ void main() {
     expect(details.data, contains(text.databaseScope));
     expect(store.pendingOperationCount, 0);
   });
+
+  testWidgets(
+    'DN-220 incomplete database checks stay unknown until a manual retry',
+    (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(store.dispose);
+      addTearDown(db.close);
+      await tester.runAsync(store.open);
+      await showPage(tester, DailyNotesHealthPage(store: store));
+      final text = l10n.dailynotesNavigation;
+
+      Future<void> check() async {
+        await tester.tap(find.text(text.localDatabase));
+        await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          await tester.tap(find.text(text.runDeepCheck));
+          await tester.pump();
+          await db.customSelect('SELECT 1').get();
+          await tester.pumpAndSettle();
+        });
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text(text.notChecked), findsOneWidget);
+      await check();
+      expect(find.text(text.deepCheckPassed), findsOneWidget);
+
+      // A missing unique key makes SQLite unable to evaluate the constraint.
+      // This is an incomplete inspection, not a zero count or a verdict.
+      await tester.runAsync(() async {
+        await db.customStatement('CREATE TABLE test_parent (key TEXT)');
+        await db.customStatement(
+          'CREATE TABLE test_child (ref TEXT REFERENCES test_parent(key))',
+        );
+      });
+      await check();
+      expect(find.text(text.deepCheckFailed), findsOneWidget);
+      expect(find.text(text.deepCheckPassed), findsNothing);
+      expect(find.text(text.healthIssues(count: 0)), findsNothing);
+      expect(find.text(text.healthPending(count: 4)), findsOneWidget);
+
+      // Restore the fixture externally. Merely opening details cannot rescan.
+      await tester.runAsync(() async {
+        await db.customStatement(
+          'CREATE UNIQUE INDEX test_key ON test_parent(key)',
+        );
+        await db.customStatement('PRAGMA query_only = ON');
+      });
+      await tester.tap(find.text(text.localDatabase));
+      await tester.pumpAndSettle();
+      final details = tester.widget<SelectableText>(
+        find.byType(SelectableText),
+      );
+      expect(details.data, contains(text.deepCheckFailed));
+      expect(details.data, contains(text.deepCheckPrevious));
+      await tester.tap(find.text(l10n.common.close));
+      await tester.pumpAndSettle();
+      expect(find.text(text.deepCheckFailed), findsOneWidget);
+      await check();
+      expect(find.text(text.deepCheckFailed), findsNothing);
+      expect(find.text(text.deepCheckPassed), findsOneWidget);
+      expect(find.text(text.healthIssues(count: 0)), findsOneWidget);
+      expect(find.text(text.healthPending(count: 3)), findsOneWidget);
+      expect(find.text(text.unverified), findsNWidgets(3));
+      expect(store.pendingOperationCount, 0);
+    },
+  );
 
   testWidgets(
     'attachment inspection reports missing originals without writes',
