@@ -193,7 +193,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
         Diary.empty(type: DiaryType.tiptap)
             .copyWith(categoryId: widget.categoryId);
     _editing = widget.diary == null;
-    _title = TextEditingController(text: _base.title)..addListener(_changed);
+    _title = TextEditingController(text: _base.title);
     try {
       final content = _base.content;
       _editor = content.isEmpty
@@ -891,8 +891,9 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                 tooltip: _editing ? t.lockEditing : t.unlockEditing,
                 icon: Icon(_editing ? LucideIcons.lock : LucideIcons.lockOpen),
                 onPressed: !actionsEnabled ? null : () {
+                  // Selecting text in the locked title can leave it focused.
+                  FocusScope.of(context).unfocus();
                   if (_editing) {
-                    FocusScope.of(context).unfocus();
                     _timer?.cancel();
                     unawaited(_save());
                   }
@@ -1010,6 +1011,8 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                             TextField(
                               controller: _title,
                               readOnly: !_editing,
+                              // Selection and caret changes must not queue a save.
+                              onChanged: _editing ? (_) => _changed() : null,
                               style: context
                                   .theme
                                   .typography

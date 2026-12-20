@@ -326,6 +326,118 @@ void main() {
     await expectTabAndUnmount(tester, index, tooltip);
   }
 
+  testWidgets(
+    'DN-018/197/198 write from home then select a locked diary title without saving',
+    (tester) async {
+      final source = _DiaryDraftProbe(database)..refuseWrites = false;
+      await getIt.unregister<DiaryRepository>();
+      getIt.registerSingleton<DiaryRepository>(source);
+      final action = l10n.app.homePageAddDiaryButton;
+      final t = l10n.dailynotes;
+      final page = find.byType(RichDiaryPage);
+      final title = find.descendant(
+        of: find.byKey(const ValueKey('diary-document-header')),
+        matching: find.byType(TextField),
+      );
+      Future<void> waitFor(Finder target) async {
+        for (var i = 0; i < 60 && target.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await tester.pumpAndSettle();
+        expect(target, findsOneWidget);
+      }
+
+      Future<Diary> readAfterAutosave() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        await waitFor(find.byTooltip(t.savedLocally));
+        return (await tester.runAsync(source.getAllDiaries))!.single;
+      }
+
+      await mount(tester, size: const Size(360, 780));
+      await tapAction(tester, action);
+      final editor = tester.widget<af.AppFlowyEditor>(
+        find.byType(af.AppFlowyEditor),
+      );
+      expect(editor.focusNode!.hasFocus, isTrue);
+      expect(
+        editor.editorState.selection,
+        af.Selection.single(path: [0], startOffset: 0),
+      );
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(await tester.runAsync(source.getAllDiaries), isEmpty);
+
+      // Send the first input through the connection opened by the page itself.
+      const body = '今晨看到了海鸥🌊';
+      final initial = TextEditingValue.fromJSON(
+        tester.testTextInput.editingState!,
+      );
+      tester.testTextInput.updateEditingValue(
+        initial.replaced(initial.selection, body),
+      );
+      final created = await readAfterAutosave();
+      expect(created.contentText, body);
+      expect(created.title, isEmpty);
+      expect(created.categoryId, isNull);
+      await tester.enterText(title, 'Morning walk by the sea');
+      final saved = await readAfterAutosave();
+      expect(saved.id, created.id);
+      expect(saved.time, created.time);
+      expect(saved.title, 'Morning walk by the sea');
+      expect(source.writes, [created.id]);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      final card = find.byKey(ValueKey(created.id));
+      await waitFor(card);
+      await tester.tap(card);
+      await waitFor(page);
+      expect(tester.widget<RichDiaryPage>(page).diary, saved);
+      TextField field() => tester.widget<TextField>(title);
+      expect(field().readOnly, isTrue);
+      await tester.longPressAt(tester.getCenter(title) - const Offset(90, 0));
+      await tester.pumpAndSettle();
+      expect(field().controller!.selection.isCollapsed, isFalse);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(await readAfterAutosave(), saved);
+      expect(source.writes, [created.id]);
+
+      tester.testTextInput.log.clear();
+      await tester.tap(find.byTooltip(t.unlockEditing));
+      await tester.pumpAndSettle();
+      expect(field().readOnly, isFalse);
+      expect(
+        tester.testTextInput.log.map((call) => call.method),
+        isNot(contains('TextInput.show')),
+      );
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(await readAfterAutosave(), saved);
+      expect(source.writes, [created.id]);
+
+      await tester.enterText(title, '晨间海边散步');
+      final renamed = await readAfterAutosave();
+      expect(
+        renamed,
+        saved.copyWith(title: '晨间海边散步', lastModified: renamed.lastModified),
+      );
+      await tester.tap(find.byTooltip(t.lockEditing));
+      await tester.pumpAndSettle();
+      expect(field().readOnly, isTrue);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(await readAfterAutosave(), renamed);
+      expect(source.writes, [created.id, created.id]);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await waitFor(find.text(renamed.title));
+      await expectTabAndUnmount(tester, 0, action);
+    },
+  );
+
   testWidgets('bottom diary action opens the real new diary route', (
     tester,
   ) async {
