@@ -1,5 +1,7 @@
 import 'package:pinyin_pro_flutter/pinyin_pro_flutter.dart' as py;
 
+import '../data/folder_alias.dart';
+
 const int _maxFolderPinyinInputLength = 40;
 
 final RegExp _hanRegExp = RegExp(r'\p{Script=Han}', unicode: true);
@@ -64,10 +66,8 @@ List<String> matchExplicitFolderAliasIds({
   required Map<String, List<String>> builtInAliases,
   required Map<String, List<String>> userAliases,
 }) {
-  const maxQueryLength = 40;
-
   final trimmedQuery = query.trim();
-  if (trimmedQuery.isEmpty || trimmedQuery.length > maxQueryLength) {
+  if (trimmedQuery.isEmpty || trimmedQuery.length > folderAliasMaxLength) {
     return <String>[];
   }
   if (builtInAliases.isEmpty && userAliases.isEmpty) {

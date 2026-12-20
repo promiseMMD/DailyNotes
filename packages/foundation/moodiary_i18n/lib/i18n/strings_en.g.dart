@@ -853,6 +853,16 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get searchFolders => 'Search folder paths';
 	@override String get clearFolderSearch => 'Clear search';
 	@override String get noFolderMatches => 'No matching folders';
+	@override String get folderAliases => 'Manage custom aliases';
+	@override String get folderAliasesLocal => 'Search for the full alias to find this folder. Aliases are stored on this device only and do not sync via WebDAV.';
+	@override String get folderAliasesEmpty => 'No custom aliases for this folder yet';
+	@override String get addFolderAlias => 'Add alias';
+	@override String get editFolderAlias => 'Edit alias';
+	@override String get removeFolderAlias => 'Remove alias';
+	@override String removeFolderAliasHint({required Object alias}) => 'Remove “${alias}” from this folder only? The folder and notes will be kept.';
+	@override String get folderAliasLength => 'Enter 1–40 characters. Some symbols count as two.';
+	@override String get folderAliasDuplicate => 'This folder already has this alias';
+	@override String get folderAliasChanged => 'The alias or folder changed. Go back and select it again.';
 	@override String get folderMore => 'More folder actions';
 	@override String get currentFolder => 'Current folder';
 	@override String get viewFolderNotes => 'View notes in this folder';

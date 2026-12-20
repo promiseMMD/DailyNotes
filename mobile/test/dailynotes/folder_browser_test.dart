@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
@@ -7,6 +9,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/data/folder_alias.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_category_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
@@ -16,6 +19,7 @@ import 'package:mui/mui.dart';
 void main() {
   late MoodiaryDatabase db;
   late DailyNotesStore store;
+  Directory? aliasTemp;
   setUpAll(() async {
     getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
     await setupPluralResolvers();
@@ -30,6 +34,8 @@ void main() {
   tearDown(() async {
     store.dispose();
     await db.close();
+    aliasTemp?.deleteSync(recursive: true);
+    aliasTemp = null;
   });
 
   Future<void> mountNotes(
@@ -506,6 +512,158 @@ void main() {
         if (key.startsWith(prefix)) key,
   ];
 
+  testWidgets('DN-126 manage aliases, reopen SQLite and select the original folder', (
+    tester,
+  ) async {
+    final temp = aliasTemp = Directory.systemTemp.createTempSync('dn-alias-');
+    final file = File('${temp.path}/aliases.sqlite');
+    Future<void> reopen() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      store.dispose();
+      await db.close();
+      db = MoodiaryDatabase.forTesting(NativeDatabase(file));
+      store = DailyNotesStore(db);
+      await store.open();
+    }
+
+    await reopen();
+    final work = await store.createFolder('项目');
+    final home = await store.createFolder('家庭');
+    final first = await store.createFolder('资料', parentId: work.id);
+    final second = await store.createFolder('资料', parentId: home.id);
+    final literal = await store.createFolder('ABC 文档');
+    final note = await store.saveNote(title: '图纸', body: '甲', folderId: first.id);
+    await store.saveNote(title: '对照', body: '乙', folderId: second.id);
+    final pending = store.pendingOperationCount;
+    final t = l10n.dailynotes;
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> query(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.pumpAndSettle();
+    }
+
+    Finder row(DailyFolder f) => find.byKey(ValueKey('folder-search-${f.id}'));
+    Future<void> menu(DailyFolder f, String action) async {
+      await tap(find.descendant(of: row(f), matching: find.byTooltip(t.folderMore)));
+      await tap(find.text(action));
+    }
+
+    Future<void> submit(String name) async {
+      await tester.enterText(find.byType(TextFormField), name);
+      await tap(find.widgetWithText(TextButton, t.confirm));
+    }
+
+    await mountNotes(tester, viaCategories: true);
+    await tap(find.text(l10n.dailynotesNavigation.manageNoteFolders));
+    await tap(find.byTooltip(t.searchFolders));
+    await query('资料');
+    await menu(first, t.folderAliases);
+    expect(find.text('项目 / 资料'), findsOneWidget);
+    expect(find.text(t.folderAliasesLocal), findsOneWidget);
+    await tap(find.text(t.addFolderAlias));
+    await submit('   ');
+    expect(find.text(t.folderAliasLength), findsOneWidget);
+    expect(store.folderAliases, isEmpty);
+    await submit('  初稿  ');
+    final original = store.folderAliases.single;
+    expect(original.name, '初稿');
+    expect(original.revision, 1);
+    await tap(find.byTooltip(t.editFolderAlias));
+    await submit('ABC');
+    final updated = store.folderAliases.single;
+    expect(updated.id, original.id);
+    expect(updated.revision, 2);
+    expect(updated.folderId, first.id);
+    await tap(find.text(t.addFolderAlias));
+    await submit('abc');
+    expect(find.text(t.folderAliasDuplicate), findsOneWidget);
+    await tap(find.text(t.cancel));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await menu(second, t.folderAliases);
+    await tap(find.text(t.addFolderAlias));
+    await submit('abc');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(store.pendingOperationCount, pending);
+    await menu(first, t.rename);
+    await submit('施工图');
+    expect(store.pendingOperationCount, pending + 1);
+
+    await reopen();
+    expect(store.folderAliases, contains(updated));
+    await mountNotes(tester);
+    await tap(find.byTooltip(t.folderTree));
+    await tap(find.byTooltip(t.searchFolders));
+    await query('初稿');
+    expect(row(first), findsNothing);
+    await query('aBc');
+    expect(resultKeys(tester, 'folder-search-'), [
+      'folder-search-${literal.id}',
+      'folder-search-${first.id}',
+      'folder-search-${second.id}',
+    ]);
+    expect(find.text('${t.folderTree} / 项目 / 施工图'), findsOneWidget);
+    expect(find.text('${t.folderTree} / 家庭 / 资料'), findsOneWidget);
+    await tap(row(first));
+    expect(tester.widget<DailyNoteCard>(find.byType(DailyNoteCard)).note.id, note.id);
+    await tap(find.byTooltip(t.folderTree));
+    await tap(find.byTooltip(t.searchFolders));
+    await query('abc');
+    await menu(first, t.folderAliases);
+    await tap(find.byTooltip(t.removeFolderAlias));
+    await tap(find.text(t.cancel));
+    expect(store.folderAliases, contains(updated));
+    await tap(find.byTooltip(t.removeFolderAlias));
+    await tap(find.text(t.confirm));
+    expect(find.text(t.folderAliasesEmpty), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(row(first), findsNothing);
+    expect(row(second), findsOneWidget);
+
+    await reopen();
+    expect(store.folderAliases.single.folderId, second.id);
+    expect(store.pendingOperationCount, pending + 1);
+    expect(store.notes.singleWhere((n) => n.id == note.id).folderId, first.id);
+    final rows = await db.customSelect(
+      "SELECT id, revision, payload FROM dn_records WHERE kind = 'folderAlias'",
+    ).get();
+    final removed = rows.singleWhere((row) => row.read<String>('id') == original.id);
+    expect(removed.read<int>('revision'), 3);
+    final data = jsonDecode(removed.read<String>('payload')) as Map<String, dynamic>;
+    expect(DateTime.parse(data['deletedAt'] as String).isUtc, isTrue);
+  });
+
+  test('DN-126 stale edit and removed folder cannot redirect aliases', () async {
+    final f = await store.createFolder('目录');
+    final path = store.folderPathSnapshot(f.id)!;
+    await store.saveFolderAlias(path, 'first');
+    final alias = store.folderAliases.single;
+    final second = DailyNotesStore(db);
+    addTearDown(second.dispose);
+    await second.open();
+    await second.saveFolderAlias(path, 'current', original: alias);
+    await expectLater(
+      store.removeFolderAlias(path, alias),
+      throwsA(isA<FolderAliasConflict>()),
+    );
+    await store.refresh();
+    expect(store.folderAliases.single.name, 'current');
+    await second.removeFolder(await second.planFolderRemoval(f.id));
+    await second.createFolder('目录');
+    await expectLater(
+      store.saveFolderAlias(path, 'stale'),
+      throwsA(isA<FolderAliasConflict>()),
+    );
+    await store.refresh();
+    expect(store.folderAliases, isEmpty);
+  });
+
   testWidgets('literal slash names remain selectable beside paths', (
     tester,
   ) async {
@@ -875,6 +1033,35 @@ void main() {
     await tester.tap(find.text('…'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('DN-126 collapsed path search selects a saved alias', (tester) async {
+    store.dispose();
+    store = DailyNotesStore(db);
+    await store.open();
+    final branch = <DailyFolder>[];
+    for (final level in ['区域', '站点', '图集', '草案', '六月', '备查', '原件']) {
+      branch.add(await store.createFolder(level, parentId: branch.lastOrNull?.id));
+    }
+    final other = await store.createFolder('合同', parentId: branch.first.id);
+    final flat = await store.createFolder('区域 / 合同');
+    await store.saveFolderAlias(store.folderPathSnapshot(flat.id)!, '文书');
+    await store.saveFolderAlias(store.folderPathSnapshot(other.id)!, '文书');
+    await openDeepPath(tester, branch);
+    await tester.tap(find.byKey(const ValueKey('folder-path-search-toggle')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('folder-path-search')), '文书');
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    expect(find.text('${t.folderTree} / 「区域 / 合同」'), findsOneWidget);
+    expect(find.text('${t.folderTree} / 区域 / 合同'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('folder-path-result-${other.id}')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byTooltip(t.currentFolderMore(path: '区域 / 合同')),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'DN-106/120 deep search matches full parent path and final pinyin by ID',

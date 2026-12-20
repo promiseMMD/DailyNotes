@@ -8,11 +8,13 @@ import 'package:moodiary_data/moodiary_data.dart';
 
 import '../../home/long_record_identity.dart';
 import '../todos/fixed_weekly.dart';
+import 'folder_alias.dart';
 import 'rich_document_guard.dart';
 
 const _noteArchivePrefix = 'archive:note:';
 const _longRecordArchivePrefix = 'archive:long:';
 const _ordinaryFactPrefix = 'task:ordinary:completion:';
+const _folderAliasKind = 'folderAlias';
 
 DateTime _date(Map<String, dynamic> value, String key) =>
     DateTime.parse(value[key] as String);
@@ -451,8 +453,8 @@ class _State {
   }
 }
 
-/// Local-first preview data. Every mutation and its durable sync event commit in
-/// one SQLite transaction. Events are queued only; no WebDAV success is implied.
+/// Syncable mutations and their durable events commit in one SQLite transaction.
+/// Local folder aliases have revisions and tombstones, but no WebDAV events.
 ///
 /// The dn_* namespace is versioned independently of Moodiary's generated schema,
 /// following the existing mod_month schema extension pattern. Existing diary
@@ -498,6 +500,28 @@ class DailyNotesStore extends ChangeNotifier {
         .where((r) => r.kind == 'folder' && r.value['deletedAt'] == null)
         .map((r) => DailyFolder.fromJson(r.value)),
   );
+
+  Iterable<FolderAlias> get folderAliases => _activeAliases(_state);
+
+  Iterable<FolderAlias> _activeAliases(_State state) sync* {
+    for (final row in state.records.values) {
+      if (row.kind != _folderAliasKind || row.value['deletedAt'] != null) {
+        continue;
+      }
+      final folderId = row.value['folderId'] as String;
+      final folder = state.records[folderId];
+      if (folder == null || folder.kind != 'folder' ||
+          folder.value['deletedAt'] != null) {
+        continue;
+      }
+      yield (
+        id: row.value['id'] as String,
+        folderId: folderId,
+        name: row.value['name'] as String,
+        revision: row.revision,
+      );
+    }
+  }
 
   List<DailyNote> _notes({required bool deleted, bool? archived}) {
     final result = _state.records.values
@@ -888,6 +912,8 @@ class DailyNotesStore extends ChangeNotifier {
               'INSERT INTO dn_records (id, kind, revision, payload) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, revision=excluded.revision, payload=excluded.payload',
               [id, row.kind, row.revision, jsonEncode(row.value)],
             );
+            // Alias sync has no transport yet. Keep these records local.
+            if (row.kind == _folderAliasKind) continue;
             if (row.kind == 'task') {
               await _trackOrdinaryTask(state, id, row);
             }
@@ -1164,6 +1190,58 @@ class DailyNotesStore extends ChangeNotifier {
       note.toJson(),
       storageRevision: state.records[note.id]!.revision,
     );
+  });
+
+  Future<void> saveFolderAlias(
+    DailyFolderPathSnapshot path,
+    String name, {
+    FolderAlias? original,
+  }) => _changeFolderAlias(path, original, name.trim());
+
+  Future<void> removeFolderAlias(
+    DailyFolderPathSnapshot path,
+    FolderAlias original,
+  ) => _changeFolderAlias(path, original, null);
+
+  Future<void> _changeFolderAlias(
+    DailyFolderPathSnapshot path,
+    FolderAlias? original,
+    String? name,
+  ) => _commit((state, now) {
+    final folderId = path.folderId;
+    if (folderId == null || !path.matches(_folderPathSnapshot(state, folderId))) {
+      throw const FolderAliasConflict();
+    }
+    final previous = original == null ? null : state.records[original.id];
+    if (original != null &&
+        (previous == null || previous.kind != _folderAliasKind ||
+            previous.revision != original.revision ||
+            previous.value['deletedAt'] != null ||
+            previous.value['folderId'] != folderId ||
+            original.folderId != folderId)) {
+      throw const FolderAliasConflict();
+    }
+    if (name != null) {
+      if (name.isEmpty || name.length > folderAliasMaxLength) {
+        throw ArgumentError('invalid_folder_alias');
+      }
+      final key = name.toLowerCase();
+      if (_activeAliases(state).any((alias) =>
+          alias.folderId == folderId && alias.id != original?.id &&
+          alias.name.toLowerCase() == key)) {
+        throw const DuplicateFolderAlias();
+      }
+      if (previous?.value['name'] == name) return;
+    }
+    state.put(_folderAliasKind, {
+      ...?previous?.value,
+      'id': original?.id ?? _id(),
+      'folderId': folderId,
+      'name': name ?? previous!.value['name'],
+      'createdAt': previous?.value['createdAt'] ?? now.toIso8601String(),
+      'updatedAt': now.toIso8601String(),
+      if (name == null) 'deletedAt': now.toIso8601String(),
+    });
   });
 
   Future<DailyFolder> createFolder(String name, {String? parentId}) =>

@@ -2388,6 +2388,36 @@ class Translations$dailynotes$zh {
 	/// zh: '没有匹配的文件夹'
 	String get noFolderMatches => '没有匹配的文件夹';
 
+	/// zh: '管理自定义别名'
+	String get folderAliases => '管理自定义别名';
+
+	/// zh: '在文件夹搜索中输入完整别名即可找到此文件夹。别名仅保存在本机，未接入 WebDAV。'
+	String get folderAliasesLocal => '在文件夹搜索中输入完整别名即可找到此文件夹。别名仅保存在本机，未接入 WebDAV。';
+
+	/// zh: '此文件夹还没有自定义别名'
+	String get folderAliasesEmpty => '此文件夹还没有自定义别名';
+
+	/// zh: '添加别名'
+	String get addFolderAlias => '添加别名';
+
+	/// zh: '编辑别名'
+	String get editFolderAlias => '编辑别名';
+
+	/// zh: '移除别名'
+	String get removeFolderAlias => '移除别名';
+
+	/// zh: '只移除此文件夹的别名“{alias}”，保留文件夹和笔记。'
+	String removeFolderAliasHint({required Object alias}) => '只移除此文件夹的别名“${alias}”，保留文件夹和笔记。';
+
+	/// zh: '请输入 1 至 40 个字符，部分符号占两个字符。'
+	String get folderAliasLength => '请输入 1 至 40 个字符，部分符号占两个字符。';
+
+	/// zh: '此文件夹已有这个别名'
+	String get folderAliasDuplicate => '此文件夹已有这个别名';
+
+	/// zh: '别名或目录已变化，请返回重新选择。'
+	String get folderAliasChanged => '别名或目录已变化，请返回重新选择。';
+
 	/// zh: '文件夹更多操作'
 	String get folderMore => '文件夹更多操作';
 

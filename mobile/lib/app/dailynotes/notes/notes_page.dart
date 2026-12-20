@@ -4,6 +4,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
+import '../data/folder_alias.dart';
 import 'appflowy_preview_page.dart';
 import 'batch_move_conflicts_page.dart';
 import 'folder_pinyin_match.dart';
@@ -2699,11 +2700,14 @@ Future<void> _showNameSaveDialog(
   Widget? subtitle,
   required Future<void> Function(String name) save,
   String initialName = '',
+  int maxLength = 120,
+  String? Function(String)? validate,
+  String? Function(Object)? errorLabel,
 }) {
   final t = context.l10n.dailynotes;
   var input = initialName;
   var saving = false;
-  var failed = false;
+  String? failure;
   return showDialog<void>(
     context: context,
     barrierDismissible: false,
@@ -2711,19 +2715,25 @@ Future<void> _showNameSaveDialog(
       builder: (context, update) {
         Future<void> submit() async {
           final name = input.trim();
-          if (saving || name.isEmpty) return;
+          if (saving) return;
+          final error = validate?.call(name);
+          if (error != null) {
+            update(() => failure = error);
+            return;
+          }
+          if (name.isEmpty) return;
           update(() {
             saving = true;
-            failed = false;
+            failure = null;
           });
           try {
             await save(name);
             if (dialog.mounted) Navigator.of(dialog).pop();
-          } catch (_) {
+          } catch (error) {
             if (context.mounted) {
               update(() {
                 saving = false;
-                failed = true;
+                failure = errorLabel?.call(error) ?? t.saveFailed;
               });
             }
           }
@@ -2744,10 +2754,11 @@ Future<void> _showNameSaveDialog(
             content: TextFormField(
               initialValue: initialName,
               autofocus: true,
-              maxLength: 120,
+              maxLength: maxLength,
               readOnly: saving,
               decoration: InputDecoration(
-                errorText: failed ? t.saveFailed : null,
+                errorText: failure,
+                errorMaxLines: 3,
               ),
               onChanged: (value) => input = value,
               onFieldSubmitted: (_) => submit(),
@@ -2767,6 +2778,126 @@ Future<void> _showNameSaveDialog(
       },
     ),
   );
+}
+
+class _FolderAliasPage extends StatelessWidget {
+  const _FolderAliasPage({required this.store, required this.folderId});
+
+  final DailyNotesStore store;
+  final String folderId;
+
+  Future<void> _edit(
+    BuildContext context,
+    DailyFolderPathSnapshot path, [
+    FolderAlias? original,
+  ]) {
+    final t = context.l10n.dailynotes;
+    return _showNameSaveDialog(
+      context,
+      title: original == null ? t.addFolderAlias : t.editFolderAlias,
+      subtitle: Text(path.locationLabel(t.uncategorized)),
+      initialName: original?.name ?? '',
+      maxLength: folderAliasMaxLength,
+      validate: (name) => name.isEmpty || name.length > folderAliasMaxLength
+          ? t.folderAliasLength
+          : null,
+      errorLabel: (error) => switch (error) {
+        DuplicateFolderAlias() => t.folderAliasDuplicate,
+        FolderAliasConflict() => t.folderAliasChanged,
+        _ => null,
+      },
+      save: (name) => store.saveFolderAlias(path, name, original: original),
+    );
+  }
+
+  Future<void> _remove(
+    BuildContext context,
+    DailyFolderPathSnapshot path,
+    FolderAlias alias,
+  ) async {
+    final t = context.l10n.dailynotes;
+    final confirmed = await MAlert.confirm(
+      context,
+      title: t.removeFolderAlias,
+      message: t.removeFolderAliasHint(alias: alias.name),
+      confirmLabel: t.confirm,
+      cancelLabel: t.cancel,
+    );
+    if (!confirmed || !context.mounted) return;
+    try {
+      await store.removeFolderAlias(path, alias);
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error is FolderAliasConflict ? t.folderAliasChanged : t.saveFailed,
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.l10n.dailynotes;
+    return Scaffold(
+      appBar: AppBar(title: Text(t.folderAliases)),
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: store,
+          builder: (context, _) {
+            final path = store.folderPathSnapshot(folderId);
+            if (path == null) return Center(child: Text(t.moveTargetChanged));
+            final aliases = store.folderAliases
+                .where((alias) => alias.folderId == folderId)
+                .toList();
+            return ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              children: [
+                Text(
+                  path.locationLabel(t.uncategorized),
+                  style: context.theme.typography.titleMedium.onSurface,
+                ),
+                const SizedBox(height: 8),
+                Text(t.folderAliasesLocal),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () => _edit(context, path),
+                  icon: const Icon(LucideIcons.plus),
+                  label: Text(t.addFolderAlias),
+                ),
+                const SizedBox(height: 16),
+                if (aliases.isEmpty) Text(t.folderAliasesEmpty),
+                for (final alias in aliases)
+                  ListTile(
+                    key: ValueKey(alias.id),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(alias.name),
+                    onTap: () => _edit(context, path, alias),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: t.editFolderAlias,
+                          onPressed: () => _edit(context, path, alias),
+                          icon: const Icon(LucideIcons.pencil),
+                        ),
+                        IconButton(
+                          tooltip: t.removeFolderAlias,
+                          onPressed: () => _remove(context, path, alias),
+                          icon: const Icon(LucideIcons.x),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }
 
 /// Opens the same folder browser used by the notes workspace in manage mode.
@@ -2802,12 +2933,21 @@ class _FolderBrowser extends StatefulWidget {
   State<_FolderBrowser> createState() => _FolderBrowserState();
 }
 
-enum _FolderAction { add, rename, remove }
+enum _FolderAction { add, rename, aliases, remove }
 
 class _FolderPath {
   const _FolderPath(this.folder, this.path);
   final DailyFolder folder;
   final String path;
+
+  // A literal " / " in a folder name must not look like a parent boundary.
+  // Keep the unquoted search key and folder ID unchanged.
+  String resultLabel(BuildContext context, DailyNotesStore store) {
+    final t = context.l10n.dailynotes;
+    final location = store.folderPathSnapshot(folder.id)
+        ?.locationLabel(t.uncategorized);
+    return '${t.folderTree} / ${location ?? path}';
+  }
 }
 
 List<_FolderPath> _folderPaths(DailyNotesStore store) {
@@ -2884,15 +3024,20 @@ List<_FolderPath> _appendFolderAliasPaths(
   required Map<String, List<String>> builtInAliases,
   required Map<String, List<String>> userAliases,
 }) {
-  if (query.isEmpty || (builtInAliases.isEmpty && userAliases.isEmpty)) {
-    return ordered;
+  if (query.isEmpty) return ordered;
+  final custom = {
+    for (final entry in userAliases.entries) entry.key: [...entry.value],
+  };
+  for (final alias in store.folderAliases) {
+    (custom[alias.name] ??= <String>[]).add(alias.folderId);
   }
+  if (builtInAliases.isEmpty && custom.isEmpty) return ordered;
   final paths = _folderPaths(store).toList();
   final aliasIds = matchExplicitFolderAliasIds(
     query: query,
     folderIds: paths.map((entry) => entry.folder.id),
     builtInAliases: builtInAliases,
-    userAliases: userAliases,
+    userAliases: custom,
   );
   if (aliasIds.isEmpty) return ordered;
   final hits = aliasIds.toSet();
@@ -3127,7 +3272,12 @@ class _FolderBrowserState extends State<_FolderBrowser> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => _FolderPathSheet(store: widget.store, branchId: branchId),
+      builder: (_) => _FolderPathSheet(
+        store: widget.store,
+        branchId: branchId,
+        builtInAliases: widget.builtInFolderAliases,
+        userAliases: widget.userFolderAliases,
+      ),
     );
     if (!mounted || selected == null) return;
     if (!widget.store.folders.any((folder) => folder.id == selected)) {
@@ -3138,6 +3288,17 @@ class _FolderBrowserState extends State<_FolderBrowser> {
   }
 
   Future<void> _act(DailyFolder folder, _FolderAction action) async {
+    if (action == _FolderAction.aliases) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => _FolderAliasPage(
+            store: widget.store,
+            folderId: folder.id,
+          ),
+        ),
+      );
+      return;
+    }
     if (action == _FolderAction.add) {
       await widget.onCreate(parentId: folder.id);
       return;
@@ -3367,6 +3528,10 @@ class _FolderBrowserState extends State<_FolderBrowser> {
             child: Text(context.l10n.dailynotes.rename),
           ),
           PopupMenuItem(
+            value: (_FolderAction.aliases, branch),
+            child: Text(context.l10n.dailynotes.folderAliases),
+          ),
+          PopupMenuItem(
             value: (_FolderAction.remove, branch),
             child: Text(context.l10n.dailynotes.delete),
           ),
@@ -3450,9 +3615,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
                     key: ValueKey('folder-search-${entry.folder.id}'),
                     leading: const Icon(LucideIcons.folder),
                     title: Text(entry.folder.name),
-                    subtitle: Text(
-                      '${context.l10n.dailynotes.folderTree} / ${entry.path}',
-                    ),
+                    subtitle: Text(entry.resultLabel(context, widget.store)),
                     trailing: _menu(entry.folder),
                     onTap: () => _selectFolder(entry.folder.id),
                   ),
@@ -3525,9 +3688,16 @@ class _FolderBrowserState extends State<_FolderBrowser> {
 /// A collapsed breadcrumb opens the current ancestor list. Search is opt-in;
 /// when active it searches the entire tree without changing folder identities.
 class _FolderPathSheet extends StatefulWidget {
-  const _FolderPathSheet({required this.store, required this.branchId});
+  const _FolderPathSheet({
+    required this.store,
+    required this.branchId,
+    required this.builtInAliases,
+    required this.userAliases,
+  });
   final DailyNotesStore store;
   final String branchId;
+  final Map<String, List<String>> builtInAliases;
+  final Map<String, List<String>> userAliases;
 
   @override
   State<_FolderPathSheet> createState() => _FolderPathSheetState();
@@ -3562,7 +3732,13 @@ class _FolderPathSheetState extends State<_FolderPathSheet> {
             final ancestors = _folderBranchPath(widget.store, widget.branchId);
             final matches = query.isEmpty
                 ? <_FolderPath>[]
-                : _searchFolderPaths(widget.store, query);
+                : _appendFolderAliasPaths(
+                    widget.store,
+                    query,
+                    _searchFolderPaths(widget.store, query),
+                    builtInAliases: widget.builtInAliases,
+                    userAliases: widget.userAliases,
+                  );
             return Column(
               children: [
                 ListTile(
@@ -3624,9 +3800,7 @@ class _FolderPathSheetState extends State<_FolderPathSheet> {
                             ),
                             leading: const Icon(LucideIcons.folder),
                             title: Text(entry.folder.name),
-                            subtitle: Text(
-                              '${context.l10n.dailynotes.folderTree} / ${entry.path}',
-                            ),
+                            subtitle: Text(entry.resultLabel(context, widget.store)),
                             onTap: () =>
                                 Navigator.pop(context, entry.folder.id),
                           ),
