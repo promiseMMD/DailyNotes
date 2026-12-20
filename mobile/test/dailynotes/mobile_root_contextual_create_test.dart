@@ -4589,6 +4589,131 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets(
+    'DN-081 distinguish identical paths and follow only a live topic link',
+    (tester) async {
+      final seed = DailyNotesStore(database);
+      await seed.open();
+      final root = await seed.createTopic('项目');
+      final parent = await seed.createTopic('交通', parentId: root.id);
+      final north = await seed.createTopic('站点', parentId: parent.id);
+      final south = await seed.createTopic('站点', parentId: parent.id);
+      await seed.createTopic('北线', parentId: north.id);
+      final other = await seed.saveNote(title: '南线', body: '其他主题原文');
+      await seed.linkNote(other.id, south.id);
+      final note = await seed.saveNote(title: '行程计划', body: '原文保持不变');
+      final before = seed.pendingOperationCount;
+      seed.dispose();
+
+      await mount(tester, size: const Size(320, 800));
+      final t = l10n.dailynotes;
+      await tapTab(tester, t.notesTitle, 2);
+      final page = tester.state<DailyNotesNotesPageState>(
+        find.byType(DailyNotesNotesPage),
+      );
+      final store = page.widget.store;
+      Future<void> tap(Finder item) async {
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item.hitTestable());
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      Future<void> pickTopics() async {
+        await tap(find.byTooltip(t.unlockEditing));
+        await tap(find.byKey(const ValueKey('note-document-more')));
+        await tap(find.byKey(const ValueKey('note-document-link-topics')));
+      }
+
+      Finder choice(KnowledgeTopic topic) =>
+          find.byKey(ValueKey('note-link-topic-${topic.id}'));
+      Finder detail(KnowledgeTopic topic) =>
+          find.byKey(ValueKey('note-linked-topic-${topic.id}'));
+      Finder inside(Finder row, Finder content) =>
+          find.descendant(of: row, matching: content);
+      const path = '项目 / 交通 / 站点';
+      final summary = find.byKey(const ValueKey('note-link-topics-result'));
+      final expand = inside(summary, find.byType(ExpansionTile));
+
+      await tap(find.text(note.title));
+      await pickTopics();
+      expect(find.text(path), findsNWidgets(2));
+      expect(inside(choice(north), find.textContaining('北线')), findsOneWidget);
+      expect(inside(choice(south), find.textContaining('南线')), findsOneWidget);
+      final northCode = tester
+          .widget<Text>(inside(choice(north), find.textContaining('北线')))
+          .data!
+          .split(' ')
+          .first;
+      expect(northCode, startsWith('#'));
+      expect(inside(choice(south), find.textContaining(northCode)), findsNothing);
+      await tap(choice(parent));
+      expect(tester.widget<CheckboxListTile>(choice(north)).value, isFalse);
+      await tap(choice(north));
+      expect(tester.widget<CheckboxListTile>(choice(south)).value, isFalse);
+      await tap(find.text(t.confirm).last);
+      expect(inside(summary, find.text('${t.linked} (2)')), findsOneWidget);
+      await tap(expand);
+      expect(inside(detail(north), find.text(path)), findsOneWidget);
+      expect(inside(detail(north), find.textContaining('北线')), findsOneWidget);
+      expect(inside(detail(north), find.textContaining(northCode)), findsOneWidget);
+      expect(detail(south), findsNothing);
+      await tap(detail(north));
+      expect(page.currentTopicId, north.id);
+      expect(page.isKnowledgeContext, isTrue);
+      expect(find.text('北线'), findsOneWidget);
+      expect(find.text('南线'), findsNothing);
+      await tap(find.byTooltip(t.topicPath));
+      expect(find.text(northCode), findsOneWidget);
+      for (final topic in [root, parent, north]) {
+        expect(find.byKey(ValueKey('knowledge-path-${topic.id}')), findsOneWidget);
+      }
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      final card = find.widgetWithText(DailyNoteCard, note.title);
+      await tap(card);
+      final editor = find.byType(RichNoteEditorPage);
+      expect(tester.widget<RichNoteEditorPage>(editor).note?.id, note.id);
+      final persisted = DailyNotesStore(database);
+      await persisted.open();
+      expect(persisted.pendingOperationCount, before + 2);
+      expect(
+        {for (final n in persisted.notes) n.id: n.toJson()},
+        {note.id: note.toJson(), other.id: other.toJson()},
+      );
+      expect(
+        persisted.topicsForNote(note.id).map((topic) => topic.id),
+        unorderedEquals([parent.id, north.id]),
+      );
+      persisted.dispose();
+
+      // Another operation removes the new relation while the summary is open.
+      await pickTopics();
+      expect(tester.widget<CheckboxListTile>(choice(north)).onChanged, isNull);
+      await tap(choice(south));
+      await tap(find.text(t.confirm).last);
+      await tap(expand);
+      await store.unlinkNote(note.id, south.id);
+      await tester.pumpAndSettle();
+      expect(inside(detail(south), find.text(t.topicPathUnavailable)), findsOneWidget);
+      expect(tester.widget<ListTile>(detail(south)).onTap, isNull);
+      await tap(inside(summary, find.text(l10n.common.close)));
+      expect(editor, findsOneWidget);
+      expect(page.currentTopicId, north.id);
+      expect(store.notesForTopic(south.id).single.id, other.id);
+      expect(store.notesForTopic(north.id).single.id, note.id);
+      await tap(find.byIcon(LucideIcons.arrowLeft));
+      await tap(find.byType(BackButton));
+      expect(page.currentTopicId, parent.id);
+      await tap(find.text(northCode));
+      expect(page.currentTopicId, north.id);
+      expect(store.pendingOperationCount, before + 4);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('R142 note management links just the selected topics', (tester) async {
     const noteTitle = 'R142 distinct note';
     final seed = DailyNotesStore(database);

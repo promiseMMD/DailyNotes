@@ -7,6 +7,7 @@ import '../data/daily_notes_store.dart';
 import 'appflowy_preview_page.dart';
 import 'batch_move_conflicts_page.dart';
 import 'folder_pinyin_match.dart';
+import 'knowledge_topic_path.dart';
 import 'note_card.dart';
 import 'rich_note_editor_page.dart';
 
@@ -114,18 +115,46 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       );
       return;
     }
-    await Navigator.of(context)
-        .push<void>(_noteRoute(note, initialFolder: destination));
+    await Navigator.of(context).push<void>(
+      _noteRoute(
+        note,
+        initialFolder: destination,
+        onOpenLinkedTopic: _openLinkedTopic,
+      ),
+    );
+  }
+
+  void _openLinkedTopic(String noteId, String topicId) {
+    if (!mounted) return;
+    final store = widget.store;
+    final branch = knowledgeTopicBranch({
+      for (final topic in store.topics) topic.id: topic,
+    }, topicId);
+    if (branch.isEmpty ||
+        !store.unarchivedNotesForTopic(topicId).any((n) => n.id == noteId)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.dailynotes.topicPathUnavailable)),
+      );
+      return;
+    }
+    setState(() {
+      _topicPath
+        ..clear()
+        ..addAll(branch.map((topic) => topic.id));
+    });
+    _tabs.index = 1;
   }
 
   MaterialPageRoute<void> _noteRoute(
     DailyNote? note, {
     DailyFolderPathSnapshot? initialFolder,
+    void Function(String noteId, String topicId)? onOpenLinkedTopic,
   }) => MaterialPageRoute<void>(
     builder: (_) => RichNoteEditorPage(
       store: widget.store,
       note: note,
       initialFolder: initialFolder,
+      onOpenLinkedTopic: onOpenLinkedTopic,
     ),
   );
 
@@ -173,26 +202,11 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     }
   }
 
-  static List<KnowledgeTopic> _branch(
-    Map<String, KnowledgeTopic> topics,
-    String? id,
-  ) {
-    final chain = <KnowledgeTopic>[];
-    final seen = <String>{};
-    while (id != null) {
-      final topic = topics[id];
-      if (topic == null || !seen.add(id)) return const [];
-      chain.add(topic);
-      id = topic.parentId;
-    }
-    return chain.reversed.toList();
-  }
-
   void _reconcileTopicPath(Map<String, KnowledgeTopic> topics) {
     if (_topicPath.isEmpty) return;
     // A surviving topic may have been promoted or reattached on restore.
     final id = _topicPath.reversed.where(topics.containsKey).firstOrNull;
-    final branch = _branch(topics, id);
+    final branch = knowledgeTopicBranch(topics, id);
     _topicPath
       ..clear()
       ..addAll(branch.map((topic) => topic.id));
@@ -221,9 +235,11 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           }
 
           final t = context.l10n.dailynotes;
-          final path = _branch({
+          final byId = {
             for (final item in store.topics) item.id: item,
-          }, current);
+          };
+          final path = knowledgeTopicBranch(byId, current);
+          final codes = topicDisplayCodes(knowledgeTopicPaths(byId));
           return SafeArea(
             top: false,
             child: Column(
@@ -257,6 +273,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                           ListTile(
                             key: ValueKey('knowledge-path-${topic.id}'),
                             title: Text(topic.title),
+                            subtitle: codes.containsKey(topic.id)
+                                ? Text('#${codes[topic.id]}')
+                                : null,
                             leading: const Icon(LucideIcons.network),
                             selected: topic.id == current,
                             trailing: topic.id == current
@@ -891,6 +910,14 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final topics = byId.values
         .where((t) => t.parentId == topicId)
         .toList();
+    final siblingCodes = topicDisplayCodes({
+      for (final item in topics) item.id: item.title,
+    });
+    Widget? siblingHint(KnowledgeTopic item) {
+      final code = siblingCodes[item.id];
+      return code == null ? null : Text('#$code');
+    }
+
     final notes = topicId == null
         ? <DailyNote>[]
         : widget.store.unarchivedNotesForTopic(topicId);
@@ -922,6 +949,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                   margin: EdgeInsets.zero,
                   child: ListTile(
                     leading: const Icon(LucideIcons.network),
+                    subtitle: siblingHint(topic),
                     title: Text(
                       topic.title,
                       maxLines: 1,
@@ -1009,6 +1037,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                           margin: EdgeInsets.zero,
                           child: ListTile(
                             leading: const Icon(LucideIcons.network),
+                            subtitle: siblingHint(topic),
                             title: Text(
                               topic.title,
                               maxLines: 1,

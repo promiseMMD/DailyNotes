@@ -26,6 +26,7 @@ import '../navigation/recent_visits.dart';
 import '../recovery/emergency_document_exporter.dart';
 import '../recovery/emergency_note_export.dart';
 import 'document_bookmarks.dart';
+import 'knowledge_topic_path.dart';
 import 'note_local_history_page.dart';
 import 'note_reference_browser.dart';
 import 'rich_note_outline.dart';
@@ -68,12 +69,14 @@ class RichNoteEditorPage extends StatefulWidget {
     required this.store,
     this.note,
     this.initialFolder,
+    this.onOpenLinkedTopic,
     this.testEditor,
     this.testEmergencyExporter,
   });
   final DailyNotesStore store;
   final DailyNote? note;
   final DailyFolderPathSnapshot? initialFolder;
+  final void Function(String noteId, String topicId)? onOpenLinkedTopic;
   String? get folderId => initialFolder?.folderId;
   @visibleForTesting
   final EditorState? testEditor;
@@ -369,13 +372,25 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     );
   }
 
-  Future<void> _leave() async {
+  Future<void> _leave({String? openTopicId}) async {
     if (_leaving) return;
-    if (_editorBack.handleBack()) return;
+    if (openTopicId == null && _editorBack.handleBack()) return;
+    // Opening a result must not retry a failed draft or offer to discard it.
+    if (openTopicId != null && _failed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.dailynotes.unsavedExitHint)),
+      );
+      return;
+    }
     setState(() => _leaving = true);
     _timer?.cancel();
     await _save();
     if (!mounted) return;
+    if (openTopicId != null &&
+        (!_readingPositionSaved || ModalRoute.of(context)?.isCurrent != true)) {
+      setState(() => _leaving = false);
+      return;
+    }
     if (_revision != _savedRevision) {
       var copyFailed = false;
       var copying = false;
@@ -485,6 +500,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     }
     setState(() => _allowPop = true);
     Navigator.pop(context);
+    if (openTopicId != null) widget.onOpenLinkedTopic?.call(_id!, openTopicId);
   }
 
   Future<void> _openOutline(EditorState editor) async {
@@ -670,21 +686,36 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     final topics = store.topics;
     final byId = {for (final topic in topics) topic.id: topic};
     final existing = store.topicsForNote(noteId).map((topic) => topic.id).toSet();
-    String path(String id) {
-      final parts = <String>[];
-      final seen = <String>{};
-      var topic = byId[id];
-      while (topic != null && seen.add(topic.id)) {
-        parts.add(topic.title);
-        topic = byId[topic.parentId];
-      }
-      return parts.reversed.join(' / ');
-    }
-    final choices = [for (final topic in topics) (id: topic.id, path: path(topic.id))]
+    final paths = knowledgeTopicPaths(byId);
+    final codes = topicDisplayCodes(paths);
+    final choices = paths.keys.toList()
       ..sort((a, b) {
-        final order = a.path.compareTo(b.path);
-        return order != 0 ? order : a.id.compareTo(b.id);
+        final order = paths[a]!.compareTo(paths[b]!);
+        return order != 0 ? order : a.compareTo(b);
       });
+
+    // A full path can still coincide (including sibling names). Give the
+    // same clue on selection and receipt, without showing archived notes.
+    final firstChild = <String, KnowledgeTopic>{};
+    for (final topic in topics) {
+      if (topic.parentId case final parent? when codes.containsKey(parent)) {
+        firstChild.putIfAbsent(parent, () => topic);
+      }
+    }
+    final clues = <String, String>{};
+    for (final id in codes.keys) {
+      final child = firstChild[id];
+      final note = child == null
+          ? store.unarchivedNotesForTopic(id).firstOrNull
+          : null;
+      clues[id] = [
+        '#${codes[id]}',
+        if (child != null) '${t.subtopics} · ${child.title}',
+        if (note != null)
+          '${t.linkedNotes} · ${note.title.isEmpty ? t.untitledNote : note.title}',
+      ].join('  ');
+    }
+
     final selected = <String>{};
     final confirmed = await showDialog<Set<String>>(
       context: context,
@@ -699,20 +730,27 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
             child: choices.isEmpty ? Text(t.noTopics) : Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (final choice in choices)
+                for (final id in choices)
                   CheckboxListTile(
-                    key: ValueKey('note-link-topic-${choice.id}'),
+                    key: ValueKey('note-link-topic-$id'),
                     controlAffinity: ListTileControlAffinity.leading,
-                    title: Text(choice.path),
-                    subtitle: existing.contains(choice.id) ? Text(t.linked) : null,
-                    value: existing.contains(choice.id) || selected.contains(choice.id),
-                    onChanged: existing.contains(choice.id) ? null : (value) => change(() {
-                      if (value == true) {
-                        selected.add(choice.id);
-                      } else {
-                        selected.remove(choice.id);
-                      }
-                    }),
+                    title: Text(paths[id]!),
+                    subtitle: clues.containsKey(id) || existing.contains(id)
+                        ? Text([
+                            ?clues[id],
+                            if (existing.contains(id)) t.linked,
+                          ].join('\n'))
+                        : null,
+                    value: existing.contains(id) || selected.contains(id),
+                    onChanged: existing.contains(id)
+                        ? null
+                        : (value) => change(() {
+                            if (value == true) {
+                              selected.add(id);
+                            } else {
+                              selected.remove(id);
+                            }
+                          }),
                   ),
               ],
             ),
@@ -738,8 +776,23 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         store.isNoteArchived(noteId)) {
       return;
     }
+    bool stillMatches(Map<String, KnowledgeTopic> current, String id) {
+      final branch = knowledgeTopicBranch(current, id);
+      return branch.isNotEmpty &&
+          branch.every((item) =>
+              byId[item.id]?.parentId == item.parentId &&
+              byId[item.id]?.title == item.title);
+    }
+
+    final current = {for (final topic in store.topics) topic.id: topic};
+    if (!confirmed.every((id) => stillMatches(current, id))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(t.topicPathUnavailable)),
+      );
+      return;
+    }
     try {
-      await store.linkNoteToTopics(noteId, confirmed);
+      await store.linkNoteToTopics(noteId, confirmed, requireUnarchived: true);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -756,7 +809,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       return;
     }
     // Report the selection that committed, not every existing link on the note.
-    await showDialog<void>(
+    final target = await showDialog<String>(
       context: context,
       requestFocus: false,
       builder: (dialog) => AlertDialog(
@@ -765,13 +818,32 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         title: Text('${t.linked} (${confirmed.length})'),
         content: SizedBox(
           width: double.maxFinite,
-          child: ExpansionTile(
-            title: Text(t.topicName),
-            children: [
-              for (final choice in choices)
-                if (confirmed.contains(choice.id))
-                  ListTile(dense: true, title: Text(choice.path)),
-            ],
+          child: ListenableBuilder(
+            listenable: store,
+            builder: (context, _) {
+              final active = {for (final topic in store.topics) topic.id: topic};
+              final linked = store.topicsForNote(noteId).map((topic) => topic.id).toSet();
+              Widget row(String id) {
+                final available = !store.isNoteArchived(noteId) &&
+                    linked.contains(id) &&
+                    stillMatches(active, id);
+                final canOpen = available && widget.onOpenLinkedTopic != null;
+                final hint = available ? clues[id] : t.topicPathUnavailable;
+                return ListTile(
+                  key: ValueKey('note-linked-topic-$id'),
+                  dense: true,
+                  title: Text(paths[id]!),
+                  subtitle: hint == null ? null : Text(hint),
+                  trailing: canOpen ? const Icon(LucideIcons.chevronRight) : null,
+                  onTap: canOpen ? () => Navigator.pop(dialog, id) : null,
+                );
+              }
+
+              return ExpansionTile(
+                title: Text(t.topicName),
+                children: [for (final id in choices.where(confirmed.contains)) row(id)],
+              );
+            },
           ),
         ),
         actions: [
@@ -782,6 +854,13 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         ],
       ),
     );
+    if (target != null &&
+        mounted &&
+        _id == noteId &&
+        !_allowPop &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      await _leave(openTopicId: target);
+    }
   }
 
   Future<void> _openBookmarks(EditorState editor) async {
