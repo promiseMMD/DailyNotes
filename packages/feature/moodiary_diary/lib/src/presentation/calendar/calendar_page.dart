@@ -101,8 +101,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage> with RouteAware {
 
   Future<_DayResult>? _dayEntries;
   Map<String, Diary?> _resolved = {};
-  String _dayKey = '';
+  DateTime? _indexedDate;
+  int _dayRead = 0;
   DayWriting? _indexedDay;
+  DashboardStats? _staleIndex;
 
   static DateTime _today() {
     final now = DateTime.now();
@@ -132,16 +134,26 @@ class _CalendarPageState extends ConsumerState<CalendarPage> with RouteAware {
 
   @override
   void didPopNext() async {
+    final previous = ref.read(dashboardControllerProvider).value;
     try {
       await ref.read(dashboardControllerProvider.notifier).refreshIfStale();
     } catch (_) {
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.dailynotesNavigation.calendarDiaryReadFailed),
-        ),
-      );
+      // refreshIfStale leaves the old snapshot in the provider on failure.
+      // Don't offer its pre-edit titles or rows, or hide a newer result.
+      if (!mounted ||
+          previous == null ||
+          !identical(previous, ref.read(dashboardControllerProvider).value)) {
+        return;
+      }
+      setState(() => _staleIndex = previous);
     }
+  }
+
+  Map<DateTime, DayWriting>? _days(AsyncValue<DashboardStats> dashboard) {
+    if (dashboard.hasError || identical(dashboard.value, _staleIndex)) {
+      return null;
+    }
+    return dashboard.value?.byDay;
   }
 
   @override
@@ -249,7 +261,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> with RouteAware {
   }
 
   DateTime _pickDayIn(DateTime month) {
-    final byDay = ref.read(dashboardControllerProvider).value?.byDay;
+    final byDay = _days(ref.read(dashboardControllerProvider));
     final days = monthGeometry(month).days;
     final sameDom = DateTime(
       month.year,
@@ -276,17 +288,18 @@ class _CalendarPageState extends ConsumerState<CalendarPage> with RouteAware {
 
   void _syncDayEntries(DayWriting? writing) {
     final ids = writing?.ids ?? const <String>[];
-    final key = '${TimeFormat.isoDate(_current)}|${ids.join(',')}';
-    // A refreshed index can have the same IDs after a title or body edit.
-    if (key == _dayKey && identical(writing, _indexedDay)) return;
+    // Keep readable siblings during a partial retry. A fresh index, even
+    // with the same IDs, must not reuse the previous titles or bodies.
+    if (_indexedDate == _current && identical(writing, _indexedDay)) return;
+    _indexedDate = _current;
     _indexedDay = writing;
-    _dayKey = key;
+    _dayRead++;
     _resolved = {};
     _dayEntries = _readDay(ids, _resolved);
   }
 
   Future<_DayResult> _readDay(List<String> ids, Map<String, Diary?> resolved) async {
-    final key = _dayKey;
+    final key = _dayRead;
     if (ids.isEmpty) return (key: key, items: const <Diary>[], failed: false);
     final repo = getIt<DiaryRepository>();
     var failed = false;
@@ -305,12 +318,16 @@ class _CalendarPageState extends ConsumerState<CalendarPage> with RouteAware {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final dashboard = ref.watch(dashboardControllerProvider);
-    final byDay = dashboard.value?.byDay;
-    if (byDay != null) _syncDayEntries(byDay[_current]);
+    final byDay = _days(dashboard);
+    if (byDay != null) {
+      _staleIndex = null;
+      _syncDayEntries(byDay[_current]);
+    }
 
     final count = _periodCount(byDay);
 
     return Scaffold(
+      bottomNavigationBar: byDay == null ? _indexStatus(dashboard) : null,
       appBar: AppBar(
         title: Row(
           children: [
@@ -403,7 +420,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> with RouteAware {
                   final day = _current;
                   final request = _dayEntries;
                   final entries = _DayEntries(
-                    dayKey: _dayKey,
+                    dayKey: _dayRead,
                     day: _current,
                     entries: byDay == null ? null : request,
                     onRetry: () {
@@ -414,7 +431,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage> with RouteAware {
                         _dayEntries = _readDay(byDay[day]!.ids, _resolved);
                       });
                     },
-                    indexFailed: byDay == null && dashboard.hasError,
                     supplement: widget.daySupplement?.call(context, _current),
                     scrollingCalendar: scrollTogether ? calendar : null,
                   );
@@ -432,9 +448,42 @@ class _CalendarPageState extends ConsumerState<CalendarPage> with RouteAware {
     );
   }
 
+  Widget _indexStatus(AsyncValue<DashboardStats> dashboard) {
+    final t = context.l10n.dailynotesNavigation;
+    final error = _scope == _Scope.year
+        ? t.calendarIndexReadFailed
+        : t.calendarDiaryReadFailed;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                liveRegion: true,
+                child: Text(dashboard.isLoading ? t.calendarIndexLoading : error),
+              ),
+            ),
+            if (!dashboard.isLoading)
+              TextButton(
+                onPressed: () {
+                  final current = ref.read(dashboardControllerProvider);
+                  if (identical(current, dashboard)) {
+                    ref.invalidate(dashboardControllerProvider);
+                  }
+                },
+                child: Text(context.l10n.common.retry),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildPeriodPage(BuildContext context, DateTime period) => _MonthGrid(
     month: period,
-    byDay: ref.watch(dashboardControllerProvider).value?.byDay,
+    byDay: _days(ref.watch(dashboardControllerProvider)),
     scheduledTaskCounts: widget.scheduledTaskCounts,
     selected: _current,
     today: _today(),
@@ -576,6 +625,7 @@ class _MonthGrid extends StatelessWidget {
                 final day = DateTime(month.year, month.month, d);
                 return _DayCell(
                   day: day,
+                  indexReady: byDay != null,
                   writing: byDay?[day],
                   scheduledTasks: scheduledTaskCounts[day] ?? 0,
                   isToday: day == today,
@@ -729,7 +779,8 @@ class _YearMonthCard extends StatelessWidget {
         button: true,
         label: [
           TimeFormat.monthTitle(month),
-          context.l10n.diary.timelineMonthCount(count: count),
+          if (byDay != null)
+            context.l10n.diary.timelineMonthCount(count: count),
         ].join(' · '),
         child: ExcludeSemantics(
           child: MediaQuery.withClampedTextScaling(
@@ -752,14 +803,15 @@ class _YearMonthCard extends StatelessWidget {
                               theme.typography.titleSmall.emphasized.onSurface,
                         ),
                       ),
-                      Padding(
-                        padding: const .only(bottom: 1),
-                        child: Text(
-                          '[$count]',
-                          maxLines: 1,
-                          style: theme.typography.labelSmall.onSurfaceVariant,
+                      if (byDay != null)
+                        Padding(
+                          padding: const .only(bottom: 1),
+                          child: Text(
+                            '[$count]',
+                            maxLines: 1,
+                            style: theme.typography.labelSmall.onSurfaceVariant,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -841,6 +893,7 @@ class _YearMonthCard extends StatelessWidget {
 
 class _DayCell extends StatelessWidget {
   final DateTime day;
+  final bool indexReady;
   final DayWriting? writing;
   final int scheduledTasks;
   final bool isToday;
@@ -849,6 +902,7 @@ class _DayCell extends StatelessWidget {
 
   const _DayCell({
     required this.day,
+    required this.indexReady,
     required this.writing,
     required this.scheduledTasks,
     required this.isToday,
@@ -908,10 +962,10 @@ class _DayCell extends StatelessWidget {
       onTap: onTap,
       label: [
         TimeFormat.monthDay(day),
-        if (w == null)
-          context.l10n.diary.calendarEmptyDay
-        else
-          context.l10n.diary.timelineMonthCount(count: w.count),
+        if (w != null)
+          context.l10n.diary.timelineMonthCount(count: w.count)
+        else if (indexReady)
+          context.l10n.diary.calendarEmptyDay,
         if (scheduledTasks > 0)
           context.l10n.dailynotesNavigation.calendarScheduledTaskCount(
             count: scheduledTasks,
@@ -1136,16 +1190,15 @@ class _TextCell extends StatelessWidget {
   }
 }
 
-typedef _DayResult = ({String key, List<Diary> items, bool failed});
+typedef _DayResult = ({int key, List<Diary> items, bool failed});
 
 class _DayEntries extends StatelessWidget {
   final DateTime day;
   final Future<_DayResult>? entries;
-  final String dayKey;
+  final int dayKey;
 
   final Widget? supplement;
   final Widget? scrollingCalendar;
-  final bool indexFailed;
   final VoidCallback onRetry;
 
   const _DayEntries({
@@ -1154,7 +1207,6 @@ class _DayEntries extends StatelessWidget {
     required this.entries,
     this.supplement,
     this.scrollingCalendar,
-    required this.indexFailed,
     required this.onRetry,
   });
 
@@ -1234,11 +1286,10 @@ class _DayEntries extends StatelessWidget {
   );
 
   Widget _summary(BuildContext context, int? count, bool readFailed) {
-    if (indexFailed || readFailed) {
+    if (readFailed) {
       final message = Text(
         context.l10n.dailynotesNavigation.calendarDiaryReadFailed,
       );
-      if (indexFailed) return message;
       return Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [

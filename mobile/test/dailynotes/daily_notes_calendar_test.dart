@@ -38,6 +38,22 @@ class _PartialRead extends DiaryRepository {
   }
 }
 
+class _InterruptedIndex extends DiaryRepository {
+  _InterruptedIndex(super.db, {required this.failAt});
+
+  final int failAt;
+  final resume = Completer<void>();
+  int reads = 0;
+
+  @override
+  Future<List<Diary>> getAllDiaries() async {
+    reads++;
+    if (reads == failAt) throw StateError('synthetic calendar index failure');
+    if (reads > failAt) await resume.future;
+    return super.getAllDiaries();
+  }
+}
+
 class _RetryDiaries extends Fake implements DiaryRepository {
   final reads = <String>[];
   final retry = Completer<Diary?>();
@@ -85,6 +101,7 @@ void main() {
     WidgetTester tester, {
     bool partial = false,
     bool editDiary = false,
+    bool interruptIndex = false,
   }) async {
     tester.view.physicalSize = const Size(320, 1040);
     tester.view.devicePixelRatio = 1;
@@ -92,7 +109,11 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     final store = DailyNotesStore(db);
-    final repo = partial ? _PartialRead(db) : DiaryRepository(db);
+    final repo = switch ((interruptIndex, partial)) {
+      (true, _) => _InterruptedIndex(db, failAt: editDiary ? 2 : 1),
+      (_, true) => _PartialRead(db),
+      _ => DiaryRepository(db),
+    };
     getIt.registerSingleton<DiaryRepository>(repo);
     getIt.registerSingleton<OpenDiaryRegistry>(OpenDiaryRegistry());
     getIt.registerSingleton<CategoryRepository>(CategoryRepository(db));
@@ -149,6 +170,8 @@ void main() {
     ]);
     addTearDown(router.dispose);
     await tester.pumpWidget(ProviderScope(
+      // Surface the exhausted index read immediately in the fault cases.
+      retry: interruptIndex ? (_, _) => null : null,
       child: TranslationProvider(
         child: MaterialApp.router(
           routerConfig: router,
@@ -219,6 +242,41 @@ void main() {
       (widget) => widget is DiaryEntryTile && widget.diary.id == diary.id,
     );
     final failure = find.text(l10n.dailynotesNavigation.calendarDiaryReadFailed);
+    Future<void> recoverIndex(_InterruptedIndex index) async {
+      await waitFor(failure);
+      final t = l10n.dailynotesNavigation;
+      final taskOnly = find.bySemanticsLabel(
+        '${TimeFormat.monthDay(date)} · ${t.calendarScheduledTaskCount(count: 1)}',
+      );
+      expect(index.reads, index.failAt);
+      expect(find.text(l10n.diary.calendarEmptyDay), findsNothing);
+      expect(taskOnly, findsOneWidget);
+      expect(taskRow, findsOneWidget);
+      expect(decoy, findsNothing);
+      final retry = find.widgetWithText(TextButton, l10n.common.retry);
+      expect(retry.hitTestable(), findsOneWidget);
+      expect(diaryTile, findsNothing);
+      await tester.tap(retry);
+      await tester.tap(retry);
+      await tester.pump();
+      await waitFor(find.text(t.calendarIndexLoading));
+      expect(index.reads, index.failAt + 1);
+      expect(retry, findsNothing);
+      expect(taskOnly, findsOneWidget);
+      expect(taskRow, findsOneWidget);
+      expect(diaryTile, findsNothing);
+      expect(find.text(l10n.diary.calendarEmptyDay), findsNothing);
+      index.resume.complete();
+      await waitFor(diaryTile);
+      expect(failure, findsNothing);
+      expect(taskOnly, findsNothing);
+      expect(find.text(t.calendarIndexLoading), findsNothing);
+      expect(index.reads, index.failAt + 1);
+      expect(taskRow, findsOneWidget);
+      expect(decoy, findsNothing);
+    }
+
+    if (repo is _InterruptedIndex && !editDiary) await recoverIndex(repo);
     if (partial) {
       await waitFor(failure);
       expect(diaryTile, findsOneWidget);
@@ -253,6 +311,7 @@ void main() {
     }
     await tester.tap(find.byTooltip(l10n.common.close));
     await tester.pumpAndSettle();
+    if (repo is _InterruptedIndex && editDiary) await recoverIndex(repo);
     if (editDiary) {
       await waitFor(
         find.descendant(of: diaryTile, matching: find.text(updatedTitle)),
@@ -292,6 +351,10 @@ void main() {
 
   testWidgets('calendar round trips preserve original diary, task and date',
       (tester) => roundTrip(tester));
+  testWidgets('DN-327 recover index on the selected date from the drawer',
+      (tester) => roundTrip(tester, interruptIndex: true));
+  testWidgets('DN-327 recover index after an edit without reopening a stale row',
+      (tester) => roundTrip(tester, editDiary: true, interruptIndex: true));
   testWidgets('DN-327 calendar shows the saved diary on return beside its namesake',
       (tester) => roundTrip(tester, editDiary: true));
   testWidgets('calendar keeps a readable sibling during partial failure',
@@ -369,6 +432,11 @@ void main() {
     expect(repo.reads, isEmpty);
     expect(store.tasks.single.id, task.id);
     expect(store.pendingOperationCount, pending);
+    await tester.tap(find.byTooltip(l10n.diary.calendarYearView));
+    await tester.pumpAndSettle();
+    expect(find.text(labels.calendarIndexReadFailed), findsOneWidget);
+    expect(find.text('[0]'), findsNothing);
+    expect(find.widgetWithText(TextButton, l10n.common.retry).hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

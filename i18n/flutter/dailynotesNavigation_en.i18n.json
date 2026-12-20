@@ -9,6 +9,8 @@
   "calendarNoTasks": "No tasks scheduled for this date.",
   "calendarScheduledTaskCount": "Scheduled tasks: {count}",
   "calendarDiaryReadFailed": "Could not load diaries for this date",
+  "calendarIndexReadFailed": "Could not load diaries in the calendar",
+  "calendarIndexLoading": "Loading diaries in the calendar…",
   "preview": "Development preview",
   "profile": "My records",
   "sync": "Sync & backup",

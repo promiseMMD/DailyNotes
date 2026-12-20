@@ -2769,6 +2769,12 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '无法读取这一天的日记'
 	String get calendarDiaryReadFailed => '无法读取这一天的日记';
 
+	/// zh: '日历暂时无法显示日记'
+	String get calendarIndexReadFailed => '日历暂时无法显示日记';
+
+	/// zh: '正在读取日历中的日记…'
+	String get calendarIndexLoading => '正在读取日历中的日记…';
+
 	/// zh: '开发预览'
 	String get preview => '开发预览';
 
