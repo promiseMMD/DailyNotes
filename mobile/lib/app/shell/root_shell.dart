@@ -80,6 +80,7 @@ class _MobileRootShellState extends ConsumerState<MobileRootShell> {
     }
     if (mounted) {
       _store = store;
+      store.usage.start();
       ModLanServer.instance.attachNoteStore(store);
     } else {
       store.dispose();
@@ -100,6 +101,7 @@ class _MobileRootShellState extends ConsumerState<MobileRootShell> {
   @override
   void dispose() {
     ModLanServer.instance.detachNoteStore(_store);
+    _store?.usage.dispose();
     _store?.dispose();
     super.dispose();
   }

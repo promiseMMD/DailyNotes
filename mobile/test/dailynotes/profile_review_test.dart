@@ -4,6 +4,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/data/foreground_usage.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_profile_page.dart';
 import 'package:moodiary_mobile/app/home/mod_continuous.dart';
 import 'package:moodiary_mobile/app/home/mod_month_native.dart';
@@ -12,6 +13,53 @@ import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
 void main() {
+  testWidgets('DN-158 counts resumed intervals once across months and reopen', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    addTearDown(db.close);
+    addTearDown(store.dispose);
+    var ms = 0;
+    ForegroundUsage create() => ForegroundUsage(
+      db,
+      ticks: () => ms,
+      now: () =>
+          DateTime(2026, 12, 31, 23, 59, 50).add(Duration(milliseconds: ms)),
+    );
+    await tester.runAsync(() async {
+      await store.open();
+      final tracker = create()..start();
+      tracker.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      ms += 5000;
+      tracker.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      ms += 25000;
+      tracker.didChangeAppLifecycleState(AppLifecycleState.inactive);
+      ms += 7200000;
+      tracker.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await tracker.checkpoint();
+      expect(tracker.months, {
+        DateTime(2026, 12): 10000,
+        DateTime(2027): 20000,
+      });
+      tracker.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      ms += 5000;
+      await tracker.checkpoint();
+      ms += 2000;
+      tracker.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await tracker.checkpoint();
+      tracker.dispose();
+      ms += 300000;
+      final reopened = create()..start();
+      await reopened.checkpoint();
+      expect(reopened.months, {
+        DateTime(2026, 12): 10000,
+        DateTime(2027): 27000,
+      });
+      reopened.dispose();
+    });
+  });
+
   testWidgets('profile trends and annual totals use dated, live records', (
     tester,
   ) async {

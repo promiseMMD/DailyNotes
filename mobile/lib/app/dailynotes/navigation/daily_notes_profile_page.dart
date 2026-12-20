@@ -140,7 +140,7 @@ WHERE r.deleted = 0 AND d.show = 1
         ],
       ),
       body: ListenableBuilder(
-        listenable: widget.store,
+        listenable: Listenable.merge([widget.store, widget.store.usage]),
         builder: (context, _) => FutureBuilder<_ProfileStats>(
           future: _stats,
           builder: (context, result) {
@@ -148,6 +148,7 @@ WHERE r.deleted = 0 AND d.show = 1
             final notes = widget.store.notes;
             final topics = widget.store.topics;
             final tasks = widget.store.tasks;
+            final usage = widget.store.usage.months;
             final now = DateTime.now();
             final noteWords = notes.fold<int>(
               0,
@@ -243,11 +244,23 @@ WHERE r.deleted = 0 AND d.show = 1
                         text.tasksCompleted,
                         tasks.where((task) => task.completed).length,
                       ),
+                      ListTile(
+                        title: Text(text.usageTotal),
+                        subtitle: Text(
+                          usage == null
+                              ? text.usageError
+                              : _usageTime(
+                                  context,
+                                  usage.values.fold<int>(0, (a, b) => a + b),
+                                ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 12),
                 _ProfileReview(
+                  usage: usage,
                   trend: _trend,
                   onTrendChanged: (trend) => setState(() => _trend = trend),
                   now: now,
@@ -363,7 +376,18 @@ class _WritingHeatmap extends StatelessWidget {
 
 enum _ReviewTrend { writing, knowledge, tasks, usage }
 
+String _usageTime(BuildContext context, int milliseconds) {
+  if (milliseconds <= 0) return '—';
+  final value = Duration(milliseconds: milliseconds);
+  return context.l10n.dailynotesNavigation.usageFormat(
+    hours: value.inHours,
+    minutes: value.inMinutes.remainder(60),
+    seconds: value.inSeconds.remainder(60),
+  );
+}
+
 class _ProfileReview extends StatelessWidget {
+  final Map<DateTime, int>? usage;
   final _ReviewTrend trend;
   final ValueChanged<_ReviewTrend> onTrendChanged;
   final DateTime now;
@@ -372,6 +396,7 @@ class _ProfileReview extends StatelessWidget {
   final List<DateTime> completionDates;
 
   const _ProfileReview({
+    required this.usage,
     required this.trend,
     required this.onTrendChanged,
     required this.now,
@@ -407,7 +432,14 @@ class _ProfileReview extends StatelessWidget {
       .writing => (writing, text.reviewWritingScope),
       .knowledge => (knowledge, text.reviewKnowledgeScope),
       .tasks => (tasks, text.reviewTasksScope),
-      .usage => (null, text.reviewUsageUnavailable),
+      .usage => (
+        usage == null || usage!.isEmpty ? null : usage,
+        usage == null
+            ? text.usageError
+            : usage!.isEmpty
+            ? text.reviewUsageUnavailable
+            : text.usageScope,
+      ),
     };
     final months = [
       for (var offset = 5; offset >= 0; offset--)
@@ -475,7 +507,14 @@ class _ProfileReview extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          Text(monthlyCounts[i].toString()),
+                          if (trend == .usage)
+                            Flexible(
+                              child: Text(
+                                _usageTime(context, monthlyCounts[i]),
+                              ),
+                            )
+                          else
+                            Text(monthlyCounts[i].toString()),
                         ],
                       ),
                     )
@@ -500,6 +539,20 @@ class _ProfileReview extends StatelessWidget {
                   title: Text(label),
                   trailing: Text(annualTotal(values)),
                 ),
+              ListTile(
+                dense: true,
+                title: Text(text.usageYear),
+                subtitle: Text(
+                  usage == null
+                      ? text.notAvailable
+                      : _usageTime(
+                          context,
+                          usage!.entries
+                              .where((e) => e.key.year == now.year)
+                              .fold<int>(0, (total, e) => total + e.value),
+                        ),
+                ),
+              ),
             ],
           ),
         ),

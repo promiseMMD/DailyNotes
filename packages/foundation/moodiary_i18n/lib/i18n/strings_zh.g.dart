@@ -3183,8 +3183,23 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '有完成日期的已完成待办数'
 	String get reviewTasksScope => '有完成日期的已完成待办数';
 
-	/// zh: '当前版本尚未统计使用时长。'
-	String get reviewUsageUnavailable => '当前版本尚未统计使用时长。';
+	/// zh: '尚未积累本机前台使用时长。'
+	String get reviewUsageUnavailable => '尚未积累本机前台使用时长。';
+
+	/// zh: '仅统计本机 DailyNotes 主页面就绪后处于前台可交互状态的时长，按本地月份汇总。未记录的月份显示“—”，不补算历史。'
+	String get usageScope => '仅统计本机 DailyNotes 主页面就绪后处于前台可交互状态的时长，按本地月份汇总。未记录的月份显示“—”，不补算历史。';
+
+	/// zh: '本机累计前台时长'
+	String get usageTotal => '本机累计前台时长';
+
+	/// zh: '本年前台时长'
+	String get usageYear => '本年前台时长';
+
+	/// zh: '{hours}小时{minutes}分{seconds}秒'
+	String usageFormat({required Object hours, required Object minutes, required Object seconds}) => '${hours}小时${minutes}分${seconds}秒';
+
+	/// zh: '本机使用时长暂不可用'
+	String get usageError => '本机使用时长暂不可用';
 
 	/// zh: '{year} 年记录回顾'
 	String reviewAnnual({required Object year}) => '${year} 年记录回顾';

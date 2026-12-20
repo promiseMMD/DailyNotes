@@ -3987,6 +3987,61 @@ void main() {
   );
 
   testWidgets(
+    'DN-158 drawer shows local time in usage trend and annual review',
+    (tester) async {
+      final nav = l10n.dailynotesNavigation;
+      final now = DateTime.now();
+      await tester.runAsync(() async {
+        final setup = DailyNotesStore(database);
+        await setup.open();
+        await database.customStatement(
+          'INSERT INTO dn_metadata (key, value) VALUES (?, ?)',
+          ['usage:foreground:${now.year * 100 + now.month}', '3672000'],
+        );
+        setup.dispose();
+      });
+      await mount(tester);
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(nav.profile));
+      final chip = find.widgetWithText(ChoiceChip, nav.reviewUsage);
+      await tester.scrollUntilVisible(
+        chip,
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tap(chip);
+      expect(find.text(nav.usageScope), findsOneWidget);
+      expect(find.text('—'), findsNWidgets(5));
+      final trend = find.ancestor(
+        of: find.text(nav.usageScope),
+        matching: find.byType(Card),
+      );
+      expect(
+        find.descendant(of: trend, matching: find.textContaining('1小时1分')),
+        findsOneWidget,
+      );
+      final annual = find.widgetWithText(ListTile, nav.usageYear);
+      await tester.scrollUntilVisible(
+        annual,
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        find.descendant(of: annual, matching: find.textContaining('1小时1分')),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
     'DN-069 profile reflects the restored diary on returning from recycle',
     (tester) async {
       final nav = l10n.dailynotesNavigation;

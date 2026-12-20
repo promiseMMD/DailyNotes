@@ -1124,7 +1124,12 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get reviewWritingScope => 'Diary and long-record entries';
 	@override String get reviewKnowledgeScope => 'Notes and topics created';
 	@override String get reviewTasksScope => 'Completed tasks with a recorded date';
-	@override String get reviewUsageUnavailable => 'Usage time is unavailable in this preview.';
+	@override String get reviewUsageUnavailable => 'No foreground time recorded on this device yet.';
+	@override String get usageScope => 'Counts only foreground time on this device after DailyNotes is ready, grouped by local month. A dash means no recorded time. Earlier history is not estimated.';
+	@override String get usageTotal => 'Total foreground time on this device';
+	@override String get usageYear => 'Foreground time this year';
+	@override String usageFormat({required Object hours, required Object minutes, required Object seconds}) => '${hours}h ${minutes}m ${seconds}s';
+	@override String get usageError => 'Usage time is temporarily unavailable';
 	@override String reviewAnnual({required Object year}) => '${year} review';
 	@override String get recycleManage => 'Manage';
 	@override String get recycleDone => 'Done';

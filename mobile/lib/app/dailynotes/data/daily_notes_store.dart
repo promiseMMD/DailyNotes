@@ -9,6 +9,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import '../../home/long_record_identity.dart';
 import '../todos/fixed_weekly.dart';
 import 'folder_alias.dart';
+import 'foreground_usage.dart';
 import 'rich_document_guard.dart';
 
 const _noteArchivePrefix = 'archive:note:';
@@ -461,6 +462,7 @@ class _State {
 /// tables and schema migration history are never modified by this store.
 class DailyNotesStore extends ChangeNotifier {
   final MoodiaryDatabase database;
+  late final usage = ForegroundUsage(database);
   late final DiaryRepository _diaries = DiaryRepository(database);
   final DateTime Function() _clock;
   final Future<void> Function()? beforeOutboxWrite;
