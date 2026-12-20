@@ -168,12 +168,32 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
 
   Future<void> _createTopic() {
     final parentId = currentTopicId;
+    final store = widget.store;
     final t = context.l10n.dailynotes;
     return _showNameSaveDialog(
       context,
       title: parentId == null ? t.newTopic : t.newSubtopic,
+      // Keep the displayed destination and the write bound to the same ID.
+      subtitle: parentId == null
+          ? null
+          : ListenableBuilder(
+              listenable: store,
+              builder: (context, _) {
+                final paths = knowledgeTopicPaths({
+                  for (final topic in store.topics) topic.id: topic,
+                });
+                final path = paths[parentId];
+                final code = topicDisplayCodes(paths)[parentId];
+                return Text(
+                  path == null
+                      ? t.topicPathUnavailable
+                      : [path, if (code != null) '#$code'].join(' · '),
+                  style: context.theme.typography.bodyMedium.onSurfaceVariant,
+                );
+              },
+            ),
       save: (name) async {
-        await widget.store.createTopic(name, parentId: parentId);
+        await store.createTopic(name, parentId: parentId);
       },
     );
   }
@@ -2453,6 +2473,7 @@ Future<void> _createFolderIn(
 Future<void> _showNameSaveDialog(
   BuildContext context, {
   required String title,
+  Widget? subtitle,
   required Future<void> Function(String name) save,
   String initialName = '',
 }) {
@@ -2488,7 +2509,15 @@ Future<void> _showNameSaveDialog(
         return PopScope(
           canPop: !saving,
           child: AlertDialog(
-            title: Text(title),
+            scrollable: subtitle != null,
+            title: subtitle == null
+                ? Text(title)
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 6,
+                    children: [Text(title), subtitle],
+                  ),
             content: TextFormField(
               initialValue: initialName,
               autofocus: true,

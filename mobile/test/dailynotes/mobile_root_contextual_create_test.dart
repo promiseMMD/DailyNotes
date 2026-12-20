@@ -19,6 +19,7 @@ import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_style_theme.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/recent_visits.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/theme_style_preference.dart';
+import 'package:moodiary_mobile/app/dailynotes/notes/knowledge_topic_path.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/rich_note_editor_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/task_groups.dart';
@@ -5579,6 +5580,106 @@ void main() {
     expect(store.notes.single.id, note.id);
     await expectTabAndUnmount(tester, 2, text.create);
   });
+
+  testWidgets(
+    'DN-155/291 verify the parent after returning from a child before creating',
+    (tester) async {
+      final reader = DailyNotesStore(database);
+      addTearDown(reader.dispose);
+      await reader.open();
+      final root = await reader.createTopic('项目');
+      final twin = await reader.createTopic('计划', parentId: root.id);
+      final parent = await reader.createTopic('计划', parentId: root.id);
+      final child = await reader.createTopic('草案', parentId: parent.id);
+      final pending = reader.pendingOperationCount;
+      final codes = topicDisplayCodes({
+        parent.id: parent.title,
+        twin.id: twin.title,
+      });
+      String code(KnowledgeTopic topic) => '#${codes[topic.id]!}';
+      final t = l10n.dailynotes;
+      await mount(tester, size: const Size(680, 380));
+      addTearDown(tester.view.resetViewInsets);
+      await tapTab(tester, t.notesTitle, 2);
+      final page = tester.state<DailyNotesNotesPageState>(
+        find.byType(DailyNotesNotesPage),
+      );
+
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      Finder tile(String text) => find.widgetWithText(ListTile, text);
+      Future<void> openChild(String label, {bool above = false}) async {
+        final target = tile(label);
+        await tester.scrollUntilVisible(
+          target,
+          above ? -100 : 100,
+          scrollable: find
+              .descendant(
+                of: find.byKey(
+                  PageStorageKey('knowledge-topic-${page.currentTopicId}'),
+                ),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tap(target);
+      }
+
+      final dialog = find.byType(AlertDialog);
+      Finder inDialog(Finder f) => find.descendant(of: dialog, matching: f);
+      await tap(find.widgetWithText(Tab, t.knowledgeBase));
+      await tap(tile(root.title));
+      await openChild(code(parent));
+      await openChild(child.title);
+      expect(page.currentTopicId, child.id);
+      await tap(find.byType(BackButton));
+      expect(page.currentTopicId, parent.id);
+      await tapAction(tester, t.create);
+      final input = inDialog(find.byType(TextField));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 160);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(input);
+      await tester.pumpAndSettle();
+      expect(input.hitTestable(), findsOneWidget);
+      await tester.enterText(input, '定稿');
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      final path = inDialog(find.textContaining('项目 / 计划'));
+      expect(path, findsOneWidget);
+      await tester.ensureVisible(path);
+      await tester.pumpAndSettle();
+      expect(path.hitTestable(), findsOneWidget);
+      expect(inDialog(find.textContaining(code(parent))), findsOneWidget);
+      expect(inDialog(find.textContaining(code(twin))), findsNothing);
+      expect(inDialog(find.textContaining(child.title)), findsNothing);
+      await tap(inDialog(find.text(t.confirm)));
+      expect(dialog, findsNothing);
+      await reader.refresh();
+      final saved = reader.topics.singleWhere((topic) => topic.title == '定稿');
+      expect(saved.parentId, parent.id);
+      expect(reader.pendingOperationCount, pending + 1);
+
+      await tap(find.byType(BackButton));
+      expect(page.currentTopicId, root.id);
+      await openChild(code(twin), above: true);
+      expect(page.currentTopicId, twin.id);
+      expect(tile(saved.title), findsNothing);
+      await tap(find.byType(BackButton));
+      await openChild(code(parent));
+      await openChild(saved.title);
+      expect(page.currentTopicId, saved.id);
+      await tap(find.byType(BackButton));
+      expect(page.currentTopicId, parent.id);
+      await expectTabAndUnmount(tester, 2, t.create);
+    },
+  );
 
   testWidgets('knowledge bottom action uses the visible parent or root', (
     tester,
