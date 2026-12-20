@@ -46,6 +46,7 @@ class _CalendarDayTasks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.l10n;
+    final hints = taskListHints(tasks, t.dailynotes.uncategorized);
     final ordered = tasks.toList()
       ..sort((a, b) {
         final byDate = a.dueAt!.compareTo(b.dueAt!);
@@ -74,7 +75,15 @@ class _CalendarDayTasks extends StatelessWidget {
               task.completed ? LucideIcons.check : LucideIcons.circle,
             ),
             title: Text(task.title),
-            subtitle: task.completed ? Text(t.dailynotes.completed) : null,
+            subtitle: hints.containsKey(task.id) || task.completed
+                ? Wrap(
+                    spacing: 8,
+                    children: [
+                      if (hints[task.id] case final list?) Text(list),
+                      if (task.completed) Text(t.dailynotes.completed),
+                    ],
+                  )
+                : null,
             trailing: const Icon(LucideIcons.chevronRight),
             onTap: () {
               final current = store.tasks.where((t) => t.id == task.id).firstOrNull;

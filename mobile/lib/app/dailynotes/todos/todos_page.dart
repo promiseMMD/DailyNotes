@@ -120,23 +120,8 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     return result;
   }
 
-  // Disambiguate across both active and completed rows, so checking one
-  // task doesn't remove the identifying label from its same-day sibling.
-  Map<String, String> _listHints(List<DailyTask> tasks) {
-    (String, DateTime?) key(DailyTask task) =>
-        (task.title, task.dueAt == null ? null : taskCalendarDay(task.dueAt!));
-    final lists = <(String, DateTime?), Set<String>>{};
-    for (final task in tasks) {
-      (lists[key(task)] ??= <String>{}).add(task.listName);
-    }
-    return {
-      for (final task in tasks)
-        if (lists[key(task)]!.length > 1)
-          task.id: task.listName.trim().isEmpty
-              ? context.l10n.dailynotes.uncategorized
-              : task.listName,
-    };
-  }
+  Map<String, String> _listHints(List<DailyTask> tasks) =>
+      taskListHints(tasks, context.l10n.dailynotes.uncategorized);
 
   @override
   Widget build(BuildContext context) {

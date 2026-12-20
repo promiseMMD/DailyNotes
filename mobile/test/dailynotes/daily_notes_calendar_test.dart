@@ -558,8 +558,12 @@ void main() {
       final otherDay = now.day == 1 ? 2 : 1;
       final moved = DateTime(now.year, now.month, otherDay, 15);
       await store.open();
-      final a = await store.saveTask(title: 'Same', body: 'A', dueAt: now);
-      final b = await store.saveTask(title: 'Same', body: 'B', dueAt: now);
+      final a = await store.saveTask(
+        title: 'Same', body: 'A', dueAt: now, listName: 'Work',
+      );
+      final b = await store.saveTask(
+        title: 'Same', body: 'B', dueAt: now, listName: 'Home', completed: true,
+      );
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -580,10 +584,30 @@ void main() {
       await tester.pumpAndSettle();
       Finder row(String id) => find.byKey(ValueKey('calendar-task-$id'));
       expect(find.text('Same'), findsNWidgets(2));
+      final before = store.pendingOperationCount;
+      expect(find.text(l10n.dailynotes.completed), findsOneWidget);
+      for (final task in [a, b]) {
+        final label = find.descendant(
+          of: row(task.id),
+          matching: find.text(task.listName),
+        );
+        expect(label, findsOneWidget);
+        await tester.ensureVisible(label);
+        await tester.pumpAndSettle();
+        await tester.tap(label.hitTestable());
+        await tester.pumpAndSettle();
+        final opened = tester.widget<DailyNotesTodoEditorPage>(
+          find.byType(DailyNotesTodoEditorPage),
+        ).task!;
+        expect((opened.id, opened.dueAt), (task.id, task.dueAt));
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(store.pendingOperationCount, before);
+      }
       await tester.ensureVisible(row(a.id));
       await tester.pumpAndSettle();
       await tester.runAsync(() => store.saveTask(
-        id: a.id, title: a.title, body: a.body, dueAt: moved,
+        id: a.id, title: a.title, body: a.body, dueAt: moved, listName: a.listName,
       ));
       final pending = store.pendingOperationCount;
       // The old row is still mounted until the next frame.
@@ -611,6 +635,8 @@ void main() {
       }
 
       await openAndReturn(b.id, a.id, now);
+      expect(find.text(b.listName), findsNothing);
+      expect(find.text(l10n.dailynotes.completed), findsOneWidget);
       await tester.tap(find.text('$otherDay').hitTestable().first);
       await tester.pumpAndSettle();
       await openAndReturn(a.id, b.id, moved);
