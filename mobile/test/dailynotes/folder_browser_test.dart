@@ -1229,6 +1229,75 @@ void main() {
     },
   );
 
+  testWidgets(
+    'DN-123 find an exact leaf after a typo in one parent and reopen it',
+    (tester) async {
+      store.dispose();
+      store = DailyNotesStore(db);
+      await store.open();
+      final root = await store.createFolder('建筑');
+      final project = await store.createFolder('场地改造', parentId: root.id);
+      final target = await store.createFolder('测量图纸', parentId: project.id);
+      final note = await store.saveNote(
+        title: '现场标高',
+        body: '复核高差',
+        folderId: target.id,
+      );
+      final t = l10n.dailynotes;
+      Future<void> search(String query, {required int expectedCount}) async {
+        final pending = store.pendingOperationCount;
+        await openFolders(tester);
+        await tester.tap(find.byTooltip(t.searchFolders));
+        await tester.pumpAndSettle();
+        final input = find.byType(TextField);
+        if (expectedCount == 1) {
+          for (final invalid in ['建住/场地改早/测量图纸', '建筑/测量图纸']) {
+            await tester.enterText(input, invalid);
+            await tester.pumpAndSettle();
+            expect(find.text(t.similarFolders), findsNothing);
+          }
+        }
+        await tester.enterText(input, query);
+        await tester.pumpAndSettle();
+        expect(find.text(t.similarFolders), findsOneWidget);
+        final hit = find.byKey(ValueKey('folder-suggestion-${target.id}'));
+        expect(hit.hitTestable(), findsNothing);
+        await tester.tap(find.text(t.similarFolders));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(input).controller!.text, query);
+        final keys = resultKeys(tester, 'folder-suggestion-');
+        expect(keys.first, 'folder-suggestion-${target.id}');
+        expect(keys, hasLength(expectedCount));
+        expect(
+          find.descendant(
+            of: hit,
+            matching: find.text('${t.folderTree} / 建筑 / 场地改造 / 测量图纸'),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(hit.hitTestable());
+        await tester.pumpAndSettle();
+        final card = tester.widget<DailyNoteCard>(find.byType(DailyNoteCard));
+        expect(card.note.id, note.id);
+        expect(card.note.folderId, target.id);
+        expect(store.pendingOperationCount, pending);
+        await tester.pumpWidget(const SizedBox());
+        store.dispose();
+        store = DailyNotesStore(db);
+        await store.open();
+      }
+
+      await search('建筑/场地改早/测量图纸', expectedCount: 1);
+      // Three unrelated name-only matches cannot crowd out this path.
+      for (final name in ['测量图表', '测量图集', '测量图像']) {
+        await store.createFolder(name);
+      }
+      await search('建住 / 场地改造 / 测量图纸', expectedCount: 3);
+      expect(store.notes.single.body, note.body);
+      expect(store.notes.single.folderId, target.id);
+    },
+  );
+
   testWidgets('similar folders are folded, limited and preserve tree order', (
     tester,
   ) async {

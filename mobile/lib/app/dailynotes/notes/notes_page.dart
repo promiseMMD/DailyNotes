@@ -2860,7 +2860,7 @@ List<_FolderPath> _appendFolderAliasPaths(
   ];
 }
 
-/// Exact local full-pinyin and conservative name-only typo suggestions.
+/// Full pinyin for the leaf, or a typo in a single path component.
 List<_FolderPath> _suggestFolderPaths(
   DailyNotesStore store,
   String query,
@@ -2874,45 +2874,74 @@ List<_FolderPath> _suggestFolderPaths(
   final parts = query.split('/').map((part) => part.trim()).toList();
   final name = parts.last;
   final parentCount = parts.length - 1;
-  final input = name.runes.toList();
-  if (input.length < 2 || input.length > 40) return const [];
-  final limit = input.length >= 6 ? 2 : 1;
+  if (name.isEmpty) return const [];
+  final inputs = parts.map((part) => part.runes.toList()).toList();
+  final allowLeafTypo = inputs.last.length >= 2 && inputs.last.length <= 40;
   final matchedIds = matches.map((entry) => entry.folder.id).toSet();
   final suggestions = <(int, int, _FolderPath)>[];
+  final nameOnly = <(int, int, _FolderPath)>[];
   final indexed = _folderPaths(store);
-  // Parents precede children. Follow actual IDs for the literal prefix:
-  // a slash in a single folder name is not a level in the tree.
-  final matchedDepth = <String?, int>{null: 0};
+  // Carry depth and the one correction down real parent links. Never split
+  // the display path: a slash inside a folder name is not another level.
+  final prefixes = <String?, (int, int)>{null: (0, 0)};
   for (var index = 0; index < indexed.length; index++) {
     final entry = indexed[index];
     final folder = entry.folder;
-    final depth = matchedDepth[folder.parentId];
-    if (depth != null &&
-        depth < parentCount &&
-        folder.name.toLowerCase() == parts[depth]) {
-      matchedDepth[folder.id] = depth + 1;
+    final candidate = folder.name.toLowerCase();
+    final prefix = prefixes[folder.parentId];
+    if (prefix != null && prefix.$1 < parentCount) {
+      final (depth, prior) = prefix;
+      if (candidate == parts[depth]) {
+        prefixes[folder.id] = (depth + 1, prior);
+      } else if (prior == 0 && !candidate.contains('/')) {
+        final distance = _folderTypoDistance(inputs[depth], candidate);
+        if (distance != null) prefixes[folder.id] = (depth + 1, distance);
+      }
     }
     if (matchedIds.contains(folder.id)) continue;
-    if ((parentCount == 0 || depth == parentCount) &&
-        matchesFullFolderPinyin(folder.name, name)) {
+    final exactParent = parentCount == 0 || prefix == (parentCount, 0);
+    if (prefix != null &&
+        prefix.$1 == parentCount &&
+        prefix.$2 > 0 &&
+        candidate == name) {
+      suggestions.add((prefix.$2, index, entry));
+      continue;
+    }
+    if (!allowLeafTypo) continue;
+    if (exactParent && matchesFullFolderPinyin(folder.name, name)) {
       suggestions.add((0, index, entry));
       continue;
     }
-    final candidate = folder.name.toLowerCase().runes.toList();
-    if (candidate.length > 40 ||
-        (candidate.length - input.length).abs() > limit) {
-      continue;
-    }
-    final distance = _editDistanceWithin(input, candidate, limit);
-    if (distance != null && distance > 0) {
-      suggestions.add((distance, index, entry));
+    final distance = _folderTypoDistance(inputs.last, candidate);
+    if (distance != null) {
+      // Keep the original name-only suggestions as a fallback, after paths
+      // that account for the user's complete query.
+      (exactParent ? suggestions : nameOnly).add((distance, index, entry));
     }
   }
-  suggestions.sort((a, b) {
-    final byDistance = a.$1.compareTo(b.$1);
-    return byDistance == 0 ? a.$2.compareTo(b.$2) : byDistance;
-  });
-  return suggestions.take(3).map((item) => item.$3).toList();
+  for (final group in [suggestions, nameOnly]) {
+    group.sort((a, b) {
+      final byDistance = a.$1.compareTo(b.$1);
+      return byDistance == 0 ? a.$2.compareTo(b.$2) : byDistance;
+    });
+  }
+  return suggestions
+      .followedBy(nameOnly)
+      .take(3)
+      .map((item) => item.$3)
+      .toList();
+}
+
+int? _folderTypoDistance(List<int> input, String name) {
+  if (input.length < 2 || input.length > 40) return null;
+  final limit = input.length >= 6 ? 2 : 1;
+  final candidate = name.runes.toList();
+  if (candidate.length > 40 ||
+      (candidate.length - input.length).abs() > limit) {
+    return null;
+  }
+  final distance = _editDistanceWithin(input, candidate, limit);
+  return distance == 0 ? null : distance;
 }
 
 int? _editDistanceWithin(List<int> a, List<int> b, int limit) {
