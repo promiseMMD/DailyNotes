@@ -23,6 +23,7 @@ import 'package:moodiary_mobile/app/dailynotes/notes/rich_note_editor_page.dart'
 import 'package:moodiary_mobile/app/dailynotes/todos/task_groups.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todo_completion_history_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/todos/todo_editor_page.dart';
+import 'package:moodiary_mobile/app/home/long_record_identity.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_mobile/app/router/router.dart';
 import 'package:moodiary_mobile/app/shell/root_shell.dart';
@@ -127,6 +128,38 @@ class _FailOneDiaryDeletion extends DiaryRepository {
       }
     }
     await super.setVisibility(diary, show: show);
+  }
+}
+
+class _DiaryDraftProbe extends DiaryRepository {
+  _DiaryDraftProbe(super.database);
+
+  final writes = <String>[];
+  bool refuseWrites = true;
+  String? failReadOnce;
+
+  @override
+  Future<Diary?> getDiaryByBusinessId(String id) async {
+    if (id == failReadOnce) {
+      failReadOnce = null;
+      throw StateError('synthetic reference read failure');
+    }
+    return super.getDiaryByBusinessId(id);
+  }
+
+  @override
+  Future<bool> updateADiaryIfCurrent({
+    required Diary newDiary,
+    required Diary expectedSnapshot,
+    IndexMode index = .inline,
+  }) async {
+    writes.add(newDiary.id);
+    if (refuseWrites) throw StateError('synthetic diary write failure');
+    return super.updateADiaryIfCurrent(
+      newDiary: newDiary,
+      expectedSnapshot: expectedSnapshot,
+      index: index,
+    );
   }
 }
 
@@ -353,6 +386,138 @@ void main() {
     }
     await expectTabAndUnmount(tester, 0, action);
   });
+
+  testWidgets(
+    'DN-237 a failed diary can read another entry and retry the same draft',
+    (tester) async {
+      final source = _DiaryDraftProbe(database);
+      await getIt.unregister<DiaryRepository>();
+      getIt.registerSingleton<DiaryRepository>(source);
+      Diary entry(String title, String text) {
+        final document = af.Document(
+          root: af.pageNode(children: [af.paragraphNode(text: text)]),
+        );
+        final content = DailyNotesDocumentEnvelope.encode(document);
+        document.dispose();
+        return Diary.empty(type: DiaryType.tiptap)
+            .copyWith(title: title, content: content);
+      }
+
+      final original = entry('行程草稿', '原始计划');
+      final east = entry('路线', '东岸步道');
+      final west = entry('路线', '西岸码头');
+      final archived = entry('旧路线', '归档步道');
+      await tester.runAsync(() async {
+        await source.insertDiaries([
+          west,
+          east,
+          archived,
+          entry('已删除路线', '回收站步道').copyWith(show: false),
+          entry('长期主题', '长期步道').copyWith(tags: [longRecordTopicTag]),
+          original.copyWith(
+            time: original.time.add(const Duration(minutes: 1)),
+          ),
+        ], index: .skip);
+        await source.setDiaryArchived(archived.id, archived: true);
+      });
+      await mount(tester, size: const Size(360, 820));
+      Future<void> waitFor(Finder target) async {
+        for (var i = 0; i < 60 && target.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(target, findsOneWidget);
+        await tester.pumpAndSettle();
+      }
+
+      await waitFor(find.text(original.title));
+      await tester.tap(find.text(original.title));
+      await waitFor(find.byTooltip(l10n.dailynotes.unlockEditing));
+      await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+      await tester.pumpAndSettle();
+      final editor = tester
+          .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+          .editorState;
+      await editor.insertText(0, '尚未写入', path: [0]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      final failure = find.text(l10n.dailynotes.saveFailed);
+      await waitFor(failure);
+      final draft = DailyNotesDocumentEnvelope.encode(editor.document);
+      final browse = find.text('只读查阅其他日记');
+      expect(browse, findsOneWidget);
+      await tester.tap(browse);
+      await waitFor(find.text('东岸步道'));
+      expect(find.text('路线'), findsNWidgets(2));
+      expect(find.text('西岸码头'), findsOneWidget);
+      expect(find.text(original.title), findsNothing);
+      expect(find.text('归档步道'), findsNothing);
+      expect(find.text('回收站步道'), findsNothing);
+      expect(find.text('长期步道'), findsNothing);
+      await tester.enterText(find.byType(TextField), '东岸');
+      await tester.pumpAndSettle();
+      expect(find.text('西岸码头'), findsNothing);
+      source.failReadOnce = east.id;
+      await tester.tap(find.text('东岸步道'));
+      await waitFor(find.text(l10n.dailynotes.diaryReferenceReadFailed));
+      expect(find.text('东岸步道'), findsNothing);
+      await tester.tap(find.text(l10n.dailynotes.retry));
+      await waitFor(find.byKey(PageStorageKey('diary-reference-${east.id}')));
+      expect(find.text('东岸步道'), findsOneWidget);
+      expect(
+        find.byType(af.AppFlowyEditor, skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(find.byTooltip(l10n.dailynotes.unlockEditing), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+
+      await tester.tap(find.byType(BackButton));
+      await waitFor(find.text('东岸步道'));
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller?.text,
+        '东岸',
+      );
+      expect(find.text('西岸码头'), findsNothing);
+      await tester.tap(find.text('东岸步道'));
+      await waitFor(find.byKey(PageStorageKey('diary-reference-${east.id}')));
+
+      // The same title must never substitute for a now-ineligible source.
+      await tester.runAsync(
+        () => source.setDiaryArchived(east.id, archived: true),
+      );
+      await waitFor(find.text('这篇日记已不在普通日记列表中。'));
+      expect(find.text('东岸步道'), findsNothing);
+      expect(find.text('西岸码头'), findsNothing);
+      await tester.tap(find.text('返回原稿'));
+      await waitFor(failure);
+      expect(source.writes, [original.id]);
+      expect(
+        tester
+            .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+            .editorState,
+        same(editor),
+      );
+      expect(DailyNotesDocumentEnvelope.encode(editor.document), draft);
+      expect(
+        (await tester.runAsync(() => source.getDiaryByBusinessId(original.id)))
+            ?.content,
+        original.content,
+      );
+      source.refuseWrites = false;
+      await tester.tap(find.text(l10n.dailynotes.retry));
+      await waitFor(find.byTooltip(l10n.dailynotes.savedLocally));
+      expect(source.writes, [original.id, original.id]);
+      expect(browse, findsNothing);
+      expect(
+        (await tester.runAsync(() => source.getDiaryByBusinessId(original.id)))
+            ?.content,
+        draft,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'DN-004 classify a saved ordinary diary and find its tags after reopening',

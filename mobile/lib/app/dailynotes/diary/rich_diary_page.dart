@@ -26,6 +26,7 @@ import '../recovery/emergency_document_exporter.dart';
 import '../recovery/emergency_note_export.dart';
 import 'diary_archive_action.dart';
 import 'diary_classification_page.dart';
+import 'diary_reference_browser.dart';
 
 String _cursorKey(Diary diary) => 'dailynotes.diaryCursor.v1.${diary.id}';
 
@@ -130,6 +131,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
   late final _saveDetails = ValueNotifier(_saveSnapshot);
   bool _allowPop = false;
   bool _leaving = false;
+  bool _browsingReferences = false;
   bool _registered = false;
   bool _archiving = false;
   late bool _editing;
@@ -301,7 +303,7 @@ class _RichDiaryPageState extends State<RichDiaryPage>
 
   Future<void> _save() async {
     final editor = _editor;
-    if (editor == null) return;
+    if (editor == null || _browsingReferences) return;
     if (_pending != null) {
       await _pending;
       if (_revision != _savedRevision && !_failed) await _save();
@@ -384,6 +386,35 @@ class _RichDiaryPageState extends State<RichDiaryPage>
       _refreshSaveStatus();
     }
     if (_revision != _savedRevision && succeeded) await _save();
+  }
+
+  bool get _canBrowseReferences =>
+      _failed &&
+      !_leaving &&
+      !_allowPop &&
+      !_browsingReferences &&
+      _pending == null &&
+      _timer?.isActive != true;
+
+  Future<void> _browseReferences() async {
+    if (!_canBrowseReferences || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _browsingReferences = true;
+    try {
+      FocusScope.of(context).unfocus();
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => DiaryReferenceBrowser(
+            repository: widget.repository,
+            draftId: _base.id,
+          ),
+        ),
+      );
+    } finally {
+      _browsingReferences = false;
+      if (mounted) setState(() {});
+    }
   }
 
   Future<void> _emergencyExport() async {
@@ -905,15 +936,29 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                     if (_failed)
                       Padding(
                         padding: const EdgeInsets.all(8),
-                        child: Row(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(child: Text(_saveProblem!.label(context))),
-                            TextButton(onPressed: _save, child: Text(t.retry)),
-                            IconButton(
-                              key: const ValueKey('diary-emergency-export'),
-                              tooltip: t.emergencyExport,
-                              onPressed: _emergencyExport,
-                              icon: const Icon(LucideIcons.download),
+                            Text(_saveProblem!.label(context)),
+                            Wrap(
+                              alignment: WrapAlignment.end,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                TextButton.icon(
+                                  onPressed: _canBrowseReferences
+                                      ? _browseReferences
+                                      : null,
+                                  icon: const Icon(LucideIcons.bookOpen),
+                                  label: Text(t.browseDiaryReferences),
+                                ),
+                                TextButton(onPressed: _save, child: Text(t.retry)),
+                                IconButton(
+                                  key: const ValueKey('diary-emergency-export'),
+                                  tooltip: t.emergencyExport,
+                                  onPressed: _emergencyExport,
+                                  icon: const Icon(LucideIcons.download),
+                                ),
+                              ],
                             ),
                           ],
                         ),

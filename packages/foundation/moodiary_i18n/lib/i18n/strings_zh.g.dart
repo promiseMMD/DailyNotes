@@ -1914,6 +1914,27 @@ class Translations$dailynotes$zh {
 	/// zh: '返回原稿'
 	String get returnToNoteDraft => '返回原稿';
 
+	/// zh: '只读查阅其他日记'
+	String get browseDiaryReferences => '只读查阅其他日记';
+
+	/// zh: '只读查阅日记'
+	String get diaryReferencesTitle => '只读查阅日记';
+
+	/// zh: '原稿仍在编辑器中，最新修改尚未确认保存。这里只显示本机其他未归档普通日记的文字。'
+	String get diaryReferencesHint => '原稿仍在编辑器中，最新修改尚未确认保存。这里只显示本机其他未归档普通日记的文字。';
+
+	/// zh: '搜索日记标题或正文'
+	String get diaryReferenceSearch => '搜索日记标题或正文';
+
+	/// zh: '暂无其他可查阅的日记。'
+	String get diaryReferencesEmpty => '暂无其他可查阅的日记。';
+
+	/// zh: '这篇日记已不在普通日记列表中。'
+	String get diaryReferenceUnavailable => '这篇日记已不在普通日记列表中。';
+
+	/// zh: '暂时无法读取本机日记，可重试或返回原稿。'
+	String get diaryReferenceReadFailed => '暂时无法读取本机日记，可重试或返回原稿。';
+
 	/// zh: '这篇新日记还没有写入本机。输入标题或正文后会自动保存。'
 	String get diarySaveEmptyHint => '这篇新日记还没有写入本机。输入标题或正文后会自动保存。';
 
