@@ -14,6 +14,7 @@ import '../editor/document_equation_block.dart';
 import '../editor/document_equation_model.dart';
 import '../editor/document_limits.dart';
 import '../editor/document_simple_table.dart';
+import '../editor/document_text_safety.dart';
 import '../editor/document_toggle_block.dart';
 import '../editor/document_toggle_model.dart';
 import '../editor/document_toggle_nesting.dart';
@@ -1495,6 +1496,43 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     }
   }
 
+  bool _canMoveParagraph(af.Selection selection, int step) {
+    if (!selection.isCollapsed || selection.start.path.length != 1) {
+      return false;
+    }
+    final index = selection.start.path.single;
+    final nodes = widget.editor.document.root.children;
+    bool standalone(int i) =>
+        i >= 0 &&
+        i < nodes.length &&
+        nodes[i].type == af.ParagraphBlockKeys.type &&
+        nodes[i].children.isEmpty;
+    return standalone(index) && standalone(index + step);
+  }
+
+  Future<void> _moveParagraph(af.Selection selection, int step) async {
+    final editor = widget.editor;
+    if (!_canMoveParagraph(selection, step) ||
+        editor.service.keyboardService?.isInputSettled != true) {
+      _selectionExpired();
+      return;
+    }
+    final index = selection.start.path.single;
+    final destination = index + step;
+    final nodes = editor.document.root.children;
+    if (!isSafeDocumentTextRange(nodes[destination], 0, 0)) return;
+
+    // Always move the later node before its neighbour. Both paths then
+    // refer to the original document, even when moving the caret down.
+    final first = step < 0 ? destination : index;
+    final transaction = editor.transaction
+      ..moveNode([first], nodes[first + 1])
+      ..afterSelection = af.Selection.collapsed(
+        selection.start.copyWith(path: [destination]),
+      );
+    await _applyBlockTransaction(transaction);
+  }
+
   Future<void> _quick(
     Future<void> Function(af.Selection) command, {
     bool allowMovedSelection = false,
@@ -1603,7 +1641,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         ..afterSelection = af.Selection.collapsed(
           af.Position(path: [index + 1]),
         );
-      await _applyInsertedBlock(transaction);
+      await _applyBlockTransaction(transaction);
     }, allowMovedSelection: true);
     if (!success && mounted) _selectionExpired();
   }
@@ -1660,7 +1698,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       transaction.afterSelection = af.Selection.collapsed(
         af.Position(path: [...tablePath, 0, 0, 0]),
       );
-      await _applyInsertedBlock(transaction);
+      await _applyBlockTransaction(transaction);
       return;
     }
     if (item == _InsertBlock.code || item == _InsertBlock.callout) {
@@ -1685,7 +1723,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       transaction.afterSelection = af.Selection.collapsed(
         af.Position(path: blockPath),
       );
-      await _applyInsertedBlock(transaction);
+      await _applyBlockTransaction(transaction);
       return;
     }
     if (item == _InsertBlock.divider) {
@@ -1707,7 +1745,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       transaction.afterSelection = af.Selection.collapsed(
         af.Position(path: [...insertedPath]..last += 1),
       );
-      await _applyInsertedBlock(transaction);
+      await _applyBlockTransaction(transaction);
       return;
     }
     final block = switch (item) {
@@ -1742,11 +1780,11 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     transaction.afterSelection = af.Selection.collapsed(
       af.Position(path: emptyParagraph ? path : nextPath),
     );
-    await _applyInsertedBlock(transaction);
+    await _applyBlockTransaction(transaction);
   }
 
-  Future<void> _applyInsertedBlock(af.Transaction transaction) async {
-    // Insertion is one undo step, independent of the user's preceding typing.
+  Future<void> _applyBlockTransaction(af.Transaction transaction) async {
+    // Each structural change is one undo step, separate from preceding typing.
     if (widget.editor.undoManager.undoStack.isNonEmpty) {
       widget.editor.undoManager.undoStack.last.seal();
     }
@@ -2739,6 +2777,20 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           LucideIcons.link,
           canText ? _openLink : null,
         ),
+      if (!hasPanel && canBlock)
+        for (final step in const [-1, 1])
+          if (_canMoveParagraph(selected, step))
+            _ToolbarAction(
+              step < 0 ? 'moveUp' : 'moveDown',
+              step < 0
+                  ? l10n.editor.toolbar.moveUp
+                  : l10n.editor.toolbar.moveDown,
+              step < 0 ? LucideIcons.arrowUp : LucideIcons.arrowDown,
+              () => _quick(
+                (s) => _moveParagraph(s, step),
+                allowMovedSelection: true,
+              ),
+            ),
       if (widget.showHistoryActionsInToolbar)
         _ToolbarAction(
           'undo',

@@ -141,16 +141,19 @@ Future<void> _choosePython(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Future<(DiaryRepository, Diary)> _openDiary(WidgetTester tester) async {
+Future<(DiaryRepository, Diary)> _openDiary(
+  WidgetTester tester, {
+  bool reorder = false,
+}) async {
   final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
   final repository = DiaryRepository(db);
-  final document = _document();
+  final document = reorder ? _paragraphs() : _document();
   final body = DailyNotesDocumentEnvelope.encode(document);
   document.dispose();
   final diary = Diary.create(
     title: '日记',
     content: body,
-    contentText: '已有',
+    contentText: reorder ? _initialText : '已有',
     imageName: [],
     audioName: [],
     videoName: [],
@@ -171,14 +174,17 @@ Future<(DiaryRepository, Diary)> _openDiary(WidgetTester tester) async {
   return (repository, initial);
 }
 
-Future<(DailyNotesStore, DailyNote)> _openNote(WidgetTester tester) async {
+Future<(DailyNotesStore, DailyNote)> _openNote(
+  WidgetTester tester, {
+  bool reorder = false,
+}) async {
   final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
   final store = DailyNotesStore(db);
   await store.open();
-  final document = _document();
+  final document = reorder ? _paragraphs() : _document();
   final note = await store.saveRichNote(
     title: '笔记',
-    plainText: '已有',
+    plainText: reorder ? _initialText : '已有',
     documentJson: jsonEncode(document.toJson()),
     documentVersion: 1,
   );
@@ -195,8 +201,9 @@ Future<(DailyNotesStore, DailyNote)> _openNote(WidgetTester tester) async {
 }
 
 Future<(ModNativeMonthRepository, ModStoredBlock)> _openMonth(
-  WidgetTester tester,
-) async {
+  WidgetTester tester, {
+  bool reorder = false,
+}) async {
   final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
   final diaries = DiaryRepository(db);
   final topic = Diary.create(
@@ -214,7 +221,7 @@ Future<(ModNativeMonthRepository, ModStoredBlock)> _openMonth(
     store: ModMonthStore(db),
     diaries: diaries,
   );
-  final document = _document();
+  final document = reorder ? _paragraphs() : _document();
   final body = DailyNotesDocumentEnvelope.encode(document);
   document.dispose();
   final block = await repository.commit(
@@ -297,6 +304,61 @@ af.Node _checkCallout(af.Document document, {String message = _message}) {
   return nodes[1];
 }
 
+const _initialText = '开篇\n重点📌\n引文';
+
+af.Document _paragraphs() => af.Document(
+  root: af.pageNode(
+    children: [
+      af.paragraphNode(text: '开篇'),
+      af.paragraphNode(
+        delta: af.Delta()
+          ..insert('重点📌', attributes: {af.AppFlowyRichTextKeys.bold: true}),
+      ),
+      af.quoteNode(delta: af.Delta()..insert('引文')),
+    ],
+  ),
+);
+
+void _checkOrder(af.Document doc, {bool moved = true}) {
+  final nodes = doc.root.children;
+  expect(
+    nodes.map((node) => node.delta!.toPlainText()).join('\n'),
+    moved ? '重点📌\n开篇\n引文' : _initialText,
+  );
+  expect(nodes.last.type, af.QuoteBlockKeys.type);
+  expect(nodes[moved ? 0 : 1].delta!.toJson(), [
+    {
+      'insert': '重点📌',
+      'attributes': {af.AppFlowyRichTextKeys.bold: true},
+    },
+  ]);
+}
+
+Future<void> _moveParagraph(WidgetTester tester, {bool down = false}) async {
+  expect(find.byKey(const ValueKey('rich-toolbar-more')), findsNothing);
+  await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+  await tester.pumpAndSettle();
+  final canvas = _canvas(tester);
+  final editor = canvas.editor;
+  editor.selection = af.Selection.collapsed(
+    af.Position(path: [down ? 0 : 1], offset: 1),
+  );
+  canvas.focusNode.requestFocus();
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('rich-toolbar-more')));
+  await tester.pumpAndSettle();
+  final labels = l10n.editor.toolbar;
+  final action = find.text(down ? labels.moveDown : labels.moveUp);
+  expect(action, findsOneWidget);
+  expect(find.text(down ? labels.moveUp : labels.moveDown), findsNothing);
+  await tester.ensureVisible(action);
+  await tester.tap(action);
+  await tester.pumpAndSettle();
+  expect(editor.selection!.start.path, [down ? 1 : 0]);
+  expect(editor.selection!.start.offset, 1);
+  _checkOrder(editor.document);
+}
+
 void main() {
   setUpAll(() async {
     await setupPluralResolvers();
@@ -304,6 +366,67 @@ void main() {
   });
   setUp(() => getIt.registerSingleton<IKVStorage>(MemoryKVStorage()));
   tearDown(() => getIt.reset());
+
+  testWidgets('DN-256 note moves a styled paragraph, undoes and reopens', (
+    tester,
+  ) async {
+    final (store, original) = await _openNote(tester, reorder: true);
+    await _moveParagraph(tester);
+    for (final action in ['undo', 'redo']) {
+      await tester.tap(find.byKey(ValueKey('document-top-$action')));
+      await tester.pumpAndSettle();
+      _checkOrder(_canvas(tester).editor.document, moved: action == 'redo');
+    }
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(l10n.dailynotes.savedLocally), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    final fresh = DailyNotesStore(store.database);
+    await fresh.open();
+    final saved = fresh.notes.single;
+    expect(saved.id, original.id);
+    await tester.pumpWidget(
+      _app(RichNoteEditorPage(store: fresh, note: saved)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(l10n.dailynotes.unlockEditing), findsOneWidget);
+    _checkOrder(_canvas(tester).editor.document);
+    await tester.pumpWidget(const SizedBox());
+    fresh.dispose();
+  });
+
+  testWidgets('DN-256 diary moves a paragraph down and autosaves', (
+    tester,
+  ) async {
+    final (repository, diary) = await _openDiary(tester, reorder: true);
+    await _moveParagraph(tester, down: true);
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+    final saved = (await repository.getDiaryByBusinessId(diary.id))!;
+    final doc = DailyNotesDocumentEnvelope.decode(saved.content);
+    _checkOrder(doc);
+    doc.dispose();
+  });
+
+  testWidgets('DN-256 long record reorder waits for manual save', (
+    tester,
+  ) async {
+    final (repository, block) = await _openMonth(tester, reorder: true);
+    Future<ModStoredBlock> read() async =>
+        (await repository.load(block.topicId, block.monthKey)).blocks.single;
+    await _moveParagraph(tester);
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+    expect((await read()).revisionId, block.revisionId);
+    await tester.tap(find.widgetWithText(FilledButton, l10n.common.save));
+    await tester.pumpAndSettle();
+    final saved = await read();
+    expect(saved.blockId, block.blockId);
+    expect(saved.revisionId, isNot(block.revisionId));
+    final doc = DailyNotesDocumentEnvelope.decode(saved.tiptapJson);
+    _checkOrder(doc);
+    doc.dispose();
+  });
 
   testWidgets(
     'DN-200 note equation survives locked reopens and a second edit',
