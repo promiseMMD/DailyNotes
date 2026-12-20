@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:flutter/widgets.dart';
 
+import 'document_callout_model.dart';
 import 'document_code_model.dart';
 import 'document_simple_table.dart';
 import 'document_text_safety.dart';
@@ -83,6 +84,7 @@ List<DocumentTextSpan>? visibleDocumentTextSpans(
     af.BulletedListBlockKeys.type,
     af.NumberedListBlockKeys.type,
     af.QuoteBlockKeys.type,
+    DocumentCalloutKeys.type,
     DocumentToggleKeys.type,
   };
   try {

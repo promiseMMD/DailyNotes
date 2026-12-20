@@ -740,6 +740,7 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get simpleTablePreview => 'Table example';
 	@override String get simpleTablePreviewNotice => 'This is a static example. Use + on the preview page to insert a table; preview content is not saved.';
 	@override String get editorSimpleTablePreview => 'Table (preview)';
+	@override String get editorCallout => 'Callout';
 	@override String get editorCodeBlock => 'Code block';
 	@override String get editorCodeLanguage => 'Code language';
 	@override String get editorCodePlainText => 'Plain text';
@@ -747,7 +748,7 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get editorCodeClearSearch => 'Clear search';
 	@override String get editorCodeNoMatches => 'No matching languages';
 	@override String get editorCodeChanged => 'The code block changed. Reopen the language picker to try again.';
-	@override String get editorCodeGuard => 'Editing across code blocks or merging their boundaries is not supported yet. Edit each block separately.';
+	@override String get editorTextLeafGuard => 'Editing across code blocks or callouts or merging their boundaries is not supported yet. Edit each block separately.';
 	@override String get editorAddTableRow => 'Add table row';
 	@override String get editorAddTableColumn => 'Add table column';
 	@override String get editorTableRowActions => 'Current row actions';

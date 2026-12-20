@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 
+import '../editor/document_callout_model.dart';
 import '../editor/document_code_model.dart';
 import '../editor/document_text_safety.dart';
 import '../editor/document_toggle_model.dart';
@@ -108,6 +109,7 @@ Map<String, dynamic> validateRichDocument(String raw) {
     if (type is! String ||
         (!standardBlockComponentBuilderMap.containsKey(type) &&
             type != DocumentToggleKeys.type &&
+            type != DocumentCalloutKeys.type &&
             type != DocumentCodeKeys.type)) {
       throw const FormatException('unsupported_node_type');
     }
@@ -119,6 +121,13 @@ Map<String, dynamic> validateRichDocument(String raw) {
     // delta again, permanently dropping them. Keep unsupported data outside
     // the editable path instead of letting an unrelated edit overwrite it.
     final data = value['data'];
+    if (type == DocumentCalloutKeys.type &&
+        (parentType == null ||
+            !isSupportedCalloutData(data) ||
+            (value['children'] is List &&
+                (value['children'] as List).isNotEmpty))) {
+      throw const FormatException('unsupported_callout_block');
+    }
     if (type == DocumentCodeKeys.type &&
         (data is! Map ||
             data[DocumentCodeKeys.delta] is! List ||
@@ -165,9 +174,10 @@ Map<String, dynamic> validateRichDocument(String raw) {
                 operation['attributes'] is! Map)) {
           throw const FormatException('unsupported_delta_operation');
         }
-        if (type == DocumentCodeKeys.type &&
+        if ((type == DocumentCodeKeys.type ||
+                type == DocumentCalloutKeys.type) &&
             !isWellFormedDocumentText(operation['insert'] as String)) {
-          throw const FormatException('unsupported_code_text');
+          throw FormatException('unsupported_${type}_text');
         }
       }
     }

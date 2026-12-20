@@ -9,10 +9,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/rich_document_guard.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_callout_model.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_canvas.dart';
-import 'package:moodiary_mobile/app/dailynotes/editor/document_code_edit_guard.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_code_model.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_text_leaf_guard.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
@@ -37,6 +38,74 @@ void main() {
   });
   setUp(() => getIt.registerSingleton<IKVStorage>(MemoryKVStorage()));
   tearDown(() => getIt.reset());
+
+  test('callout keeps known text data and rejects unsupported variants', () {
+    final data = documentCalloutNode(delta: af.Delta()..insert('提示'))
+        .attributes;
+    String raw(Map<String, dynamic> fields, {List<Object>? children}) =>
+        jsonEncode({
+          'document': {
+            'type': 'page',
+            'children': [
+              {'type': 'callout', 'data': fields, 'children': ?children},
+            ],
+          },
+        });
+    final known = raw({...data, 'align': 'center'});
+    expect(validateRichDocument(known), jsonDecode(known));
+    for (final unsupported in [
+      raw({...data, 'future': 'keep'}),
+      raw({...data, 'icon_type': 'custom'}),
+      raw({...data, 'icon': '💡'}),
+      raw({
+        ...data,
+        'delta': [
+          {'insert': 'a', 'future': 'keep'},
+        ],
+      }),
+      raw(
+        data,
+        children: [
+          {'type': 'paragraph'},
+        ],
+      ),
+    ]) {
+      expect(() => validateRichDocument(unsupported), throwsFormatException);
+    }
+  });
+
+  testWidgets(
+    'callout keeps newlines inside and blocks merging with body text',
+    (tester) async {
+      final callout = documentCalloutNode(delta: af.Delta()..insert('  提示😀'));
+      final editor = af.EditorState(
+        document: af.Document(
+          root: af.pageNode(
+            children: [
+              callout,
+              af.paragraphNode(text: '正文'),
+            ],
+          ),
+        ),
+      );
+      addTearDown(editor.dispose);
+      editor.selection = af.Selection.collapsed(
+        af.Position(path: [0], offset: 4),
+      );
+      expect(await documentTextLeafEnter.execute(editor), isTrue);
+      expect(callout.delta!.toPlainText(), '  提示\n😀');
+      expect(editor.selection!.start.offset, 5);
+      var blocked = 0;
+      final guard = DocumentTextLeafGuard(onBlocked: () => blocked++);
+      editor.selection = af.Selection.collapsed(af.Position(path: [1]));
+      expect(guard.shortcuts().first.execute(editor), KeyEventResult.handled);
+      expect(blocked, 1);
+      expect(editor.document.root.children.last.delta!.toPlainText(), '正文');
+      editor.undoManager.undo();
+      await tester.pump();
+      expect(callout.delta!.toPlainText(), '  提示😀');
+    },
+  );
 
   test(
     'code representation round-trips while unsupported structures fail closed',
@@ -331,7 +400,7 @@ void main() {
         startOffset: 2,
         endOffset: 5,
       );
-      expect(await documentCodeEnter.execute(editor), isTrue);
+      expect(await documentTextLeafEnter.execute(editor), isTrue);
       expect(code.delta!.toPlainText(), '  \n  😀');
       expect(editor.selection!.start.offset, 5);
       editor.undoManager.undo();
@@ -340,7 +409,7 @@ void main() {
       editor.selection = af.Selection.collapsed(
         af.Position(path: [0], offset: 6),
       );
-      expect(await documentCodeEnter.execute(editor), isTrue);
+      expect(await documentTextLeafEnter.execute(editor), isTrue);
       expect(code.delta!.toPlainText(), '  foo😀');
       editor.dispose();
     },
@@ -354,7 +423,7 @@ void main() {
       final editor = af.EditorState(
         document: af.Document(root: af.pageNode(children: [code, after])),
       );
-      final guard = DocumentCodeEditGuard(
+      final guard = DocumentTextLeafGuard(
         onBlocked: () => fail('unexpected blocked action'),
       );
       const backspace = TextEditingDeltaDeletion(
@@ -410,7 +479,7 @@ void main() {
         ),
       );
       var blocked = 0;
-      final guard = DocumentCodeEditGuard(onBlocked: () => blocked++);
+      final guard = DocumentTextLeafGuard(onBlocked: () => blocked++);
       editor.selection = af.Selection(
         start: af.Position(path: [0], offset: 2),
         end: af.Position(path: [2], offset: 2),

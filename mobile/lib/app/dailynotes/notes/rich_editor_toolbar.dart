@@ -7,6 +7,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:mui/mui.dart';
 
+import '../editor/document_callout_model.dart';
 import '../editor/document_code_model.dart';
 import '../editor/document_editor_back_controller.dart';
 import '../editor/document_simple_table.dart';
@@ -336,6 +337,7 @@ enum _InsertBlock {
   toggleH2,
   toggleH3,
   divider,
+  callout,
   code,
   simpleTable,
 }
@@ -1326,6 +1328,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       af.BulletedListBlockKeys.type,
       af.NumberedListBlockKeys.type,
       af.QuoteBlockKeys.type,
+      DocumentCalloutKeys.type,
       DocumentToggleKeys.type,
     };
     try {
@@ -1355,7 +1358,11 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     // AppFlowy's conversion replaces each selected node. Never replace an
     // ancestor and descendant in the same transaction.
     return nodes.isNotEmpty &&
-        nodes.every((node) => node.type != DocumentToggleKeys.type) &&
+        nodes.every(
+          (node) =>
+              node.type != DocumentToggleKeys.type &&
+              node.type != DocumentCalloutKeys.type,
+        ) &&
         nodes.every((node) => identical(node.parent, nodes.first.parent));
   }
 
@@ -1551,9 +1558,9 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       await _applyInsertedBlock(transaction);
       return;
     }
-    if (item == _InsertBlock.code) {
+    if (item == _InsertBlock.code || item == _InsertBlock.callout) {
       if (!(widget.editor.service.keyboardService?.isInputSettled ?? true)) {
-        throw StateError('invalid_code_context');
+        throw StateError('unsettled_block_input');
       }
       final emptyParagraph =
           current.type == af.ParagraphBlockKeys.type &&
@@ -1561,15 +1568,17 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           current.children.isEmpty &&
           current.attributes.keys.every((key) => key == af.blockComponentDelta);
       final nextPath = [...path]..last += 1;
-      final codePath = emptyParagraph ? path : nextPath;
+      final blockPath = emptyParagraph ? path : nextPath;
       final transaction = widget.editor.transaction
         ..insertNodes(nextPath, [
-          documentCodeNode(),
+          item == _InsertBlock.code
+              ? documentCodeNode()
+              : documentCalloutNode(),
           if (current.next == null) af.paragraphNode(),
         ]);
       if (emptyParagraph) transaction.deleteNode(current);
       transaction.afterSelection = af.Selection.collapsed(
-        af.Position(path: codePath),
+        af.Position(path: blockPath),
       );
       await _applyInsertedBlock(transaction);
       return;
@@ -1610,6 +1619,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       _InsertBlock.toggleH2 => documentToggleNode(level: 2),
       _InsertBlock.toggleH3 => documentToggleNode(level: 3),
       _InsertBlock.divider => throw StateError('unreachable'),
+      _InsertBlock.callout ||
       _InsertBlock.code => throw StateError('unreachable'),
       _InsertBlock.simpleTable => throw StateError('unreachable'),
     };
@@ -3178,6 +3188,7 @@ class _InsertSheet extends StatelessWidget {
       (_InsertBlock.toggleH2, t.editorToggleHeading2, LucideIcons.heading2),
       (_InsertBlock.toggleH3, t.editorToggleHeading3, LucideIcons.heading3),
       (_InsertBlock.divider, e.divider, LucideIcons.minus),
+      (_InsertBlock.callout, t.editorCallout, LucideIcons.pin),
       (_InsertBlock.code, t.editorCodeBlock, LucideIcons.code),
       if (enableSimpleTablePreview)
         (

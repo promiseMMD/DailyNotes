@@ -4,20 +4,25 @@ import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:flutter/services.dart';
 import 'package:mui/mui.dart';
 
+import 'document_callout_model.dart';
 import 'document_code_model.dart';
 import 'document_text_safety.dart';
 
-/// Protects code blocks from generic commands that merge or convert blocks.
-class DocumentCodeEditGuard extends af.AppFlowyKeyboardServiceInterceptor {
-  DocumentCodeEditGuard({required this.onBlocked});
+bool _isProtectedLeaf(af.Node? node) =>
+    node?.type == DocumentCodeKeys.type ||
+    node?.type == DocumentCalloutKeys.type;
+
+/// Code and callout blocks share a single text field. Never merge their
+/// boundaries or run a structural shortcut that drops their block metadata.
+class DocumentTextLeafGuard extends af.AppFlowyKeyboardServiceInterceptor {
+  DocumentTextLeafGuard({required this.onBlocked});
 
   final VoidCallback onBlocked;
 
-  bool _touchesCode(af.EditorState editor, af.Selection selection) {
+  bool _touchesLeaf(af.EditorState editor, af.Selection selection) {
     try {
       final nodes = editor.getNodesInSelection(selection);
-      return nodes.isEmpty ||
-          nodes.any((node) => node.type == DocumentCodeKeys.type);
+      return nodes.isEmpty || nodes.any(_isProtectedLeaf);
     } catch (_) {
       return true;
     }
@@ -28,7 +33,7 @@ class DocumentCodeEditGuard extends af.AppFlowyKeyboardServiceInterceptor {
   ) {
     bool allowed(af.EditorState editor) {
       final selection = editor.selection;
-      return selection == null || !_touchesCode(editor, selection);
+      return selection == null || !_touchesLeaf(editor, selection);
     }
 
     return af.CharacterShortcutEvent(
@@ -56,28 +61,28 @@ class DocumentCodeEditGuard extends af.AppFlowyKeyboardServiceInterceptor {
     if (selection == null) return false;
     final node = editor.document.nodeAtPath(selection.start.path);
     if (node == null) return true;
-    final code = node.type == DocumentCodeKeys.type;
+    final protected = _isProtectedLeaf(node);
     if ((!selection.isSingle ||
             editor.selectionType == af.SelectionType.block) &&
-        _touchesCode(editor, selection)) {
+        _touchesLeaf(editor, selection)) {
       return true;
     }
-    if (code &&
+    if (protected &&
         (node.delta == null || node.children.isNotEmpty || structural)) {
       return true;
     }
     if (!selection.isCollapsed) return false;
     if (backward && selection.start.offset == 0) {
-      return code ||
-          node
-                  .previousNodeWhere((candidate) => candidate.delta != null)
-                  ?.type ==
-              DocumentCodeKeys.type;
+      return protected ||
+          _isProtectedLeaf(
+            node.previousNodeWhere((candidate) => candidate.delta != null),
+          );
     }
     if (forward && selection.start.offset == node.delta?.length) {
-      return code ||
-          node.findDownward((candidate) => candidate.delta != null)?.type ==
-              DocumentCodeKeys.type;
+      return protected ||
+          _isProtectedLeaf(
+            node.findDownward((candidate) => candidate.delta != null),
+          );
     }
     return false;
   }
@@ -101,7 +106,7 @@ class DocumentCodeEditGuard extends af.AppFlowyKeyboardServiceInterceptor {
   bool _backspace(TextEditingDeltaDeletion delta) =>
       delta.deletedRange.isCollapsed && !delta.composing.isValid;
 
-  bool _canRemoveEmptyCode(af.EditorState editor) {
+  bool _canRemoveEmptyLeaf(af.EditorState editor) {
     if (editor.isDisposed ||
         !editor.editable ||
         editor.selectionType == af.SelectionType.block) {
@@ -115,19 +120,22 @@ class DocumentCodeEditGuard extends af.AppFlowyKeyboardServiceInterceptor {
     }
     final node = editor.document.nodeAtPath(selection.start.path);
     return node != null &&
-        node.type == DocumentCodeKeys.type &&
+        _isProtectedLeaf(node) &&
         node.parent != null &&
         node.children.isEmpty &&
         node.delta?.isEmpty == true &&
-        node.attributes.keys.every(
-          (key) =>
-              key == DocumentCodeKeys.delta || key == DocumentCodeKeys.language,
-        ) &&
+        (node.type == DocumentCalloutKeys.type
+            ? isSupportedCalloutData(node.attributes)
+            : node.attributes.keys.every(
+                (key) =>
+                    key == DocumentCodeKeys.delta ||
+                    key == DocumentCodeKeys.language,
+              )) &&
         isSafeDocumentTextRange(node, 0, 0);
   }
 
-  Future<void> _removeEmptyCode(af.EditorState editor) async {
-    if (!_canRemoveEmptyCode(editor)) return;
+  Future<void> _removeEmptyLeaf(af.EditorState editor) async {
+    if (!_canRemoveEmptyLeaf(editor)) return;
     final path = List<int>.of(editor.selection!.start.path);
     final node = editor.document.nodeAtPath(path)!;
     final transaction = editor.transaction
@@ -152,7 +160,7 @@ class DocumentCodeEditGuard extends af.AppFlowyKeyboardServiceInterceptor {
     TextEditingDeltaInsertion() ||
     TextEditingDeltaReplacement() => _wouldReject(editorState),
     TextEditingDeltaDeletion() =>
-      _backspace(delta) && _canRemoveEmptyCode(editorState)
+      _backspace(delta) && _canRemoveEmptyLeaf(editorState)
           ? false
           : _wouldReject(editorState, backward: _backspace(delta)),
     _ => false,
@@ -180,8 +188,8 @@ class DocumentCodeEditGuard extends af.AppFlowyKeyboardServiceInterceptor {
     TextEditingDeltaDeletion deletion,
     af.EditorState editorState,
   ) async {
-    if (_backspace(deletion) && _canRemoveEmptyCode(editorState)) {
-      await _removeEmptyCode(editorState);
+    if (_backspace(deletion) && _canRemoveEmptyLeaf(editorState)) {
+      await _removeEmptyLeaf(editorState);
       return true;
     }
     return _reject(editorState, backward: _backspace(deletion));
@@ -232,17 +240,17 @@ class DocumentCodeEditGuard extends af.AppFlowyKeyboardServiceInterceptor {
           ),
         ])
       af.CommandShortcutEvent(
-        key: 'dailynotes code $name',
+        key: 'dailynotes text leaf $name',
         command: command,
         macOSCommand: macOSCommand,
         getDescription: null,
         handler: (editor) {
-          if (backward && _canRemoveEmptyCode(editor)) {
+          if (backward && _canRemoveEmptyLeaf(editor)) {
             if (!(editor.service.keyboardService?.isInputSettled ?? true)) {
               onBlocked();
               return KeyEventResult.handled;
             }
-            unawaited(_removeEmptyCode(editor));
+            unawaited(_removeEmptyLeaf(editor));
             return KeyEventResult.handled;
           }
           return _reject(
@@ -258,20 +266,20 @@ class DocumentCodeEditGuard extends af.AppFlowyKeyboardServiceInterceptor {
   ];
 }
 
-/// Enter inserts a newline in the same block, including the preceding indent.
-final documentCodeEnter = af.CharacterShortcutEvent(
-  key: 'dailynotes code enter',
+/// Keep newlines inside the leaf. Only code inherits the preceding indent.
+final documentTextLeafEnter = af.CharacterShortcutEvent(
+  key: 'dailynotes text leaf enter',
   character: '\n',
   handler: (editor) async {
     final selection = editor.selection;
     if (selection == null || !selection.isSingle) return false;
     final selected = selection.normalized;
     final node = editor.document.nodeAtPath(selected.start.path);
-    if (node?.type != DocumentCodeKeys.type) return false;
+    if (node == null || !_isProtectedLeaf(node)) return false;
     if (editor.isDisposed ||
         !editor.editable ||
         editor.selectionType == af.SelectionType.block ||
-        node!.delta == null ||
+        node.delta == null ||
         !isSafeDocumentTextRange(
           node,
           selected.start.offset,
@@ -279,16 +287,21 @@ final documentCodeEnter = af.CharacterShortcutEvent(
         )) {
       return true;
     }
-    final text = node.delta!.toPlainText();
     final offset = selected.start.offset;
-    final lineStart = offset == 0 ? 0 : text.lastIndexOf('\n', offset - 1) + 1;
-    final nextNewline = text.indexOf('\n', offset);
-    final line = text.substring(
-      lineStart,
-      nextNewline < 0 ? text.length : nextNewline,
-    );
-    final spaces = RegExp(r'^[ \t]*').firstMatch(line)!.group(0)!.length;
-    final replacement = '\n${' ' * spaces}';
+    var replacement = '\n';
+    if (node.type == DocumentCodeKeys.type) {
+      final text = node.delta!.toPlainText();
+      final lineStart = offset == 0
+          ? 0
+          : text.lastIndexOf('\n', offset - 1) + 1;
+      final nextNewline = text.indexOf('\n', offset);
+      final line = text.substring(
+        lineStart,
+        nextNewline < 0 ? text.length : nextNewline,
+      );
+      final spaces = RegExp(r'^[ \t]*').firstMatch(line)!.group(0)!.length;
+      replacement = '\n${' ' * spaces}';
+    }
     final transaction = editor.transaction
       ..replaceText(
         node,

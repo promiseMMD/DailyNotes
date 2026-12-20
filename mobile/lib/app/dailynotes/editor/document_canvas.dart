@@ -14,8 +14,9 @@ import '../notes/rich_editor_toolbar.dart';
 import 'document_block_conversion.dart';
 import 'document_bookmark_rebaser.dart';
 import 'document_bookmark_store.dart';
+import 'document_callout_block.dart';
+import 'document_callout_model.dart';
 import 'document_code_block.dart';
-import 'document_code_edit_guard.dart';
 import 'document_code_model.dart';
 import 'document_editor_back_controller.dart';
 import 'document_markdown_shortcuts.dart';
@@ -25,6 +26,7 @@ import 'document_reading_position.dart';
 import 'document_simple_table.dart';
 import 'document_simple_table_block.dart';
 import 'document_simple_table_preview_guard.dart';
+import 'document_text_leaf_guard.dart';
 import 'document_toggle_block.dart';
 import 'document_toggle_edit_guard.dart';
 import 'document_toggle_model.dart';
@@ -99,9 +101,9 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
   af.AppFlowyKeyboardService? _guardedKeyboard;
   bool _toggleNoticePending = false;
   bool _tableNoticePending = false;
-  bool _codeNoticePending = false;
-  late final DocumentCodeEditGuard _codeEditGuard = DocumentCodeEditGuard(
-    onBlocked: _showCodeEditBlocked,
+  bool _leafNoticePending = false;
+  late final DocumentTextLeafGuard _leafGuard = DocumentTextLeafGuard(
+    onBlocked: _showLeafEditBlocked,
   );
   late final DocumentSimpleTablePreviewGuard _tablePreviewGuard =
       DocumentSimpleTablePreviewGuard(onBlocked: _showTableEditBlocked);
@@ -192,17 +194,17 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
         .whenComplete(() => _toggleNoticePending = false);
   }
 
-  void _showCodeEditBlocked() {
-    if (!mounted || _codeNoticePending) return;
+  void _showLeafEditBlocked() {
+    if (!mounted || _leafNoticePending) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
-    _codeNoticePending = true;
+    _leafNoticePending = true;
     messenger
         .showSnackBar(
-          SnackBar(content: Text(context.l10n.dailynotes.editorCodeGuard)),
+          SnackBar(content: Text(context.l10n.dailynotes.editorTextLeafGuard)),
         )
         .closed
-        .whenComplete(() => _codeNoticePending = false);
+        .whenComplete(() => _leafNoticePending = false);
   }
 
   void _showCopyFailed(af.EditorState editor) {
@@ -255,7 +257,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       if (identical(keyboard, _guardedKeyboard)) return;
       _detachKeyboardGuard();
       keyboard?.registerInterceptor(_toggleEditGuard);
-      keyboard?.registerInterceptor(_codeEditGuard);
+      keyboard?.registerInterceptor(_leafGuard);
       if (widget.enableSimpleTablePreview) {
         keyboard?.registerInterceptor(_tablePreviewGuard);
       }
@@ -265,7 +267,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
 
   void _detachKeyboardGuard() {
     _guardedKeyboard?.unregisterInterceptor(_toggleEditGuard);
-    _guardedKeyboard?.unregisterInterceptor(_codeEditGuard);
+    _guardedKeyboard?.unregisterInterceptor(_leafGuard);
     _guardedKeyboard?.unregisterInterceptor(_tablePreviewGuard);
     _guardedKeyboard = null;
   }
@@ -447,6 +449,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
           blockComponentBuilders: {
             ...af.standardBlockComponentBuilderMap,
             DocumentToggleKeys.type: DocumentToggleBuilder(_folds),
+            DocumentCalloutKeys.type: DocumentCalloutBuilder(),
             DocumentCodeKeys.type: DocumentCodeBuilder(),
             if (widget.enableSimpleTablePreview)
               ...simpleTablePreviewBuilders(
@@ -457,7 +460,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
               ),
           },
           characterShortcutEvents: [
-            documentCodeEnter,
+            documentTextLeafEnter,
             for (final shortcut in [
               documentToggleEnter(_folds),
               documentToggleFromMarker,
@@ -469,15 +472,15 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
             ])
               if (widget.enableSimpleTablePreview)
                 _tablePreviewGuard.protectCharacterShortcut(
-                  _codeEditGuard.protectCharacterShortcut(shortcut),
+                  _leafGuard.protectCharacterShortcut(shortcut),
                 )
               else
-                _codeEditGuard.protectCharacterShortcut(shortcut),
+                _leafGuard.protectCharacterShortcut(shortcut),
           ],
           commandShortcutEvents: [
             if (widget.enableSimpleTablePreview)
               ..._tablePreviewGuard.shortcuts(),
-            ..._codeEditGuard.shortcuts(),
+            ..._leafGuard.shortcuts(),
             documentToggleHeadingBackspace,
             ..._toggleEditGuard.shortcuts(),
             ...toggleNesting.shortcuts(),
