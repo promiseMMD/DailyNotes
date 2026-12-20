@@ -38,6 +38,7 @@ class DiarySearchController extends _$DiarySearchController {
   late final _repository = getIt<DiaryRepository>();
 
   int _seq = 0;
+  bool _stale = false;
   bool _searchFailed = false;
   bool _loadMoreFailed = false;
 
@@ -46,6 +47,8 @@ class DiarySearchController extends _$DiarySearchController {
 
   @override
   DiarySearchState build() {
+    final changes = _repository.diaryEvents.listen((_) => _stale = true);
+    ref.onDispose(changes.cancel);
     unawaited(_warmUpSearch());
     return const DiarySearchState();
   }
@@ -122,7 +125,16 @@ class DiarySearchController extends _$DiarySearchController {
     }
   }
 
-  Future<void> _run() async {
+  Future<void> refreshIfStale() async {
+    if (!_stale || state.query.isEmpty) return;
+    // FTS decides membership, ranking and snippets. Keep the loaded range
+    // instead of dropping a reader on a later page back to the first page.
+    final loaded = state.results.length;
+    await _run(limit: loaded > _pageSize ? loaded : _pageSize);
+  }
+
+  Future<void> _run({int limit = _pageSize}) async {
+    _stale = false;
     _searchFailed = false;
     _loadMoreFailed = false;
     final trimmed = state.query;
@@ -157,7 +169,7 @@ class DiarySearchController extends _$DiarySearchController {
           start: range.start,
           end: range.end,
           sort: state.sort,
-          limit: _pageSize,
+          limit: limit,
         ),
       ).wait;
       stopwatch.stop();

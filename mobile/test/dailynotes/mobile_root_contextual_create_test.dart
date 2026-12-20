@@ -355,6 +355,89 @@ void main() {
     await expectTabAndUnmount(tester, 0, action);
   });
 
+  testWidgets('diary search drops a saved non-match and keeps its date filter', (
+    tester,
+  ) async {
+    MoodiaryKVs.searchIndexBackfilled.set(true);
+    final year = DateTime.now().year;
+    final doc = af.Document(
+      root: af.pageNode(children: [af.paragraphNode(text: '今日记录')]),
+    );
+    final content = DailyNotesDocumentEnvelope.encode(doc);
+    doc.dispose();
+    Diary entry(String title, int year) => Diary.create(
+      title: title,
+      content: content,
+      contentText: '今日记录',
+      imageName: [],
+      audioName: [],
+      videoName: [],
+      tags: [],
+      type: .tiptap,
+    ).copyWith(time: DateTime(year, 1, 1));
+    final edited = entry('苹果 采购', year);
+    final other = entry('苹果 种植', year);
+    final older = entry('苹果 去年', year - 1);
+    await tester.runAsync(
+      () => diaries.insertDiaries([edited, other, older], index: .skip),
+    );
+    await mount(tester);
+    Future<void> waitFor(Finder target) async {
+      for (var i = 0; i < 70 && target.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(target, findsOneWidget);
+      await tester.pumpAndSettle();
+    }
+
+    final labels = l10n.diary;
+    await tester.tap(find.byTooltip(labels.search));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(labels.rangeAll));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(labels.rangeThisYear).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '苹果');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await waitFor(find.text(labels.searchResult(count: 2)));
+    Finder result(Diary diary) => find.text(diary.title, findRichText: true);
+    expect(result(other), findsOneWidget);
+    expect(result(older), findsNothing);
+    await tester.tap(result(edited));
+    final page = find.byType(RichDiaryPage);
+    await waitFor(page);
+    expect(tester.widget<RichDiaryPage>(page).diary?.id, edited.id);
+    await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const ValueKey('diary-document-header')),
+        matching: find.byType(TextField),
+      ),
+      '香蕉 采购',
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await waitFor(find.byTooltip(l10n.dailynotes.savedLocally));
+    final hits = await tester.runAsync(
+      () => diaries.searchDiaries(query: '苹果', start: DateTime(year)),
+    );
+    expect(hits!.map((hit) => hit.diary.id), [other.id]);
+    await tester.tap(find.byTooltip(l10n.common.close));
+    await tester.pumpAndSettle();
+    await waitFor(find.text(labels.searchResult(count: 1)));
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '苹果');
+    expect(find.text(labels.rangeThisYear), findsOneWidget);
+    expect(result(edited), findsNothing);
+    expect(result(older), findsNothing);
+    await tester.tap(result(other));
+    await waitFor(page);
+    expect(tester.widget<RichDiaryPage>(page).diary?.id, other.id);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('bottom todo action opens a new task for the selected day', (
     tester,
   ) async {

@@ -11,6 +11,7 @@ import 'package:moodiary_diary/src/presentation/search/search_result_card.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:moodiary_models/moodiary_models.dart';
+import 'package:moodiary_router/moodiary_router.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:mui/mui.dart';
 
@@ -21,7 +22,7 @@ class DiarySearchPage extends ConsumerStatefulWidget {
   ConsumerState<DiarySearchPage> createState() => _DiarySearchPageState();
 }
 
-class _DiarySearchPageState extends ConsumerState<DiarySearchPage> {
+class _DiarySearchPageState extends ConsumerState<DiarySearchPage> with RouteAware {
   final _textController = TextEditingController();
   final _focusNode = FocusNode();
   Timer? _debounce;
@@ -30,7 +31,20 @@ class _DiarySearchPageState extends ConsumerState<DiarySearchPage> {
       ref.read(diarySearchControllerProvider.notifier);
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) moodiaryRouteObserver.subscribe(this, route);
+  }
+
+  @override
+  void didPopNext() {
+    if (_debounce?.isActive != true) unawaited(_controller.refreshIfStale());
+  }
+
+  @override
   void dispose() {
+    moodiaryRouteObserver.unsubscribe(this);
     _debounce?.cancel();
     _textController.dispose();
     _focusNode.dispose();

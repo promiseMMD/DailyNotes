@@ -87,6 +87,32 @@ void main() {
       hasLength(40),
     );
   });
+  test('return refresh retains loaded hits and skips unchanged visits', () async {
+    final subscription = container.listen(diarySearchControllerProvider, (_, _) {});
+    addTearDown(subscription.close);
+    final controller = container.read(diarySearchControllerProvider.notifier);
+    await controller.setSort(.timeAsc);
+    await controller.search('苹果');
+    await controller.loadMore();
+    final before = subscription.read().results;
+    expect(before, hasLength(40));
+    await controller.refreshIfStale();
+    expect(repository.attemptedOffsets, [0, 30]);
+
+    final last = before.last.diary;
+    final update = repository.diaryEvents.first;
+    await repository.updateADiary(newDiary: last.copyWith(title: '修改后的末篇'));
+    await update;
+    await controller.refreshIfStale();
+    final after = subscription.read();
+    expect(after.sort, SearchSort.timeAsc);
+    expect(after.results.map((h) => h.diary.id), before.map((h) => h.diary.id));
+    expect(after.results.last.diary.title, '修改后的末篇');
+    expect(after.hasMore, isFalse);
+    await controller.refreshIfStale();
+    expect(repository.attemptedOffsets, [0, 30, 0]);
+  });
+
   test('failed next page retains the first page until one manual retry', () async {
     final controller = container.read(diarySearchControllerProvider.notifier);
     await controller.search('苹果');
