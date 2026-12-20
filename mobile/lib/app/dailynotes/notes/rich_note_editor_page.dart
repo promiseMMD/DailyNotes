@@ -102,12 +102,14 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
   StreamSubscription<dynamic>? _changes;
   Timer? _timer;
   Future<void>? _pending;
-  String? _id;
-  int? _storageRevision;
+  DailyNote? _savedNote;
+  String? get _id => _savedNote?.id;
+  int? get _storageRevision => _savedNote?.storageRevision;
   DailyFolderPathSnapshot? _pendingFolderMove;
   late String? _folderId;
   late List<String> _tags;
   int _revision = 0, _savedRevision = 0;
+  int _lastNonMoveRevision = 0;
   bool _failed = false, _allowPop = false, _leaving = false;
   bool _revisionConflict = false, _folderConflict = false;
   bool _deletedWithDraft = false;
@@ -129,8 +131,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       recordRecentVisit(RecentRecordKind.note, existing.id);
     }
     WidgetsBinding.instance.addObserver(this);
-    _id = widget.note?.id;
-    _storageRevision = widget.note?.storageRevision;
+    _savedNote = widget.note;
     _folderId = widget.note == null ? widget.folderId : widget.note!.folderId;
     _tags = List.of(widget.note?.tags ?? const []);
     _editing = widget.note == null;
@@ -213,8 +214,9 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     });
   }
 
-  void _changed() {
+  void _changed({bool folderOnly = false}) {
     _revision++;
+    if (!folderOnly) _lastNonMoveRevision = _revision;
     _timer?.cancel();
     _timer = Timer(const Duration(milliseconds: 500), _save);
     if (mounted) setState(() {});
@@ -248,29 +250,42 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     if (mounted) setState(() {});
     var succeeded = false;
     try {
-      final doc = jsonEncode(_editor!.document.toJson());
-      validateRichDocument(doc);
-      final body = _text();
-      if (_id == null && title.trim().isEmpty && body.trim().isEmpty) {
-        _savedRevision = revision;
-        return;
-      }
-      if (_id != null && _storageRevision == null) {
+      final saved = _savedNote;
+      if (saved != null && saved.storageRevision == null) {
         throw const DailyNoteRevisionConflict();
       }
-      final note = await widget.store.saveRichNote(
-        id: _id,
-        title: title,
-        plainText: body,
-        documentJson: doc,
-        documentVersion: 1,
-        folderId: folderId,
-        tags: tags,
-        expectedRevision: _storageRevision,
-        expectedFolderPath: folderMove,
-      );
-      _id = note.id;
-      _storageRevision = note.storageRevision;
+      // A standalone move must not convert a legacy note or re-encode its
+      // document. Edits queued alongside a move still need a single full save.
+      if (saved != null &&
+          folderMove != null &&
+          _lastNonMoveRevision <= _savedRevision &&
+          !widget.store.isNoteArchived(saved.id)) {
+        _savedNote = await widget.store.moveNoteIfUnchanged(
+          saved.id,
+          expectedRevision: saved.storageRevision!,
+          expectedSourceFolderId: saved.folderId,
+          destination: folderMove,
+        );
+      } else {
+        final doc = jsonEncode(_editor!.document.toJson());
+        validateRichDocument(doc);
+        final body = _text();
+        if (saved == null && title.trim().isEmpty && body.trim().isEmpty) {
+          _savedRevision = revision;
+          return;
+        }
+        _savedNote = await widget.store.saveRichNote(
+          id: saved?.id,
+          title: title,
+          plainText: body,
+          documentJson: doc,
+          documentVersion: 1,
+          folderId: folderId,
+          tags: tags,
+          expectedRevision: saved?.storageRevision,
+          expectedFolderPath: folderMove,
+        );
+      }
       if (identical(_pendingFolderMove, folderMove)) _pendingFolderMove = null;
       _savedRevision = revision;
       succeeded = true;
@@ -894,7 +909,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     }
     _folderId = targetId;
     _pendingFolderMove = destination;
-    _changed();
+    _changed(folderOnly: true);
   }
 
   Future<void> _editTags() async {

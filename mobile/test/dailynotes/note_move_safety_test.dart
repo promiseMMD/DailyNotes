@@ -7,12 +7,13 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/rich_note_editor_page.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
 
-Widget _app(DailyNotesStore store, DailyNote note) => TranslationProvider(
+Widget _app(DailyNotesStore store, [DailyNote? note]) => TranslationProvider(
   child: MaterialApp(
     theme: buildMuiTheme(brightness: Brightness.light),
     localizationsDelegates: const [
@@ -21,7 +22,9 @@ Widget _app(DailyNotesStore store, DailyNote note) => TranslationProvider(
       GlobalMuiLocalizations.delegate,
     ],
     builder: (context, child) => MaterialUiCompatibilityBridge(child: child!),
-    home: RichNoteEditorPage(store: store, note: note),
+    home: note == null
+        ? DailyNotesNotesPage(store: store)
+        : RichNoteEditorPage(store: store, note: note),
   ),
 );
 
@@ -49,6 +52,74 @@ void main() {
     await LocaleSettings.setLocale(AppLocale.zh);
   });
   tearDownAll(() => getIt.reset());
+
+  testWidgets('DN-041 moving a plain note from its editor keeps it plain', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    await tester.binding.setSurfaceSize(const Size(430, 900));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+      await tester.binding.setSurfaceSize(null);
+    });
+    await store.open();
+    final source = await store.createFolder('收件箱');
+    final target = await store.createFolder('项目');
+    final original = await store.saveNote(
+      title: '会议记录',
+      body: '第一行\n\n第三行',
+      folderId: source.id,
+      tags: ['工作'],
+    );
+    final pending = store.pendingOperationCount;
+    await tester.pumpWidget(_app(store));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(original.title).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+    await tester.pumpAndSettle();
+    await _chooseFolder(tester);
+    await tester.tap(find.byKey(ValueKey('note-folder-${target.id}')));
+    await tester.pumpAndSettle();
+    expect(store.pendingOperationCount, pending);
+    await tester.tap(find.text(l10n.dailynotes.confirm).last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    await store.refresh();
+    final moved = store.notes.single;
+    expect(moved.folderId, target.id);
+    expect(moved.storageRevision, original.storageRevision! + 1);
+    expect(store.pendingOperationCount, pending + 1);
+    expect(moved.toJson(), {
+      ...original.toJson(),
+      'folderId': target.id,
+      'updatedAt': moved.updatedAt.toIso8601String(),
+    });
+
+    // Editing before the next move flushes must still save both changes.
+    await _chooseFolder(tester);
+    await tester.tap(find.byKey(ValueKey('note-folder-${source.id}')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.dailynotes.confirm).last);
+    await tester.pumpAndSettle();
+    expect(store.notes.single.folderId, target.id);
+    final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+    await editor.editorState.insertText(3, '补充', path: [2]);
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    await store.refresh();
+    final edited = store.notes.single;
+    expect(edited.id, original.id);
+    expect(edited.folderId, source.id);
+    expect(edited.body, '${original.body}补充');
+    expect(edited.documentJson, contains('补充'));
+    expect(edited.storageRevision, moved.storageRevision! + 1);
+    expect(store.pendingOperationCount, pending + 2);
+  });
 
   testWidgets(
     'folder selection shows full paths and moves only after confirmation',
