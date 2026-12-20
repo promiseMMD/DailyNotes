@@ -1098,6 +1098,79 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('DN-057 reselecting the original day keeps task time and order', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final day = now.day == 15 ? 14 : 15;
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final morning = await seed.saveTask(
+      title: 'Morning',
+      dueAt: DateTime(now.year, now.month, day, 9),
+    );
+    final task = await seed.saveTask(
+      title: 'Afternoon',
+      dueAt: DateTime(now.year, now.month, day, 14, 37, 11, 17),
+    );
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    await mount(tester, size: const Size(360, 850));
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.todosTitle, 1);
+    Future<void> tap(Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip(t.chooseDate));
+    await tap(find.descendant(
+      of: find.byType(CalendarDatePicker),
+      matching: find.text('$day'),
+    ));
+    await tap(find.byTooltip(t.chooseDate));
+    bool followsMorning(String title) =>
+        tester.getTopLeft(find.text(title)).dy >
+        tester.getTopLeft(find.text(morning.title)).dy;
+    expect(followsMorning(task.title), isTrue);
+    await tap(find.text(task.title));
+    final page = find.byType(DailyNotesTodoEditorPage);
+    final editor = tester.widget<DailyNotesTodoEditorPage>(page);
+    expect(editor.task!.id, task.id);
+    for (final choice in [day + 1, day]) {
+      await tap(find.text(t.dueDate));
+      final dialog = find.byType(DatePickerDialog);
+      final labels = MaterialLocalizations.of(tester.element(dialog));
+      await tap(find.descendant(of: dialog, matching: find.text('$choice')));
+      await tap(find.descendant(
+        of: dialog,
+        matching: find.text(labels.okButtonLabel),
+      ));
+      expect(
+        find.text(labels.formatFullDate(DateTime(now.year, now.month, choice))),
+        findsOneWidget,
+      );
+    }
+    expect(editor.store.pendingOperationCount, pending);
+    const renamed = 'Afternoon meeting';
+    await tester.enterText(
+      find.descendant(of: page, matching: find.byType(TextField)).first,
+      renamed,
+    );
+    await tap(find.widgetWithText(TextButton, t.save));
+    expect(page, findsNothing);
+    final verify = DailyNotesStore(database);
+    addTearDown(verify.dispose);
+    await verify.open();
+    final saved = verify.tasks.singleWhere((item) => item.id == task.id);
+    expect(saved.title, renamed);
+    expect((saved.dueAt, followsMorning(renamed)), (task.dueAt, true));
+    expect(saved.reminder, isNull);
+    expect(verify.pendingOperationCount, pending + 1);
+    await expectTabAndUnmount(tester, 1, t.addTask);
+  });
+
   testWidgets('todo reminder requires both choices and preserves due date', (
     tester,
   ) async {

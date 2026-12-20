@@ -137,7 +137,12 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       lastDate: DateTime(2100, 12, 31),
     );
     if (date == null || !mounted || DateUtils.isSameDay(date, _dueAt)) return;
-    setState(() => _dueAt = date);
+    // The picker edits only the day. Returning to the original day must
+    // preserve any existing time used to order tasks within that day.
+    final original = widget.task?.dueAt;
+    setState(() {
+      _dueAt = DateUtils.isSameDay(date, original) ? original : date;
+    });
   }
 
   Set<String> _existingLists() => {
