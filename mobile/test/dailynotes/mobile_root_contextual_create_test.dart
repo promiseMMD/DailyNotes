@@ -4437,6 +4437,125 @@ void main() {
     );
   }
 
+  testWidgets(
+    'DN-166/168 feed sort follows the drawer without reordering long records',
+    (tester) async {
+      Diary entry(String title, int day, int edited) =>
+          Diary.empty(type: DiaryType.tiptap).copyWith(
+            title: title,
+            time: DateTime(2026, 6, day),
+            lastModified: DateTime(2026, 6, edited),
+          );
+      final oldest = entry('早间散步', 1, 1);
+      final revised = entry('改过的计划', 2, 5);
+      final newest = entry('新日记', 3, 3);
+      final a = entry('A', 1, 1).copyWith(tags: [longRecordTopicTag]);
+      final b = entry('B', 2, 2).copyWith(tags: [longRecordTopicTag]);
+      await tester.runAsync(
+        () => diaries.insertDiaries([
+          oldest,
+          revised,
+          newest,
+          a,
+          b,
+        ], index: .skip),
+      );
+      final before = (await tester.runAsync(diaries.getAllDiaries))!;
+      await mount(tester, size: const Size(390, 930));
+      final t = l10n.dailynotes;
+      final sort = find.byTooltip(l10n.diary.sortTitle);
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Finder topic(Diary d, String view) =>
+          find.byKey(ValueKey('long-record-${d.id}-$view'));
+      void checkHome(List<Diary> order) {
+        final positions = order
+            .map((d) => tester.getTopLeft(find.byKey(ValueKey(d.id))).dy)
+            .toList();
+        expect(positions[0], lessThan(positions[1]));
+        expect(positions[1], lessThan(positions[2]));
+        expect(
+          tester.getTopLeft(topic(a, 'home')).dy,
+          lessThan(tester.getTopLeft(topic(b, 'home')).dy),
+        );
+      }
+
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(l10n.dailynotesNavigation.customize));
+      await tap(find.text(l10n.dailynotesNavigation.diaryViewMode));
+      await tap(find.text(l10n.diary.viewModeFeed));
+      await tap(find.text(l10n.diary.sortModifiedFirst));
+      await tap(find.text(l10n.common.ok));
+      expect(MoodiaryKVs.homeSortMode.get(), DiarySort.lastModifiedDesc.number);
+
+      await tap(find.widgetWithText(Tab, t.diaryLongRecords));
+      expect(
+        tester.getTopLeft(topic(b, 'all')).dy,
+        lessThan(tester.getTopLeft(topic(a, 'all')).dy),
+      );
+      await tap(sort);
+      await tester.tap(
+        find.ancestor(
+          of: find.text(t.diaryLongRecordSortTitle),
+          matching: find.byWidgetPredicate((w) => w is CheckedPopupMenuItem),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(topic(a, 'all')).dy,
+        lessThan(tester.getTopLeft(topic(b, 'all')).dy),
+      );
+      await tap(find.widgetWithText(Tab, t.diaryHomeTab));
+      checkHome([revised, newest, oldest]);
+
+      Future<void> changeOrder(
+        DiarySort current,
+        String label,
+        DiarySort next,
+      ) async {
+        await tap(sort);
+        expect(find.text(label), findsOneWidget);
+        await tap(find.text(t.diaryOrderGroup));
+        final options = tester.widgetList<MSheetOptionTile<int>>(
+          find.byType(MSheetOptionTile<int>),
+        );
+        expect(
+          options.where((w) => w.selected).single.option.value,
+          current.number,
+        );
+        await tap(
+          find.byWidgetPredicate(
+            (w) => w is MSheetOptionTile<int> && w.option.value == next.number,
+          ),
+        );
+        expect(MoodiaryKVs.homeSortMode.get(), next.number);
+      }
+
+      await changeOrder(
+        .lastModifiedDesc,
+        l10n.diary.sortModifiedFirst,
+        .timeAsc,
+      );
+      checkHome([oldest, revised, newest]);
+      await changeOrder(
+        .timeAsc,
+        l10n.diary.sortOldestFirst,
+        .lastModifiedDesc,
+      );
+      checkHome([revised, newest, oldest]);
+      expect(
+        await tester.runAsync(diaries.getAllDiaries),
+        unorderedEquals(before),
+      );
+      await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+    },
+  );
+
   testWidgets('diary sort sheet offers three real date layouts independently', (
     tester,
   ) async {

@@ -12,6 +12,20 @@ class ViewModeSheet extends StatefulWidget {
 
   static bool get _showModes => ViewModeType.values.length > 1;
 
+  // The home shortcut and the view-mode picker must offer the same orders.
+  static List<DiarySort> sortsFor(ViewModeType mode) =>
+      mode == .timeline ? const [.timeDesc, .timeAsc] : DiarySort.values;
+
+  static MSheetOption<int> sortOption(BuildContext context, DiarySort sort) {
+    final t = context.l10n.diary;
+    final (label, icon) = switch (sort) {
+      .timeDesc => (t.sortNewestFirst, LucideIcons.arrowDown),
+      .timeAsc => (t.sortOldestFirst, LucideIcons.arrowUp),
+      .lastModifiedDesc => (t.sortModifiedFirst, LucideIcons.calendarClock),
+    };
+    return MSheetOption(value: sort.number, label: label, icon: icon);
+  }
+
   @override
   State<ViewModeSheet> createState() => _ViewModeSheetState();
 }
@@ -21,28 +35,12 @@ class _ViewModeSheetState extends State<ViewModeSheet> {
       MoodiaryKVs.homeViewMode.get() ?? ViewModeType.timeline.number;
   late int _sort = MoodiaryKVs.homeSortMode.get() ?? DiarySort.timeDesc.number;
 
-  static const List<DiarySort> _timelineSorts = [.timeDesc, .timeAsc];
-
   List<DiarySort> get _availableSorts =>
-      ViewModeType.getType(_mode) == .timeline
-      ? _timelineSorts
-      : DiarySort.values;
+      ViewModeSheet.sortsFor(ViewModeType.getType(_mode));
 
   String _label(BuildContext context, ViewModeType type) => switch (type) {
     .timeline => context.l10n.diary.viewModeTimeline,
     .feed => context.l10n.diary.viewModeFeed,
-  };
-
-  String _sortLabel(BuildContext context, DiarySort sort) => switch (sort) {
-    .timeDesc => context.l10n.diary.sortNewestFirst,
-    .timeAsc => context.l10n.diary.sortOldestFirst,
-    .lastModifiedDesc => context.l10n.diary.sortModifiedFirst,
-  };
-
-  IconData _sortIcon(DiarySort sort) => switch (sort) {
-    .timeDesc => LucideIcons.arrowDown,
-    .timeAsc => LucideIcons.arrowUp,
-    .lastModifiedDesc => LucideIcons.calendarClock,
   };
 
   void _coerceSort() {
@@ -104,11 +102,7 @@ class _ViewModeSheetState extends State<ViewModeSheet> {
           ],
           for (final sort in _availableSorts)
             MSheetOptionTile<int>(
-              option: MSheetOption(
-                value: sort.number,
-                label: _sortLabel(context, sort),
-                icon: _sortIcon(sort),
-              ),
+              option: ViewModeSheet.sortOption(context, sort),
               selected: _sort == sort.number,
               onTap: () => setState(() => _sort = sort.number),
             ),

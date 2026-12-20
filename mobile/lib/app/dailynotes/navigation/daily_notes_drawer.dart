@@ -179,8 +179,12 @@ class DailyNotesDrawer extends StatelessWidget {
                                       ),
                                       title: Text(text.diaryViewMode),
                                       onTap: () {
-                                        Navigator.of(sheetContext).pop();
-                                        ViewModeSheet.show(context);
+                                        // The drawer is already closed here.
+                                        final navigator = Navigator.of(
+                                          sheetContext,
+                                        );
+                                        navigator.pop();
+                                        ViewModeSheet.show(navigator.context);
                                       },
                                     ),
                                   ],

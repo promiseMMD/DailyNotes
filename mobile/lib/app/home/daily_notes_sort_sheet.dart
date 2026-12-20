@@ -1,4 +1,5 @@
-import 'package:moodiary_diary/moodiary_diary.dart' show DiaryDateLayout;
+import 'package:moodiary_diary/moodiary_diary.dart'
+    show DiaryDateLayout, ViewModeSheet;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
@@ -18,9 +19,9 @@ Future<void> showDailyNotesDiarySort(
       .dateRail => t.dailynotes.diaryDateRail,
       .monthHierarchy => t.dailynotes.diaryDateMonth,
     };
-    String sortLabel(DiarySort sort) => sort == DiarySort.timeDesc
-        ? t.diary.sortNewestFirst
-        : t.diary.sortOldestFirst;
+    final mode = ViewModeType.getType(
+      MoodiaryKVs.homeViewMode.get() ?? ViewModeType.timeline.number,
+    );
 
     return MSheetScaffold<void>(
       title: t.diary.sortTitle,
@@ -52,17 +53,16 @@ Future<void> showDailyNotesDiarySort(
             ),
             ExpansionTile(
               title: Text(t.dailynotes.diaryOrderGroup),
-              subtitle: Text(sortLabel(DiarySort.getType(selected))),
+              subtitle: Text(
+                ViewModeSheet.sortOption(
+                  context,
+                  DiarySort.getType(selected),
+                ).label,
+              ),
               children: [
-                for (final sort in [DiarySort.timeDesc, DiarySort.timeAsc])
+                for (final sort in ViewModeSheet.sortsFor(mode))
                   MSheetOptionTile<int>(
-                    option: MSheetOption(
-                      value: sort.number,
-                      label: sortLabel(sort),
-                      icon: sort == DiarySort.timeDesc
-                          ? LucideIcons.arrowDown
-                          : LucideIcons.arrowUp,
-                    ),
+                    option: ViewModeSheet.sortOption(context, sort),
                     selected: selected == sort.number,
                     onTap: () {
                       MoodiaryKVs.homeSortMode.set(sort.number);
