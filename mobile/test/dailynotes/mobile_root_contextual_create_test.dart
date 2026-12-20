@@ -36,6 +36,7 @@ import 'package:moodiary_mobile/app/shell/root_shell.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:moodiary_sync/moodiary_sync.dart';
+import 'package:moodiary_theme/moodiary_theme.dart' show ThemeManager;
 import 'package:mui/mui.dart';
 
 class _HistoryReads extends ChatRepository {
@@ -3426,6 +3427,108 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'DN-069 bottom drawer settings opens diary preferences and returns home',
+    (tester) async {
+      getIt.registerSingleton<ThemeManager>(ThemeManager());
+      await mount(tester);
+      final nav = l10n.dailynotesNavigation;
+      final app = l10n.app;
+      await tester.tap(find.byTooltip(l10n.diary.allCategories));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(nav.settings).hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(app.diarySettings).hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text(app.showWordCount).hitTestable(), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text(app.diarySettings).hitTestable(), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await expectTabAndUnmount(tester, 0, app.homePageAddDiaryButton);
+    },
+  );
+
+  testWidgets(
+    'DN-069 profile reflects the restored diary on returning from recycle',
+    (tester) async {
+      final nav = l10n.dailynotesNavigation;
+      Diary trashed(String title) => Diary.empty(type: DiaryType.tiptap)
+          .copyWith(
+            title: title,
+            content:
+                '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph",'
+                '"content":[{"type":"text","text":"雨后散步"}]}]}',
+            show: false,
+          );
+      final chosen = trashed('南岸');
+      final other = trashed('北岸');
+      await tester.runAsync(
+        () => diaries.insertDiaries([chosen, other], index: .skip),
+      );
+      await mount(tester);
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> scrollTo(String label, double delta) async {
+        await tester.scrollUntilVisible(
+          find.text(label),
+          delta,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      void expectCount(String label, int count) {
+        final tile = find.widgetWithText(ListTile, label);
+        expect(
+          find.descendant(of: tile, matching: find.text('$count')),
+          findsOneWidget,
+          reason: label,
+        );
+      }
+
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(nav.profile));
+      await tap(find.text(nav.totalWords));
+      expectCount(nav.diaries, 0);
+      expectCount(nav.diaryWords, 0);
+      await scrollTo(nav.recycle, 160);
+      await tap(find.text(nav.recycle));
+      await tap(find.widgetWithText(ChoiceChip, nav.archiveDiary));
+      await tap(find.text(nav.diaryRecycle));
+      await tap(find.text(nav.recycleManage));
+      await tap(find.widgetWithText(CheckboxListTile, chosen.title));
+      await tap(find.text(nav.recycleRestoreSelected(count: 1)));
+      expect(
+        find.text(nav.recycleRestoreCounts(restored: 1, failed: 0)),
+        findsOneWidget,
+      );
+      await tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(nav.recycleDone),
+        ),
+      );
+      expect((await diaries.getDiaryByBusinessId(chosen.id))!.show, isTrue);
+      expect((await diaries.getDiaryByBusinessId(other.id))!.show, isFalse);
+      for (var i = 0; i < 2; i++) {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      await scrollTo(nav.totalWords, -160);
+      expectCount(nav.diaries, 1);
+      expectCount(nav.diaryWords, 4);
+      expectCount(nav.totalWords, 4);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+    },
+  );
 
   testWidgets(
     'DN-159/174 compact drawer reaches profile and calendar with large text',

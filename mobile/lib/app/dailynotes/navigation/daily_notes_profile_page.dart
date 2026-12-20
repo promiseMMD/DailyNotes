@@ -40,6 +40,24 @@ class _DailyNotesProfilePageState extends State<DailyNotesProfilePage> {
   bool _expandedWords = false;
   var _trend = _ReviewTrend.writing;
 
+  void _refreshStats() {
+    final stats = _load();
+    setState(() {
+      _stats = stats;
+    });
+  }
+
+  Future<void> _openRecycle() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DailyNotesRecyclePage(store: widget.store),
+      ),
+    );
+    // Diary and long-record restores do not notify the notes store. Read
+    // committed data again, including when only part of a batch succeeded.
+    if (mounted) _refreshStats();
+  }
+
   Future<_ProfileStats> _load() async {
     final diaries = (await getIt<DiaryRepository>().getAllDiaries())
         .where((d) => d.show)
@@ -117,12 +135,7 @@ WHERE r.deleted = 0 AND d.show = 1
           IconButton(
             tooltip: text.refresh,
             icon: const Icon(LucideIcons.refreshCw),
-            onPressed: () {
-              final stats = _load();
-              setState(() {
-                _stats = stats;
-              });
-            },
+            onPressed: _refreshStats,
           ),
         ],
       ),
@@ -257,12 +270,7 @@ WHERE r.deleted = 0 AND d.show = 1
                         leading: const Icon(LucideIcons.trash2),
                         title: Text(text.recycle),
                         trailing: const Icon(LucideIcons.chevronRight),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) =>
-                                DailyNotesRecyclePage(store: widget.store),
-                          ),
-                        ),
+                        onTap: _openRecycle,
                       ),
                       ListTile(
                         leading: const Icon(LucideIcons.heartPulse),
