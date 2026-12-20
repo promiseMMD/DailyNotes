@@ -2521,6 +2521,120 @@ void main() {
     },
   );
 
+  for (final replaced in [false, true]) {
+    testWidgets(
+      'DN-155 recheck new note destination after ${replaced ? 'folder replacement' : 'ancestor rename'}',
+      (tester) async {
+        final other = DailyNotesStore(database);
+        await other.open();
+        addTearDown(other.dispose);
+        final east = await other.createFolder('东区');
+        final folder = await other.createFolder('记录', parentId: east.id);
+        final west = await other.createFolder('西区');
+        await other.createFolder('记录', parentId: west.id);
+        final t = l10n.dailynotes;
+        await mount(tester, size: const Size(360, 800));
+        await tapTab(tester, t.notesTitle, 2);
+
+        Future<void> tap(Finder finder) async {
+          await tester.tap(finder.hitTestable());
+          await tester.pumpAndSettle();
+        }
+
+        await tap(find.widgetWithText(ActionChip, '东区 / 记录'));
+        await tapAction(tester, t.create);
+        final page = find.byType(RichNoteEditorPage);
+        expect(tester.widget<RichNoteEditorPage>(page).folderId, folder.id);
+        final header = find.byKey(const ValueKey('note-document-header'));
+        final title = find.descendant(
+          of: header,
+          matching: find.byType(TextField),
+        );
+        af.EditorState editor() => tester
+            .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+            .editorState;
+        const body = '保留这一行和原来的归属选择';
+        await tester.enterText(title, '巡检');
+        await editor().insertText(0, body, path: [0]);
+        // A second store changes the destination before the first debounce fires.
+        var target = folder;
+        if (replaced) {
+          await other.removeFolder(await other.planFolderRemoval(folder.id));
+          target = await other.createFolder('记录', parentId: east.id);
+          expect(target.id, isNot(folder.id));
+        } else {
+          await other.renameFolder(east.id, '东站');
+        }
+        final pending = other.pendingOperationCount;
+        final path = other.folderPathSnapshot(target.id)!.path;
+        await tester.pump(const Duration(milliseconds: 700));
+        await tester.pumpAndSettle();
+        await other.refresh();
+        expect(other.notes, isEmpty);
+        expect(other.pendingOperationCount, pending);
+        expect(find.byTooltip(t.savedLocally), findsNothing);
+        expect(find.text(t.noteMoveSaveConflict), findsOneWidget);
+        expect(
+          find.descendant(of: header, matching: find.text('东区 / 记录')),
+          findsOneWidget,
+        );
+
+        Future<void> choose() async {
+          await tap(find.widgetWithText(TextButton, t.chooseFolder));
+          final choice = find.byKey(ValueKey('note-folder-${target.id}'));
+          expect(
+            find.descendant(of: choice, matching: find.text(path)),
+            findsOneWidget,
+          );
+          await tap(choice);
+          expect(
+            find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.text(path),
+            ),
+            findsOneWidget,
+          );
+        }
+
+        await choose();
+        await tap(find.widgetWithText(TextButton, t.cancel));
+        await other.refresh();
+        expect(other.notes, isEmpty);
+        expect(other.pendingOperationCount, pending);
+        expect(tester.widget<TextField>(title).controller!.text, '巡检');
+        expect(DailyNotesDocumentEnvelope.plainText(editor().document), body);
+        await choose();
+        await tap(find.widgetWithText(TextButton, t.confirm));
+        await tester.pump(const Duration(milliseconds: 700));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip(t.savedLocally), findsOneWidget);
+        await other.refresh();
+        final saved = other.notes.single;
+        expect(
+          (saved.folderId, saved.title, saved.body),
+          (target.id, '巡检', body),
+        );
+        expect(other.pendingOperationCount, pending + 1);
+
+        await tap(find.byIcon(LucideIcons.arrowLeft));
+        final card = find.byKey(ValueKey(saved.id));
+        await tester.ensureVisible(card);
+        await tap(card);
+        expect(tester.widget<RichNoteEditorPage>(page).note!.id, saved.id);
+        expect(
+          find.descendant(of: header, matching: find.text(path)),
+          findsOneWidget,
+        );
+        expect(DailyNotesDocumentEnvelope.plainText(editor().document), body);
+        expect(editor().editable, isFalse);
+        await other.refresh();
+        expect(other.pendingOperationCount, pending + 1);
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('nested folder note survives save, return and reopen', (
     tester,
   ) async {

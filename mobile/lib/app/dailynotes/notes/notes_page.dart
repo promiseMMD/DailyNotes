@@ -101,17 +101,33 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     if (current != null) _openNote(current);
   }
 
-  Future<void> _openNote([DailyNote? note]) =>
-      Navigator.of(context).push<void>(_noteRoute(note));
-
-  MaterialPageRoute<void> _noteRoute(DailyNote? note) =>
-      MaterialPageRoute<void>(
-        builder: (_) => RichNoteEditorPage(
-          store: widget.store,
-          note: note,
-          folderId: _folderId,
-        ),
+  Future<void> _openNote([DailyNote? note]) async {
+    // Capture the destination on the tap, before the route builder can run
+    // against a refreshed list or a different selection.
+    final id = _folderId;
+    final destination = note == null && id != null
+        ? widget.store.folderPathSnapshot(id)
+        : null;
+    if (note == null && id != null && destination == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.dailynotes.moveTargetChanged)),
       );
+      return;
+    }
+    await Navigator.of(context)
+        .push<void>(_noteRoute(note, initialFolder: destination));
+  }
+
+  MaterialPageRoute<void> _noteRoute(
+    DailyNote? note, {
+    DailyFolderPathSnapshot? initialFolder,
+  }) => MaterialPageRoute<void>(
+    builder: (_) => RichNoteEditorPage(
+      store: widget.store,
+      note: note,
+      initialFolder: initialFolder,
+    ),
+  );
 
   void _error() {
     if (!mounted) return;

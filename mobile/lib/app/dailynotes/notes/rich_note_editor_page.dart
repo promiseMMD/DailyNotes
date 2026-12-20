@@ -67,13 +67,14 @@ class RichNoteEditorPage extends StatefulWidget {
     super.key,
     required this.store,
     this.note,
-    this.folderId,
+    this.initialFolder,
     this.testEditor,
     this.testEmergencyExporter,
   });
   final DailyNotesStore store;
   final DailyNote? note;
-  final String? folderId;
+  final DailyFolderPathSnapshot? initialFolder;
+  String? get folderId => initialFolder?.folderId;
   @visibleForTesting
   final EditorState? testEditor;
   @visibleForTesting
@@ -110,7 +111,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
   DailyNote? _savedNote;
   String? get _id => _savedNote?.id;
   int? get _storageRevision => _savedNote?.storageRevision;
-  DailyFolderPathSnapshot? _pendingFolderMove;
+  DailyFolderPathSnapshot? _pendingDestination;
   late String? _folderId;
   late List<String> _tags;
   int _revision = 0, _savedRevision = 0;
@@ -139,6 +140,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     WidgetsBinding.instance.addObserver(this);
     _savedNote = widget.note;
     _folderId = widget.note == null ? widget.folderId : widget.note!.folderId;
+    if (widget.note == null) _pendingDestination = widget.initialFolder;
     _tags = List.of(widget.note?.tags ?? const []);
     _editing = widget.note == null;
     _title = TextEditingController(text: widget.note?.title ?? '');
@@ -252,7 +254,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     final revision = _revision;
     final title = _title.text;
     final folderId = _folderId;
-    final folderMove = _pendingFolderMove;
+    final destination = _pendingDestination;
     final tags = List<String>.of(_tags);
     final done = Completer<void>();
     _pending = done.future;
@@ -266,14 +268,14 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       // A standalone move must not convert a legacy note or re-encode its
       // document. Edits queued alongside a move still need a single full save.
       if (saved != null &&
-          folderMove != null &&
+          destination != null &&
           _lastNonMoveRevision <= _savedRevision &&
           !widget.store.isNoteArchived(saved.id)) {
         _savedNote = await widget.store.moveNoteIfUnchanged(
           saved.id,
           expectedRevision: saved.storageRevision!,
           expectedSourceFolderId: saved.folderId,
-          destination: folderMove,
+          destination: destination,
         );
       } else {
         final doc = jsonEncode(_editor!.document.toJson());
@@ -292,10 +294,12 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
           folderId: folderId,
           tags: tags,
           expectedRevision: saved?.storageRevision,
-          expectedFolderPath: folderMove,
+          expectedFolderPath: destination,
         );
       }
-      if (identical(_pendingFolderMove, folderMove)) _pendingFolderMove = null;
+      if (identical(_pendingDestination, destination)) {
+        _pendingDestination = null;
+      }
       _savedRevision = revision;
       succeeded = true;
       if (_revision == revision) {
@@ -915,27 +919,27 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         ],
       ),
     );
-    if (result == null ||
-        !mounted ||
-        (result == (_folderId ?? '') && _pendingFolderMove == null)) {
-      return;
-    }
+    if (result == null || !mounted) return;
     final targetId = result.isEmpty ? null : result;
     final destination = widget.store.folderPathSnapshot(targetId);
     if (destination == null) {
       _folderDestinationChanged();
       return;
     }
+    if (targetId == _folderId &&
+        (_pendingDestination == null ||
+            _pendingDestination!.matches(destination))) {
+      return;
+    }
+    final t = context.l10n.dailynotes;
+    final location = targetId == null ? t.uncategorized : destination.path;
+    final creating = _id == null;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(context.l10n.dailynotes.moveNote),
+        title: Text(creating ? t.chooseFolder : t.moveNote),
         content: Text(
-          context.l10n.dailynotes.moveConfirmTarget(
-            target: targetId == null
-                ? context.l10n.dailynotes.uncategorized
-                : destination.path,
-          ),
+          creating ? location : t.moveConfirmTarget(target: location),
         ),
         actions: [
           TextButton(
@@ -986,7 +990,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       return;
     }
     _folderId = targetId;
-    _pendingFolderMove = destination;
+    _pendingDestination = destination;
     _changed(folderOnly: true);
   }
 
@@ -1191,9 +1195,13 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         : _id == null
         ? t.unsaved
         : t.savedLocally;
-    final folder = widget.store.folders
-        .where((f) => f.id == _folderId)
-        .firstOrNull;
+    // A missing destination is never the same as an explicit choice of
+    // Uncategorized. Keep showing the draft's chosen path until it is saved.
+    final folderLabel = _folderId == null
+        ? t.uncategorized
+        : _pendingDestination?.path ??
+              widget.store.folderPathSnapshot(_folderId)?.path ??
+              t.batchMoveLocationUnknown;
     return PopScope(
       canPop: _allowPop,
       onPopInvokedWithResult: (didPop, _) {
@@ -1305,10 +1313,21 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                             Row(
                               children: [
                                 Expanded(child: Text(status)),
-                                TextButton(
-                                  onPressed: _save,
-                                  child: Text(t.retry),
-                                ),
+                                if (_folderConflict && _id == null)
+                                  TextButton(
+                                    onPressed:
+                                        _editing &&
+                                            actionsEnabled &&
+                                            _pending == null
+                                        ? _chooseFolder
+                                        : null,
+                                    child: Text(t.chooseFolder),
+                                  )
+                                else
+                                  TextButton(
+                                    onPressed: _save,
+                                    child: Text(t.retry),
+                                  ),
                                 IconButton(
                                   key: const ValueKey('note-emergency-export'),
                                   tooltip: t.emergencyExport,
@@ -1356,7 +1375,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                           key: const ValueKey('note-document-header'),
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(folder?.name ?? t.uncategorized),
+                            Text(folderLabel),
                             if (_tags.isNotEmpty)
                               Text(_tags.map((tag) => '#$tag').join('  ')),
                             TextField(
