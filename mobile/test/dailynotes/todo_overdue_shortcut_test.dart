@@ -19,7 +19,7 @@ void main() {
   tearDownAll(() => getIt.reset());
 
   testWidgets(
-    'DN-169 today follows the local day on resume but a picked date stays put',
+    'DN-054/169 upcoming and today follow resume but a picked date stays put',
     (tester) async {
       final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
       var now = DateTime(2026, 12, 31, 23, 55);
@@ -41,6 +41,18 @@ void main() {
         title: 'New year',
         dueAt: DateTime(2027, 1, 1),
       );
+      final retained = await store.saveTask(
+        title: 'January review',
+        dueAt: DateTime(2027, 1, 7, 23, 59),
+      );
+      final entering = [
+        for (final list in ['Work', 'Home'])
+          await store.saveTask(
+            title: 'Same title',
+            listName: list,
+            dueAt: DateTime(2027, 1, 8),
+          ),
+      ];
       final pending = store.pendingOperationCount;
       final key = GlobalKey<DailyNotesTodosPageState>();
       await tester.pumpWidget(
@@ -69,7 +81,28 @@ void main() {
       final t = l10n.dailynotes;
       expect(find.text(old.title).hitTestable(), findsOneWidget);
       expect(find.text(next.title), findsNothing);
+      await tester.tap(find.text('${t.nextSevenDays} · 2'));
+      await tester.pumpAndSettle();
+      expect(find.text(next.title), findsOneWidget);
+      expect(find.text(retained.title), findsOneWidget);
+      expect(find.text(entering.first.title), findsNothing);
       await resumeOn(DateTime(2027, 1, 1, 8));
+      expect(find.text(next.title), findsNothing);
+      expect(find.text(retained.title), findsOneWidget);
+      expect(find.text(entering.first.title), findsNWidgets(2));
+      for (final task in entering) {
+        await tester.tap(find.text(task.listName).hitTestable());
+        await tester.pumpAndSettle();
+        final editor = tester.widget<DailyNotesTodoEditorPage>(
+          find.byType(DailyNotesTodoEditorPage),
+        );
+        expect(editor.task!.id, task.id);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('${t.nextSevenDays} · 3'), findsOneWidget);
       expect(find.text(next.title).hitTestable(), findsOneWidget);
       expect(find.text(old.title), findsNothing);
       expect(find.text('${t.overdue} · 1').hitTestable(), findsOneWidget);
@@ -106,7 +139,10 @@ void main() {
       expect(find.text('${t.overdue} · 2'), findsOneWidget);
       expect(
         store.tasks.map((task) => (task.id, task.dueAt)),
-        unorderedEquals([(old.id, old.dueAt), (next.id, next.dueAt)]),
+        unorderedEquals([
+          for (final task in [old, next, retained, ...entering])
+            (task.id, task.dueAt),
+        ]),
       );
       expect(store.pendingOperationCount, pending);
     },

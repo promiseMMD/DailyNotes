@@ -28,6 +28,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
   bool _calendarVisible = false;
   final Set<String> _mutating = {};
   final _groupScroll = ScrollController(keepScrollOffset: false);
+  final _resumeTick = ValueNotifier(0);
   (DailyNotesStore, int)? _completionSource;
   late Future<List<DailyTask>> _weekly;
 
@@ -49,13 +50,15 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // The local day can change in the background without a store notification.
-    if (state == AppLifecycleState.resumed) setState(() {});
+    // The pushed upcoming route and the tabs both need a fresh local date
+    // even when no task changed while the app was in the background.
+    if (state == AppLifecycleState.resumed) _resumeTick.value++;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _resumeTick.dispose();
     _tabs.dispose();
     _groupScroll.dispose();
     super.dispose();
@@ -166,7 +169,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
         ),
       ),
       body: ListenableBuilder(
-        listenable: widget.store,
+        listenable: Listenable.merge([widget.store, _resumeTick]),
         builder: (context, _) {
           final tasks = widget.store.tasks;
           final today = taskCalendarDay(widget.store.taskNow);
@@ -372,7 +375,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
       builder: (context) => Scaffold(
         appBar: AppBar(title: Text(context.l10n.dailynotes.nextSevenDays)),
         body: ListenableBuilder(
-          listenable: widget.store,
+          listenable: Listenable.merge([widget.store, _resumeTick]),
           builder: (context, _) {
             final tasks = _sorted(_upcoming(widget.store.tasks, widget.store.taskNow));
             if (tasks.isEmpty) return Center(child: Text(context.l10n.dailynotes.noTodos));
