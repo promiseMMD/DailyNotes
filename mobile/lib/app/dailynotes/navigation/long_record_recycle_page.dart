@@ -4,14 +4,23 @@ import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
 import 'package:mui/mui.dart';
 
+import '../../home/long_record_identity.dart';
 import '../../home/mod_continuous.dart' show ModDiary;
 import '../../home/mod_month_native.dart';
+import '../../home/mod_month_order.dart' show modValidArchiveDay;
 import '../../home/mod_month_store.dart';
+import '../../home/mod_period_reader.dart';
+import '../data/daily_notes_store.dart';
 
 class LongRecordRecyclePage extends StatefulWidget {
   final ModNativeMonthRepository repository;
+  final DailyNotesStore archiveStore;
 
-  const LongRecordRecyclePage({super.key, required this.repository});
+  const LongRecordRecyclePage({
+    super.key,
+    required this.repository,
+    required this.archiveStore,
+  });
 
   @override
   State<LongRecordRecyclePage> createState() => _LongRecordRecyclePageState();
@@ -144,22 +153,48 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     }
     if (!mounted) return;
     _reloadAfterRestore();
-    await showDialog<void>(
+    await _showResult(
+      topic,
+      day,
+      result.restoredEntries,
+      failures: result.failures,
+    );
+  }
+
+  Future<void> _showResult(
+    Diary topic,
+    String day,
+    Set<ModAppendIdentity> restored, {
+    List<ModDayRestoreFailure>? failures,
+  }) async {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final t = context.l10n;
+    final text = t.dailynotesNavigation;
+    final archived = widget.archiveStore.isLongRecordArchived(topic.id);
+    final open = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(text.recycleRestoreResult),
+        title: Text(
+          failures == null
+              ? text.longRecycleRestored
+              : text.recycleRestoreResult,
+        ),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                text.recycleRestoreCounts(
-                  restored: result.restored,
-                  failed: result.failures.length,
+              Text(topic.title.isEmpty ? text.untitled : topic.title),
+              Text(day),
+              if (archived) Text(t.dailynotes.archiveSucceeded),
+              if (failures != null)
+                Text(
+                  text.recycleRestoreCounts(
+                    restored: restored.length,
+                    failed: failures.length,
+                  ),
                 ),
-              ),
-              for (final failure in result.failures)
+              for (final failure in failures ?? const <ModDayRestoreFailure>[])
                 Padding(
                   padding: const .only(top: 8),
                   child: Text(
@@ -167,7 +202,7 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
                       if (failure.title case final title? when title.isNotEmpty)
                         title,
                       _when(failure.occurredAtMs, day),
-                      _failureText(failure.code, translations),
+                      _failureText(failure.code, t),
                     ].join('\n'),
                   ),
                 ),
@@ -176,15 +211,91 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(context, false),
             child: Text(text.recycleDone),
           ),
+          if (!archived && restored.isNotEmpty && modValidArchiveDay(day))
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(t.month.openDay),
+            ),
         ],
+      ),
+    );
+    if (open != true || !mounted || _restoring) return;
+    await _openRestored(topic.id, day, restored);
+  }
+
+  // Opening after a successful restore is a separate, read-only operation.
+  Future<void> _openRestored(
+    String topicId,
+    String day,
+    Set<ModAppendIdentity> restored,
+  ) async {
+    setState(() => _restoring = true);
+    final month = day.substring(0, 7);
+    final ModNativeMonthSnapshot snapshot;
+    try {
+      await widget.archiveStore.refresh();
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (widget.archiveStore.isLongRecordArchived(topicId)) {
+        throw const ModMonthStoreException('topic_not_available');
+      }
+      snapshot = await widget.repository.load(topicId, month);
+      if (!isVisibleLongRecord(snapshot.topic) ||
+          widget.archiveStore.isLongRecordArchived(topicId)) {
+        throw const ModMonthStoreException('topic_not_available');
+      }
+    } catch (error) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final t = context.l10n;
+      final unavailable =
+          error is ModMonthStoreException &&
+          error.code == 'topic_not_available';
+      // Don't queue a changed-state warning behind an earlier success toast.
+      await showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(t.month.openDay),
+          content: Text(
+            unavailable
+                ? t.dailynotesNavigation.recycleRevisionConflict
+                : t.common.loadFailed,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(t.dailynotesNavigation.recycleDone),
+            ),
+          ],
+        ),
+      );
+      return;
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ModPeriodReader(
+          scale: ModReadingScale.month,
+          topicId: topicId,
+          anchorMonth: month,
+          snapshot: snapshot,
+          repository: widget.repository,
+          showEntryTimes: true,
+          initialTarget: (day: day, entries: restored),
+        ),
       ),
     );
   }
 
-  Future<void> _restore(Future<void> Function() action) async {
+  Future<void> _restore(
+    Future<void> Function() action, {
+    Diary? topic,
+    String? day,
+    ModAppendIdentity? entry,
+  }) async {
     if (_restoring) return;
     setState(() => _restoring = true);
     final translations = context.l10n;
@@ -201,6 +312,10 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     }
     if (!mounted) return;
     _reloadAfterRestore();
+    if (failure == null && topic != null && day != null && entry != null) {
+      await _showResult(topic, day, {entry});
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(failure ?? text.longRecycleRestored)),
     );
@@ -240,8 +355,12 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
       trailing: TextButton(
         onPressed: _restoring || parent?.show != true
             ? null
-            : () =>
-                  _restore(() => widget.repository.restoreLegacyAppend(append)),
+            : () => _restore(
+                () => widget.repository.restoreLegacyAppend(append),
+                topic: parent,
+                day: ModNativeMonthRepository.legacyAppendDay(append),
+                entry: (id: append.id, legacy: true),
+              ),
         child: Text(text.restore),
       ),
     );
@@ -367,9 +486,14 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
                             _restoring ||
                                 data.topics[append.topicId]?.show != true
                             ? null
-                            : () => _restore(() async {
-                                await repository.restoreAppend(append);
-                              }),
+                            : () => _restore(
+                                () async {
+                                  await repository.restoreAppend(append);
+                                },
+                                topic: data.topics[append.topicId],
+                                day: append.dayKey,
+                                entry: (id: append.blockId, legacy: false),
+                              ),
                         child: Text(text.restore),
                       ),
                     ),

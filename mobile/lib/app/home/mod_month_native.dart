@@ -111,8 +111,12 @@ typedef ModDayRestoreFailure = ({
   String code,
 });
 
+// Native blocks and legacy diaries have separate ID namespaces.
+typedef ModAppendIdentity = ({String id, bool legacy});
+
 typedef ModDayRestoreResult = ({
   int restored,
+  Set<ModAppendIdentity> restoredEntries,
   List<ModDayRestoreFailure> failures,
 });
 
@@ -493,13 +497,16 @@ class ModNativeMonthRepository {
     }
 
     final failures = <ModDayRestoreFailure>[];
+    final restoredEntries = <ModAppendIdentity>{};
     Future<void> restore(
+      ModAppendIdentity identity,
       Future<void> Function() action,
       int occurredAtMs, {
       String? title,
     }) async {
       try {
         await action();
+        restoredEntries.add(identity);
       } on ModMonthStoreException catch (error) {
         failures.add((occurredAtMs: occurredAtMs, title: title, code: error.code));
       } catch (error, stack) {
@@ -509,19 +516,21 @@ class ModNativeMonthRepository {
     }
 
     for (final append in selection.values) {
-      await restore(() async {
+      await restore((id: append.blockId, legacy: false), () async {
         await restoreAppend(append);
       }, append.occurredAtMs);
     }
     for (final append in legacySelection.values) {
       await restore(
+        (id: append.id, legacy: true),
         () => restoreLegacyAppend(append),
         append.time.millisecondsSinceEpoch,
         title: append.title,
       );
     }
     return (
-      restored: selection.length + legacySelection.length - failures.length,
+      restored: restoredEntries.length,
+      restoredEntries: Set<ModAppendIdentity>.unmodifiable(restoredEntries),
       failures: List<ModDayRestoreFailure>.unmodifiable(failures),
     );
   }

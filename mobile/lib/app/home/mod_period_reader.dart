@@ -9,6 +9,8 @@ import 'mod_month_native.dart';
 
 enum ModReadingScale { month, quarter, year }
 
+typedef ModReadingTarget = ({String day, Set<ModAppendIdentity> entries});
+
 int _quarter(DateTime date) => (date.month - 1) ~/ 3 + 1;
 String _period(DateTime date, ModReadingScale scale) {
   final year = date.year.toString().padLeft(4, '0');
@@ -33,6 +35,7 @@ class ModPeriodReader extends StatefulWidget {
     required this.snapshot,
     required this.repository,
     required this.showEntryTimes,
+    this.initialTarget,
   });
 
   final ModReadingScale scale;
@@ -41,6 +44,7 @@ class ModPeriodReader extends StatefulWidget {
   final ModNativeMonthSnapshot snapshot;
   final ModNativeMonthRepository repository;
   final bool showEntryTimes;
+  final ModReadingTarget? initialTarget;
 
   @override
   State<ModPeriodReader> createState() => _ModPeriodReaderState();
@@ -48,6 +52,7 @@ class ModPeriodReader extends StatefulWidget {
 
 class _ModPeriodReaderState extends State<ModPeriodReader> {
   late String _anchor = widget.anchorMonth;
+  late ModReadingTarget? _target = widget.initialTarget;
   late bool _showTimes = widget.showEntryTimes;
   late final Map<String, String> _options;
   final Set<String> _expandedMonths = {};
@@ -115,6 +120,7 @@ class _ModPeriodReaderState extends State<ModPeriodReader> {
         if (value == null || value == selected) return;
         setState(() {
           _anchor = _options[value]!;
+          _target = null;
           _resetExpansion();
         });
       },
@@ -137,7 +143,10 @@ class _ModPeriodReaderState extends State<ModPeriodReader> {
           key: ValueKey(_anchor),
           topicId: widget.topicId,
           month: _anchor,
-          initial: null,
+          // A restore opens with the snapshot just checked by the caller.
+          // Subsequent month selections always perform a new read.
+          initial: _target == null ? null : widget.snapshot,
+          target: _target,
           repository: widget.repository,
           showTimes: _showTimes,
         ),
@@ -238,6 +247,7 @@ class _PeriodMonthEntries extends StatefulWidget {
     required this.initial,
     required this.showTimes,
     this.openMonth,
+    this.target,
   });
 
   final String topicId;
@@ -245,6 +255,7 @@ class _PeriodMonthEntries extends StatefulWidget {
   final ModNativeMonthRepository repository;
   final ModNativeMonthSnapshot? initial;
   final bool showTimes;
+  final ModReadingTarget? target;
   // Quarter sections link back to the workspace. In the standalone month
   // reader the same entries instead have an index and a scrollable timeline.
   final VoidCallback? openMonth;
@@ -299,6 +310,7 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
                   int time,
                   int created,
                   String id,
+                  bool legacy,
                   Widget Function() body,
                 })
               >[
@@ -311,6 +323,7 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
                       time: block.occurredAtMs,
                       created: block.createdAtMs,
                       id: block.blockId,
+                      legacy: false,
                       body: () => _readingBody(block.tiptapJson),
                     ),
                 for (final diary in snapshot.legacyAppends)
@@ -319,6 +332,7 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
                     time: diary.time.millisecondsSinceEpoch,
                     created: diary.time.millisecondsSinceEpoch,
                     id: diary.id,
+                    legacy: true,
                     body: () => SelectableText(diary.contentText),
                   ),
               ]
@@ -331,6 +345,23 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
                 return byCreation != 0 ? byCreation : a.id.compareTo(b.id);
               });
         final offset = summary == null ? 0 : 1;
+        final target = widget.target;
+        int? restoredIndex;
+        if (target != null) {
+          final index = rows.indexWhere(
+            (row) =>
+                row.day == target.day &&
+                target.entries.contains((id: row.id, legacy: row.legacy)),
+          );
+          if (index < 0) {
+            return Center(
+              child: Text(
+                context.l10n.dailynotesNavigation.recycleRevisionConflict,
+              ),
+            );
+          }
+          restoredIndex = index + offset;
+        }
         final count = rows.length + offset;
         final headings = <int, String>{
           if (summary != null) 0: t.summary,
@@ -354,6 +385,23 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
               if (row == null)
                 _readingBody(summary!.tiptapJson)
               else ...[
+                // Mid-day jumps can land below the date heading. Show the
+                // date with the result marker without adding an index entry.
+                if (index == restoredIndex)
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      if (!headings.containsKey(index))
+                        Text(
+                          row.day,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      Text(
+                        context.l10n.dailynotesNavigation.longRecycleRestored,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
                 if (widget.showTimes)
                   Text(
                     TimeOfDay.fromDateTime(
@@ -369,6 +417,7 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
 
         if (widget.openMonth == null) {
           return _MonthTimeline(
+            initialIndex: restoredIndex ?? 0,
             title: snapshot.topic.title,
             headings: headings,
             count: count,
@@ -396,12 +445,14 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
 
 class _MonthTimeline extends StatefulWidget {
   const _MonthTimeline({
+    required this.initialIndex,
     required this.title,
     required this.headings,
     required this.count,
     required this.entry,
   });
 
+  final int initialIndex;
   final String title;
   final Map<int, String> headings;
   final int count;
@@ -412,7 +463,7 @@ class _MonthTimeline extends StatefulWidget {
 }
 
 class _MonthTimelineState extends State<_MonthTimeline> {
-  int _anchor = 0;
+  late int _anchor = widget.initialIndex;
   Key _position = UniqueKey();
 
   @override

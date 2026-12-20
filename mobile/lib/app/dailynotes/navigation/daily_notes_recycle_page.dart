@@ -746,6 +746,7 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => LongRecordRecyclePage(
+                          archiveStore: store,
                           repository: ModNativeMonthRepository(
                             store: ModMonthStore(store.database),
                             diaries: getIt<DiaryRepository>(),

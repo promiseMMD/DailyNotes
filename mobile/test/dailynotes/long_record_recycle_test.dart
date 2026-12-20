@@ -8,6 +8,7 @@ import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_recycle_pa
 import 'package:moodiary_mobile/app/home/mod_continuous.dart';
 import 'package:moodiary_mobile/app/home/mod_month_native.dart';
 import 'package:moodiary_mobile/app/home/mod_month_store.dart';
+import 'package:moodiary_mobile/app/home/mod_period_reader.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
@@ -33,7 +34,7 @@ void main() {
 
     const date = '2026-11-07';
     const month = '2026-11';
-    const sameDay = 1794038400000;
+    final sameDay = DateTime(2026, 11, 7, 8).millisecondsSinceEpoch;
     const originalBody =
         '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph","content":[{"type":"text","text":"Original append"}]}]}';
     const laterBody =
@@ -58,12 +59,13 @@ void main() {
     final legacy = Diary.empty(type: DiaryType.tiptap).copyWith(
       title: 'Legacy entry',
       content: originalBody,
+      time: DateTime(2026, 12, 7, 11).toUtc(),
       show: false,
       tags: ['${ModDiary.entryPrefix}${topic.id}'],
     );
     final legacyForDay = Diary.empty(type: DiaryType.tiptap).copyWith(
       title: 'Legacy day entry',
-      content: laterBody,
+      content: laterBody.replaceFirst('Later append', 'Legacy at noon'),
       time: DateTime(2026, 11, 7, 12).toUtc(),
       show: false,
       tags: legacy.tags,
@@ -81,6 +83,26 @@ void main() {
     await tester.runAsync(() async {
       await dailyStore.open();
       await diaryRepository.insertADiary(topic, index: .skip);
+      final twin = Diary.empty(type: DiaryType.tiptap)
+          .copyWith(title: topic.title, tags: topic.tags);
+      await diaryRepository.insertADiary(twin, index: .skip);
+      await diaryRepository.insertDiaries([
+        legacy.copyWith(
+          id: 'same-day-earlier',
+          show: true,
+          time: DateTime(2026, 12, 7, 7).toUtc(),
+          content: originalBody.replaceFirst(
+            'Original append',
+            List.filled(60, 'Earlier').join(r'\n'),
+          ),
+        ),
+        legacy.copyWith(
+          id: 'other-topic',
+          show: true,
+          tags: ['${ModDiary.entryPrefix}${twin.id}'],
+          content: originalBody.replaceFirst('Original append', 'Other topic'),
+        ),
+      ], index: .skip);
       final original = await repository.commit(
         create('append-original', originalBody, sameDay),
       );
@@ -165,6 +187,31 @@ void main() {
     }
 
     final text = l10n.dailynotesNavigation;
+    Future<void> openDay(String expectedDay) async {
+      final reader = find.byType(ModPeriodReader);
+      Future<int> changes() async =>
+          (await db.customSelect('SELECT total_changes() AS n').getSingle())
+              .read<int>('n');
+      await tester.runAsync(() async {
+        final before = await changes();
+        await tester.tap(find.text(l10n.month.openDay));
+        for (var i = 0; i < 25 && reader.evaluate().isEmpty; i++) {
+          await diaryRepository.getRecycleBinDiaries();
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        await tester.pumpAndSettle();
+        expect(await changes(), before);
+      });
+      await tester.pumpAndSettle();
+      final page = tester.widget<ModPeriodReader>(reader);
+      expect(page.topicId, topic.id);
+      expect(page.anchorMonth, expectedDay.substring(0, 7));
+      expect(find.text(expectedDay).hitTestable(), findsOneWidget);
+      expect(find.text('Other topic'), findsNothing);
+      expect(find.text(l10n.common.delete), findsNothing);
+      expect(find.text(text.restore), findsNothing);
+    }
+
     await tester.runAsync(() async {
       await tester.tap(find.text(text.longRecycle));
       await waitForSnapshot();
@@ -217,6 +264,10 @@ void main() {
       );
     });
     expect(find.text(legacy.title), findsNothing);
+    await openDay('2026-12-07');
+    expect(find.text('Original append').hitTestable(), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
 
     await tester.runAsync(() async {
       await tester.tap(find.text(text.longRecycleRestoreDay));
@@ -256,6 +307,18 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining(text.recycleRevisionConflict), findsOneWidget);
+    expect(find.text(l10n.month.openDay), findsOneWidget);
+    await openDay(date);
+    final entries = ['Original append', 'Later append', 'Legacy at noon'];
+    final positions = [
+      for (final body in entries)
+        tester.getTopLeft(find.text(body).hitTestable()).dy,
+    ];
+    expect(positions[0], lessThan(positions[1]));
+    expect(positions[1], lessThan(positions[2]));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(restoreButton('append-conflict'), findsOneWidget);
     await tester.runAsync(() async {
       final active = await repository.store.readMonth(
         topicId: topic.id,
@@ -331,7 +394,51 @@ void main() {
       );
       expect(duplicate.restored, 2);
       expect(duplicate.failures, isEmpty);
+      expect(duplicate.restoredEntries, {
+        (id: remaining.blockId, legacy: false),
+        (id: pending.id, legacy: true),
+      });
       expect(await repository.listTrashedAppends(), isEmpty);
     });
+
+    // A change from another view after a single restore must not open an
+    // archived topic, fall through to its namesake or undo the restoration.
+    final otherView = DailyNotesStore(db);
+    addTearDown(otherView.dispose);
+    await tester.runAsync(() async {
+      await otherView.open();
+      final item = await repository.commit(
+        create('append-single', originalBody, sameDay + 3000),
+      );
+      await repository.commit(
+        ModMonthMutation.fromBlock(
+          item,
+          operationId: 'op-delete-single',
+          revisionId: 'rev-deleted-single',
+          deleted: true,
+        ),
+      );
+      await tester.tap(find.byTooltip(text.refresh));
+      await waitForSnapshot();
+      await tester.tap(restoreButton(item.blockId));
+      final open = find.text(l10n.month.openDay);
+      for (var i = 0; i < 25 && open.evaluate().isEmpty; i++) {
+        await repository.listTrashedAppends();
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await waitForSnapshot();
+      expect(open, findsOneWidget);
+      await otherView.setLongRecordArchived(topic.id, archived: true);
+      expect(dailyStore.isLongRecordArchived(topic.id), isFalse);
+      await tester.tap(open);
+      await tester.pump();
+      await dailyStore.open();
+      expect(await repository.listTrashedAppends(), isEmpty);
+    });
+    await tester.pumpAndSettle();
+    expect(dailyStore.isLongRecordArchived(topic.id), isTrue);
+    expect(find.byType(ModPeriodReader), findsNothing);
+    expect(find.text(text.recycleRevisionConflict), findsOneWidget);
+    expect(find.text(text.restoreFailed), findsNothing);
   });
 }
