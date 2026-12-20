@@ -1400,90 +1400,79 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, update) => AlertDialog(
-          title: Text(context.l10n.dailynotes.selectNotes),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: candidates.isEmpty
-                ? Text(context.l10n.dailynotes.noneAvailable)
-                : ListView(
-                    shrinkWrap: true,
-                    children: [
-                      for (final n in candidates)
-                        CheckboxListTile(
-                          title: Text(
-                            n.title.trim().isEmpty
-                                ? context.l10n.dailynotes.untitledNote
-                                : n.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: subtitles[n.id],
-                          value:
-                              existing.contains(n.id) ||
-                              selected.contains(n.id),
-                          onChanged: existing.contains(n.id)
-                              ? null
-                              : (value) => update(() {
-                                  if (value == true) {
-                                    selected.add(n.id);
-                                  } else {
-                                    selected.remove(n.id);
-                                  }
-                                }),
-                        ),
-                    ],
-                  ),
+        builder: (c, update) => _TopicLinkPicker(
+          choices: [
+            for (final n in candidates)
+              CheckboxListTile(
+                title: Text(
+                  n.title.trim().isEmpty
+                      ? context.l10n.dailynotes.untitledNote
+                      : n.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: subtitles[n.id],
+                value: existing.contains(n.id) || selected.contains(n.id),
+                onChanged: existing.contains(n.id)
+                    ? null
+                    : (value) => update(() {
+                        if (value == true) {
+                          selected.add(n.id);
+                        } else {
+                          selected.remove(n.id);
+                        }
+                      }),
+              ),
+          ],
+          pending: TextButton(
+            key: const ValueKey('topic-link-pending'),
+            onPressed: () async {
+              if (reviewing) return;
+              reviewing = true;
+              try {
+                final choice = await _showPendingLinks(c, topicId);
+                if (choice == null || !c.mounted || !mounted) return;
+                LinkRetryBatch? batch;
+                try {
+                  await store.refresh();
+                  batch = await store.reviewLinkBatch(topicId, choice.id);
+                } catch (_) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(context.l10n.common.loadFailed)),
+                    );
+                  }
+                  return;
+                }
+                if (!c.mounted || !mounted ||
+                    ModalRoute.of(c)?.isCurrent != true) {
+                  return;
+                }
+                if (batch == null || currentTopicId != topicId ||
+                    batch.failed.isEmpty != choice.settled) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(context.l10n.dailynotesNavigation.recycleRevisionConflict),
+                  ));
+                  return;
+                }
+                await _reviewLinkResults(
+                  target, batch.eligible, {...batch.linked, ...batch.failed},
+                  resumed: batch,
+                );
+                if (!c.mounted || !mounted) return;
+                update(() {
+                  existing.addAll(store.notesForTopic(topicId).map((note) => note.id));
+                  selected.removeAll(existing);
+                  subtitles = pickerSubtitles();
+                });
+              } finally {
+                reviewing = false;
+              }
+            },
+            child: Text(LocaleSettings.currentLocale == AppLocale.en
+                ? 'Pending links' : '待处理关联'),
           ),
           actions: [
-            TextButton(
-              key: const ValueKey('topic-link-pending'),
-              onPressed: () async {
-                if (reviewing) return;
-                reviewing = true;
-                try {
-                  final choice = await _showPendingLinks(c, topicId);
-                  if (choice == null || !c.mounted || !mounted) return;
-                  LinkRetryBatch? batch;
-                  try {
-                    await store.refresh();
-                    batch = await store.reviewLinkBatch(topicId, choice.id);
-                  } catch (_) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(context.l10n.common.loadFailed)),
-                      );
-                    }
-                    return;
-                  }
-                  if (!c.mounted || !mounted ||
-                      ModalRoute.of(c)?.isCurrent != true) {
-                    return;
-                  }
-                  if (batch == null || currentTopicId != topicId ||
-                      batch.failed.isEmpty != choice.settled) {
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content: Text(context.l10n.dailynotesNavigation.recycleRevisionConflict),
-                    ));
-                    return;
-                  }
-                  await _reviewLinkResults(
-                    target, batch.eligible, {...batch.linked, ...batch.failed},
-                    resumed: batch,
-                  );
-                  if (!c.mounted || !mounted) return;
-                  update(() {
-                    existing.addAll(store.notesForTopic(topicId).map((note) => note.id));
-                    selected.removeAll(existing);
-                    subtitles = pickerSubtitles();
-                  });
-                } finally {
-                  reviewing = false;
-                }
-              },
-              child: Text(LocaleSettings.currentLocale == AppLocale.en
-                  ? 'Pending links' : '待处理关联'),
-            ),
             TextButton(
               onPressed: () => Navigator.pop(c, false),
               child: Text(context.l10n.dailynotes.cancel),
@@ -2594,6 +2583,61 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     } catch (_) {
       _error();
     }
+  }
+}
+
+class _TopicLinkPicker extends StatelessWidget {
+  const _TopicLinkPicker({
+    required this.choices,
+    required this.pending,
+    required this.actions,
+  });
+
+  final List<Widget> choices;
+  final Widget pending;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.l10n.dailynotes;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // In a short window the title and wrapped actions can consume the
+        // whole list. Scroll the heading and pending links with the choices.
+        final short = constraints.maxHeight < 400;
+        return AlertDialog(
+          insetPadding: short ? const EdgeInsets.all(12) : null,
+          contentPadding: short ? const EdgeInsets.all(8) : null,
+          actionsPadding: short ? const EdgeInsets.all(8) : null,
+          title: short ? null : Text(t.selectNotes),
+          semanticLabel: short ? t.selectNotes : null,
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                if (short) ...[
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      t.selectNotes,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: pending,
+                  ),
+                ],
+                if (choices.isEmpty) Text(t.noneAvailable),
+                ...choices,
+              ],
+            ),
+          ),
+          actions: [if (!short) pending, ...actions],
+        );
+      },
+    );
   }
 }
 

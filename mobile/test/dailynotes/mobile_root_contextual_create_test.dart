@@ -6587,6 +6587,93 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets(
+    'DN-289 link a note in a short window and reopen the topic',
+    (tester) async {
+      final seed = DailyNotesStore(database);
+      await seed.open();
+      final topic = await seed.createTopic('植物观察');
+      final chosen = await seed.saveNote(title: '观察记录', body: '新叶展开');
+      final other = await seed.saveNote(title: '出行计划', body: '周末');
+      seed.dispose();
+      final t = l10n.dailynotes;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      const insets = FakeViewPadding(top: 24, bottom: 16);
+      tester.view.viewPadding = insets;
+      tester.view.padding = insets;
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetPadding);
+      await mount(tester, size: const Size(360, 800));
+      await tapTab(tester, t.notesTitle, 2);
+      await tester.tap(find.widgetWithText(Tab, t.knowledgeBase));
+      await tester.pumpAndSettle();
+      final root = find.widgetWithText(ListTile, topic.title);
+      await tester.tap(root);
+      await tester.pumpAndSettle();
+      final link = find.widgetWithText(TextButton, t.linkNotes);
+      await tester.ensureVisible(link);
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+
+      final tile = find.widgetWithText(CheckboxListTile, chosen.title);
+      expect(tile, findsOneWidget);
+      // Keep the picker open while the available height changes.
+      tester.view.physicalSize = const Size(480, 260);
+      await tester.pumpAndSettle();
+      final list = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(ListView),
+      );
+      expect(tester.getSize(list).height, greaterThanOrEqualTo(48));
+      if (tile.evaluate().isEmpty) {
+        await tester.drag(list, const Offset(0, -120));
+        await tester.pumpAndSettle();
+      }
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      expect(tile.hitTestable(), findsOneWidget);
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(tile).value, isTrue);
+      final confirm = find.widgetWithText(TextButton, t.confirm);
+      await tester.ensureVisible(confirm);
+      await tester.pumpAndSettle();
+      expect(confirm.hitTestable(), findsOneWidget);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      final result = find.byKey(const ValueKey('topic-link-result'));
+      expect(result, findsOneWidget);
+      await tester.tap(find.descendant(of: result, matching: confirm));
+      await tester.pumpAndSettle();
+      expect(result, findsNothing);
+      expect(tester.takeException(), isNull);
+
+      tester.view.physicalSize = const Size(360, 800);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tester.tap(root);
+      await tester.pumpAndSettle();
+      expect(find.text(other.title), findsNothing);
+      await tester.ensureVisible(find.text(chosen.title));
+      await tester.tap(find.text(chosen.title));
+      await tester.pumpAndSettle();
+      final editor = tester.widget<RichNoteEditorPage>(
+        find.byType(RichNoteEditorPage),
+      );
+      expect(editor.note?.id, chosen.id);
+      final persisted = DailyNotesStore(database);
+      await persisted.open();
+      expect(persisted.notesForTopic(topic.id).single.id, chosen.id);
+      expect(persisted.notes, hasLength(2));
+      expect(persisted.notesForTopic(topic.id).single.body, chosen.body);
+      persisted.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('R133 link picker distinguishes notes with identical titles', (
     tester,
   ) async {
