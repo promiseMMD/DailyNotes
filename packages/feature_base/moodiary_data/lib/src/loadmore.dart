@@ -29,11 +29,14 @@ mixin LoadMoreMixin<T> on AnyNotifier<AsyncValue<List<T>>, List<T>> {
       if (offset > 0) {
         state = const .loading();
       }
-      final items = await load(limit: pageSize, offset: offset);
+      final limit = refresh && refreshLoadedRange && _offset > pageSize
+          ? _offset
+          : pageSize;
+      final items = await load(limit: limit, offset: offset);
       if (epoch != _epoch) return;
       final current = refresh ? <T>[] : (state.value ?? <T>[]);
       final updated = [...current, ...?items];
-      _noMore = items == null || items.length < pageSize;
+      _noMore = items == null || items.length < limit;
       if (offset > 0 || refresh || current.isEmpty) {
         state = .data(updated);
       }
@@ -62,6 +65,9 @@ mixin LoadMoreMixin<T> on AnyNotifier<AsyncValue<List<T>>, List<T>> {
 
   @visibleForOverriding
   int get pageSize => 30;
+
+  @visibleForOverriding
+  bool get refreshLoadedRange => false;
 
   @visibleForOverriding
   Future<Iterable<T>?> load({required int limit, required int offset});

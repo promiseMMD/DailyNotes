@@ -96,6 +96,12 @@ class DiaryController extends _$DiaryController with LoadMoreMixin<Diary> {
     );
   }
 
+  // Home selection spans pages. Pull-to-refresh and visibility events must
+  // revalidate that same range, including failed rows awaiting manual retry.
+  // Keep the normal page size for initial loads and subsequent pagination.
+  @override
+  bool get refreshLoadedRange => ordinaryOnly;
+
   @override
   Future<Iterable<Diary>?> load({required int limit, required int offset}) {
     return _repository.getDiaryByCategory(

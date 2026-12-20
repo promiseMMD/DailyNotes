@@ -121,6 +121,28 @@ class _FailOneDiaryDeletion extends DiaryRepository {
 
   String? failOnce;
   final attempted = <String>[];
+  int refreshes = 0;
+
+  @override
+  Future<List<Diary>> getDiaryByCategory({
+    String? categoryId,
+    bool uncategorized = false,
+    int? offset,
+    int? limit,
+    DiarySort sort = .timeDesc,
+    bool? archived,
+  }) async {
+    final rows = await super.getDiaryByCategory(
+      categoryId: categoryId,
+      uncategorized: uncategorized,
+      offset: offset,
+      limit: limit,
+      sort: sort,
+      archived: archived,
+    );
+    if (archived == false && offset == 0) refreshes++;
+    return rows;
+  }
 
   @override
   Future<void> setVisibility(Diary diary, {required bool show}) async {
@@ -3907,6 +3929,112 @@ void main() {
     expect(stored!.map((d) => (d.id, d.time, d.title)), unorderedEquals(before));
     await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
   });
+
+  for (final mode in [ViewModeType.timeline, ViewModeType.feed]) {
+    testWidgets(
+      'DN-297 cross-page diary selection survives refresh in ${mode.name}',
+      (tester) async {
+        final source = _FailOneDiaryDeletion(database);
+        await getIt.unregister<DiaryRepository>();
+        getIt.registerSingleton<DiaryRepository>(source);
+        final rows = List.generate(
+          36,
+          (i) => Diary.empty(type: DiaryType.tiptap).copyWith(
+            title: '合成日记 $i',
+            time: DateTime(2026, 11, 14, 16, 59 - i),
+          ),
+        );
+        final first = rows.first;
+        final later = rows[33];
+        final archived = Diary.empty(type: DiaryType.tiptap)
+            .copyWith(title: later.title, time: later.time);
+        await tester.runAsync(() async {
+          await source.insertDiaries([...rows, archived], index: .skip);
+          await source.setDiaryArchived(archived.id, archived: true);
+        });
+        MoodiaryKVs.homeViewMode.set(mode.number);
+        MoodiaryKVs.homeSortMode.set(DiarySort.timeDesc.number);
+        await mount(tester);
+
+        Future<void> waitFor(Finder target) async {
+          for (var i = 0; i < 60 && target.evaluate().isEmpty; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 15)),
+            );
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await tester.pumpAndSettle();
+          expect(target, findsOneWidget);
+        }
+
+        final top = find.byKey(ValueKey(first.id)).hitTestable();
+        final older = find.byKey(ValueKey(later.id)).hitTestable();
+        await waitFor(top);
+        final list = find
+            .descendant(
+              of: find.byType(MRefresh),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        Future<void> scrollTo(Finder target, double dy) async {
+          for (var i = 0; i < 32 && target.evaluate().isEmpty; i++) {
+            await tester.drag(list, Offset(0, dy));
+            await tester.pumpAndSettle();
+          }
+          await waitFor(target);
+        }
+
+        await scrollTo(older, -340);
+        await tester.longPress(older);
+        await tester.pumpAndSettle();
+        expect(find.text(l10n.app.homeSelected(count: 1)), findsOneWidget);
+        await scrollTo(top, 340);
+        await tester.tap(top);
+        await tester.pumpAndSettle();
+        expect(find.text(l10n.app.homeSelected(count: 2)), findsOneWidget);
+
+        Future<void> confirmSelection(int count) async {
+          await tester.tap(find.byTooltip(l10n.common.delete));
+          await tester.pumpAndSettle();
+          expect(
+            find.text(l10n.app.homeDeleteMessage(count: count)),
+            findsOneWidget,
+          );
+          await tester.runAsync(
+            () => tester.tap(find.text(l10n.common.delete).hitTestable()),
+          );
+        }
+
+        if (mode == ViewModeType.timeline) {
+          // Refresh at the top, with a second-page item still selected.
+          final before = source.refreshes;
+          await tester.drag(list, const Offset(0, 480));
+          await tester.pumpAndSettle();
+          expect(source.refreshes, greaterThan(before));
+          expect(source.attempted, isEmpty);
+          await confirmSelection(2);
+          await waitFor(find.text(l10n.app.homeMovedToRecycle(count: 2)));
+          expect(source.attempted, [first.id, later.id]);
+        } else {
+          // Moving the first item refreshes the list before the user retries.
+          source.failOnce = later.id;
+          await confirmSelection(2);
+          await waitFor(
+            find.text(l10n.app.homeRecyclePartial(moved: 1, remaining: 1)),
+          );
+          expect(source.attempted, [first.id, later.id]);
+          expect(find.text(l10n.app.homeSelected(count: 1)), findsOneWidget);
+          await confirmSelection(1);
+          await waitFor(find.text(l10n.app.homeMovedToRecycle(count: 1)));
+          expect(source.attempted, [first.id, later.id, later.id]);
+        }
+        final trash = await tester.runAsync(source.getRecycleBinDiaries);
+        expect(trash!.map((d) => d.id), unorderedEquals([first.id, later.id]));
+        expect(find.byTooltip(l10n.common.delete), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   testWidgets('partial diary trash keeps the failed original selected', (
     tester,
