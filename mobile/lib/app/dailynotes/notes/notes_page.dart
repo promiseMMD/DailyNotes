@@ -1508,6 +1508,73 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     await _reviewLinkResults(target, snapshots, selected);
   }
 
+  Future<void> _inspectLinkConflict(String topicId, String noteId) {
+    final store = widget.store;
+    final t = context.l10n.dailynotes;
+    final nav = context.l10n.dailynotesNavigation;
+    // Re-read the original pair. A skipped write tells us nothing about
+    // whether the two records are currently linked.
+    final read = store.refresh();
+    return showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        key: const ValueKey('link-conflict-detail'),
+        scrollable: true,
+        title: Text(t.batchMoveDetails),
+        content: FutureBuilder<void>(
+          future: read,
+          builder: (_, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const LinearProgressIndicator();
+            }
+            if (snapshot.hasError || !store.isOpen) return Text(t.storeOpenFailed);
+            final paths = knowledgeTopicPaths({
+              for (final topic in store.topics) topic.id: topic,
+            });
+            final path = paths[topicId];
+            final code = topicDisplayCodes(paths)[topicId];
+            final note = store.unarchivedNotes
+                .where((item) => item.id == noteId)
+                .firstOrNull;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(nav.recycleRevisionConflict),
+                const SizedBox(height: 12),
+                Text(t.topicPath),
+                Text(path == null
+                    ? t.topicPathUnavailable
+                    : [path, if (code != null) '#$code'].join(' · ')),
+                const SizedBox(height: 12),
+                if (note == null)
+                  Text(t.linkNoteUnavailable)
+                else ...[
+                  Text(noteCardTitle(note, t.untitledNote)),
+                  if (note.folderId == null)
+                    Text(t.uncategorized)
+                  else if (store.folderPathSnapshot(note.folderId)?.path case final folder?)
+                    Text(folder),
+                  if (note.body.trim().isNotEmpty)
+                    Text(note.body, maxLines: 3, overflow: TextOverflow.ellipsis),
+                  if (path != null)
+                    Text(store.notesForTopic(topicId).any((n) => n.id == noteId)
+                        ? t.linked
+                        : nav.linkCurrentlyAbsent),
+                ],
+              ],
+            );
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(MaterialLocalizations.of(dialog).closeButtonLabel),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _reviewLinkResults(
     KnowledgeTopic target,
     Map<String, NoteLinkSnapshot> snapshots,
@@ -1607,6 +1674,13 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             )
           else
             ListTile(
+              key: conflicts.contains(id) ? ValueKey('link-conflict-$id') : null,
+              onTap: conflicts.contains(id)
+                  ? () => _inspectLinkConflict(topicId, id)
+                  : null,
+              trailing: conflicts.contains(id)
+                  ? const Icon(Icons.chevron_right)
+                  : null,
               dense: true,
               title: Text(titleFor(id)),
               subtitle: conflicts.contains(id)

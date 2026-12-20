@@ -1,4 +1,5 @@
 {
+  "linkCurrentlyAbsent": "当前未关联",
   "lanAddressTitle": "本次绑定的电脑访问地址",
   "lanAddressChanged": "工作台地址已更换，请停用旧地址。",
   "lanAddressManual": "请在同一可信私人 Wi-Fi 下，在电脑浏览器手动输入上方完整地址，按提示配对。",

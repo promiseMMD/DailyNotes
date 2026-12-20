@@ -2760,6 +2760,9 @@ class Translations$dailynotesNavigation$zh {
 
 	// Translations
 
+	/// zh: '当前未关联'
+	String get linkCurrentlyAbsent => '当前未关联';
+
 	/// zh: '本次绑定的电脑访问地址'
 	String get lanAddressTitle => '本次绑定的电脑访问地址';
 

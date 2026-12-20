@@ -1,4 +1,5 @@
 {
+  "linkCurrentlyAbsent": "Currently unlinked",
   "lanAddressTitle": "Computer access address for this session",
   "lanAddressChanged": "The workspace address has changed. Stop using the old address.",
   "lanAddressManual": "On the same trusted private Wi-Fi, enter the full address above manually in your computer’s browser and follow the pairing instructions.",

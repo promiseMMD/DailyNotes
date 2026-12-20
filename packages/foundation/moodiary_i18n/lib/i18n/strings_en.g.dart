@@ -983,6 +983,7 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	final TranslationsEn _root; // ignore: unused_field
 
 	// Translations
+	@override String get linkCurrentlyAbsent => 'Currently unlinked';
 	@override String get lanAddressTitle => 'Computer access address for this session';
 	@override String get lanAddressChanged => 'The workspace address has changed. Stop using the old address.';
 	@override String get lanAddressManual => 'On the same trusted private Wi-Fi, enter the full address above manually in your computer’s browser and follow the pairing instructions.';

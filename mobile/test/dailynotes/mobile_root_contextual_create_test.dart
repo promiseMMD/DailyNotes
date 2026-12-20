@@ -7447,6 +7447,19 @@ void main() {
     expect(check(1), findsNothing);
     expect(check(2), findsNothing);
     await tap(check(3));
+    final conflict = find.byKey(ValueKey('link-conflict-${notes[2].id}'));
+    expect(conflict, findsOneWidget);
+    await tap(conflict);
+    final detail = find.byKey(const ValueKey('link-conflict-detail'));
+    Finder inside(String text) =>
+        find.descendant(of: detail, matching: find.text(text));
+    expect(inside(topic.title), findsOneWidget);
+    expect(inside(notes[2].title), findsOneWidget);
+    expect(inside('当前未关联'), findsOneWidget);
+    expect(inside(notes[3].title), findsNothing);
+    await tap(inside(MaterialLocalizations.of(tester.element(detail)).closeButtonLabel));
+    expect(tester.widget<CheckboxListTile>(check(3)).value, isTrue);
+    await verify(before + 1, [0, 1]);
     await tap(retry);
     await tap(button(t.confirm));
     await verify(before + 2, [0, 1, 3]);
