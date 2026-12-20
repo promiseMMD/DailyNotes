@@ -3,6 +3,8 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 
+enum _HistoryType { all, weekly, interval }
+
 class TodoCompletionHistoryPage extends StatefulWidget {
   const TodoCompletionHistoryPage({super.key, required this.store});
 
@@ -16,7 +18,7 @@ class TodoCompletionHistoryPage extends StatefulWidget {
 class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
   final _search = TextEditingController();
   DateTime? _month;
-  bool _weekly = false;
+  var _type = _HistoryType.all;
   final _collapsed = <(DateTime, String)>{};
 
   void _filter(VoidCallback change) => setState(() {
@@ -80,9 +82,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
           final number = numbers.length + 1;
           numbers[id] = number;
           final closed = _collapsed.contains(key);
-          final label = LocaleSettings.currentLocale == AppLocale.zh
-              ? '固定每周'
-              : 'Weekly';
+          final label = context.l10n.dailynotes.todoHistoryWeekly;
           yield () => ListTile(
             key: ValueKey(key),
             title: Text('$label #$number · ${task.title} ($count)'),
@@ -145,6 +145,30 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                       : second!.compareTo(first);
                   return dateOrder == 0 ? a.id.compareTo(b.id) : dateOrder;
                 });
+          // A later edit can change recurrence. Match the current completion
+          // to its frozen type without adding undone or deleted rows.
+          final latest = <String, DailyTask>{};
+          for (final fact in snapshot.requireData) {
+            latest[fact.snapshot.id] = fact.snapshot;
+          }
+          bool isInterval(DailyTask task) {
+            final fact = latest[task.id];
+            final completedAt = task.completedAt;
+            return !task.isWeekly &&
+                completedAt != null &&
+                fact != null &&
+                fact.completed &&
+                fact.recurrence == TaskRecurrence.afterCompletion &&
+                fact.completedAt?.isAtSameMomentAs(completedAt) == true;
+          }
+
+          final filters = [
+            _HistoryType.all,
+            if (weekly.isNotEmpty || _type == _HistoryType.weekly)
+              _HistoryType.weekly,
+            if (tasks.any(isInterval) || _type == _HistoryType.interval)
+              _HistoryType.interval,
+          ];
           final months = tasks
               .map(_completionMonth)
               .whereType<DateTime>()
@@ -154,7 +178,8 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
           final query = _search.text.trim().toLowerCase();
           final groups = <DateTime?, List<DailyTask>>{};
           for (final task in tasks) {
-            if (_weekly && !task.isWeekly) continue;
+            if (_type == _HistoryType.weekly && !task.isWeekly) continue;
+            if (_type == _HistoryType.interval && !isInterval(task)) continue;
             final month = _completionMonth(task);
             if (selectedMonth != null && month != selectedMonth) continue;
             if (!task.title.toLowerCase().contains(query) &&
@@ -177,7 +202,10 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
               ..._monthRows(group.key, group.value),
             ],
           ];
-          if (tasks.isEmpty && !_weekly && selectedMonth == null && _search.text.isEmpty) {
+          if (tasks.isEmpty &&
+              _type == _HistoryType.all &&
+              selectedMonth == null &&
+              _search.text.isEmpty) {
             return Center(child: Text(t.todoHistoryEmpty));
           }
           return Column(
@@ -231,17 +259,19 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                   ],
                 ),
               ),
-              if (weekly.isNotEmpty || _weekly)
+              if (filters.length > 1)
                 Wrap(
                   spacing: 8,
                   children: [
-                    for (final onlyWeekly in [false, true])
+                    for (final type in filters)
                       ChoiceChip(
-                        label: Text(LocaleSettings.currentLocale == AppLocale.zh
-                            ? (onlyWeekly ? '固定每周' : '全部')
-                            : (onlyWeekly ? 'Weekly' : 'All')),
-                        selected: _weekly == onlyWeekly,
-                        onSelected: (_) => _filter(() => _weekly = onlyWeekly),
+                        label: Text(switch (type) {
+                          _HistoryType.all => t.todoHistoryAllTypes,
+                          _HistoryType.weekly => t.todoHistoryWeekly,
+                          _HistoryType.interval => t.todoHistoryInterval,
+                        }),
+                        selected: _type == type,
+                        onSelected: (_) => _filter(() => _type = type),
                       ),
                   ],
                 ),

@@ -580,6 +580,9 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get todoHistorySearch => 'Search completed tasks';
 	@override String get todoHistoryClearSearch => 'Clear search';
 	@override String get todoHistoryAllMonths => 'All months';
+	@override String get todoHistoryAllTypes => 'All';
+	@override String get todoHistoryWeekly => 'Weekly';
+	@override String get todoHistoryInterval => 'Repeat after completion';
 	@override String get todoHistoryNoMatches => 'No matching completed tasks';
 	@override String get diaryDateLayout => 'Display layout';
 	@override String get diaryOrderGroup => 'Sort order';

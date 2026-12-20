@@ -1569,6 +1569,15 @@ class Translations$dailynotes$zh {
 	/// zh: '全部月份'
 	String get todoHistoryAllMonths => '全部月份';
 
+	/// zh: '全部'
+	String get todoHistoryAllTypes => '全部';
+
+	/// zh: '固定每周'
+	String get todoHistoryWeekly => '固定每周';
+
+	/// zh: '完成后间隔重复'
+	String get todoHistoryInterval => '完成后间隔重复';
+
 	/// zh: '没有匹配的已完成任务'
 	String get todoHistoryNoMatches => '没有匹配的已完成任务';
 

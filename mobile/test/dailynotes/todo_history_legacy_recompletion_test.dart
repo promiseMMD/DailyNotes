@@ -104,6 +104,83 @@ void main() {
     expect(await changes(), before);
   });
 
+  testWidgets('DN-315 interval filter uses completed types with month and search', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var now = DateTime(2027, 1, 7, 12);
+    final store = DailyNotesStore(db, clock: () => now);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    Future<DailyTask> finish(String title, TaskRecurrence? type) async {
+      final task = await store.saveTask(title: title, recurrence: type);
+      await store.setTaskCompleted(task.id, true);
+      return task;
+    }
+
+    await finish('Review January', TaskRecurrence.afterCompletion);
+    now = DateTime(2027, 2, 7, 12);
+    final february = await finish('Review February', TaskRecurrence.afterCompletion);
+    await finish('Other', TaskRecurrence.afterCompletion);
+    await finish('Review ordinary', null);
+    final fixed = await finish('Review calendar', TaskRecurrence.fixedCalendar);
+    // Editing recurrence later does not change what was completed.
+    await store.saveTask(id: fixed.id, title: fixed.title,
+        recurrence: TaskRecurrence.afterCompletion, preserveExistingCompletion: true);
+    await store.saveTask(id: february.id, title: february.title,
+        recurrence: TaskRecurrence.fixedCalendar, preserveExistingCompletion: true);
+    Future<int> changes() async => (await db.customSelect(
+      'SELECT total_changes() AS n',
+    ).getSingle()).read<int>('n');
+    final before = await changes();
+    await tester.pumpWidget(TranslationProvider(
+      child: MaterialApp(
+        theme: buildMuiTheme(brightness: Brightness.light),
+        localizationsDelegates: const [
+          ...GlobalMaterialLocalizations.delegates,
+          GlobalMuiLocalizations.delegate,
+        ],
+        home: DailyNotesTodosPage(store: store),
+      ),
+    ));
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    await tap(find.byTooltip(t.todoHistory));
+    expect(find.text('Review February'), findsOneWidget);
+    final interval = find.widgetWithText(ChoiceChip, '完成后间隔重复');
+    expect(interval, findsOneWidget);
+    await tap(interval);
+    expect(find.text('Review January'), findsOneWidget);
+    expect(find.text('Review February'), findsOneWidget);
+    expect(find.text('Other'), findsOneWidget);
+    expect(find.text('Review calendar'), findsNothing);
+    expect(find.text('Review ordinary'), findsNothing);
+    final field = find.byType(TextField);
+    final feb = MaterialLocalizations.of(tester.element(field)).formatMonthYear(DateTime(2027, 2));
+    await tap(find.byTooltip(t.todoHistoryAllMonths));
+    await tap(find.widgetWithText(CheckedPopupMenuItem<DateTime>, feb));
+    await tester.enterText(field, 'review');
+    await tester.pumpAndSettle();
+    expect(find.text('Review February'), findsOneWidget);
+    expect(find.text('Review January'), findsNothing);
+    expect(find.text('Other'), findsNothing);
+    await tester.enterText(field, 'ordinary');
+    await tester.pumpAndSettle();
+    expect(find.text(t.todoHistoryNoMatches), findsOneWidget);
+    await tap(find.widgetWithText(ChoiceChip, '全部'));
+    expect(find.text('Review ordinary'), findsOneWidget);
+    expect(await changes(), before);
+  });
+
   testWidgets('DN-315 weekly history uses frozen occurrences and combines filters', (tester) async {
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     var now = DateTime(2027, 1, 25, 12);
