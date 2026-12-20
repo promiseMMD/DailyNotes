@@ -6212,6 +6212,39 @@ class Translations$sync$zh {
 	/// zh: '未完成'
 	String get logRunPartial => '未完成';
 
+	/// zh: '部分完成'
+	String get logBatchPartial => '部分完成';
+
+	/// zh: '结果待确认'
+	String get logBatchUnknown => '结果待确认';
+
+	/// zh: '已确认变更 {items} 项，媒体传输 {media} 个'
+	String logBatchChanged({required Object items, required Object media}) => '已确认变更 ${items} 项，媒体传输 ${media} 个';
+
+	/// zh: '记录失败 {items} 项，媒体失败 {media} 个'
+	String logBatchFailed({required Object items, required Object media}) => '记录失败 ${items} 项，媒体失败 ${media} 个';
+
+	/// zh: '{direction} · 日记 {diaries}，分类 {categories}，地点 {places}，媒体 {media}'
+	String logBatchDirection({required Object direction, required Object diaries, required Object categories, required Object places, required Object media}) => '${direction} · 日记 ${diaries}，分类 ${categories}，地点 ${places}，媒体 ${media}';
+
+	/// zh: '推送时跳过了 {count} 篇打开中的日记'
+	String logBatchSkipped({required Object count}) => '推送时跳过了 ${count} 篇打开中的日记';
+
+	/// zh: '日志未记录完整任务清单，未处理总数未知。'
+	String get logBatchPending => '日志未记录完整任务清单，未处理总数未知。';
+
+	/// zh: '查看失败事件'
+	String get logBatchIssues => '查看失败事件';
+
+	/// zh: '本机日志未收录全部失败明细。'
+	String get logBatchNoIssues => '本机日志未收录全部失败明细。';
+
+	/// zh: '查看冲突事件'
+	String get logBatchConflicts => '查看冲突事件';
+
+	/// zh: '全部日志事件'
+	String get logBatchEvents => '全部日志事件';
+
 	/// zh: '已是最新'
 	String get logRunUpToDate => '已是最新';
 

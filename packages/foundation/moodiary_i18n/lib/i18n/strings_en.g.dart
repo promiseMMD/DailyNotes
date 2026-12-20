@@ -2214,6 +2214,17 @@ class _Translations$sync$en extends Translations$sync$zh {
 	@override String get logRunStopped => 'Stopped';
 	@override String get logRunFailed => 'Failed';
 	@override String get logRunPartial => 'Incomplete';
+	@override String get logBatchPartial => 'Partial';
+	@override String get logBatchUnknown => 'Unconfirmed';
+	@override String logBatchChanged({required Object items, required Object media}) => 'Confirmed changes: ${items} · Media transferred: ${media}';
+	@override String logBatchFailed({required Object items, required Object media}) => 'Failed records: ${items} · Failed media: ${media}';
+	@override String logBatchDirection({required Object direction, required Object diaries, required Object categories, required Object places, required Object media}) => '${direction} · Diaries: ${diaries}, categories: ${categories}, places: ${places}, media: ${media}';
+	@override String logBatchSkipped({required Object count}) => 'Open diaries skipped on upload: ${count}';
+	@override String get logBatchPending => 'The log does not list all tasks. The total remaining is unknown.';
+	@override String get logBatchIssues => 'View failure events';
+	@override String get logBatchNoIssues => 'Some failure details are missing from the local log.';
+	@override String get logBatchConflicts => 'View conflict events';
+	@override String get logBatchEvents => 'All log events';
 	@override String get logRunUpToDate => 'Up to date';
 	@override String get directionSync => 'Sync';
 	@override String elapsedMillis({required Object ms}) => '${ms} ms';

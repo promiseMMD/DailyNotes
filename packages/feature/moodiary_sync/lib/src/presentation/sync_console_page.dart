@@ -953,10 +953,25 @@ class _RunLine extends StatelessWidget {
 
   void _showRunSheet(BuildContext context) {
     final l10n = context.l10n;
+    final summary =
+        run.outcome == .partial || (run.manualResult?.skippedOpen ?? 0) > 0
+        ? run.manualResult
+        : null;
+    final conflicts = run.manualKeyConflicts;
+    final events = [
+      for (final entry in foldSameKind(run.events))
+        switch (entry) {
+          final SyncEvent e => _EventRow(event: e),
+          final List<SyncEvent> group => _FoldTile(events: group),
+          _ => const SizedBox.shrink(),
+        },
+    ];
     MSheet.show<void>(
       context,
       builder: (ctx) => MSheetScaffold<void>(
-        title: _runHeadline(l10n, run),
+        title: summary != null || conflicts.isNotEmpty
+            ? 'WebDAV · ${_runHeadline(l10n, run)}'
+            : _runHeadline(l10n, run),
         subtitle: [
           TimeFormat.timeHms(run.at),
           if (!run.open) syncElapsedLabel(l10n, run.elapsed),
@@ -968,15 +983,104 @@ class _RunLine extends StatelessWidget {
           crossAxisAlignment: .stretch,
           mainAxisSize: .min,
           children: [
-            for (final entry in foldSameKind(run.events))
-              switch (entry) {
-                final SyncEvent e => _EventRow(event: e),
-                final List<SyncEvent> group => _FoldTile(events: group),
-                _ => const SizedBox.shrink(),
-              },
+            if (summary != null || conflicts.isNotEmpty) ...[
+              if (summary != null)
+                _BatchBreakdown(result: summary, events: run.events),
+              if (conflicts.isNotEmpty)
+                _issueList(ctx, l10n.sync.logBatchConflicts, conflicts),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text(l10n.sync.logBatchEvents),
+                children: events,
+              ),
+            ] else
+              ...events,
           ],
         ),
       ),
+    );
+  }
+}
+
+// Show only the event type, time and known reason in the result. The original
+// diagnostic payloads remain behind the existing log's explicit detail action.
+Widget _issueList(BuildContext context, String title, List<SyncEvent> issues) {
+  final t = context.l10n;
+  return ExpansionTile(
+    tilePadding: EdgeInsets.zero,
+    title: Text(title),
+    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final event in issues)
+        Padding(
+          padding: const .symmetric(vertical: 4),
+          child: Text(
+            [
+              TimeFormat.timeHms(event.at),
+              _kindLabel(t, event.kind),
+              ?_reasonLabel(t, event.reason),
+            ].join(' · '),
+          ),
+        ),
+    ],
+  );
+}
+
+class _BatchBreakdown extends StatelessWidget {
+  const _BatchBreakdown({required this.result, required this.events});
+  final ManualWebDavResult result;
+  final List<SyncEvent> events;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.l10n.sync;
+    final total =
+        (result.pull ?? SyncCounts.zero) + (result.push ?? SyncCounts.zero);
+    String breakdown(String direction, SyncCounts counts) =>
+        t.logBatchDirection(
+          direction: direction,
+          diaries: counts.diaries,
+          categories: counts.categories,
+          places: counts.places,
+          media: counts.mediaFiles,
+        );
+    final failures = events
+        .where((e) => e.level == .error && e.kind != .keyConflict)
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          t.logBatchChanged(
+            items: total.diaries + total.categories + total.places,
+            media: total.mediaFiles,
+          ),
+          style: context.theme.typography.titleSmall.onSurface,
+        ),
+        const SizedBox(height: 6),
+        if (result.pull case final pull?)
+          Text(breakdown(t.directionPull, pull)),
+        if (result.push case final push?)
+          Text(breakdown(t.directionPush, push)),
+        const SizedBox(height: 12),
+        Text(
+          t.logBatchFailed(
+            items: result.failedRecords,
+            media: result.failedMedia,
+          ),
+          style: context.theme.typography.titleSmall.error,
+        ),
+        if (result.skippedOpen case final count?)
+          Text(t.logBatchSkipped(count: count)),
+        Text(
+          t.logBatchPending,
+          style: context.theme.typography.bodySmall.onSurfaceVariant,
+        ),
+        if (failures.isNotEmpty)
+          _issueList(context, t.logBatchIssues, failures),
+        if (failures.length < result.failedRecords + result.failedMedia)
+          Text(t.logBatchNoIssues),
+      ],
     );
   }
 }
@@ -985,8 +1089,18 @@ class _RunLine extends StatelessWidget {
   final l10n = context.l10n;
   final scheme = context.theme.colors;
   return switch (run.outcome) {
-    null => (l10n.sync.statusRunning, scheme.primary),
+    null =>
+      run.open
+          ? (l10n.sync.statusRunning, scheme.primary)
+          : (l10n.sync.logBatchUnknown, scheme.tertiary),
     .failed => (l10n.sync.logRunFailed, scheme.error),
+    .partial
+        when run.isManualWebDav &&
+            run.pushedCount + run.pulledCount + run.mediaCount > 0 =>
+      (
+        '${l10n.sync.logBatchPartial} · ${l10n.sync.logRunFailed} ${run.failedCount}',
+        scheme.tertiary,
+      ),
     .partial => (
       '${l10n.sync.logRunPartial} · ${run.failedCount}',
       scheme.tertiary,

@@ -153,6 +153,128 @@ void main() {
     expect(partial.failedCount, 2);
   });
 
+  group('DN-139 manual WebDAV receipts', () {
+    const manual = {'backendId': 'webdav', 'trigger': 'manual'};
+    const pull = {...manual, 'direction': 'pull'};
+    const push = {...manual, 'direction': 'push'};
+    const counts = {
+      'diaryCount': 2,
+      'categoryCount': 1,
+      'placeCount': 0,
+      'mediaCount': 1,
+      'failed': 0,
+      'cancelled': false,
+    };
+    SyncLogRun run(List<SyncEvent> phases) =>
+        groupSyncRuns([ev(0, .lockAcquire), ...phases, ev(9, .lockRelease)])
+                .single
+            as SyncLogRun;
+
+    test('combine both directions once and keep skipped uploads separate', () {
+      final batch = run([
+        ev(1, .syncStart, payload: pull),
+        ev(2, .syncEnd, payload: {...pull, ...counts, 'mediaFailed': 0}),
+        ev(3, .syncStart, payload: push),
+        ev(
+          4,
+          .syncEnd,
+          payload: {
+            ...push,
+            ...counts,
+            'placeCount': 1,
+            'failed': 2,
+            'skippedOpen': 3,
+          },
+        ),
+      ]);
+      expect(batch.outcome, SyncOutcomeKind.partial);
+      expect(
+        batch.hasProblem,
+        isTrue,
+        reason: 'the detailed events may be unavailable',
+      );
+      expect(batch.pulledCount, 3);
+      expect(batch.pushedCount, 4);
+      expect(batch.mediaCount, 2);
+      expect(batch.failedCount, 2);
+      expect(batch.manualResult!.push!.places, 1);
+      expect(batch.manualResult!.skippedOpen, 3);
+      expect(batch.manualResult!.failedRecords, 2);
+      expect(batch.manualResult!.failedMedia, 0);
+    });
+
+    test('incomplete or mismatched receipts cannot become success', () {
+      for (final data in <Map<String, Object?>>[
+        {...pull, ...counts},
+        {...pull, ...counts, 'mediaFailed': -1},
+        {...pull, ...counts, 'mediaFailed': 0, 'failed': '0'},
+        {...pull, ...counts, 'mediaFailed': 0, 'backendId': 's3'},
+        {...pull, ...counts, 'mediaFailed': 0, 'trigger': 'network'},
+        {...push, ...counts, 'skippedOpen': 0},
+      ]) {
+        final batch = run([
+          ev(1, .syncStart, payload: pull),
+          ev(2, .syncEnd, payload: data),
+        ]);
+        expect(batch.outcome, isNull);
+        expect(batch.manualResult, isNull);
+        expect(batch.hasProblem, isTrue);
+      }
+      final mixed = run([
+        ev(1, .syncStart, payload: pull),
+        ev(2, .syncEnd, payload: {...pull, ...counts, 'mediaFailed': 1}),
+        ev(3, .syncStart, payload: push),
+        ev(4, .syncEnd, payload: {...push, ...counts, 'skippedOpen': 0}),
+      ]);
+      expect(
+        mixed.outcome,
+        isNull,
+        reason: 'a failed pull cannot be followed by a push',
+      );
+    });
+
+    test(
+      'empty remote requires its explicit event and stopped stays stopped',
+      () {
+        final empty = ev(
+          3,
+          .syncEnd,
+          payload: {...pull, 'diaryCount': 0, 'categoryCount': 0, 'failed': 0},
+        );
+        final start = ev(1, .syncStart, payload: pull);
+        expect(run([start, empty]).outcome, isNull);
+        expect(
+          run([start, ev(2, .manifestRead, reason: .remoteMissing), empty])
+              .outcome,
+          SyncOutcomeKind.upToDate,
+        );
+        expect(
+          run([
+            start,
+            ev(
+              2,
+              .syncEnd,
+              reason: .stopped,
+              payload: {
+                ...pull,
+                ...counts,
+                'cancelled': true,
+                'mediaFailed': 1,
+              },
+            ),
+          ]).outcome,
+          SyncOutcomeKind.stopped,
+        );
+        final skipped = run([
+          ev(1, .syncStart, payload: push),
+          ev(2, .syncEnd, payload: {...push, ...counts, 'skippedOpen': 2}),
+        ]);
+        expect(skipped.outcome, isNull);
+        expect(skipped.manualResult!.skippedOpen, 2);
+      },
+    );
+  });
+
   test('foldSameKind：连续同 kind ≥2 折组，单条保持原样', () {
     final folded = foldSameKind([
       ev(0, .diarySkip),
