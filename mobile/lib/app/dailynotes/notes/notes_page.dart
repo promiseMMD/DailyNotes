@@ -91,15 +91,17 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     if (current != null) _openNote(current);
   }
 
-  Future<void> _openNote([DailyNote? note]) => Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (_) => RichNoteEditorPage(
-        store: widget.store,
-        note: note,
-        folderId: _folderId,
-      ),
-    ),
-  );
+  Future<void> _openNote([DailyNote? note]) =>
+      Navigator.of(context).push<void>(_noteRoute(note));
+
+  MaterialPageRoute<void> _noteRoute(DailyNote? note) =>
+      MaterialPageRoute<void>(
+        builder: (_) => RichNoteEditorPage(
+          store: widget.store,
+          note: note,
+          folderId: _folderId,
+        ),
+      );
 
   void _error() {
     if (!mounted) return;
@@ -990,6 +992,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     Iterable<DailyNote> candidates,
     String Function(DailyNote) titleOf, {
     Set<String> linked = const {},
+    bool showDetails = false,
   }) {
     final labels = context.l10n.dailynotes;
     final titleCounts = <String, int>{};
@@ -1006,7 +1009,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     };
     String? description(DailyNote note) {
       final isLinked = linked.contains(note.id);
-      if (titleCounts[titleOf(note)] == 1) {
+      if (!showDetails && titleCounts[titleOf(note)] == 1) {
         return isLinked ? labels.linked : null;
       }
       final path = note.folderId == null
@@ -1020,7 +1023,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       if (detail == null) return null;
       final pathLabel = Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis);
       final key = (note.folderId, titleOf(note));
-      if (!collisions.contains(key)) return pathLabel;
+      if (!showDetails && !collisions.contains(key)) return pathLabel;
       final body = note.body.trim();
       if (body.isEmpty) return pathLabel;
       return Column(
@@ -1472,93 +1475,169 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     }
   }
 
+  Future<List<DailyNote>?> _chooseLinkedNotes(KnowledgeTopic topic) {
+    final store = widget.store;
+    final t = context.l10n.dailynotes;
+    final selectedIds = <String>{};
+    var reading = false;
+    var readFailed = false;
+    var linkUnavailable = false;
+    late List<DailyNote> notes;
+    late Map<String, Widget?> subtitles;
+
+    void loadRows() {
+      notes = store.unarchivedNotesForTopic(topic.id);
+      selectedIds.retainAll(notes.map((note) => note.id));
+      subtitles = _linkSubtitles(
+        notes,
+        (n) => _cardTitle(n, t.untitledNote),
+        showDetails: true,
+      );
+    }
+
+    loadRows();
+    return showDialog<List<DailyNote>>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (dialog, update) {
+          Future<void> inspect(String id) async {
+            if (reading) return;
+            update(() {
+              reading = true;
+              readFailed = false;
+              linkUnavailable = false;
+            });
+            try {
+              // A second view may have removed the link since the picker opened.
+              await store.refresh();
+              if (!mounted ||
+                  !dialog.mounted ||
+                  ModalRoute.of(dialog)?.isCurrent != true) {
+                return;
+              }
+              loadRows();
+              final original = notes.where((n) => n.id == id).firstOrNull;
+              if (original == null || currentTopicId != topic.id) {
+                linkUnavailable = true;
+                return;
+              }
+              await Navigator.of(dialog).push<void>(_noteRoute(original));
+              if (!mounted || !dialog.mounted) return;
+              await store.refresh();
+            } catch (_) {
+              readFailed = true;
+            } finally {
+              if (mounted && dialog.mounted) {
+                update(() {
+                  loadRows();
+                  reading = false;
+                });
+              }
+            }
+          }
+
+          return AlertDialog(
+            key: const Key('topic-links-select'),
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 24,
+            ),
+            scrollable: true,
+            title: Text(t.linkedNotes),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  topic.title,
+                  style: dialog.theme.typography.titleSmall.primary,
+                ),
+                if (readFailed) Text(t.topicUnlinkReadFailed),
+                if (linkUnavailable) Text(t.topicUnlinkLinkUnavailable),
+                if (notes.isEmpty) Text(t.noLinkedNotes),
+                for (final note in notes)
+                  Row(
+                    key: ValueKey(note.id),
+                    children: [
+                      Expanded(
+                        child: CheckboxListTile(
+                          key: ValueKey('topic-links-item-${note.id}'),
+                          contentPadding: EdgeInsets.zero,
+                          value: selectedIds.contains(note.id),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: Text(_cardTitle(note, t.untitledNote)),
+                          subtitle: subtitles[note.id],
+                          onChanged: reading
+                              ? null
+                              : (checked) => update(() {
+                                  linkUnavailable = false;
+                                  if (checked == true) {
+                                    selectedIds.add(note.id);
+                                  } else {
+                                    selectedIds.remove(note.id);
+                                  }
+                                }),
+                        ),
+                      ),
+                      IconButton(
+                        key: ValueKey('topic-links-open-${note.id}'),
+                        tooltip: dialog.l10n.editor.toolbar.open,
+                        icon: const Icon(LucideIcons.bookOpen, size: 20),
+                        onPressed: reading ? null : () => inspect(note.id),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                key: const Key('topic-unlink-pending'),
+                onPressed: reading
+                    ? null
+                    : () => _showPendingLinks(dialog, topic.id, unlink: true),
+                child: Text(
+                  LocaleSettings.currentLocale == AppLocale.en
+                      ? 'Pending unlinks'
+                      : '待处理解除关联',
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(dialog).pop(),
+                child: Text(t.cancel),
+              ),
+              TextButton(
+                onPressed: reading || selectedIds.isEmpty || readFailed
+                    ? null
+                    : () => Navigator.of(dialog).pop([
+                        for (final note in notes)
+                          if (selectedIds.contains(note.id)) note,
+                      ]),
+                child: Text(t.unlink),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _manageTopicLinks() async {
     final topicId = currentTopicId;
     if (topicId == null || !mounted) return;
-
+    final topic = widget.store.topics.where((t) => t.id == topicId).firstOrNull;
+    if (topic == null) return;
     final l10n = context.l10n.dailynotes;
-
-    String displayTitle(String? rawTitle) {
-      final trimmed = rawTitle?.trim() ?? '';
-      return trimmed.isEmpty ? l10n.untitledNote : trimmed;
+    final picked = await _chooseLinkedNotes(topic);
+    if (!mounted || currentTopicId != topicId || picked == null || picked.isEmpty) {
+      return;
     }
-
-    final seenIds = <String>{};
-    final snapshot = <MapEntry<String, String>>[];
-    final candidates = widget.store.unarchivedNotesForTopic(topicId);
-    final subtitles = _linkSubtitles(candidates, (note) => displayTitle(note.title));
-    for (final note in candidates) {
-      final id = note.id;
-      if (seenIds.add(id)) {
-        snapshot.add(MapEntry(id, displayTitle(note.title)));
-      }
-    }
-
-    final selectedIds = <String>{};
-    final pickedIds = await showDialog<Set<String>>(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (dialogContext, setDialogState) {
-            return AlertDialog(
-              key: const Key('topic-links-select'),
-              scrollable: true,
-              title: Text(l10n.linkedNotes),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final item in snapshot)
-                    CheckboxListTile(
-                      key: ValueKey<String>('topic-links-item-${item.key}'),
-                      value: selectedIds.contains(item.key),
-                      controlAffinity: ListTileControlAffinity.leading,
-                      title: Text(item.value),
-                      subtitle: subtitles[item.key],
-                      onChanged: (checked) {
-                        setDialogState(() {
-                          if (checked ?? false) {
-                            selectedIds.add(item.key);
-                          } else {
-                            selectedIds.remove(item.key);
-                          }
-                        });
-                      },
-                    ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  key: const Key('topic-unlink-pending'),
-                  onPressed: () => _showPendingLinks(dialogContext, topicId, unlink: true),
-                  child: Text(LocaleSettings.currentLocale == AppLocale.en
-                      ? 'Pending unlinks' : '待处理解除关联'),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: Text(l10n.cancel),
-                ),
-                TextButton(
-                  onPressed: selectedIds.isEmpty
-                      ? null
-                      : () =>
-                            Navigator.of(dialogContext)
-                                .pop(Set<String>.from(selectedIds)),
-                  child: Text(l10n.unlink),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    if (pickedIds == null || pickedIds.isEmpty) return;
-    if (!mounted || currentTopicId != topicId) return;
-
-    final selectedItems = snapshot
-        .where((item) => pickedIds.contains(item.key))
-        .toList(growable: false);
-    if (selectedItems.isEmpty) return;
+    String titleOf(DailyNote n) => _cardTitle(n, l10n.untitledNote);
+    final subtitles = _linkSubtitles(picked, titleOf, showDetails: true);
+    // Determine collisions across both outcomes before splitting the result.
+    final resultSubtitles = _linkSubtitles(picked, titleOf);
+    final selectedItems = [
+      for (final note in picked) MapEntry(note.id, titleOf(note)),
+    ];
 
     Future<bool?> confirmLinks(
       List<MapEntry<String, String>> items,
@@ -1573,6 +1652,10 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text(
+                topic.title,
+                style: dialogContext.theme.typography.titleSmall.primary,
+              ),
               Text('${l10n.linkedNotes}: ${items.length}'),
               const SizedBox(height: 8),
               for (final item in items)
@@ -1759,7 +1842,13 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
               for (final item in shownSuccess)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text(item.value),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(item.value),
+                      ?resultSubtitles[item.key],
+                    ],
+                  ),
                 ),
               const SizedBox(height: 12),
               Text(
@@ -1783,6 +1872,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(entry.item.value),
+                            ?resultSubtitles[entry.item.key],
                             SelectableText(entry.reason),
                           ],
                         ),
@@ -1923,11 +2013,28 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
   Future<void> _unlink(DailyNote note) async {
     final topicId = currentTopicId;
     if (topicId == null) return;
+    final topic = widget.store.topics.where((t) => t.id == topicId).firstOrNull;
+    if (topic == null) return;
+    final t = context.l10n.dailynotes;
+    String titleOf(DailyNote n) => _cardTitle(n, t.untitledNote);
+    final details = _linkSubtitles([note], titleOf, showDetails: true);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(context.l10n.dailynotes.unlink),
-        content: Text(context.l10n.dailynotes.unlinkConfirm),
+        scrollable: true,
+        title: Text(t.unlink),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(topic.title, style: c.theme.typography.titleSmall.primary),
+            const SizedBox(height: 8),
+            Text(titleOf(note)),
+            ?details[note.id],
+            const SizedBox(height: 12),
+            Text(t.unlinkConfirm),
+          ],
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
@@ -1940,7 +2047,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         ],
       ),
     );
-    if (confirmed == true) {
+    if (confirmed == true && mounted && currentTopicId == topicId) {
       try {
         await widget.store.unlinkNote(note.id, topicId);
       } catch (_) {

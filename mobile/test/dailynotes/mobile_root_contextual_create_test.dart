@@ -3184,6 +3184,273 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets(
+    'DN-090 inspect and edit originals without losing the unlink selection',
+    (tester) async {
+      final reader = DailyNotesStore(database);
+      addTearDown(reader.dispose);
+      await reader.open();
+      final topic = await reader.createTopic('周末出行');
+      final other = await reader.createTopic('年度计划');
+      final folder = await reader.createFolder('车票');
+      Future<DailyNote> linked(String body) async {
+        final note = await reader.saveNote(
+          title: '出行备忘',
+          body: body,
+          folderId: folder.id,
+          tags: ['同行'],
+        );
+        await reader.linkNoteToTopics(note.id, [topic.id, other.id]);
+        return note;
+      }
+
+      final first = await linked('东门出发');
+      final second = await linked('南门出发');
+      final kept = await linked('西门出发');
+      final start = reader.pendingOperationCount;
+      await mount(tester);
+      final t = l10n.dailynotes;
+      final manage = find.byKey(const Key('topic-links-manage'));
+      final picker = find.byKey(const Key('topic-links-select'));
+      final confirmation = find.byKey(const Key('topic-links-confirm'));
+      final result = find.byKey(const Key('topic-links-result'));
+      final editor = find.byType(RichNoteEditorPage);
+      Finder inside(Finder parent, Finder target) =>
+          find.descendant(of: parent, matching: target);
+      Finder choice(DailyNote n) =>
+          find.byKey(ValueKey('topic-links-item-${n.id}'));
+      bool checked(DailyNote n) =>
+          tester.widget<CheckboxListTile>(choice(n)).value!;
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tapTab(tester, t.notesTitle, 2);
+      await tap(find.widgetWithText(Tab, t.knowledgeBase));
+      await tap(find.widgetWithText(ListTile, topic.title));
+      await tap(manage);
+      await tap(find.widgetWithText(CheckboxListTile, first.body));
+      expect(checked(first), isTrue);
+      expect(
+        inside(picker, find.byTooltip(l10n.editor.toolbar.open)),
+        findsNWidgets(3),
+      );
+      await tap(find.byKey(ValueKey('topic-links-open-${second.id}')));
+      expect(tester.widget<RichNoteEditorPage>(editor).note!.id, second.id);
+      expect(
+        tester
+            .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+            .editorState
+            .editable,
+        isFalse,
+      );
+      await reader.refresh();
+      expect(reader.pendingOperationCount, start);
+      await tap(find.byTooltip(t.unlockEditing));
+      const renamed = '南门集合备忘';
+      await tester.enterText(
+        inside(
+          find.byKey(const ValueKey('note-document-header')),
+          find.byType(TextField),
+        ),
+        renamed,
+      );
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(t.savedLocally), findsOneWidget);
+      await tap(find.byIcon(LucideIcons.arrowLeft));
+      expect(inside(picker, find.text(topic.title)), findsOneWidget);
+      expect(inside(choice(second), find.text(renamed)), findsOneWidget);
+      expect(checked(first), isTrue);
+      expect(checked(second), isFalse);
+      expect(checked(kept), isFalse);
+      await tap(choice(second));
+      await reader.refresh();
+      final before = {for (final n in reader.notes) n.id: n.toJson()};
+      expect(reader.pendingOperationCount, start + 1);
+      await tap(inside(picker, find.widgetWithText(TextButton, t.unlink)));
+      expect(inside(confirmation, find.text(topic.title)), findsOneWidget);
+      expect(inside(confirmation, find.text(renamed)), findsOneWidget);
+      expect(inside(confirmation, find.text(first.body)), findsOneWidget);
+      expect(inside(confirmation, find.text(kept.body)), findsNothing);
+      await reader.refresh();
+      expect(reader.notesForTopic(topic.id), hasLength(3));
+      await tap(
+        inside(confirmation, find.widgetWithText(TextButton, t.confirm)),
+      );
+      expect(inside(result, find.text('${t.unlink}: 2')), findsOneWidget);
+      await tap(inside(result, find.byType(TextButton)));
+      expect(find.byType(DailyNoteCard), findsOneWidget);
+      expect(
+        tester.widget<DailyNoteCard>(find.byType(DailyNoteCard)).note.id,
+        kept.id,
+      );
+      await tap(find.byType(BackButton));
+      await tap(find.widgetWithText(ListTile, other.title));
+      await tap(find.widgetWithText(DailyNoteCard, renamed));
+      final reopened = tester.widget<RichNoteEditorPage>(editor).note!;
+      expect(
+        (reopened.id, reopened.body, reopened.folderId),
+        (second.id, second.body, folder.id),
+      );
+      expect(reopened.tags, second.tags);
+      await reader.refresh();
+      expect(reader.notesForTopic(topic.id).single.id, kept.id);
+      expect(
+        reader.notesForTopic(other.id).map((n) => n.id).toSet(),
+        before.keys.toSet(),
+      );
+      expect({for (final n in reader.notes) n.id: n.toJson()}, before);
+      expect(reader.pendingOperationCount, start + 3);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'DN-087 show both ends of the reference and leave them intact on cancel',
+    (tester) async {
+      final reader = DailyNotesStore(database);
+      addTearDown(reader.dispose);
+      await reader.open();
+      final topic = await reader.createTopic('研发小组');
+      final folder = await reader.createFolder('现场');
+      final note = await reader.saveNote(
+        title: '会议纪要',
+        body: '安排演示',
+        folderId: folder.id,
+      );
+      await reader.linkNote(note.id, topic.id);
+      final start = reader.pendingOperationCount;
+      await mount(tester);
+      final t = l10n.dailynotes;
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tapTab(tester, t.notesTitle, 2);
+      await tap(find.widgetWithText(Tab, t.knowledgeBase));
+      await tap(find.widgetWithText(ListTile, topic.title));
+      await tap(find.byTooltip(t.unlink));
+      final confirm = find.byType(AlertDialog);
+      for (final label in [
+        topic.title,
+        note.title,
+        folder.name,
+        note.body,
+        t.unlinkConfirm,
+      ]) {
+        expect(
+          find.descendant(of: confirm, matching: find.text(label)),
+          findsOneWidget,
+          reason: label,
+        );
+      }
+      await tap(find.widgetWithText(TextButton, t.cancel));
+      await reader.refresh();
+      expect(reader.pendingOperationCount, start);
+      expect(reader.notesForTopic(topic.id).single.id, note.id);
+      await tap(find.byTooltip(t.unlink));
+      await tap(find.widgetWithText(TextButton, t.confirm));
+      expect(find.text(t.noLinkedNotes), findsOneWidget);
+      await reader.refresh();
+      expect(reader.notesForTopic(topic.id), isEmpty);
+      expect(reader.notes.single.toJson(), note.toJson());
+      expect(reader.pendingOperationCount, start + 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'DN-096 stale entries and partial failures never retarget a namesake',
+    (tester) async {
+      final writer = DailyNotesStore(database);
+      addTearDown(writer.dispose);
+      await writer.open();
+      final topic = await writer.createTopic('备选方案');
+      Future<DailyNote> link(String body) async {
+        final note = await writer.saveNote(title: '计划', body: body);
+        await writer.linkNote(note.id, topic.id);
+        return note;
+      }
+
+      final stale = await link('徒步');
+      final ok = await link('骑行');
+      final failed = await link('乘车');
+      final pending = writer.pendingOperationCount;
+      final t = l10n.dailynotes;
+      await mount(tester);
+
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Finder inside(Finder parent, String text) =>
+          find.descendant(of: parent, matching: find.text(text));
+      await tapTab(tester, t.notesTitle, 2);
+      await tap(find.widgetWithText(Tab, t.knowledgeBase));
+      await tap(find.widgetWithText(ListTile, topic.title));
+      await tap(find.byKey(const Key('topic-links-manage')));
+      await tap(find.widgetWithText(CheckboxListTile, stale.body));
+      await writer.unlinkNote(stale.id, topic.id);
+      await tap(find.byKey(ValueKey('topic-links-open-${stale.id}')));
+      expect(find.byType(RichNoteEditorPage), findsNothing);
+      expect(find.text(t.topicUnlinkLinkUnavailable), findsOneWidget);
+      expect(find.widgetWithText(CheckboxListTile, stale.body), findsNothing);
+      final unlink = find.widgetWithText(TextButton, t.unlink);
+      expect(tester.widget<TextButton>(unlink).onPressed, isNull);
+      await tap(find.widgetWithText(CheckboxListTile, ok.body));
+      await tap(find.widgetWithText(CheckboxListTile, failed.body));
+      await tap(unlink);
+      // Reject only one relation in the synthetic SQLite database.
+      await database.customStatement(
+        'CREATE TEMP TRIGGER reject_one_link BEFORE UPDATE ON dn_links '
+        'WHEN OLD.note_id IN (SELECT id FROM dn_records '
+        "WHERE payload LIKE '%乘车%') BEGIN SELECT RAISE(ABORT, 'synthetic'); END",
+      );
+      await tap(find.widgetWithText(TextButton, t.confirm));
+      await database.customStatement('DROP TRIGGER reject_one_link');
+      await writer.refresh();
+      expect(writer.notesForTopic(topic.id).single.id, failed.id);
+      expect(writer.pendingOperationCount, pending + 2);
+
+      final result = find.byKey(const Key('topic-links-result'));
+      expect(inside(result, ok.body), findsOneWidget);
+      expect(inside(result, failed.body), findsNothing);
+      await tap(inside(result, t.topicUnlinkFailureDetails));
+      final details = find.byKey(const Key('topic-links-failure-details'));
+      expect(inside(details, failed.body), findsOneWidget);
+      expect(inside(details, ok.body), findsNothing);
+      await tap(find.byKey(const Key('topic-links-retry')));
+      expect(
+        find.widgetWithText(CheckboxListTile, failed.body),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(CheckboxListTile, ok.body), findsNothing);
+      await tap(find.widgetWithText(TextButton, t.confirm));
+      expect(inside(result, '${t.unlink}: 2'), findsOneWidget);
+      await writer.refresh();
+      expect(writer.notesForTopic(topic.id), isEmpty);
+      expect(writer.pendingOperationCount, pending + 3);
+      expect(
+        {for (final n in writer.notes) n.id: n.toJson()},
+        {
+          for (final n in [stale, ok, failed]) n.id: n.toJson(),
+        },
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('unlink management identifies the same-folder note before confirmation', (
     tester,
   ) async {
