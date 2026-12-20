@@ -90,7 +90,117 @@ class _PairRequest extends Fake implements HttpRequest {
   final response = _PairResponse();
 }
 
+// Synthetic binding outcomes only. No sockets, network interfaces or plugins.
+class _BindingService extends Fake implements ModLanServer {
+  @override
+  final ValueNotifier<ModLanPhase> phase = ValueNotifier(ModLanPhase.running);
+  @override
+  final connections = ValueNotifier(0);
+  @override
+  final tagChanges = ValueNotifier(0);
+  @override
+  final pendingPair = ValueNotifier<ModLanPairingRequest?>(null);
+  @override
+  ({bool enabled, ValueChanged<bool> change})? get noteTagControl => null;
+  @override
+  String? address = 'http://192.168.1.12:11220';
+  String? nextAddress;
+  int starts = 0;
+  int stops = 0;
+
+  @override
+  Future<void> stop() async {
+    stops++;
+    phase.value = ModLanPhase.stopping;
+    address = null;
+    phase.value = ModLanPhase.stopped;
+  }
+
+  @override
+  Future<String> start() async {
+    starts++;
+    phase.value = ModLanPhase.starting;
+    address = nextAddress;
+    if (address == null) {
+      phase.value = ModLanPhase.startFailed;
+      throw StateError('synthetic bind failure');
+    }
+    phase.value = ModLanPhase.running;
+    return address!;
+  }
+}
+
 void main() {
+  testWidgets(
+    'DN-189: manual rebind shows only the confirmed address and guides reconnection',
+    (tester) async {
+      final service = _BindingService();
+      final original = service.address!;
+      const replacement = 'http://192.168.2.15:11220';
+      tester.view.physicalSize = const Size(340, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildMuiTheme(brightness: .light),
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              GlobalMuiLocalizations.delegate,
+            ],
+            builder: (_, child) => MaterialUiCompatibilityBridge(child: child!),
+            home: Scaffold(
+              body: ModLanShortcut(page: ModLanWebPage.forTesting(service)),
+            ),
+          ),
+        ),
+      );
+      final labels = l10n.dailynotesNavigation;
+      await tester.tap(find.text('局域网 Web 工作台'));
+      await tester.pumpAndSettle();
+      Future<void> toggle() async {
+        await tester.tap(find.byType(SwitchListTile).first);
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text(original), findsOneWidget);
+      expect(find.text(labels.lanAddressChanged), findsNothing);
+      await toggle();
+      expect(find.text(original), findsNothing);
+      expect(service.starts, 0);
+      await toggle();
+      expect(find.text(labels.lanStartFailed), findsOneWidget);
+      expect(find.text(labels.lanAddressMissing), findsOneWidget);
+      expect(find.text(original), findsNothing);
+      expect(service.starts, 1);
+      service.nextAddress = replacement;
+      await toggle();
+      expect(find.text(replacement), findsOneWidget);
+      expect(find.text(original), findsNothing);
+      expect(find.text(labels.lanAddressChanged), findsOneWidget);
+      expect(find.text(labels.lanAddressManual), findsOneWidget);
+      expect(find.text(labels.lanAddressRestart), findsOneWidget);
+      service.connections.value++;
+      await tester.pump();
+      expect(find.text(labels.lanAddressChanged), findsOneWidget);
+      await toggle();
+      expect(find.text(labels.lanAddressMissing), findsOneWidget);
+      expect(find.text(replacement), findsNothing);
+      await toggle();
+      expect(find.text(replacement), findsOneWidget);
+      expect(find.text(labels.lanAddressChanged), findsNothing);
+      service.address = null;
+      service.connections.value = 0;
+      await tester.pumpAndSettle();
+      expect(find.text(labels.lanAddressUnbound), findsOneWidget);
+      expect(find.text(replacement), findsNothing);
+      expect(find.text(labels.lanAddressManual), findsNothing);
+      expect(service.starts, 3);
+      expect(service.stops, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets(
     'DN-191: review the phone request time and approve only the current request',
     (tester) async {

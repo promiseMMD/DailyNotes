@@ -57,7 +57,7 @@ class ModLanWebPage extends StatelessWidget {
             '当前为 W4 安全测试版：电脑经手机配对后可新建和编辑简单文本日记。'
             '原有含图片、复杂富文本及月度聚合日记仍然只读，避免不完整编辑器破坏内容。'))),
           const SizedBox(height: 8),
-          Card(child: Column(children: [
+          Card(key: ObjectKey(service), child: Column(children: [
             SwitchListTile(
               title: const Text('开启局域网 Web 服务'),
               subtitle: Semantics(liveRegion: true, child: Text(status)),
@@ -70,10 +70,12 @@ class ModLanWebPage extends StatelessWidget {
                 icon: const Icon(Icons.stop_circle_outlined),
                 label: Text(retry ? text.lanRetryStop : text.lanStop),
               ),
+            _AddressGuide(
+              key: ObjectKey(service),
+              phase: phase,
+              address: running ? service.address : null,
+            ),
             if (running) ...[
-              ListTile(title: const Text('在电脑浏览器输入'),
-                subtitle: SelectableText(service.address ?? ''),
-                trailing: const Icon(Icons.monitor)),
               SwitchListTile(
                 title: const Text('允许这台电脑给笔记加标签'),
                 subtitle: const Text('仅本次配对，可查看未归档笔记标题和文件夹路径，不能读取正文。HTTP 未加密，仅限可信局域网。'),
@@ -94,6 +96,66 @@ class ModLanWebPage extends StatelessWidget {
       },
     ),
   );
+}
+
+// Compare successful bindings only within this page. A connection count
+// change is not evidence of a Wi-Fi change, and a failed start has no URL.
+class _AddressGuide extends StatefulWidget {
+  const _AddressGuide({
+    required super.key,
+    required this.phase,
+    required this.address,
+  });
+
+  final ModLanPhase phase;
+  final String? address;
+
+  @override
+  State<_AddressGuide> createState() => _AddressGuideState();
+}
+
+class _AddressGuideState extends State<_AddressGuide> {
+  String? _previousBinding;
+
+  @override
+  void didUpdateWidget(_AddressGuide oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.address != null && widget.address != oldWidget.address) {
+      _previousBinding = oldWidget.address;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = context.l10n.dailynotesNavigation;
+    final address = widget.address;
+    if (address == null) {
+      final message = switch (widget.phase) {
+        ModLanPhase.idle ||
+        ModLanPhase.stopped ||
+        ModLanPhase.startFailed => text.lanAddressMissing,
+        ModLanPhase.running => text.lanAddressUnbound,
+        _ => null,
+      };
+      return message == null
+          ? const SizedBox.shrink()
+          : ListTile(title: Semantics(liveRegion: true, child: Text(message)));
+    }
+    return ListTile(
+      title: Text(text.lanAddressTitle),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_previousBinding != null && _previousBinding != address)
+            Semantics(liveRegion: true, child: Text(text.lanAddressChanged)),
+          SelectableText(address, key: ValueKey(address)),
+          Text(text.lanAddressManual),
+          const SizedBox(height: 8),
+          Text(text.lanAddressRestart),
+        ],
+      ),
+    );
+  }
 }
 
 /// Show a pending request at the existing entry point, without exposing its

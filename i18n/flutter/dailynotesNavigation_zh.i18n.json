@@ -1,4 +1,10 @@
 {
+  "lanAddressTitle": "本次绑定的电脑访问地址",
+  "lanAddressChanged": "工作台地址已更换，请停用旧地址。",
+  "lanAddressManual": "请在同一可信私人 Wi-Fi 下，在电脑浏览器手动输入上方完整地址，按提示配对。",
+  "lanAddressRestart": "更换 Wi-Fi 或手机 IP 后，请先停止服务，再手动开启并核对地址。",
+  "lanAddressMissing": "当前没有可用的绑定地址。请确认手机已连接可信私人 Wi-Fi，再手动开启服务。",
+  "lanAddressUnbound": "当前没有可用的绑定地址。请先停止服务，再检查私人 Wi-Fi 并手动开启。",
   "lanIdle": "未启动 · 仅在可信的私人 Wi-Fi 下开启",
   "lanStarting": "正在启动局域网服务…",
   "lanActive": "运行中 · 已授权会话 {count} 个",

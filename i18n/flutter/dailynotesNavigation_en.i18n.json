@@ -1,4 +1,10 @@
 {
+  "lanAddressTitle": "Computer access address for this session",
+  "lanAddressChanged": "The workspace address has changed. Stop using the old address.",
+  "lanAddressManual": "On the same trusted private Wi-Fi, enter the full address above manually in your computer’s browser and follow the pairing instructions.",
+  "lanAddressRestart": "If your Wi-Fi or phone IP changes, stop the service, start it manually and check the address.",
+  "lanAddressMissing": "No address is available. Check that your phone is on trusted private Wi-Fi, then start the service manually.",
+  "lanAddressUnbound": "No address is available. Stop the service, check your private Wi-Fi, then start it manually.",
   "lanIdle": "Not started · Use only on trusted private Wi-Fi",
   "lanStarting": "Starting LAN service…",
   "lanActive": "Running · Authorized sessions: {count}",

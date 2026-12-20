@@ -695,6 +695,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ModLanWebPage), findsOneWidget);
     expect(find.text(l10n.dailynotesNavigation.lanIdle), findsOneWidget);
+    expect(find.text(l10n.dailynotesNavigation.lanAddressMissing), findsOneWidget);
+    expect(find.text(l10n.dailynotesNavigation.lanAddressManual), findsNothing);
     expect(
       tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
       isFalse,

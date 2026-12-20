@@ -2760,6 +2760,24 @@ class Translations$dailynotesNavigation$zh {
 
 	// Translations
 
+	/// zh: '本次绑定的电脑访问地址'
+	String get lanAddressTitle => '本次绑定的电脑访问地址';
+
+	/// zh: '工作台地址已更换，请停用旧地址。'
+	String get lanAddressChanged => '工作台地址已更换，请停用旧地址。';
+
+	/// zh: '请在同一可信私人 Wi-Fi 下，在电脑浏览器手动输入上方完整地址，按提示配对。'
+	String get lanAddressManual => '请在同一可信私人 Wi-Fi 下，在电脑浏览器手动输入上方完整地址，按提示配对。';
+
+	/// zh: '更换 Wi-Fi 或手机 IP 后，请先停止服务，再手动开启并核对地址。'
+	String get lanAddressRestart => '更换 Wi-Fi 或手机 IP 后，请先停止服务，再手动开启并核对地址。';
+
+	/// zh: '当前没有可用的绑定地址。请确认手机已连接可信私人 Wi-Fi，再手动开启服务。'
+	String get lanAddressMissing => '当前没有可用的绑定地址。请确认手机已连接可信私人 Wi-Fi，再手动开启服务。';
+
+	/// zh: '当前没有可用的绑定地址。请先停止服务，再检查私人 Wi-Fi 并手动开启。'
+	String get lanAddressUnbound => '当前没有可用的绑定地址。请先停止服务，再检查私人 Wi-Fi 并手动开启。';
+
 	/// zh: '未启动 · 仅在可信的私人 Wi-Fi 下开启'
 	String get lanIdle => '未启动 · 仅在可信的私人 Wi-Fi 下开启';
 
