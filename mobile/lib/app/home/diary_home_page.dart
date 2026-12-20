@@ -11,6 +11,7 @@ import 'package:moodiary_sync/moodiary_sync.dart';
 import 'package:mui/mui.dart';
 
 import '../dailynotes/data/daily_notes_store.dart';
+import '../dailynotes/notes/rich_note_editor_page.dart';
 import 'daily_notes_sort_sheet.dart';
 import 'diary_long_records.dart';
 import 'mod_continuous.dart';
@@ -151,6 +152,14 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
   }
 
   PreferredSizeWidget _normalAppBar(BuildContext context, DiaryFilter filter) {
+    final store = widget.store;
+    final tabs = TabBar(
+      controller: _tabs,
+      tabs: [
+        Tab(text: context.l10n.dailynotes.diaryHomeTab),
+        Tab(text: context.l10n.dailynotes.diaryLongRecords),
+      ],
+    );
     return AppBar(
       leadingWidth: 52,
       leading: ValueListenableBuilder(
@@ -184,12 +193,15 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
                 ),
               ),
             ),
-      bottom: TabBar(
-        controller: _tabs,
-        tabs: [
-          Tab(text: context.l10n.dailynotes.diaryHomeTab),
-          Tab(text: context.l10n.dailynotes.diaryLongRecords),
-        ],
+      bottom: PreferredSize(
+        preferredSize: tabs.preferredSize,
+        child: Row(
+          children: [
+            Expanded(child: tabs),
+            if (!_showLongRecords && store != null)
+              _newNoteShortcut(context, store),
+          ],
+        ),
       ),
       actions: [
         IconButton(
@@ -221,6 +233,28 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
             ),
           ),
       ],
+    );
+  }
+
+  Widget _newNoteShortcut(BuildContext context, DailyNotesStore store) {
+    final label = context.l10n.dailynotes.newNote;
+    Future<void> open() async {
+      // Diary home has no selected note folder or knowledge topic.
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RichNoteEditorPage(store: store),
+        ),
+      );
+    }
+
+    const icon = Icon(LucideIcons.filePen, size: 18);
+    if (MediaQuery.sizeOf(context).width < 360 ||
+        MediaQuery.textScalerOf(context).scale(14) > 17) {
+      return IconButton(tooltip: label, onPressed: open, icon: icon);
+    }
+    return Tooltip(
+      message: label,
+      child: TextButton.icon(onPressed: open, icon: icon, label: Text(label)),
     );
   }
 

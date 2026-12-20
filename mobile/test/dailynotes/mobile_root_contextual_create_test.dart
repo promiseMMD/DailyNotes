@@ -3150,6 +3150,74 @@ void main() {
     },
   );
 
+  testWidgets('DN-006 create a note directly from diary home and reopen it', (
+    tester,
+  ) async {
+    final labels = l10n.dailynotes;
+    final shortcut = find.byTooltip(labels.newNote);
+    final diaryAction = navItem(find.byTooltip(l10n.app.homePageAddDiaryButton));
+    await mount(tester, size: const Size(390, 840));
+    expect(diaryAction, findsOneWidget);
+    expect(shortcut.hitTestable(), findsOneWidget);
+    expect(find.text(labels.newNote), findsOneWidget);
+    await tester.tap(shortcut);
+    await tester.pumpAndSettle();
+    final page = tester.widget<RichNoteEditorPage>(
+      find.byType(RichNoteEditorPage),
+    );
+    expect(page.note, isNull);
+    expect(page.folderId, isNull);
+    expect(page.store.notes, isEmpty);
+    expect(tester.testTextInput.isVisible, isTrue);
+    const body = '山路记录与路线图';
+    final initial = TextEditingValue.fromJSON(tester.testTextInput.editingState!);
+    tester.testTextInput.updateEditingValue(
+      initial.replaced(initial.selection, body),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(labels.savedLocally), findsOneWidget);
+    final saved = page.store.notes.single;
+    expect(saved.body, body);
+    expect(saved.folderId, isNull);
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+    await tester.pumpAndSettle();
+    expect(diaryAction, findsOneWidget);
+    expect(tester.widget<MNavBar>(find.byType(MNavBar)).selectedIndex, 0);
+
+    tester.view.physicalSize = const Size(320, 800);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(Tab, labels.diaryLongRecords));
+    await tester.pumpAndSettle();
+    expect(shortcut, findsNothing);
+    await tester.tap(find.widgetWithText(Tab, labels.diaryHomeTab));
+    await tester.pumpAndSettle();
+    await tester.tap(shortcut.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+    await tester.pumpAndSettle();
+    expect(page.store.notes.single.id, saved.id);
+    expect(await tester.runAsync(diaries.getAllDiaries), isEmpty);
+
+    final reloaded = DailyNotesStore(database);
+    await reloaded.open();
+    expect(reloaded.notes.single.id, saved.id);
+    expect(reloaded.notes.single.body, body);
+    reloaded.dispose();
+    await tapTab(tester, labels.notesTitle, 2);
+    await tester.tap(find.text(body));
+    await tester.pumpAndSettle();
+    final reopened = tester.widget<RichNoteEditorPage>(
+      find.byType(RichNoteEditorPage),
+    );
+    expect(reopened.note!.id, saved.id);
+    expect(reopened.note!.body, body);
+    expect(find.byTooltip(labels.unlockEditing), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('body-only note can be found by its displayed card title', (
     tester,
   ) async {
