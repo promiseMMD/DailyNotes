@@ -1854,6 +1854,22 @@ void main() {
     await tester.tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
     await tester.pumpAndSettle();
     expect(visibleId(), west.id);
+    await tap(find.byTooltip(t.searchNotes));
+    await tester.enterText(find.byType(TextField), '#East');
+    await tester.pumpAndSettle();
+    expect(visibleId(), east.id);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(t.searchNotes), findsOneWidget);
+    expect(visibleId(), west.id);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text(t.recentNotes), findsOneWidget);
+    expect(tester.widgetList<DailyNoteCard>(cards).map((c) => c.note.id),
+        unorderedEquals([east.id, west.id]));
+    expect(editor.store.pendingOperationCount, pending);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });

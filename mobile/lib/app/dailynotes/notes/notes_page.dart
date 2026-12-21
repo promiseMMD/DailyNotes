@@ -215,6 +215,20 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     }
   }
 
+  void _setNoteSearch(bool open) {
+    setState(() {
+      _noteSearchOpen = open;
+      if (!open) _noteSearch.clear();
+    });
+  }
+
+  void _showAllNotes() {
+    setState(() {
+      _allNotes = true;
+      _folderId = null;
+    });
+  }
+
   void _showFolder(String? id) {
     setState(() {
       // Cross-folder search would otherwise hide the chosen folder's notes.
@@ -357,13 +371,25 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           _allNotes = true;
         }
         final topic = topics[currentTopicId];
+        void upTopic() {
+          if (_topicPath.isNotEmpty) setState(() => _topicPath.removeLast());
+        }
+
+        // Resolve only the current view's back action. The covered tab stays
+        // mounted and may have its own folder, search or topic selection.
+        final VoidCallback? back;
+        if (isKnowledgeContext) {
+          back = topic == null ? null : upTopic;
+        } else if (_noteSearchOpen) {
+          back = () => _setNoteSearch(false);
+        } else {
+          back = _allNotes ? null : _showAllNotes;
+        }
         final scaffold = Scaffold(
           appBar: AppBar(
-            leading: isKnowledgeContext && currentTopicId != null
-                ? BackButton(
-                    onPressed: () => setState(() => _topicPath.removeLast()),
-                  )
-                : null,
+            leading: back == null || (!isKnowledgeContext && _noteSearchOpen)
+                ? null
+                : BackButton(onPressed: back),
             title: Text(
               isKnowledgeContext
                   ? topic?.title ?? l10n.dailynotes.knowledgeBase
@@ -386,12 +412,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                   icon: Icon(
                     _noteSearchOpen ? LucideIcons.x : LucideIcons.search,
                   ),
-                  onPressed: () {
-                    setState(() {
-                      _noteSearchOpen = !_noteSearchOpen;
-                      if (!_noteSearchOpen) _noteSearch.clear();
-                    });
-                  },
+                  onPressed: () => _setNoteSearch(!_noteSearchOpen),
                 ),
               if (!isKnowledgeContext)
                 IconButton(
@@ -450,19 +471,14 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         // Dialogs own input across the whole move, including transitions
         // between confirmation, async writes and result routes.
         final busy = _managingFolder || _linkingNotes;
-        // The shell keeps other tabs mounted. Do not intercept their back
-        // actions, or change how a topic opened from another route closes.
-        final backOneLevel =
-            !widget.manageTopics &&
-            Visibility.of(context) &&
-            isKnowledgeContext &&
-            topic != null;
+        // Direct links from the recycle bin still return to their caller.
+        final systemBack = widget.initialTopicId == null && Visibility.of(context)
+            ? back
+            : null;
         return PopScope(
-          canPop: !backOneLevel,
+          canPop: systemBack == null,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && backOneLevel && !busy && _topicPath.isNotEmpty) {
-              setState(() => _topicPath.removeLast());
-            }
+            if (!didPop && !busy) systemBack?.call();
           },
           child: AbsorbPointer(absorbing: busy, child: scaffold),
         );
@@ -917,10 +933,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             ),
           if (!_allNotes && query.isEmpty)
             TextButton(
-              onPressed: () => setState(() {
-                _allNotes = true;
-                _folderId = null;
-              }),
+              onPressed: _showAllNotes,
               child: Text(l10n.dailynotes.allNotes),
             ),
         ],

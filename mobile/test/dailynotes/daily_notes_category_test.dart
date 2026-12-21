@@ -132,6 +132,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Child topic'), findsOneWidget);
       expect(find.byTooltip(l10n.dailynotes.newSubtopic), findsOneWidget);
+      await tester.tap(find.widgetWithText(ListTile, 'Child topic'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Child topic'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Real topic'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Child topic'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('Real topic'), findsOneWidget);
