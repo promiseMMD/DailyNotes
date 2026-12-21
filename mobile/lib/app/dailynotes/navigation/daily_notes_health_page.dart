@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_files/moodiary_files.dart';
@@ -6,6 +7,7 @@ import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_sync/moodiary_sync.dart';
 import 'package:mui/mui.dart';
 
+import '../../settings/storage/recovery_inventory_panel.dart';
 import '../data/daily_notes_store.dart';
 import 'local_attachment_inspection.dart';
 import 'local_database_inspection.dart';
@@ -509,6 +511,17 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
               },
             ),
           ),
+          Card.filled(
+            child: ListTile(
+              leading: const Icon(LucideIcons.history),
+              title: Text(_riskTitle),
+              subtitle: Text(_riskStatus),
+              trailing: const Icon(LucideIcons.chevronRight),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(builder: (_) => const _RecoveryRisksPage()),
+              ),
+            ),
+          ),
           const SizedBox(height: 8),
           Text(
             '${text.readOnlyCheck}\n${text.healthLimits}',
@@ -518,4 +531,66 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
       ),
     );
   }
+}
+
+String _riskText(String zh, String en) =>
+    LocaleSettings.currentLocale == AppLocale.zh ? zh : en;
+
+String get _riskTitle => _riskText('恢复风险中心', 'Recovery risks');
+String get _riskStatus => _riskText('待处理风险数量未知', 'Pending risk count unknown');
+
+class _RecoveryRisksPage extends StatefulWidget {
+  const _RecoveryRisksPage();
+
+  @override
+  State<_RecoveryRisksPage> createState() => _RecoveryRisksPageState();
+}
+
+class _RecoveryRisksPageState extends State<_RecoveryRisksPage> {
+  bool _showCopies = false;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(_riskTitle)),
+    body: SafeArea(
+      child: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: ListTile(
+              title: Text(_riskStatus),
+              subtitle: Text(_riskText(
+                '当前版本无法读取正式恢复事件报告，无法确认是否有未保存的更改、提交结果不明的操作或严重保护事件。健康检查结果不能排除这些风险。',
+                'Recovery reports are unavailable in this version. Health checks cannot rule out unsaved changes, uncertain commits or serious protection events.',
+              )),
+            ),
+          ),
+          if (defaultTargetPlatform == TargetPlatform.android) ...[
+            SliverToBoxAdapter(
+              child: ListTile(
+                title: Text(_riskText('隔离副本检查', 'Isolated copy inspection')),
+                subtitle: Text(_riskText(
+                  '仅查看本机隔离工作区。副本状态不代表原记录已恢复。',
+                  'Only local isolated workspaces are inspected. A copy does not mean that the original record was restored.',
+                )),
+              ),
+            ),
+            if (!_showCopies)
+              SliverToBoxAdapter(
+                child: Center(
+                  child: OutlinedButton(
+                    onPressed: () => setState(() => _showCopies = true),
+                    child: Text(_riskText('查看隔离恢复副本', 'View isolated recovery copies')),
+                  ),
+                ),
+              )
+            else
+              const SliverPadding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 24),
+                sliver: RecoveryInventoryPanel(),
+              ),
+          ],
+        ],
+      ),
+    ),
+  );
 }

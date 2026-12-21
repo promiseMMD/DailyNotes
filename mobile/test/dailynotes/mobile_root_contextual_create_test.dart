@@ -39,6 +39,7 @@ import 'package:moodiary_mobile/app/home/mod_month_page.dart';
 import 'package:moodiary_mobile/app/home/mod_month_store.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_mobile/app/router/router.dart';
+import 'package:moodiary_mobile/app/settings/storage/recovery_inventory_controller.dart';
 import 'package:moodiary_mobile/app/shell/root_shell.dart';
 import 'package:moodiary_platform/moodiary_platform.dart'
     show LinuxDeviceInfo, PackageInfo;
@@ -47,6 +48,7 @@ import 'package:moodiary_preferences/moodiary_preferences.dart'
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:moodiary_sync/moodiary_sync.dart';
+import 'package:moodiary_sync/src/data/mod_month_restore_inventory_v2.dart';
 import 'package:moodiary_theme/moodiary_theme.dart'
     show ThemeAccentMode, ThemeManager;
 import 'package:mui/mui.dart';
@@ -325,6 +327,7 @@ void main() {
     Size size = const Size(430, 900),
     bool initDialogs = false,
     bool watchTheme = false,
+    Future<ModRestoreInventorySnapshotV2> Function()? recoveryCopies,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -350,6 +353,10 @@ void main() {
     );
     await tester.pumpWidget(
       ProviderScope(
+        overrides: [
+          if (recoveryCopies != null)
+            recoveryInventoryProvider.overrideWith((_) => recoveryCopies()),
+        ],
         child: TranslationProvider(
           child: watchTheme
               ? Consumer(
@@ -4355,6 +4362,56 @@ void main() {
       expect(clipped, isFalse);
     });
   }
+
+  testWidgets('DN-248 recovery risks separate reports from isolated copies', (
+    tester,
+  ) async {
+    var reads = 0;
+    await mount(tester, recoveryCopies: () async {
+      reads++;
+      return const ModRestoreInventorySnapshotV2([
+        ModRestoreInventoryEntryV2(
+          path: '/synthetic/copy',
+          state: ModRestoreInventoryStateV2.recoveryRequired,
+          bytes: null,
+          files: null,
+          activeDirectory: null,
+        ),
+      ]);
+    });
+    Future<void> tap(Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    final nav = l10n.dailynotesNavigation;
+    await tap(find.byTooltip(l10n.diary.allCategories));
+    await tap(find.text(nav.health));
+    final risks = find.text('恢复风险中心');
+    await tester.scrollUntilVisible(risks, 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    final y = tester.getTopLeft(risks).dy;
+    await tap(risks);
+    expect(find.text('待处理风险数量未知'), findsOneWidget);
+    expect(reads, 0);
+    await tap(find.text('查看隔离恢复副本'));
+    expect(reads, 1);
+    await tap(find.text('恢复工作区 1'));
+    expect(find.text('/synthetic/copy'), findsOneWidget);
+    expect(find.text('恢复事务未完成'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('/synthetic/copy'), findsNothing);
+    expect(find.text('待处理风险数量未知'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(risks).dy, closeTo(y, 1));
+    expect(find.text(nav.healthPending(count: 4)), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+  });
 
   testWidgets('DN-024 narrow recycle paths survive topic preview and cancel', (
     tester,
