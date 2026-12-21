@@ -11415,6 +11415,80 @@ void main() {
     },
   );
 
+  testWidgets('fullscreen draft keeps a line above the keyboard and returns without sending', (
+    tester,
+  ) async {
+    final chats = ChatRepository(database);
+    final assistant = _OfflineAssistantProbe();
+    getIt.registerSingleton<ChatRepository>(chats);
+    getIt.registerSingleton<AssistantService>(assistant);
+    final timestamp = DateTime.now();
+    const reply = '离线答复。\n\n**检查晶圆位置**';
+    const id = 'synthetic-draft-session';
+    await chats.upsertSession(ChatSession(
+      id: id,
+      title: 'Synthetic draft session',
+      providerId: 'offline',
+      model: 'synthetic',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    ));
+    await chats.addMessage(ChatMessage(
+      id: 'synthetic-reply',
+      sessionId: id,
+      role: 'assistant',
+      content: reply,
+      createdAt: timestamp,
+    ));
+    await mount(tester, size: const Size(360, 800));
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    await tester.tap(find.byTooltip(l10n.dailynotes.assistantHistory));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey(id)));
+    await tester.pumpAndSettle();
+
+    final field = find.byType(EditableText);
+    final original = List.generate(12, (i) => '草稿第 $i 行').join('\n');
+    final edited = '$original\n补充问题';
+    await tester.enterText(field, original);
+    await tester.pumpAndSettle();
+    final open = find.byTooltip(l10n.assistant.composerFullscreen);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(tester.view.resetViewInsets);
+    for (final accept in [false, true]) {
+      await tester.ensureVisible(open);
+      await tester.pumpAndSettle();
+      await tester.tap(open.hitTestable());
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(field).controller.text, original);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      tester.view.physicalSize = const Size(568, 320);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 210);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, edited);
+      await tester.pumpAndSettle();
+      final render = tester.state<EditableTextState>(field).renderEditable;
+      expect(render.size.height, greaterThanOrEqualTo(render.preferredLineHeight));
+      expect(tester.getBottomRight(field).dy, lessThanOrEqualTo(110));
+      expect(find.byType(CloseButton).hitTestable(), findsOneWidget);
+      final done = find.widgetWithText(TextButton, l10n.common.ok);
+      expect(done.hitTestable(), findsOneWidget);
+      await tester.tap(accept ? done : find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      tester.view.resetViewInsets();
+      tester.view.physicalSize = const Size(360, 800);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(field).controller.text, accept ? edited : original);
+      expect(tester.takeException(), isNull);
+    }
+    expect(assistant.calls, 0);
+    final stored = (await tester.runAsync(() => chats.getMessages(id)))!;
+    expect(stored.single.content, reply);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('assistant reply copy recovers from denied clipboard', (
     tester,
   ) async {

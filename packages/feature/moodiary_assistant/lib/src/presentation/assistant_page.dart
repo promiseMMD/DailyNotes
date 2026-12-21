@@ -3248,17 +3248,27 @@ class _FullscreenComposerPageState extends State<_FullscreenComposerPage> {
         ],
       ),
       body: SafeArea(
-        child: Padding(
-          padding: const .fromLTRB(16, 8, 16, 16),
-          child: MField(
-            controller: _controller,
-            autofocus: true,
-            maxLines: null,
-            expands: true,
-            variant: .plain,
-            showClear: false,
-            hintText: l10n.assistant.inputHint,
-          ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Preserve a full draft line before allocating vertical padding.
+            final style = context.theme.typography.bodyLarge.onSurface;
+            final lineHeight = MediaQuery.textScalerOf(context)
+                    .scale(style.fontSize ?? 16) *
+                (style.height ?? 1.5);
+            final space = (constraints.maxHeight - lineHeight).clamp(0.0, 24.0);
+            return Padding(
+              padding: EdgeInsets.fromLTRB(16, space / 3, 16, space * 2 / 3),
+              child: MField(
+                controller: _controller,
+                autofocus: true,
+                maxLines: null,
+                expands: true,
+                variant: .plain,
+                showClear: false,
+                hintText: l10n.assistant.inputHint,
+              ),
+            );
+          },
         ),
       ),
     );
