@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
@@ -62,8 +63,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> history(WidgetTester tester, DailyNote note) async {
-    await tester.binding.setSurfaceSize(const Size(360, 720));
+  Future<void> history(
+    WidgetTester tester,
+    DailyNote note, {
+    Size size = const Size(360, 720),
+  }) async {
+    await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       TranslationProvider(
@@ -88,6 +93,54 @@ void main() {
     await tap(tester, 'note-document-more');
     await tap(tester, 'note-document-history');
   }
+
+  testWidgets(
+    'DN-112 narrow timeline keeps the saved date readable through preview',
+    (tester) async {
+      await openStore();
+      final first = await save('最早记录');
+      final second = await save('中间记录', prior: first);
+      final last = await save('最新记录', prior: second);
+      final before = await changes();
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await history(tester, last, size: const Size(320, 680));
+      final row = find.byKey(const ValueKey('note-version-2'));
+      await tester.scrollUntilVisible(
+        row,
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      final stamp = find.descendant(
+        of: row,
+        matching: find.textContaining('13:30'),
+      );
+      final text = tester.widget<Text>(stamp).data!;
+      final date = text.substring(0, text.indexOf('13:30')).trim();
+      expect(date, contains('2027'));
+      final boxes = tester
+          .renderObject<RenderParagraph>(stamp)
+          .getBoxesForSelection(
+            TextSelection(baseOffset: 0, extentOffset: date.length),
+          );
+      expect(boxes.map((b) => b.top).toSet(), hasLength(1), reason: text);
+      final y = tester.getTopLeft(row).dy;
+      await tester.tap(row.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('本机版本 2'), findsOneWidget);
+      expect(find.text('中间记录'), findsOneWidget);
+      expect(find.byType(EditableText), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(row).dy, closeTo(y, 1));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('解锁编辑'), findsOneWidget);
+      expect(await changes(), before);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'DN-112 DN-115 inspect and compare nonadjacent saves from a locked note',

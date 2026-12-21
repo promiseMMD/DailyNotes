@@ -62,13 +62,34 @@ class _NoteLocalHistoryPageState extends State<NoteLocalHistoryPage> {
     );
   }
 
-  Widget _versionRow(List<LocalNoteVersion> versions, int index) {
+  Widget _versionRow(List<LocalNoteVersion> versions, int index, double width) {
     final t = context.l10n.dailynotes;
     final colors = context.theme.colors;
     final version = versions[index - 1];
     final compare = versions.length > 1;
     final checked = _selected.contains(version);
     final name = t.noteVersionName(revision: version.revision);
+    // Keep the timeline gutter, but let the date use the space below
+    // the selector when larger text leaves too little room beside it.
+    const tileInsets = 16 + 24 + 16 + 48 + 16 + 24;
+    final compact =
+        width - tileInsets < MediaQuery.textScalerOf(context).scale(14) * 10;
+    final control = compare
+        ? Checkbox(
+            key: ValueKey('note-select-version-${version.revision}'),
+            semanticLabel: name,
+            value: checked,
+            onChanged: !checked && _selected.length == 2
+                ? null
+                : (value) => setState(() {
+                    if (value == true) {
+                      _selected.add(version);
+                    } else {
+                      _selected.remove(version);
+                    }
+                  }),
+          )
+        : const Icon(LucideIcons.chevronRight);
     return Stack(
       children: [
         if (compare)
@@ -81,6 +102,7 @@ class _NoteLocalHistoryPageState extends State<NoteLocalHistoryPage> {
           ),
         ListTile(
           key: ValueKey('note-version-${version.revision}'),
+          horizontalTitleGap: compact ? 8 : null,
           leading: SizedBox.square(
             dimension: 24,
             child: Center(
@@ -94,32 +116,27 @@ class _NoteLocalHistoryPageState extends State<NoteLocalHistoryPage> {
               ),
             ),
           ),
-          title: Text(name),
+          title: compact
+              ? Row(
+                  children: [
+                    Expanded(child: Text(name)),
+                    control,
+                  ],
+                )
+              : Text(name),
           subtitle: Text(
             [
               TimeFormat.listDateTime(version.savedAt),
               if (version.revision == widget.note.storageRevision)
                 t.noteVersionBase,
-            ].join(' · '),
+            ].join(compact ? '\n' : ' · '),
+            style: compact
+                ? context.theme.typography.bodySmall.onSurfaceVariant
+                : null,
           ),
           selected: checked,
           onTap: () => _inspect([version]),
-          trailing: compare
-              ? Checkbox(
-                  key: ValueKey('note-select-version-${version.revision}'),
-                  semanticLabel: name,
-                  value: checked,
-                  onChanged: !checked && _selected.length == 2
-                      ? null
-                      : (value) => setState(() {
-                          if (value == true) {
-                            _selected.add(version);
-                          } else {
-                            _selected.remove(version);
-                          }
-                        }),
-                )
-              : const Icon(LucideIcons.chevronRight),
+          trailing: compact ? null : control,
         ),
       ],
     );
@@ -196,7 +213,10 @@ class _NoteLocalHistoryPageState extends State<NoteLocalHistoryPage> {
                           ),
                         );
                       }
-                      return _versionRow(versions, index);
+                      return LayoutBuilder(
+                        builder: (_, constraints) =>
+                            _versionRow(versions, index, constraints.maxWidth),
+                      );
                     },
                   ),
                 ),
