@@ -618,17 +618,27 @@ class _ModMonthPageState extends State<ModMonthPage>
     final months = {...?snapshot?.months, _month}.toList()
       ..sort((a, b) => b.compareTo(a));
     final archiveStore = widget.archiveStore;
+    final title = _day == null
+        ? snapshot?.topic.title ?? l10n.month.title
+        : l10n.month.dayTitle(
+            title: snapshot?.topic.title ?? l10n.month.title,
+            day: _day!,
+          );
+    final titleSize = MediaQuery.textScalerOf(context).scale(16);
+    final compactTitle = MediaQuery.sizeOf(context).width < 232 + titleSize * 10;
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          _day == null
-              ? snapshot?.topic.title ?? l10n.month.title
-              : l10n.month.dayTitle(
-                  title: snapshot?.topic.title ?? l10n.month.title,
-                  day: _day!,
-                ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        titleSpacing: compactTitle ? 4 : null,
+        toolbarHeight: compactTitle ? titleSize * 3 + 8 : null,
+        title: Tooltip(
+          message: title,
+          excludeFromSemantics: true,
+          child: Text(
+            title,
+            style: compactTitle ? Theme.of(context).textTheme.titleMedium : null,
+            maxLines: compactTitle ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
         actions: [
           if (archiveStore != null &&

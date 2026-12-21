@@ -385,6 +385,114 @@ void main() {
   }
 
   testWidgets(
+    'DN-306 narrow list keeps the topic readable through reading and append',
+    (tester) async {
+      final topics = List.generate(
+        14,
+        (i) => Diary.empty(type: DiaryType.tiptap).copyWith(
+          id: 'trip-$i',
+          title: '旅行观察笔记$i',
+          time: DateTime(2026, 3, 20 - i).toUtc(),
+          tags: [longRecordTopicTag],
+        ),
+      );
+      await tester.runAsync(() => diaries.insertDiaries(topics, index: .skip));
+      await mount(tester, size: const Size(320, 720));
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      final target = topics[9];
+      final row = find.byKey(ValueKey('long-record-${target.id}-all'));
+      final title = find.descendant(of: row, matching: find.text(target.title));
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.widgetWithText(Tab, l10n.dailynotes.diaryLongRecords));
+      // A lazy list can dispose of its first row while we scroll.
+      final listElement = tester.element(
+        find
+            .ancestor(
+              of: find.byKey(ValueKey('long-record-${topics.first.id}-all')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final list = find.byElementPredicate((e) => identical(e, listElement));
+      await tester.scrollUntilVisible(row, 220, scrollable: list);
+      await Scrollable.ensureVisible(tester.element(row), alignment: .4);
+      await tester.pumpAndSettle();
+      final top = tester.getTopLeft(row).dy;
+      final clipped = tester
+          .renderObject<RenderParagraph>(title)
+          .didExceedMaxLines;
+      debugPrint(
+        'list title width=${tester.getSize(title).width}, clipped=$clipped',
+      );
+      expect(
+        find
+            .descendant(of: row, matching: find.text(l10n.month.append))
+            .hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        find
+            .descendant(
+              of: row,
+              matching: find.byTooltip(l10n.month.impactTitle),
+            )
+            .hitTestable(),
+        findsOneWidget,
+      );
+      await tap(
+        find.descendant(of: row, matching: find.byTooltip(l10n.common.more)),
+      );
+      expect(find.text(l10n.month.revisionHistory), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tap(title);
+      final detail = find.byType(ModMonthPage);
+      expect(tester.widget<ModMonthPage>(detail).topicId, target.id);
+      final heading = find.descendant(
+        of: detail,
+        matching: find.text(target.title),
+      );
+      final clippedHeading = tester
+          .renderObject<RenderParagraph>(heading)
+          .didExceedMaxLines;
+      debugPrint(
+        'topic title width=${tester.getSize(heading).width}, clipped=$clippedHeading',
+      );
+      await tap(find.byKey(const ValueKey('long-record-reading-scale')));
+      await tap(find.text(l10n.month.monthView));
+      expect(detail, findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(detail, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(row).dy, closeTo(top, 1));
+      await tap(
+        find.descendant(of: row, matching: find.byTooltip(l10n.month.append)),
+      );
+      expect(
+        tester.widget<ModMonthComposer>(find.byType(ModMonthComposer)).topicId,
+        target.id,
+      );
+      await tap(find.byTooltip(l10n.common.close));
+      expect(tester.getTopLeft(row).dy, closeTo(top, 1));
+      expect(
+        clipped,
+        isFalse,
+        reason: 'the task buttons must not crowd out the topic',
+      );
+      expect(clippedHeading, isFalse);
+      await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+    },
+  );
+
+  testWidgets(
     'DN-008 distinguish namesakes through quick append, draft and submission',
     (tester) async {
       Diary topic(String id, String title) =>

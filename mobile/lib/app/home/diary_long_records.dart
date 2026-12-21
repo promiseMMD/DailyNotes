@@ -228,8 +228,107 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
           );
     Future<void> open({required bool append}) =>
         _open(topic, append: append, code: code);
+    // The three full-list actions otherwise compete with the title for
+    // the same line. Keep the home preview and archived list unchanged.
+    final stacked = showMore &&
+        !archived &&
+        MediaQuery.sizeOf(context).width <
+            240 + MediaQuery.textScalerOf(context).scale(16) * 9;
+    final appendLabel = code == null
+        ? l10n.month.append
+        : '${l10n.month.append} · $name #$code';
+    final append = _unavailable ? null : () => open(append: true);
+    final actions = <Widget>[
+      if (stacked)
+        Tooltip(
+          message: appendLabel,
+          child: TextButton.icon(
+            onPressed: append,
+            icon: const Icon(LucideIcons.plus),
+            label: Text(l10n.month.append),
+          ),
+        )
+      else if (!archived)
+        IconButton(
+          tooltip: appendLabel,
+          icon: const Icon(LucideIcons.plus),
+          onPressed: append,
+        ),
+      if (showMore && !archived)
+        IconButton(
+          tooltip: l10n.month.impactTitle,
+          icon: const Icon(LucideIcons.shieldAlert),
+          onPressed: _unavailable
+              ? null
+              : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => LongRecordImpactPage(
+                      topic: topic,
+                      repository: ModNativeMonthRepository(
+                        store: ModMonthStore(getIt<MoodiaryDatabase>()),
+                        diaries: ModDiary.repo,
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+      if (showMore)
+        PopupMenuButton<_LongRecordAction>(
+          key: ValueKey(request),
+          tooltip: l10n.common.more,
+          enabled: !_unavailable && !_archiving.contains(topic.id),
+          onSelected: (action) {
+            // A popup can outlive the row that opened it, even before
+            // the next frame reflects a change in archive membership.
+            if (!mounted ||
+                _unavailable ||
+                request != _request ||
+                !_inThisView(topic.id)) {
+              return;
+            }
+            switch (action) {
+              case .history:
+                _openHistory(topic, code);
+              case .archive:
+                _archive(topic, archived: !archived);
+              case .read:
+              case .append:
+                open(append: action == .append);
+            }
+          },
+          itemBuilder: (_) => [
+            if (archived && code != null)
+              PopupMenuItem(enabled: false, child: Text('$name · #$code')),
+            PopupMenuItem(
+              value: .read,
+              child: Text(l10n.dailynotes.diaryLongRecordRead),
+            ),
+            if (!archived)
+              PopupMenuItem(value: .append, child: Text(l10n.month.append)),
+            PopupMenuItem(
+              value: .history,
+              child: Text(l10n.month.revisionHistory),
+            ),
+            if (widget.store != null)
+              PopupMenuItem(
+                value: .archive,
+                child: Text(
+                  archived
+                      ? l10n.dailynotes.unarchiveNote
+                      : l10n.dailynotes.archiveNote,
+                ),
+              ),
+          ],
+        ),
+    ];
+    final description = Text(
+      code == null
+          ? kind
+          : '$kind · #$code\n${l10n.dailynotes.diaryLongRecordSortCreation} $created',
+    );
     return ListTile(
       key: ValueKey('long-record-${topic.id}-${showMore ? 'all' : 'home'}'),
+      minLeadingWidth: stacked ? 4 : null,
       leading: Container(
         width: 3,
         height: 32,
@@ -240,95 +339,26 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
       ),
       title: Text(
         name,
-        maxLines: 1,
+        maxLines: stacked ? 2 : 1,
         overflow: TextOverflow.ellipsis,
       ),
       isThreeLine: code != null,
-      subtitle: Text(
-        code == null
-            ? kind
-            : '$kind · #$code\n${l10n.dailynotes.diaryLongRecordSortCreation} $created',
-      ),
-      onTap: _unavailable ? null : () => open(append: false),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!archived)
-            IconButton(
-              tooltip: code == null
-                  ? l10n.month.append
-                  : '${l10n.month.append} · $name #$code',
-              icon: const Icon(LucideIcons.plus),
-              onPressed: _unavailable ? null : () => open(append: true),
-            ),
-          if (showMore && !archived)
-            IconButton(
-              tooltip: l10n.month.impactTitle,
-              icon: const Icon(LucideIcons.shieldAlert),
-              onPressed: _unavailable
-                  ? null
-                  : () => Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => LongRecordImpactPage(
-                          topic: topic,
-                          repository: ModNativeMonthRepository(
-                            store: ModMonthStore(getIt<MoodiaryDatabase>()),
-                            diaries: ModDiary.repo,
-                          ),
-                        ),
-                      ),
-                    ),
-            ),
-          if (showMore)
-            PopupMenuButton<_LongRecordAction>(
-              key: ValueKey(request),
-              tooltip: l10n.common.more,
-              enabled: !_unavailable && !_archiving.contains(topic.id),
-              onSelected: (action) {
-                // A popup can outlive the row that opened it, even before
-                // the next frame reflects a change in archive membership.
-                if (!mounted ||
-                    _unavailable ||
-                    request != _request ||
-                    !_inThisView(topic.id)) {
-                  return;
-                }
-                switch (action) {
-                  case .history:
-                    _openHistory(topic, code);
-                  case .archive:
-                    _archive(topic, archived: !archived);
-                  case .read:
-                  case .append:
-                    open(append: action == .append);
-                }
-              },
-              itemBuilder: (_) => [
-                if (archived && code != null)
-                  PopupMenuItem(enabled: false, child: Text('$name · #$code')),
-                PopupMenuItem(
-                  value: .read,
-                  child: Text(l10n.dailynotes.diaryLongRecordRead),
+      subtitle: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (code != null) description,
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: actions,
                 ),
-                if (!archived)
-                  PopupMenuItem(value: .append, child: Text(l10n.month.append)),
-                PopupMenuItem(
-                  value: .history,
-                  child: Text(l10n.month.revisionHistory),
-                ),
-                if (widget.store != null)
-                  PopupMenuItem(
-                    value: .archive,
-                    child: Text(
-                      archived
-                          ? l10n.dailynotes.unarchiveNote
-                          : l10n.dailynotes.archiveNote,
-                    ),
-                  ),
               ],
-            ),
-        ],
-      ),
+            )
+          : description,
+      onTap: _unavailable ? null : () => open(append: false),
+      trailing: stacked
+          ? null
+          : Row(mainAxisSize: MainAxisSize.min, children: actions),
     );
   }
 
