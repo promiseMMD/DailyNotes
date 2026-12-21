@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
@@ -504,15 +505,27 @@ void main() {
   testWidgets('outline and note actions fit a narrow phone', (tester) async {
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     final store = DailyNotesStore(db);
+    const east = '春季候鸟迁徙路线调查东岸';
+    const west = '春季候鸟迁徙路线调查西岸';
     late DailyNote note;
     await tester.runAsync(() async {
       await store.open();
       final document = Document(
-        root: pageNode(children: [headingNode(level: 1, text: 'Title')]),
+        root: pageNode(
+          children: [
+            headingNode(level: 1, text: 'Title'),
+            headingNode(level: 2, text: '路线'),
+            headingNode(level: 3, text: east),
+            for (var i = 0; i < 30; i++) paragraphNode(text: '记录 $i'),
+            headingNode(level: 3, text: west),
+          ],
+        ),
       );
       note = await store.saveRichNote(
         title: 'Test',
-        plainText: 'Title',
+        plainText: document.root.children
+            .map((n) => n.delta!.toPlainText())
+            .join('\n'),
         documentJson: jsonEncode(document.toJson()),
         documentVersion: 1,
       );
@@ -522,6 +535,8 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpWidget(
       TranslationProvider(
         child: MaterialApp(
@@ -546,13 +561,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(RichNoteOutline), findsOneWidget);
     expect(find.text('Title'), findsWidgets);
-    await tester.tap(
-      find.descendant(
-        of: find.byType(RichNoteOutline),
-        matching: find.text('Title'),
-      ),
+    final editor = tester
+        .widget<AppFlowyEditor>(find.byType(AppFlowyEditor))
+        .editorState;
+    final target = editor.document.root.children.last;
+    Finder row(String text) => find.descendant(
+      of: find.byType(RichNoteOutline),
+      matching: find.text(text),
     );
+    for (final label in [east, west]) {
+      await tester.ensureVisible(row(label));
+      await tester.pumpAndSettle();
+      expect(
+        tester.renderObject<RenderParagraph>(row(label)).didExceedMaxLines,
+        isFalse,
+      );
+    }
+    await tester.tap(row(west).hitTestable());
     await tester.pumpAndSettle();
+    expect(find.byType(RichNoteOutline), findsNothing);
+    expect(target.key.currentContext, isNotNull);
+    expect(editor.editable, isFalse);
     await tester.tap(
       find.byKey(const ValueKey('note-document-outline-button')),
     );

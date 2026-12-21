@@ -479,10 +479,27 @@ class _RichNoteOutlineState extends State<RichNoteOutline> {
                             message: label(node),
                             excludeFromSemantics: true,
                             triggerMode: TooltipTriggerMode.longPress,
-                            child: Text(
-                              label(node),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                // Indented rows can lose the distinguishing
+                                // suffix even on short headings at large scale.
+                                final size =
+                                    DefaultTextStyle.of(context)
+                                        .style
+                                        .fontSize ??
+                                    16;
+                                final em = MediaQuery.textScalerOf(context)
+                                    .scale(size);
+                                return Text(
+                                  label(node),
+                                  maxLines:
+                                      nodeLevel > 1 &&
+                                          constraints.maxWidth < 6 * em
+                                      ? 4
+                                      : 2,
+                                  overflow: TextOverflow.ellipsis,
+                                );
+                              },
                             ),
                           ),
                           onTap: () => widget.onSelect(node),
