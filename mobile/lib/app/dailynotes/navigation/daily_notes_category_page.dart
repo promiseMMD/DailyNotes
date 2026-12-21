@@ -109,9 +109,23 @@ class DailyNotesTaskListsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.l10n;
+    final title = listName ?? t.dailynotesNavigation.manageTaskLists;
+    final titleSize = MediaQuery.textScalerOf(context).scale(16);
+    final compact = listName != null &&
+        MediaQuery.sizeOf(context).width < 88 + titleSize * 16;
     return Scaffold(
       appBar: AppBar(
-        title: Text(listName ?? t.dailynotesNavigation.manageTaskLists),
+        toolbarHeight: compact ? titleSize * 3 + 8 : null,
+        title: Tooltip(
+          message: title,
+          excludeFromSemantics: true,
+          child: Text(
+            title,
+            style: compact ? Theme.of(context).textTheme.titleMedium : null,
+            maxLines: compact ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
       ),
       body: ListenableBuilder(
         listenable: store,

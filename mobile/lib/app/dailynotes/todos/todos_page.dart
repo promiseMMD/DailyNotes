@@ -335,10 +335,18 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
                 constraints: BoxConstraints(
                   maxWidth: MediaQuery.sizeOf(context).width * .6,
                 ),
-                child: Text(
-                  '${entry.key} · ${entry.value.length}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        entry.key,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Text(' · ${entry.value.length}', maxLines: 1),
+                  ],
                 ),
               ),
               onPressed: () => _openLists(entry.key),

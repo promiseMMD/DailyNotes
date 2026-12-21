@@ -2119,6 +2119,94 @@ void main() {
     }
   });
 
+  testWidgets('DN-170 narrow task views retain list count and edit controls', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    const listName = '暑期旅行出发前准备事项';
+    final today = taskCalendarDay(DateTime.now());
+    final tasks = <DailyTask>[];
+    for (var i = 0; i < 12; i++) {
+      tasks.add(
+        await seed.saveTask(title: '准备材料$i', listName: listName, dueAt: today),
+      );
+    }
+    seed.dispose();
+    await mount(tester, size: const Size(320, 720));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.todosTitle, 1);
+    final chip = find.byKey(const ValueKey(listName)).hitTestable();
+    expect(chip, findsOneWidget);
+    bool clipped(Finder text) {
+      final paragraph = tester.renderObject<RenderParagraph>(text);
+      debugPrint(
+        '${paragraph.text.toPlainText()} width=${paragraph.size.width} clipped=${paragraph.didExceedMaxLines}',
+      );
+      return paragraph.didExceedMaxLines;
+    }
+
+    final countClipped = clipped(
+      find.descendant(of: chip, matching: find.textContaining('12')),
+    );
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    final listTitleClipped = clipped(find.text(listName));
+    final firstTitle = tester
+        .widget<Text>(find.textContaining('准备材料').hitTestable().first)
+        .data!;
+    final first = tasks.singleWhere((task) => task.title == firstTitle);
+    await tester.tap(find.text(firstTitle));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<DailyNotesTodoEditorPage>(
+            find.byType(DailyNotesTodoEditorPage),
+          )
+          .task!
+          .id,
+      first.id,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text(listName), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final target = tasks[6];
+    for (final index in [0, 1]) {
+      if (index == 1) {
+        await tester.tap(find.widgetWithText(Tab, t.groupedTodos));
+        await tester.pumpAndSettle();
+      }
+      final row = find.text(target.title);
+      await Scrollable.ensureVisible(tester.element(row), alignment: .4);
+      await tester.pumpAndSettle();
+      final y = tester.getTopLeft(row).dy;
+      await tester.tap(row.hitTestable());
+      await tester.pumpAndSettle();
+      final editor = tester.widget<DailyNotesTodoEditorPage>(
+        find.byType(DailyNotesTodoEditorPage),
+      );
+      expect(editor.task!.id, target.id);
+      expect(find.text(t.save).hitTestable(), findsOneWidget);
+      final titleClipped = clipped(find.text(t.editTodo));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TabBar>(find.byType(TabBar)).controller!.index,
+        index,
+      );
+      expect(tester.getTopLeft(row).dy, closeTo(y, 1));
+      expect(titleClipped, isFalse);
+    }
+    expect(countClipped, isFalse);
+    expect(listTitleClipped, isFalse);
+    await expectTabAndUnmount(tester, 1, t.addTask);
+  });
+
   testWidgets(
     'DN-054 and DN-169 open a named list from Today and follow a moved task',
     (tester) async {
@@ -2150,8 +2238,10 @@ void main() {
       final originalDate = dates.formatShortDate(target.dueAt!);
       final otherDate = dates.formatShortDate(other.dueAt!);
       final editor = find.byType(DailyNotesTodoEditorPage);
-      Finder shortcut(String name, int count) =>
-          find.widgetWithText(ActionChip, '$name · $count');
+      Finder shortcut(String name, int count) => find.descendant(
+        of: find.widgetWithText(ActionChip, name),
+        matching: find.text(' · $count'),
+      );
       Future<void> tap(Finder finder) async {
         expect(finder, findsOneWidget);
         await tester.ensureVisible(finder);
@@ -2908,9 +2998,15 @@ void main() {
           await tester.pumpAndSettle();
         }
         expect(find.text(title), findsNWidgets(2));
-        expect(find.text('运动'), findsNothing);
+        // Today also shows the list names in its shortcuts. Check only the
+        // date/list hints within task rows, including the completed section.
+        Finder hint(String name) => find.descendant(
+          of: find.byType(Wrap),
+          matching: find.text(name),
+        );
+        expect(hint('运动'), findsNothing);
         Finder checkbox(DailyTask task) {
-          final label = find.text(task.listName).hitTestable();
+          final label = hint(task.listName).hitTestable();
           expect(label, findsOneWidget);
           final row = find
               .ancestor(of: label, matching: find.byType(Row))
@@ -2930,7 +3026,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.widget<Checkbox>(checkbox(home)).value, isFalse);
         expect(tester.widget<Checkbox>(checkbox(work)).value, isTrue);
-        await tester.tap(find.text(work.listName).hitTestable());
+        await tester.tap(hint(work.listName).hitTestable());
         await tester.pumpAndSettle();
         final editor = tester.widget<DailyNotesTodoEditorPage>(
           find.byType(DailyNotesTodoEditorPage),
