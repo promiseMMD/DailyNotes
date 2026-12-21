@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:gap/gap.dart';
 import 'package:moodiary_components/moodiary_components.dart';
 import 'package:moodiary_data/moodiary_data.dart';
@@ -10,6 +12,7 @@ import 'package:moodiary_router/moodiary_router.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/export_options.dart';
+import 'backup_files_page.dart';
 
 class ExportPage extends StatelessWidget {
   const ExportPage({super.key});
@@ -65,6 +68,8 @@ class _ExportSection extends StatelessWidget {
           onTap: () => _open(context, .pdf),
         ),
         const _ExportBackupTile(),
+        if (defaultTargetPlatform == TargetPlatform.android)
+          const BackupFilesTile(),
       ],
     );
   }

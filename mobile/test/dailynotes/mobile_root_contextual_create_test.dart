@@ -16,6 +16,7 @@ import 'package:moodiary_assistant/src/data/llm_provider_repository.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_diary/moodiary_diary.dart' show DiaryDateLayout;
+import 'package:moodiary_files/moodiary_files.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/assistant/assistant_knowledge_actions.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
@@ -53,6 +54,41 @@ import 'package:moodiary_sync/src/data/mod_month_restore_inventory_v2.dart';
 import 'package:moodiary_theme/moodiary_theme.dart'
     show ThemeAccentMode, ThemeManager;
 import 'package:mui/mui.dart';
+
+class _SelectedFiles implements IFilePicker, IBackupArchive {
+  final files = <XFile?>[
+    XFile.fromData(Uint8List(12), path: '/synthetic/a/same.zip'),
+    null,
+    XFile.fromData(Uint8List(34), path: '/synthetic/b/same.zip'),
+    XFile.fromData(Uint8List(56), path: '/synthetic/c/unknown.zip'),
+    XFile.fromData(Uint8List(78), path: '/synthetic/d/partial.zip'),
+  ];
+  final filters = <List<String>?>[];
+  final inspected = <String>[];
+  final unexpected = <Symbol>[];
+
+  @override
+  Future<XFile?> pickFile({List<String>? allowedExtensions}) async {
+    filters.add(allowedExtensions);
+    return files.removeAt(0);
+  }
+
+  @override
+  Future<BackupStructureInspection> inspectStructure(String zipPath) async {
+    inspected.add(zipPath);
+    if (zipPath.endsWith('unknown.zip')) throw StateError(zipPath);
+    if (zipPath.endsWith('partial.zip')) {
+      return (status: BackupStructureStatus.requiredEntriesMissing, entryCount: 2);
+    }
+    return (status: BackupStructureStatus.directoryChecked, entryCount: 4);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    unexpected.add(invocation.memberName);
+    return super.noSuchMethod(invocation);
+  }
+}
 
 class _AboutDevice extends DeviceInfoPlatform {
   @override
@@ -858,6 +894,86 @@ void main() {
       await expectTabAndUnmount(tester, 0, action);
     },
   );
+
+  testWidgets('DN-217 manually selected ZIPs stay separate and read only', (
+    tester,
+  ) async {
+    final probe = _SelectedFiles();
+    getIt.registerSingleton<IFilePicker>(probe);
+    getIt.registerSingleton<IBackupArchive>(probe);
+    await mount(tester, size: const Size(360, 760));
+    final t = l10n.dailynotesNavigation;
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip(l10n.diary.allCategories));
+    await tap(find.text(t.importExport));
+    final entry = find.text('历史应急包与备份');
+    await tester.scrollUntilVisible(
+      entry,
+      160,
+      scrollable: find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tap(entry);
+    expect(find.text('本次还没有选择文件'), findsOneWidget);
+    await tap(find.text('选择应急 ZIP'));
+    final backup = find.text('选择日记备份 ZIP');
+    await tap(backup); // Cancel.
+    expect(find.text('same.zip'), findsOneWidget);
+    expect(probe.inspected, isEmpty);
+    await tap(backup);
+    expect(find.text('same.zip'), findsNWidgets(2));
+    await tap(find.textContaining('12 字节'));
+    expect(find.text('文件详情'), findsOneWidget);
+    expect(find.text('仅查看文件信息，包内容未核验'), findsOneWidget);
+    expect(find.text(t.backupDirectoryChecked), findsNothing);
+    await back();
+    await tap(find.textContaining('34 字节'));
+    expect(find.text(t.backupDirectoryChecked), findsOneWidget);
+    expect(find.text(t.backupZipEntryCount(count: 4)), findsOneWidget);
+    expect(find.textContaining('能否恢复、是否含独有记录均未知'), findsOneWidget);
+    await back();
+    await tap(backup);
+    await tap(find.text('unknown.zip'));
+    expect(find.text(t.backupStructureUnverified), findsOneWidget);
+    expect(find.textContaining('/synthetic/'), findsNothing);
+    expect(find.text(t.backupDirectoryChecked), findsNothing);
+    await back();
+    await tap(backup);
+    await tap(find.text('partial.zip'));
+    expect(find.text(t.backupEntriesMissing), findsOneWidget);
+    expect(find.text(t.backupZipEntryCount(count: 2)), findsOneWidget);
+    await back();
+    await back();
+    expect(find.text(l10n.export.pageTitle), findsOneWidget);
+    await tap(entry);
+    expect(find.text('本次还没有选择文件'), findsOneWidget);
+    expect(find.text('same.zip'), findsNothing);
+    await back();
+    await back();
+    expect(find.byType(MobileRootShell), findsOneWidget);
+    expect(probe.filters, List.filled(5, ['zip']));
+    expect(probe.inspected, [
+      '/synthetic/b/same.zip',
+      '/synthetic/c/unknown.zip',
+      '/synthetic/d/partial.zip',
+    ]);
+    expect(probe.unexpected, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
 
   for (final failed in [true, false]) {
     testWidgets(
