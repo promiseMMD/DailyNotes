@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
@@ -78,7 +79,8 @@ class EmergencyDocumentExporter {
     try {
       final password = await showDialog<String>(
         context: context,
-        builder: (_) => const _EmergencyPasswordDialog(),
+        builder: (_) =>
+            _EmergencyPasswordDialog(capture: capture, isCurrent: current),
       );
       if (password == null || !current()) {
         return EmergencyExportOutcome.cancelled;
@@ -128,7 +130,13 @@ class EmergencyDocumentExporter {
 }
 
 class _EmergencyPasswordDialog extends StatefulWidget {
-  const _EmergencyPasswordDialog();
+  const _EmergencyPasswordDialog({
+    required this.capture,
+    required this.isCurrent,
+  });
+
+  final FutureOr<EmergencyNoteSnapshot> Function() capture;
+  final bool Function() isCurrent;
 
   @override
   State<_EmergencyPasswordDialog> createState() =>
@@ -172,6 +180,22 @@ class _EmergencyPasswordDialogState extends State<_EmergencyPasswordDialog> {
                 errorText: _mismatch ? t.emergencyPasswordMismatch : null,
               ),
             ),
+            TextButton.icon(
+              key: const ValueKey('emergency-text-preview'),
+              icon: const Icon(LucideIcons.copy),
+              label: Text(t.emergencyTextPreview),
+              onPressed: () {
+                FocusScope.of(context).unfocus();
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => _EmergencyTextPage(
+                      capture: widget.capture,
+                      isCurrent: widget.isCurrent,
+                    ),
+                  ),
+                );
+              },
+            ),
           ],
         ),
       ),
@@ -192,6 +216,144 @@ class _EmergencyPasswordDialogState extends State<_EmergencyPasswordDialog> {
           child: Text(t.confirm),
         ),
       ],
+    );
+  }
+}
+
+class _EmergencyTextPage extends StatefulWidget {
+  const _EmergencyTextPage({required this.capture, required this.isCurrent});
+  final FutureOr<EmergencyNoteSnapshot> Function() capture;
+  final bool Function() isCurrent;
+
+  @override
+  State<_EmergencyTextPage> createState() => _EmergencyTextPageState();
+}
+
+class _EmergencyTextPageState extends State<_EmergencyTextPage> {
+  EmergencyNoteSnapshot? _snapshot;
+  bool _markdown = false;
+  bool _busy = false;
+  bool _changed = false;
+  String? _feedback;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  Future<void> _read() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _changed = false;
+      _feedback = null;
+    });
+    EmergencyNoteSnapshot? latest;
+    try {
+      if (widget.isCurrent()) latest = await widget.capture();
+    } catch (_) {
+      // Never substitute a database copy for the active editor.
+    }
+    if (!mounted) return;
+    setState(() {
+      _snapshot = widget.isCurrent() ? latest : null;
+      _busy = false;
+    });
+  }
+
+  Future<void> _copy() async {
+    final preview = _snapshot;
+    if (_busy || preview == null) return;
+    final t = context.l10n.dailynotes;
+    setState(() {
+      _busy = true;
+      _feedback = null;
+    });
+    try {
+      final current = widget.isCurrent() ? await widget.capture() : null;
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (current == null ||
+          !widget.isCurrent() ||
+          current.fingerprint != preview.fingerprint) {
+        _snapshot = null;
+        _changed = current != null && widget.isCurrent();
+        return;
+      }
+      try {
+        await Clipboard.setData(
+          ClipboardData(text: _markdown ? preview.markdown : preview.plainText),
+        );
+        _feedback = t.copied;
+      } catch (_) {
+        _feedback = t.editorClipboardFailed;
+      }
+    } catch (_) {
+      _snapshot = null;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.l10n.dailynotes;
+    final snapshot = _snapshot;
+    final empty = snapshot == null || snapshot.plainText.trim().isEmpty;
+    return Scaffold(
+      appBar: AppBar(title: Text(t.emergencyTextPreview)),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(t.emergencyTextScope),
+            const SizedBox(height: 12),
+            if (_busy) const LinearProgressIndicator(),
+            if (!empty) ...[
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final markdown in [false, true])
+                    ChoiceChip(
+                      label: Text(
+                        markdown ? 'Markdown' : t.editorCodePlainText,
+                      ),
+                      selected: _markdown == markdown,
+                      onSelected: _busy
+                          ? null
+                          : (_) => setState(() {
+                              _markdown = markdown;
+                              _feedback = null;
+                            }),
+                    ),
+                ],
+              ),
+              FilledButton.icon(
+                key: const ValueKey('emergency-text-copy'),
+                onPressed: _busy ? null : _copy,
+                icon: const Icon(LucideIcons.copy),
+                label: Text(t.emergencyTextCopy),
+              ),
+              if (_feedback != null)
+                Semantics(liveRegion: true, child: Text(_feedback!)),
+              const Divider(),
+              Text(
+                _markdown ? snapshot.markdown : snapshot.plainText,
+                key: const ValueKey('emergency-text-body'),
+              ),
+            ] else if (!_busy) ...[
+              Text(
+                snapshot != null
+                    ? t.emergencyTextEmpty
+                    : _changed
+                    ? t.emergencyTextChanged
+                    : t.emergencyTextUnavailable,
+              ),
+              TextButton(onPressed: _read, child: Text(t.retry)),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

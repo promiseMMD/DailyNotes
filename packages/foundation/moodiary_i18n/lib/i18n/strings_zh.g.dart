@@ -2316,6 +2316,24 @@ class Translations$dailynotes$zh {
 	/// zh: '确认放弃并离开'
 	String get discardUnsavedConfirm => '确认放弃并离开';
 
+	/// zh: '查看并复制当前文字'
+	String get emergencyTextPreview => '查看并复制当前文字';
+
+	/// zh: '仅含打开预览时的标题与正文文字，不含附件和完整排版。复制会将明文放入系统剪贴板，编辑内容仍需保存。'
+	String get emergencyTextScope => '仅含打开预览时的标题与正文文字，不含附件和完整排版。复制会将明文放入系统剪贴板，编辑内容仍需保存。';
+
+	/// zh: '无法确认当前编辑内容，请返回编辑器核对或重新读取。'
+	String get emergencyTextUnavailable => '无法确认当前编辑内容，请返回编辑器核对或重新读取。';
+
+	/// zh: '当前没有可复制的文字。'
+	String get emergencyTextEmpty => '当前没有可复制的文字。';
+
+	/// zh: '复制全部文字'
+	String get emergencyTextCopy => '复制全部文字';
+
+	/// zh: '编辑内容已变化，尚未复制。请重新读取。'
+	String get emergencyTextChanged => '编辑内容已变化，尚未复制。请重新读取。';
+
 	/// zh: '应急导出 ZIP'
 	String get emergencyExport => '应急导出 ZIP';
 

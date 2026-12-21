@@ -40,6 +40,9 @@ class EmergencyNoteSnapshot {
     'metadata': metadata,
   });
 
+  String get plainText => [if (title.isNotEmpty) title, body].join('\n\n');
+  String get markdown => [if (title.isNotEmpty) '# $title', body].join('\n\n');
+
   Map<String, List<int>> entries() => {
     'manifest.json': utf8.encode(
       jsonEncode({
@@ -61,12 +64,8 @@ class EmergencyNoteSnapshot {
       }),
     ),
     if (documentJson != null) 'document.json': utf8.encode(documentJson!),
-    '$_kindName.txt': utf8.encode(
-      [if (title.isNotEmpty) title, body].join('\n\n'),
-    ),
-    '$_kindName.md': utf8.encode(
-      [if (title.isNotEmpty) '# $title', body].join('\n\n'),
-    ),
+    '$_kindName.txt': utf8.encode(plainText),
+    '$_kindName.md': utf8.encode(markdown),
   };
 }
 

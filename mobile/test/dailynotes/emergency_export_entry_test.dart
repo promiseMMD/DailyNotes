@@ -51,6 +51,20 @@ Widget _app(Widget page) => TranslationProvider(
   ),
 );
 
+Future<void> _preview(WidgetTester tester, String body) async {
+  await tester.pumpAndSettle();
+  final preview = find.byKey(const ValueKey('emergency-text-preview'));
+  await tester.ensureVisible(preview);
+  await tester.tap(preview);
+  await tester.pumpAndSettle();
+  final text = tester.widget<Text>(
+    find.byKey(const ValueKey('emergency-text-body')),
+  );
+  expect(text.data, endsWith(body));
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+}
+
 Future<void> _password(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.enterText(
@@ -109,6 +123,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.notes, isEmpty);
     await tester.tap(find.byKey(const ValueKey('note-emergency-export')));
+    await _preview(tester, '当前笔记');
+    expect(saved, isNull);
+    expect(store.notes, isEmpty);
     await _password(tester);
     expect(saved?.kind, EmergencyRecordKind.note);
     expect(saved?.body, '当前笔记');
@@ -157,6 +174,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(await repository.getAllDiaries(), isEmpty);
     await tester.tap(find.byKey(const ValueKey('diary-emergency-export')));
+    await _preview(tester, '当前日记');
+    expect(saved, isNull);
     await _password(tester);
     expect(saved?.kind, EmergencyRecordKind.diary);
     expect(saved?.body, '当前日记');
@@ -219,6 +238,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('long-draft-emergency-export')));
+    await _preview(tester, '尚未提交');
+    expect(saved, isNull);
     await _password(tester);
     expect(saved?.kind, EmergencyRecordKind.longRecord);
     expect(saved?.body, '尚未提交');

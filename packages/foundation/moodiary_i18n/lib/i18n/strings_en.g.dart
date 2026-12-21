@@ -829,6 +829,12 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get discardUnsavedTitle => 'Discard unsaved changes?';
 	@override String get discardUnsavedWarning => 'Your latest changes have not been saved and cannot be recovered after leaving.';
 	@override String get discardUnsavedConfirm => 'Discard and leave';
+	@override String get emergencyTextPreview => 'Preview and copy current text';
+	@override String get emergencyTextScope => 'Only the title and body text at preview time are included. Attachments and full formatting are omitted. Copying puts unencrypted text on the system clipboard. Save your edits separately.';
+	@override String get emergencyTextUnavailable => 'Cannot verify the current edits. Return to the editor or read again.';
+	@override String get emergencyTextEmpty => 'There is no text to copy.';
+	@override String get emergencyTextCopy => 'Copy all text';
+	@override String get emergencyTextChanged => 'Edits changed. Nothing was copied. Read again.';
 	@override String get emergencyExport => 'Export emergency ZIP';
 	@override String get emergencyExportWarning => 'Includes current note text only, not attachments or other records. A lost password cannot be recovered; ZIP filenames may remain visible.';
 	@override String get emergencyPassword => 'Password';

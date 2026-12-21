@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/recovery/emergency_document_exporter.dart';
@@ -60,6 +61,98 @@ void main() {
     await tester.tap(find.text(l10n.dailynotes.confirm).last);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('text rescue copies only an explicitly verified preview', (
+    tester,
+  ) async {
+    final writes = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        writes.add(call.arguments['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    var body = '一\n二🍀';
+    var current = true;
+    EmergencyExportOutcome? result;
+    await showExporter(
+      tester,
+      exporter: EmergencyDocumentExporter(),
+      capture: () => EmergencyNoteSnapshot(
+        title: '草稿',
+        body: body,
+        metadata: const {'noteId': 'hidden'},
+      ),
+      isCurrent: () => current,
+      onComplete: (value) => result = value,
+    );
+    final t = l10n.dailynotes;
+    await tester.tap(find.text(t.emergencyTextPreview));
+    await tester.pumpAndSettle();
+    expect(find.text('草稿\n\n一\n二🍀'), findsOneWidget);
+    await tester.tap(find.text('Markdown'));
+    await tester.pumpAndSettle();
+    expect(find.text('# 草稿\n\n一\n二🍀'), findsOneWidget);
+    expect(writes, isEmpty);
+    Future<void> copy() async {
+      await tester.tap(find.text(t.emergencyTextCopy));
+      await tester.pumpAndSettle();
+    }
+
+    await copy();
+    expect(writes, ['# 草稿\n\n一\n二🍀']);
+    expect(find.text(t.copied), findsOneWidget);
+    body = '更新';
+    await copy();
+    expect(find.text(t.emergencyTextChanged), findsOneWidget);
+    expect(writes, hasLength(1));
+    await tester.tap(find.text(t.retry));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.editorCodePlainText));
+    await tester.pumpAndSettle();
+    await copy();
+    expect(writes.last, '草稿\n\n更新');
+    current = false;
+    await copy();
+    expect(find.text(t.emergencyTextUnavailable), findsOneWidget);
+    expect(writes, hasLength(2));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.cancel));
+    await tester.pumpAndSettle();
+    expect(result, EmergencyExportOutcome.cancelled);
+  });
+
+  testWidgets('unreadable and empty snapshots offer retry without copying', (
+    tester,
+  ) async {
+    var reads = 0;
+    await showExporter(
+      tester,
+      exporter: EmergencyDocumentExporter(),
+      capture: () {
+        if (++reads == 1) throw StateError('unavailable');
+        return EmergencyNoteSnapshot(title: '', body: reads == 2 ? '' : '原稿');
+      },
+    );
+    final t = l10n.dailynotes;
+    await tester.tap(find.text(t.emergencyTextPreview));
+    await tester.pumpAndSettle();
+    expect(find.text(t.emergencyTextUnavailable), findsOneWidget);
+    expect(find.text(t.emergencyTextCopy), findsNothing);
+    await tester.tap(find.text(t.retry));
+    await tester.pumpAndSettle();
+    expect(find.text(t.emergencyTextEmpty), findsOneWidget);
+    expect(find.text(t.emergencyTextCopy), findsNothing);
+    await tester.tap(find.text(t.retry));
+    await tester.pumpAndSettle();
+    expect(find.text('原稿'), findsOneWidget);
+    expect(find.text(t.emergencyTextCopy), findsOneWidget);
+  });
 
   testWidgets('captures the latest content after password entry', (
     tester,
