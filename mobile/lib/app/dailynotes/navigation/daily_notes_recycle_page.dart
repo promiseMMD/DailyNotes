@@ -204,15 +204,11 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
         message: text.recycleTopicPreview,
         child: const Icon(LucideIcons.network),
       ),
-      title: Text(topic.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(topic.title),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            topic.parentId == null ? t.dailynotes.rootTopics : path,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
+          Text(topic.parentId == null ? t.dailynotes.rootTopics : path),
           if (nested.isNotEmpty) hint(text.recycleTopicIncluded, nested),
           if (promoted.isNotEmpty) hint(text.recycleTopicPromoted, promoted),
         ],
@@ -244,11 +240,7 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '${t.dailynotesNavigation.archiveNotes} · $path',
-          maxLines: compact ? 2 : null,
-          overflow: compact ? TextOverflow.ellipsis : TextOverflow.visible,
-        ),
+        Text('${t.dailynotesNavigation.archiveNotes} · $path'),
         if (excerpt.isNotEmpty)
           Text(
             excerpt,
@@ -592,11 +584,7 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
     }) =>
         ListTile(
           dense: true,
-          title: Text(
-            title.isEmpty ? text.untitled : title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          title: Text(title.isEmpty ? text.untitled : title),
           subtitle: details,
           trailing: TextButton(
             onPressed: _singleRestores.contains(key)

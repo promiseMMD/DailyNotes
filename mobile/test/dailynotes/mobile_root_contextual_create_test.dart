@@ -3936,6 +3936,103 @@ void main() {
     },
   );
 
+  testWidgets('DN-024 narrow recycle paths survive topic preview and cancel', (
+    tester,
+  ) async {
+    final store = DailyNotesStore(database);
+    addTearDown(store.dispose);
+    await store.open();
+    const prefix = '候鸟迁徙多年观测资料整理';
+    const title = '春季沿岸野外调查手记';
+    for (final side in ['东岸', '西岸']) {
+      final folder = await store.createFolder('$prefix$side');
+      final note = await store.saveNote(
+        title: title,
+        body: '样本',
+        folderId: folder.id,
+      );
+      await store.deleteNote(note.id);
+      final parent = await store.createTopic('$prefix$side');
+      final topic = await store.createTopic(title, parentId: parent.id);
+      await store.deleteTopic(topic.id);
+    }
+    final pending = store.pendingOperationCount;
+    await mount(tester, size: const Size(320, 720));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final nav = l10n.dailynotesNavigation;
+    Future<void> tap(Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip(l10n.diary.allCategories));
+    await tap(find.text(nav.profile));
+    await tester.scrollUntilVisible(
+      find.text(nav.recycle),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tap(find.text(nav.recycle));
+    final clipped = <String>[];
+    for (final topics in [false, true]) {
+      final chip = find.widgetWithText(
+        ChoiceChip,
+        topics ? nav.topics : nav.archiveNotes,
+      );
+      await tap(chip);
+      final label = topics
+          ? '$prefix东岸 / $title'
+          : '${nav.archiveNotes} · $prefix东岸';
+      final path = find.text(label);
+      await tester.scrollUntilVisible(
+        path,
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await Scrollable.ensureVisible(tester.element(path), alignment: .45);
+      await tester.pumpAndSettle();
+      final row = find.ancestor(of: path, matching: find.byType(ListTile));
+      for (final item in [
+        path,
+        find.descendant(of: row, matching: find.text(title)),
+      ]) {
+        final paragraph = tester.renderObject<RenderParagraph>(item);
+        if (paragraph.didExceedMaxLines) {
+          clipped.add(paragraph.text.toPlainText());
+        }
+      }
+      if (topics) {
+        final y = tester.getTopLeft(path).dy;
+        await tap(path);
+        expect(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text(label),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.widgetWithText(TextButton, nav.restore).hitTestable(),
+          findsWidgets,
+        );
+        await tap(find.text(l10n.common.cancel));
+        expect(tester.getTopLeft(path).dy, closeTo(y, 1));
+      }
+      await tester.drag(find.byType(ListView), const Offset(0, 950));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
+    }
+    await store.refresh();
+    expect(store.pendingOperationCount, pending);
+    expect(store.deletedNotes, hasLength(2));
+    expect(store.deletedTopics, hasLength(2));
+    expect(clipped, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'DN-049 restore the right twin in My recycle bin and continue from its topic',
     (tester) async {
