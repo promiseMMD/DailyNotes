@@ -2478,6 +2478,21 @@ class Translations$dailynotes$zh {
 	/// zh: '本机版本 {revision}'
 	String noteVersionName({required Object revision}) => '本机版本 ${revision}';
 
+	/// zh: '逐处查看正文差异'
+	String get noteReviewChanges => '逐处查看正文差异';
+
+	/// zh: '此版本没有对应行'
+	String get noteMissingLines => '此版本没有对应行';
+
+	/// zh: '空行'
+	String get noteBlankLine => '空行';
+
+	/// zh: '第 {number} 行'
+	String noteLineNumber({required Object number}) => '第 ${number} 行';
+
+	/// zh: '差异范围较大，合并展示首末差异之间的内容，可能包含未改动的行。'
+	String get noteLargeDifference => '差异范围较大，合并展示首末差异之间的内容，可能包含未改动的行。';
+
 	/// zh: '对比版本'
 	String get noteVersionCompare => '对比版本';
 

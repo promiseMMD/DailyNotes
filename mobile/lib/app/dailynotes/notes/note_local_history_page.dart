@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
@@ -242,22 +244,9 @@ class _VersionPreview extends StatelessWidget {
       if (old.body == current.body && old.documentJson != current.documentJson)
         t.noteVersionFieldDoc,
     ];
-    // Highlight a contiguous changed span without pairing unrelated paragraphs
-    // or splitting a grapheme. Each side still shows the complete saved text.
-    final lines = [for (final note in notes) note.body.split('\n')];
-    final left = lines.first;
-    final right = lines.last;
-    var prefix = 0, suffix = 0;
-    while (prefix < left.length &&
-        prefix < right.length &&
-        left[prefix] == right[prefix]) {
-      prefix++;
-    }
-    while (suffix + prefix < left.length &&
-        suffix + prefix < right.length &&
-        left[left.length - suffix - 1] == right[right.length - suffix - 1]) {
-      suffix++;
-    }
+    final diff = old.body == current.body
+        ? null
+        : _BodyDiff(old.body, current.body);
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -266,6 +255,18 @@ class _VersionPreview extends StatelessWidget {
             changes.isEmpty ? t.noteVersionSame : changes.join('\n'),
             style: context.theme.typography.titleSmall.primary,
           ),
+        if (diff != null) ...[
+          OutlinedButton(
+            key: const ValueKey('note-review-changes'),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => _ChangeReader(diff: diff, versions: versions),
+              ),
+            ),
+            child: Text(t.noteReviewChanges),
+          ),
+          if (diff.grouped) Text(t.noteLargeDifference),
+        ],
         Text(
           context.l10n.month.revisionPreviewScope,
           style: context.theme.typography.bodySmall.onSurfaceVariant,
@@ -297,36 +298,217 @@ class _VersionPreview extends StatelessWidget {
                   const SizedBox(height: 8),
                   if (note.body.isEmpty)
                     Text(t.noteVersionNoText)
-                  else ...[
-                    if (prefix > 0) Text(lines[index].take(prefix).join('\n')),
-                    if (prefix + suffix < lines[index].length)
-                      ColoredBox(
-                        color: context.theme.colors.secondaryContainer,
-                        child: Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: Text(
-                            lines[index]
-                                .sublist(prefix, lines[index].length - suffix)
-                                .join('\n'),
-                            style: TextStyle(
-                              color: context.theme.colors.onSecondaryContainer,
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (suffix > 0)
-                      Text(
-                        lines[index]
-                            .skip(lines[index].length - suffix)
-                            .join('\n'),
-                      ),
-                  ],
+                  else if (diff == null)
+                    Text(note.body)
+                  else
+                    ...diff.preview(context, index),
                 ],
               ),
             ),
           ),
         ],
       ],
+    );
+  }
+}
+
+typedef _Lines = ({int start, int end});
+
+/// Exact line matches separate edits. Keep memory and work bounded even for
+/// unrelated documents. We never split a line into character-level edits.
+class _BodyDiff {
+  final List<List<String>> sides;
+  final changes = <List<_Lines>>[];
+  bool grouped = false;
+
+  _BodyDiff(String before, String after)
+    : sides = [
+        for (final body in [before, after])
+          body.isEmpty ? <String>[] : body.split('\n'),
+      ] {
+    final a = sides.first;
+    final b = sides.last;
+    var first = 0;
+    var m = a.length, n = b.length;
+    while (first < m && first < n && a[first] == b[first]) {
+      first++;
+    }
+    while (m > first && n > first && a[m - 1] == b[n - 1]) {
+      m--;
+      n--;
+    }
+    var i = first, j = first;
+    void flush(int x, int y) {
+      if (x != i || y != j) {
+        changes.add([(start: i, end: x), (start: j, end: y)]);
+      }
+    }
+
+    if (m == first || n == first || (m - first) * (n - first) > 250000) {
+      grouped = m > first && n > first;
+      flush(m, n);
+      return;
+    }
+
+    // Intern once so comparisons inside the bounded LCS never scan long text.
+    final ids = <String, int>{};
+    List<int> encode(List<String> lines, int end) => [
+      for (var k = first; k < end; k++)
+        ids.putIfAbsent(lines[k], () => ids.length),
+    ];
+    final left = encode(a, m), right = encode(b, n);
+    final stride = right.length + 1;
+    final lengths = Uint32List((left.length + 1) * stride);
+    for (var x = left.length - 1; x >= 0; x--) {
+      for (var y = right.length - 1; y >= 0; y--) {
+        final pos = x * stride + y;
+        final down = lengths[pos + stride], across = lengths[pos + 1];
+        lengths[pos] = left[x] == right[y]
+            ? 1 + lengths[pos + stride + 1]
+            : down >= across
+            ? down
+            : across;
+      }
+    }
+    var x = 0, y = 0;
+    while (x < left.length && y < right.length) {
+      final pos = x * stride + y;
+      if (left[x] == right[y]) {
+        flush(first + x, first + y);
+        x++;
+        y++;
+        i = first + x;
+        j = first + y;
+      } else if (lengths[pos + stride] >= lengths[pos + 1]) {
+        x++;
+      } else {
+        y++;
+      }
+    }
+    flush(m, n);
+  }
+
+  Iterable<Widget> preview(BuildContext context, int side) sync* {
+    final lines = sides[side];
+    var offset = 0;
+    for (final pair in changes) {
+      final range = pair[side];
+      if (offset < range.start) {
+        yield Text(lines.sublist(offset, range.start).join('\n'));
+      }
+      if (range.start < range.end) {
+        yield ColoredBox(
+          color: context.theme.colors.secondaryContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Text(
+              lines.sublist(range.start, range.end).join('\n'),
+              style: TextStyle(
+                color: context.theme.colors.onSecondaryContainer,
+              ),
+            ),
+          ),
+        );
+      }
+      offset = range.end;
+    }
+    if (offset < lines.length) yield Text(lines.skip(offset).join('\n'));
+  }
+}
+
+class _ChangeReader extends StatefulWidget {
+  const _ChangeReader({required this.diff, required this.versions});
+  final _BodyDiff diff;
+  final List<LocalNoteVersion> versions;
+  @override
+  State<_ChangeReader> createState() => _ChangeReaderState();
+}
+
+class _ChangeReaderState extends State<_ChangeReader> {
+  int index = 0;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.l10n.dailynotes;
+    final labels = MaterialLocalizations.of(context);
+    final diff = widget.diff;
+    final ranges = diff.changes[index];
+    return Scaffold(
+      appBar: AppBar(title: Text(t.noteReviewChanges)),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  key: const ValueKey('note-previous-change'),
+                  tooltip: labels.previousPageTooltip,
+                  icon: const Icon(LucideIcons.chevronLeft),
+                  onPressed: index == 0 ? null : () => setState(() => index--),
+                ),
+                Text('${index + 1} / ${diff.changes.length}'),
+                IconButton(
+                  key: const ValueKey('note-next-change'),
+                  tooltip: labels.nextPageTooltip,
+                  icon: const Icon(LucideIcons.chevronRight),
+                  onPressed: index + 1 == diff.changes.length
+                      ? null
+                      : () => setState(() => index++),
+                ),
+              ],
+            ),
+            Expanded(
+              child: ListView(
+                key: ValueKey(index),
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (diff.grouped) Text(t.noteLargeDifference),
+                  for (final (side, range) in ranges.indexed)
+                    Card.filled(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              t.noteVersionName(
+                                revision: widget.versions[side].revision,
+                              ),
+                              style: context
+                                  .theme
+                                  .typography
+                                  .titleMedium
+                                  .onSurface,
+                            ),
+                            const Divider(),
+                            if (range.start == range.end)
+                              Text(t.noteMissingLines)
+                            else ...[
+                              Text(
+                                t.noteLineNumber(number: range.start + 1),
+                                style:
+                                    context.theme.typography.labelLarge.primary,
+                              ),
+                              if (range.end == range.start + 1 &&
+                                  diff.sides[side][range.start].isEmpty)
+                                Text(t.noteBlankLine)
+                              else
+                                SelectableText(
+                                  diff.sides[side]
+                                      .sublist(range.start, range.end)
+                                      .join('\n'),
+                                ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

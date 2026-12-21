@@ -146,6 +146,71 @@ void main() {
   );
 
   testWidgets(
+    'DN-115 navigate separated replacements, insertions and removals',
+    (tester) async {
+      await openStore();
+      final first = await save('旧标题\n不变甲\n不变乙\n移除段落\n结尾');
+      final last = await save('新标题🌱\n不变甲\n新增段落\n不变乙\n结尾', prior: first);
+      final before = await changes();
+      await history(tester, last);
+      await tap(tester, 'note-select-version-2');
+      await tap(tester, 'note-select-version-1');
+      await tap(tester, 'note-compare');
+      await tap(tester, 'note-review-changes');
+      expect(find.text('1 / 3'), findsOneWidget);
+      expect(find.text('旧标题'), findsOneWidget);
+      expect(find.text('新标题🌱'), findsOneWidget);
+      expect(find.text('不变甲'), findsNothing);
+      await tap(tester, 'note-next-change');
+      expect(find.text('新增段落'), findsOneWidget);
+      expect(find.text('此版本没有对应行'), findsOneWidget);
+      expect(find.text('第 3 行'), findsOneWidget);
+      await tap(tester, 'note-next-change');
+      expect(find.text('3 / 3'), findsOneWidget);
+      expect(find.text('移除段落'), findsOneWidget);
+      expect(find.text('第 4 行'), findsOneWidget);
+      expect(find.text('此版本没有对应行'), findsOneWidget);
+      await tap(tester, 'note-previous-change');
+      expect(find.text('新增段落'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('不变甲'), findsWidgets);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('note-compare')))
+            .onPressed,
+        isNotNull,
+      );
+      expect(await changes(), before);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'DN-115 large changed ranges stay intact and are labelled as grouped',
+    (tester) async {
+      await openStore();
+      String large(String label) => List.filled(501, label).join('\n');
+      final first = await save(large('甲'));
+      final second = await save(large('乙'), prior: first);
+      final last = await save('当前版本', prior: second);
+      final before = await changes();
+      await history(tester, last);
+      await tap(tester, 'note-select-version-1');
+      await tap(tester, 'note-select-version-2');
+      await tap(tester, 'note-compare');
+      await tap(tester, 'note-review-changes');
+      expect(find.text(l10n.dailynotes.noteLargeDifference), findsOneWidget);
+      expect(find.text('1 / 1'), findsOneWidget);
+      expect(find.text(large('甲')), findsOneWidget);
+      expect(await changes(), before);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'A mismatched historical payload never exposes another note or substitutes current text',
     (tester) async {
       await openStore();

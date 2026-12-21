@@ -883,6 +883,11 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get noteVersionEmpty => 'No local saves are available.';
 	@override String get noteVersionUnavailable => 'Could not verify the selected version. No content is shown.';
 	@override String noteVersionName({required Object revision}) => 'Local version ${revision}';
+	@override String get noteReviewChanges => 'Review text changes';
+	@override String get noteMissingLines => 'No corresponding lines in this version';
+	@override String get noteBlankLine => 'Blank line';
+	@override String noteLineNumber({required Object number}) => 'Line ${number}';
+	@override String get noteLargeDifference => 'Large difference. The range between the first and last changes may include unchanged lines.';
 	@override String get noteVersionCompare => 'Compare versions';
 	@override String get noteVersionFieldTitle => 'Title changed';
 	@override String get noteVersionFieldBody => 'Body text changed';
