@@ -1595,30 +1595,55 @@ class _AssistantPageState extends State<AssistantPage> {
       onSkip: () => _resolveApproval(false),
     );
 
-    return Column(
-      children: [
-        ?_statusBanner(context.l10n),
-        Expanded(
-          child: Stack(
-            children: [
-              Positioned.fill(child: _buildChat()),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: _SizeReporter(
-                  onHeight: (height) {
-                    if (mounted) setState(() => _composerHeight = height);
-                  },
-                  child: composer,
+    final banner = _statusBanner(context.l10n);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // In a reopened chat, keep the notices and composer accessible without
+        // letting either cover the entire message viewport in landscape.
+        final height = constraints.maxHeight;
+        return Column(
+          children: [
+            if (_historyConversation)
+              _BoundedChatPanel(
+                maxHeight: height / 3,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [_DailyNotesPreviewNotice(), ?banner],
                 ),
+              )
+            else if (banner != null)
+              banner,
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(child: _buildChat()),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: _SizeReporter(
+                      onHeight: (height) {
+                        if (mounted) setState(() => _composerHeight = height);
+                      },
+                      child: _historyConversation
+                          ? _BoundedChatPanel(
+                              maxHeight: height / 3,
+                              child: composer,
+                            )
+                          : composer,
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
-      ],
+            ),
+          ],
+        );
+      },
     );
   }
+
+  bool get _historyConversation =>
+      dailyNotesPreview && widget.initialSessionId != null && _disclaimerAccepted;
 
   Widget? _statusBanner(Translations l10n) {
     if (!_resolved) return null;
@@ -1711,7 +1736,7 @@ class _AssistantPageState extends State<AssistantPage> {
       body: Column(
         children: [
           ?widget.homeActions,
-          if (dailyNotesPreview) _DailyNotesPreviewNotice(),
+          if (dailyNotesPreview && !_historyConversation) _DailyNotesPreviewNotice(),
           Expanded(child: chatArea),
         ],
       ),
@@ -2840,6 +2865,19 @@ class AssistantSessionListPage extends StatelessWidget {
   }
 }
 
+class _BoundedChatPanel extends StatelessWidget {
+  const _BoundedChatPanel({required this.maxHeight, required this.child});
+
+  final double maxHeight;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(maxHeight: maxHeight),
+    child: SingleChildScrollView(primary: false, child: child),
+  );
+}
+
 class _DailyNotesPreviewNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
@@ -3159,8 +3197,6 @@ class _SessionTile extends StatelessWidget {
               Expanded(
                 child: Text(
                   _sessionTitle(session, l10n),
-                  maxLines: 1,
-                  overflow: .ellipsis,
                   style: typography.bodyMedium.onSurface,
                 ),
               ),

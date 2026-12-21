@@ -11251,11 +11251,12 @@ void main() {
       getIt.registerSingleton<ChatRepository>(chats);
       getIt.registerSingleton<AssistantService>(assistant);
       const id = 'synthetic-reader';
+      const name = '河岸生态调查观测记录整理与复核（南坡）';
       final now = DateTime.now();
       await chats.upsertSession(
         ChatSession(
           id: id,
-          title: '调查笔记',
+          title: name,
           providerId: 'offline',
           model: 'synthetic',
           createdAt: now,
@@ -11286,13 +11287,44 @@ void main() {
       await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
       await tester.tap(find.byTooltip(l10n.dailynotes.assistantHistory));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey(id)));
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final row = find.byKey(const ValueKey(id));
+      for (final size in [const Size(320, 568), const Size(480, 260)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        final title = find.descendant(of: row, matching: find.text(name));
+        await tester.ensureVisible(title);
+        await tester.pumpAndSettle();
+        expect(tester.renderObject<RenderParagraph>(title).didExceedMaxLines, isFalse);
+        expect(title.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      await tester.tap(row.hitTestable());
       await tester.pumpAndSettle();
-      const draft = '尚未发送的追问';
+      expect(tester.takeException(), isNull);
       final composer = find.descendant(
         of: find.byType(MField),
         matching: find.byType(EditableText),
       );
+      expect(composer.hitTestable(), findsOneWidget);
+      final historyChat = find.descendant(
+        of: find.byType(AssistantPage),
+        matching: find.byType(CustomScrollView),
+      );
+      expect(tester.getSize(historyChat).height, greaterThan(100));
+      final visibleRead = find.text('阅读').hitTestable();
+      await tester.tap(visibleRead);
+      await tester.pumpAndSettle();
+      expect(find.text('阅读回答'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(visibleRead, findsOneWidget);
+      expect(composer.hitTestable(), findsOneWidget);
+      tester.view.physicalSize = const Size(360, 800);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pumpAndSettle();
+      const draft = '尚未发送的追问';
       await tester.enterText(composer, draft);
       await tester.pumpAndSettle();
 
