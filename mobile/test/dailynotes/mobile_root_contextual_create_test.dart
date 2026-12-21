@@ -4108,6 +4108,126 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('DN-174 distinguish recent tasks and diaries before opening', (
+    tester,
+  ) async {
+    final writer = DailyNotesStore(database);
+    addTearDown(writer.dispose);
+    await writer.open();
+    final history = RecentVisits(getIt<IKVStorage>());
+    final visit = DateTime(2026, 6, 10, 14);
+    const title = '出发准备';
+    final tasks = <DailyTask>[];
+    for (final list in ['家庭', '公司', '公司']) {
+      final task = await writer.saveTask(
+        title: title,
+        listName: list,
+        dueAt: DateTime(2026, 6, 12),
+      );
+      tasks.add(task);
+      history.record(
+        RecentRecordKind.task,
+        task.id,
+        at: visit.add(Duration(minutes: tasks.length)),
+      );
+    }
+    Diary entryOn(int day) {
+      final doc = af.Document(
+        root: af.pageNode(children: [af.paragraphNode(text: '行程 $day')]),
+      );
+      final body = DailyNotesDocumentEnvelope.encode(doc);
+      doc.dispose();
+      return Diary.empty(type: DiaryType.tiptap).copyWith(
+        id: 'trip-day-$day',
+        title: title,
+        content: body,
+        time: DateTime(2026, 6, day, 9).toUtc(),
+      );
+    }
+
+    final entries = [entryOn(8), entryOn(9)];
+    await tester.runAsync(() => diaries.insertDiaries(entries, index: .skip));
+    for (final entry in entries) {
+      history.record(
+        RecentRecordKind.diary,
+        entry.id,
+        at: visit.subtract(Duration(minutes: entry.time.day)),
+      );
+    }
+    await mount(tester, size: const Size(320, 720));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(l10n.diary.allCategories));
+    await tester.pumpAndSettle();
+    final recent = find.text(l10n.dailynotesNavigation.recent);
+    await tester.ensureVisible(recent);
+    await tester.tap(recent.hitTestable());
+    await tester.pumpAndSettle();
+    final dates = MaterialLocalizations.of(
+      tester.element(find.byType(AppBar).first),
+    );
+    expect(find.text(dates.formatFullDate(visit)), findsOneWidget);
+    final target = tasks.last;
+    final row = find.byKey(ValueKey((RecentRecordKind.task, target.id)));
+    Finder within(Finder item, String text) =>
+        find.descendant(of: item, matching: find.textContaining(text));
+    expect(within(row, target.listName), findsOneWidget);
+    expect(within(row, dates.formatCompactDate(target.dueAt!)), findsOneWidget);
+    expect(
+      within(row, '#${target.id.substring(target.id.length - 6)}'),
+      findsOneWidget,
+    );
+    await tester.tap(within(row, title).hitTestable());
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<DailyNotesTodoEditorPage>(
+            find.byType(DailyNotesTodoEditorPage),
+          )
+          .task!
+          .id,
+      target.id,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final original = entries.last;
+    final diary = find.byKey(ValueKey((RecentRecordKind.diary, original.id)));
+    final scroll = find
+        .descendant(
+          of: find.byKey(const PageStorageKey('recent-visits')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(diary, 160, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(
+      within(diary, dates.formatCompactDate(original.time.toLocal())),
+      findsOneWidget,
+    );
+    double offset() => tester.state<ScrollableState>(scroll).position.pixels;
+    final before = offset();
+    expect(before, greaterThan(0));
+    await tester.tap(within(diary, title).hitTestable());
+    final reader = find.byType(RichDiaryPage);
+    for (var i = 0; i < 60 && reader.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<RichDiaryPage>(find.byType(RichDiaryPage)).diary!.id,
+      original.id,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(offset(), closeTo(before, 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   for (final kind in [RecentRecordKind.note, RecentRecordKind.task]) {
     testWidgets(
       'DN-174 recent ${kind.name} rechecks the original after another store removes it',

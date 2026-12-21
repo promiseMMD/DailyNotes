@@ -9,6 +9,7 @@ import 'package:mui/mui.dart';
 
 import '../../home/mod_continuous.dart' show ModDiary;
 import '../data/daily_notes_store.dart';
+import '../notes/knowledge_topic_path.dart' show topicDisplayCodes;
 import '../notes/rich_note_editor_page.dart';
 import '../todos/todo_editor_page.dart';
 import 'recent_visits.dart';
@@ -201,15 +202,21 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
     final tasks = {for (final task in widget.store.tasks) task.id: task};
     String displayTitle(String title) =>
         title.trim().isEmpty ? t.common.untitled : title;
-    final seen = <String>{};
-    final duplicates = <String>{};
+    // Only visible visits of the same kind compete for a display name.
+    // Codes are presentation hints. Opening still uses the full visit key.
+    final names = <RecentRecordKind, Map<String, String>>{};
     for (final visit in visits) {
-      if (visit.kind != RecentRecordKind.note) continue;
-      final note = notes[visit.id];
-      if (note == null) continue;
-      final name = displayTitle(note.title).trim();
-      if (!seen.add(name)) duplicates.add(name);
+      final title = switch (visit.kind) {
+        RecentRecordKind.diary => diaries[visit.id]?.title,
+        RecentRecordKind.note => notes[visit.id]?.title,
+        RecentRecordKind.task => tasks[visit.id]?.title,
+      };
+      if (title == null) continue;
+      (names[visit.kind] ??= {})[visit.id] = displayTitle(title).trim();
     }
+    final codes = names.map(
+      (kind, titles) => MapEntry(kind, topicDisplayCodes(titles)),
+    );
     final rows = <Widget>[];
     DateTime? previousDay;
 
@@ -261,24 +268,34 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
         previousDay = day;
       }
       final name = displayTitle(title);
-      String? folder;
-      if (visit.kind == RecentRecordKind.note &&
-          note != null &&
-          duplicates.contains(name.trim())) {
-        final path = widget.store.folderPathSnapshot(note.folderId)?.path;
-        folder = path == null || path.isEmpty ? t.dailynotes.uncategorized : path;
-      }
+      final code = codes[visit.kind]?[visit.id];
       rows.add(
         ListTile(
           key: ValueKey((visit.kind, visit.id)),
           leading: Icon(icon),
           title: Text(name),
-          subtitle: folder == null
+          subtitle: code == null
               ? Text(label)
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
-                  children: [Text(label), Text(folder)],
+                  children: [
+                    Wrap(spacing: 8, children: [Text(label), Text('#$code')]),
+                    if (visit.kind == RecentRecordKind.note && note != null)
+                      if (widget.store.folderPathSnapshot(note.folderId)
+                          case final folder?)
+                        Text(folder.locationLabel(t.dailynotes.uncategorized)),
+                    if (visit.kind == RecentRecordKind.task && task != null) ...[
+                      Text(task.listName),
+                      Text(
+                        task.dueAt == null
+                            ? t.dailynotes.noDate
+                            : '${t.dailynotes.dueDate} · ${dates.formatCompactDate(task.dueAt!)}',
+                      ),
+                    ],
+                    if (visit.kind == RecentRecordKind.diary && diary != null)
+                      Text(dates.formatCompactDate(diary.time.toLocal())),
+                  ],
                 ),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: refreshing && visit.kind == RecentRecordKind.diary
