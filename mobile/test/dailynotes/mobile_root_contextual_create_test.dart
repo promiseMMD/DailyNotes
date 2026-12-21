@@ -3561,15 +3561,62 @@ void main() {
     final page = find.byType(DailyNotesTodoEditorPage);
     final editor = tester.widget<DailyNotesTodoEditorPage>(page);
     expect(editor.task!.id, task.id);
+    final dialog = find.byType(DatePickerDialog);
+    final labels = MaterialLocalizations.of(tester.element(page));
+    final dateRow = find.text(t.dueDate);
+    final origin = tester.getTopLeft(dateRow);
+    await tap(dateRow);
+    tester.view.physicalSize = const Size(480, 260);
+    const insets = FakeViewPadding(top: 24, bottom: 16);
+    tester.view.padding = insets;
+    tester.view.viewPadding = insets;
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    Future<void> pick(Finder control) async {
+      final target = find.descendant(of: dialog, matching: control);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tap(target);
+    }
+
+    await pick(find.byTooltip(labels.nextMonthTooltip));
+    final nextMonth = DateTime(now.year, now.month + 1);
+    final month = '${nextMonth.year}-${nextMonth.month.toString().padLeft(2, '0')}';
+    final heading = find.descendant(of: dialog, matching: find.text(month));
+    final paragraph = tester.renderObject<RenderParagraph>(heading);
+    expect(paragraph.didExceedMaxLines, isFalse,
+        reason: '$month ${paragraph.size} ${paragraph.text.style}');
+    await pick(find.text('21'));
+    await pick(find.text(labels.cancelButtonLabel));
+    expect(dialog, findsNothing);
+    tester.view.resetPadding();
+    tester.view.resetViewPadding();
+    tester.view.physicalSize = const Size(360, 850);
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    await tester.pumpAndSettle();
+    expect(find.text(labels.formatFullDate(task.dueAt!)), findsOneWidget);
+    expect(tester.getTopLeft(dateRow), origin);
+    expect(editor.store.pendingOperationCount, pending);
     for (final choice in [day + 1, day]) {
       await tap(find.text(t.dueDate));
-      final dialog = find.byType(DatePickerDialog);
-      final labels = MaterialLocalizations.of(tester.element(dialog));
-      await tap(find.descendant(of: dialog, matching: find.text('$choice')));
-      await tap(find.descendant(
-        of: dialog,
-        matching: find.text(labels.okButtonLabel),
-      ));
+      if (choice != day) {
+        tester.view.physicalSize = const Size(480, 260);
+        tester.view.padding = insets;
+        tester.view.viewPadding = insets;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        await tester.pumpAndSettle();
+      }
+      await pick(find.text('$choice'));
+      await pick(find.text(labels.okButtonLabel));
+      tester.view.resetPadding();
+      tester.view.resetViewPadding();
+      tester.view.physicalSize = const Size(360, 850);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pumpAndSettle();
       expect(
         find.text(labels.formatFullDate(DateTime(now.year, now.month, choice))),
         findsOneWidget,

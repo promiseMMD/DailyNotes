@@ -130,11 +130,40 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
   }
 
   Future<void> _chooseDate() async {
-    final date = await showDatePicker(
+    final initial = _dueAt ?? widget.store.taskNow;
+    final date = await showDialog<DateTime>(
       context: context,
-      initialDate: _dueAt ?? widget.store.taskNow,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100, 12, 31),
+      builder: (context) {
+        final size = MediaQuery.sizeOf(context);
+        final compact = size.width > size.height && size.width < 600;
+        final theme = DatePickerTheme.of(context);
+        final style = theme.toggleButtonTextStyle ??
+            DatePickerTheme.defaults(context).toggleButtonTextStyle!;
+        final font = style.fontSize ?? 14;
+        final scaled = MediaQuery.textScalerOf(context).scale(font);
+        // Only bound the month label between the date header and the arrows.
+        final limit = (size.width - 352).clamp(88.0, 224.0) / 7;
+        return DatePickerTheme(
+          data: compact && scaled > limit
+              ? theme.copyWith(
+                  toggleButtonTextStyle: style.copyWith(
+                    fontSize: font * limit / scaled,
+                  ),
+                )
+              : theme,
+          child: DatePickerDialog(
+            initialDate: initial,
+            firstDate: DateTime(2000),
+            lastDate: DateTime(2100, 12, 31),
+            calendarDelegate: compact
+                ? const _CompactMonthLabels()
+                : const GregorianCalendarDelegate(),
+            insetPadding: compact
+                ? const EdgeInsets.all(4)
+                : const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+          ),
+        );
+      },
     );
     if (date == null || !mounted || DateUtils.isSameDay(date, _dueAt)) return;
     // The picker edits only the day. Returning to the original day must
@@ -504,4 +533,15 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       ),
     ),
   );
+}
+
+class _CompactMonthLabels extends GregorianCalendarDelegate {
+  const _CompactMonthLabels();
+
+  @override
+  String formatMonthYear(DateTime date, MaterialLocalizations localizations) {
+    final year = localizations.formatYear(date);
+    final month = localizations.formatDecimal(date.month).padLeft(2, '0');
+    return '$year-$month';
+  }
 }
