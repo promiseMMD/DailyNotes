@@ -1147,11 +1147,18 @@ void main() {
     'DN-004 classify a saved ordinary diary and find its tags after reopening',
     (tester) async {
       final categories = getIt<CategoryRepository>();
-      final field = Category.create(categoryName: '野外记录');
-      final other = Category.create(categoryName: '暂用分类');
+      final field = Category.create(categoryName: '河岸春季候鸟野外调查记录西岸');
+      final other = Category.create(categoryName: '河岸春季候鸟野外调查记录东岸');
+      final ordered = [
+        for (var i = 0; i < 10; i++) Category.create(categoryName: '观测点 $i'),
+        other,
+        field,
+      ];
+      MoodiaryKVs.categoryOrder.set([for (final item in ordered) item.id]);
       await tester.runAsync(() async {
-        await categories.insertACategory(field);
-        await categories.insertACategory(other);
+        for (final item in ordered) {
+          await categories.insertACategory(item);
+        }
       });
       await mount(tester, size: const Size(360, 780));
       final labels = l10n.dailynotes;
@@ -1213,6 +1220,8 @@ void main() {
       await organize();
       await tap(category);
       await waitFor(find.text(field.categoryName));
+      await tester.ensureVisible(find.text(field.categoryName));
+      await tester.pumpAndSettle();
       await tap(find.text(field.categoryName));
       await addTag('__moodiary_mod_topic_v1');
       expect(find.text(labels.diaryClassificationReserved), findsOneWidget);
@@ -1279,6 +1288,31 @@ void main() {
       await organize();
       await tap(category);
       await waitFor(find.text(other.categoryName));
+      final selected = find.byWidgetPredicate(
+        (w) => w is MSheetOptionTile<String?> && w.selected,
+      );
+      expect(tester.widget<MSheetOptionTile<String?>>(selected).option.value, field.id);
+      final check = find.descendant(
+        of: selected,
+        matching: find.byIcon(LucideIcons.check),
+      );
+      expect(check.hitTestable(), findsOneWidget);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      tester.view.physicalSize = const Size(480, 260);
+      await tester.pumpAndSettle();
+      expect(check.hitTestable(), findsOneWidget);
+      final name = find.descendant(of: selected, matching: find.text(field.categoryName));
+      expect(tester.renderObject<RenderParagraph>(name).didExceedMaxLines, isFalse);
+      await tap(find.text(l10n.common.cancel));
+      tester.view.physicalSize = const Size(360, 780);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pumpAndSettle();
+      expect(find.text(field.categoryName), findsOneWidget);
+      expect((await read()).categoryId, field.id);
+      await tap(category);
+      await waitFor(find.text(other.categoryName));
+      await tester.ensureVisible(find.text(other.categoryName));
+      await tester.pumpAndSettle();
       await tap(find.text(other.categoryName));
       await tap(find.byKey(const ValueKey('diary-classification-remove-0')));
       final prior = await read();

@@ -36,19 +36,24 @@ class CategoryPickerSheet extends ConsumerWidget {
               selected: currentCategoryId == null,
               onTap: () => _pick(context, null),
             ),
-            for (final c in categories)
-              MSheetOptionTile<String?>(
-                option: MSheetOption<String?>(
-                  value: c.id,
-                  label: c.categoryName,
-                ),
-                selected: currentCategoryId == c.id,
-                onTap: () => _pick(context, c),
-              ),
+            for (final c in categories) _choice(context, c),
           ],
         ),
       ),
     );
+  }
+
+  Widget _choice(BuildContext context, Category category) {
+    final selected = currentCategoryId == category.id;
+    final tile = MSheetOptionTile<String?>(
+      option: MSheetOption<String?>(
+        value: category.id,
+        label: category.categoryName,
+      ),
+      selected: selected,
+      onTap: () => _pick(context, category),
+    );
+    return selected ? _CurrentCategory(child: tile) : tile;
   }
 
   static Future<(bool, Category?)> show({
@@ -62,6 +67,32 @@ class CategoryPickerSheet extends ConsumerWidget {
     if (result == null || !result.hasResult) return (false, null);
     return (true, result.category);
   }
+}
+
+// Reveal the checkmark once after loading or resizing, without resetting
+// the user's scroll position on ordinary rebuilds.
+class _CurrentCategory extends StatefulWidget {
+  const _CurrentCategory({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_CurrentCategory> createState() => _CurrentCategoryState();
+}
+
+class _CurrentCategoryState extends State<_CurrentCategory> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    MediaQuery.sizeOf(context);
+    MediaQuery.textScalerOf(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Scrollable.ensureVisible(context, alignment: 0.5);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _PickerResult {
