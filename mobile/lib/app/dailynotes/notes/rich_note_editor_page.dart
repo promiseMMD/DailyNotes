@@ -862,6 +862,14 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     }
   }
 
+  // Leave room for both the branch and the identifying hint at large sizes.
+  EdgeInsets? _topicDialogInsets(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final em = MediaQuery.textScalerOf(context).scale(16);
+    if (width >= 400 || width >= 16 * em) return null;
+    return const EdgeInsets.symmetric(horizontal: 12, vertical: 24);
+  }
+
   Future<void> _linkTopics(EditorState editor) async {
     final noteId = _id;
     if (noteId == null || !_editing || !editor.editable) return;
@@ -907,6 +915,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       builder: (context) => StatefulBuilder(
         builder: (dialog, change) => AlertDialog(
           key: const ValueKey('note-link-topics-dialog'),
+          insetPadding: _topicDialogInsets(dialog),
           scrollable: true,
           title: Text(t.linkTopics),
           content: SizedBox(
@@ -917,6 +926,9 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                 for (final id in choices)
                   CheckboxListTile(
                     key: ValueKey('note-link-topic-$id'),
+                    contentPadding: _topicDialogInsets(dialog) == null
+                        ? null
+                        : EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
                     title: Text(paths[id]!),
                     subtitle: clues.containsKey(id) || existing.contains(id)
@@ -998,6 +1010,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       requestFocus: false,
       builder: (dialog) => AlertDialog(
         key: const ValueKey('note-link-topics-result'),
+        insetPadding: _topicDialogInsets(dialog),
         scrollable: true,
         title: Text('${t.linked} (${confirmed.length})'),
         content: SizedBox(
@@ -1015,6 +1028,9 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                 final hint = available ? clues[id] : t.topicPathUnavailable;
                 return ListTile(
                   key: ValueKey('note-linked-topic-$id'),
+                  contentPadding: _topicDialogInsets(context) == null
+                      ? null
+                      : EdgeInsets.zero,
                   dense: true,
                   title: Text(paths[id]!),
                   subtitle: hint == null ? null : Text(hint),

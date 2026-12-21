@@ -8885,8 +8885,8 @@ void main() {
     (tester) async {
       final seed = DailyNotesStore(database);
       await seed.open();
-      final root = await seed.createTopic('项目');
-      final parent = await seed.createTopic('交通', parentId: root.id);
+      final root = await seed.createTopic('城市交通规划项目');
+      final parent = await seed.createTopic('轨道交通', parentId: root.id);
       final north = await seed.createTopic('站点', parentId: parent.id);
       final south = await seed.createTopic('站点', parentId: parent.id);
       await seed.createTopic('北线', parentId: north.id);
@@ -8923,12 +8923,35 @@ void main() {
           find.byKey(ValueKey('note-linked-topic-${topic.id}'));
       Finder inside(Finder row, Finder content) =>
           find.descendant(of: row, matching: content);
-      const path = '项目 / 交通 / 站点';
+      const path = '城市交通规划项目 / 轨道交通 / 站点';
       final summary = find.byKey(const ValueKey('note-link-topics-result'));
       final expand = inside(summary, find.byType(ExpansionTile));
 
       await tap(find.text(note.title));
       await pickTopics();
+      tester.view.physicalSize = const Size(320, 568);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      Future<void> checkRow(Finder row) async {
+        await tester.ensureVisible(row);
+        await tester.pumpAndSettle();
+        final viewport = tester.getRect(
+          find.ancestor(of: row, matching: find.byType(Scrollable)).first,
+        );
+        // The full branch and its identifying clue must be visible together.
+        for (final label in [find.text(path), find.textContaining('北线')]) {
+          final bounds = tester.getRect(inside(row, label));
+          expect(bounds.top, greaterThanOrEqualTo(viewport.top - 1));
+          expect(bounds.bottom, lessThanOrEqualTo(viewport.bottom + 1));
+        }
+      }
+
+      await checkRow(choice(north));
+      expect(
+        inside(choice(north), find.byType(Checkbox)).hitTestable(),
+        findsOneWidget,
+      );
       expect(find.text(path), findsNWidgets(2));
       expect(inside(choice(north), find.textContaining('北线')), findsOneWidget);
       expect(inside(choice(south), find.textContaining('南线')), findsOneWidget);
@@ -8946,6 +8969,10 @@ void main() {
       await tap(find.text(t.confirm).last);
       expect(inside(summary, find.text('${t.linked} (2)')), findsOneWidget);
       await tap(expand);
+      await checkRow(detail(north));
+      tester.view.physicalSize = const Size(320, 800);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pumpAndSettle();
       expect(inside(detail(north), find.text(path)), findsOneWidget);
       expect(inside(detail(north), find.textContaining('北线')), findsOneWidget);
       expect(inside(detail(north), find.textContaining(northCode)), findsOneWidget);
