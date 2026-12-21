@@ -1261,21 +1261,24 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     Widget? subtitle(DailyNote note) {
       final detail = description(note);
       if (detail == null) return null;
-      final pathLabel = Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis);
+      // Unlink selection and confirmation need the same identifying details.
+      final pathLabel = showDetails
+          ? Text(detail)
+          : Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis);
       final key = (note.folderId, titleOf(note));
       if (!showDetails && !collisions.contains(key)) return pathLabel;
       final body = note.body.trim();
       if (body.isEmpty) return pathLabel;
+      final excerpt = body.characters.take(80).join().replaceAll(RegExp(r'\s+'), ' ');
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           pathLabel,
-          Text(
-            body.characters.take(80).join().replaceAll(RegExp(r'\s+'), ' '),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          if (showDetails)
+            Text(excerpt)
+          else
+            Text(excerpt, maxLines: 1, overflow: TextOverflow.ellipsis),
         ],
       );
     }

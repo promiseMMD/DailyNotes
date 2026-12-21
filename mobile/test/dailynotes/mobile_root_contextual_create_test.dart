@@ -8817,16 +8817,18 @@ void main() {
     const title = 'Shift note';
     final seed = DailyNotesStore(database);
     await seed.open();
-    final folder = await seed.createFolder('Logs');
+    final root = await seed.createFolder('春季河岸巡查');
+    final folder = await seed.createFolder('交接班记录', parentId: root.id);
+    const path = '春季河岸巡查 / 交接班记录';
     final topic = await seed.createTopic('Shared topic');
     final eastNote = await seed.saveNote(
       title: title,
-      body: 'Source 1',
+      body: '本周路线调整东区',
       folderId: folder.id,
     );
     final westNote = await seed.saveNote(
       title: title,
-      body: 'Source 2',
+      body: '本周路线调整西区',
       folderId: folder.id,
     );
     await seed.linkNote(eastNote.id, topic.id);
@@ -8847,25 +8849,47 @@ void main() {
     await tester.ensureVisible(manage);
     await tester.tap(manage);
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(CheckboxListTile, 'Logs'), findsNWidgets(2));
-    final target = find.widgetWithText(CheckboxListTile, 'Source 2');
-    await tester.ensureVisible(target);
-    await tester.tap(target);
+    tester.view.physicalSize = const Size(320, 568);
+    await tester.pumpAndSettle();
+    Future<void> readDetails(Finder container) async {
+      for (final value in [path, westNote.body]) {
+        final line = find.descendant(of: container, matching: find.text(value));
+        await tester.ensureVisible(line);
+        await tester.pumpAndSettle();
+        expect(
+          tester.renderObject<RenderParagraph>(line).didExceedMaxLines,
+          isFalse,
+          reason: value,
+        );
+        expect(line.hitTestable(), findsOneWidget);
+      }
+    }
+
+    expect(find.widgetWithText(CheckboxListTile, path), findsNWidgets(2));
+    final target = find.widgetWithText(CheckboxListTile, '本周路线调整西区');
+    await readDetails(target);
+    final checkbox = find.descendant(of: target, matching: find.byType(Checkbox));
+    await tester.ensureVisible(checkbox);
+    await tester.pumpAndSettle();
+    await tester.tap(checkbox.hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, text.unlink));
     await tester.pumpAndSettle();
     final confirmation = find.byKey(const ValueKey('topic-links-confirm'));
     Finder inConfirmation(String value) =>
         find.descendant(of: confirmation, matching: find.text(value));
+    await readDetails(confirmation);
+    expect(inConfirmation(text.cancel).hitTestable(), findsOneWidget);
+    expect(inConfirmation('${text.linkedNotes}: 1'), findsOneWidget);
     expect(inConfirmation(title), findsOneWidget);
-    expect(inConfirmation('Logs'), findsOneWidget);
-    expect(inConfirmation('Source 2'), findsOneWidget);
-    expect(inConfirmation('Source 1'), findsNothing);
+    expect(inConfirmation(path), findsOneWidget);
+    expect(inConfirmation('本周路线调整西区'), findsOneWidget);
+    expect(inConfirmation('本周路线调整东区'), findsNothing);
     final before = DailyNotesStore(database);
     await before.open();
     expect(before.notesForTopic(topic.id).length, 2);
     before.dispose();
-    await tester.tap(inConfirmation(text.confirm));
+    await tester.tap(inConfirmation(text.confirm).hitTestable());
     await tester.pumpAndSettle();
     final persisted = DailyNotesStore(database);
     await persisted.open();
