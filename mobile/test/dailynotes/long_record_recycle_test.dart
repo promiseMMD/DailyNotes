@@ -136,12 +136,53 @@ void main() {
     }
     expect(await changes(), before);
 
+    await tester.runAsync(() async {
+      await diaries.insertDiaries([
+        legacy.copyWith(id: 'scope-legacy', title: '旧条目', show: false),
+        legacy.copyWith(
+          id: 'scope-yesterday',
+          title: '昨天旧条目',
+          time: day.subtract(const Duration(days: 1)).toUtc(),
+          show: false,
+        ),
+        parent.copyWith(id: 'another', show: false),
+        legacy.copyWith(
+          id: 'scope-namesake',
+          title: '不属于原主题',
+          tags: ['${ModDiary.entryPrefix}another'],
+          show: false,
+        ),
+      ], index: .skip);
+    });
+    final scopeBefore = await changes();
+    final linked = find.text(text.impactTrashedItems);
+    final date = find.text('2026-11-07');
+    await open(inspect, find.text(text.impactDays));
+    await open(linked, date);
+    expect(find.text('已删除的追加 · 2 天，共 3 条'), findsOneWidget);
+    expect(find.text('原生追加 1 条 · 旧格式追加 1 条'), findsOneWidget);
+    await open(date, find.text('旧条目'));
+    expect(find.textContaining('原生追加 · '), findsOneWidget);
+    expect(find.text('不属于原主题'), findsNothing);
+    expect(find.text('昨天旧条目'), findsNothing);
+    expect(find.text(l10n.dailynotesNavigation.restore), findsNothing);
+    final back = find.byType(BackButton);
+    await open(back, date);
+    await open(back, find.text(text.impactDays));
+    await open(linked, date);
+    expect(await changes(), scopeBefore);
+
     // Another operation restored the parent after this list was displayed.
     await tester.runAsync(() async {
       final hidden = (await diaries.getDiaryByBusinessId(parent.id))!;
       expect(await repo.restoreTopic(hidden), isTrue);
     });
     final restored = await changes();
+    await open(date, find.text(l10n.dailynotesNavigation.longRecycleLoadFailed));
+    expect(find.text('旧条目'), findsNothing);
+    await open(back, find.text(text.impactUnknown));
+    await open(back, find.text(text.impactUnknown));
+    await open(back, inspect);
     await open(inspect, find.text(text.impactUnknown));
     expect(find.text(text.impactDays), findsNothing);
     expect(await changes(), restored);

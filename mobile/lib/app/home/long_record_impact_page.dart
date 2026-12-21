@@ -1,8 +1,11 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
+import 'long_record_recycle_scope_page.dart';
 import 'mod_month_native.dart';
 
 class LongRecordImpactPage extends StatefulWidget {
@@ -40,6 +43,22 @@ class _LongRecordImpactPageState extends State<LongRecordImpactPage> {
     }
   }
 
+  Future<void> _showTrashedItems(ModTopicImpact report) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => LongRecordRecycleScopePage(
+          topic: widget.topic,
+          repository: widget.repository,
+          expected: report,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {
+      _report = _load();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final translations = context.l10n;
@@ -72,19 +91,40 @@ class _LongRecordImpactPageState extends State<LongRecordImpactPage> {
                     child: Text(translations.common.retry),
                   ),
                 )
-              else
+              else ...[
                 for (final (label, count) in [
                   (text.impactDays, report.days),
                   (text.impactActiveAppends, report.activeAppends),
                   (text.impactSummaries, report.summaries),
                   (text.impactHistory, report.historicalRevisions),
-                  (text.impactTrashedItems, report.trashedItems),
                 ])
                   ListTile(
                     dense: true,
                     title: Text(label),
                     trailing: Text('$count'),
                   ),
+                if (widget.fromRecycleBin &&
+                    defaultTargetPlatform == TargetPlatform.android &&
+                    report.trashedItems > 0)
+                  ListTile(
+                    dense: true,
+                    title: Text(text.impactTrashedItems),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${report.trashedItems}'),
+                        const Icon(LucideIcons.chevronRight),
+                      ],
+                    ),
+                    onTap: () => _showTrashedItems(report),
+                  )
+                else
+                  ListTile(
+                    dense: true,
+                    title: Text(text.impactTrashedItems),
+                    trailing: Text('${report.trashedItems}'),
+                  ),
+              ],
               if (!widget.fromRecycleBin)
                 ListTile(
                   title: Text(text.impactRecycleTitle),
