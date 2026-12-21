@@ -1,6 +1,10 @@
 import 'dart:async';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
+// The locked device plugin exposes its test override through this interface.
+// ignore: depend_on_referenced_packages
+import 'package:device_info_plus_platform_interface/device_info_plus_platform_interface.dart'
+    show DeviceInfoPlatform;
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -36,6 +40,8 @@ import 'package:moodiary_mobile/app/home/mod_month_store.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_mobile/app/router/router.dart';
 import 'package:moodiary_mobile/app/shell/root_shell.dart';
+import 'package:moodiary_platform/moodiary_platform.dart'
+    show LinuxDeviceInfo, PackageInfo;
 import 'package:moodiary_preferences/moodiary_preferences.dart'
     show appSettingsControllerProvider;
 import 'package:moodiary_storage/moodiary_storage.dart';
@@ -44,6 +50,16 @@ import 'package:moodiary_sync/moodiary_sync.dart';
 import 'package:moodiary_theme/moodiary_theme.dart'
     show ThemeAccentMode, ThemeManager;
 import 'package:mui/mui.dart';
+
+class _AboutDevice extends DeviceInfoPlatform {
+  @override
+  Future<LinuxDeviceInfo> deviceInfo() async => LinuxDeviceInfo(
+    name: 'Test',
+    id: 'test',
+    prettyName: 'Android 15',
+    machineId: null,
+  );
+}
 
 class _HistoryReads extends ChatRepository {
   _HistoryReads(this.db) : super(db);
@@ -4683,6 +4699,76 @@ void main() {
       await expectTabAndUnmount(tester, 0, app.homePageAddDiaryButton);
     });
   }
+
+  testWidgets('DN-328 narrow about information and return', (
+    tester,
+  ) async {
+    final previous = DeviceInfoPlatform.instance;
+    DeviceInfoPlatform.instance = _AboutDevice();
+    addTearDown(() => DeviceInfoPlatform.instance = previous);
+    PackageInfo.setMockInitialValues(
+      appName: 'DailyNotes',
+      packageName: 'test.dailynotes',
+      version: '0.1.0',
+      buildNumber: '1',
+      buildSignature: '',
+    );
+    const channel = MethodChannel('io.material.plugins/dynamic_color');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    getIt.registerSingleton<FontRepository>(FontRepository(database));
+    getIt.registerSingleton<ThemeManager>(ThemeManager());
+    await mount(tester, size: const Size(320, 720));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final app = l10n.app;
+    Future<void> tap(Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip(l10n.diary.allCategories));
+    await tap(find.text(l10n.dailynotesNavigation.settings));
+    final entry = find.text(app.about);
+    await tester.scrollUntilVisible(
+      entry,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final y = tester.getTopLeft(entry).dy;
+    await tap(entry);
+    for (final label in ['0.1.0+1', 'Android 15']) {
+      final info = find.text(label);
+      expect(info.hitTestable(), findsOneWidget);
+      expect(tester.getRect(info).left, greaterThanOrEqualTo(16));
+      expect(tester.getRect(info).right, lessThanOrEqualTo(304));
+    }
+    for (final label in [app.aboutSource, app.aboutLicenses, app.aboutPrivacy]) {
+      final link = find.text(label);
+      await tester.ensureVisible(link);
+      await tester.pumpAndSettle();
+      expect(link.hitTestable(), findsOneWidget);
+      if (label == app.aboutLicenses) {
+        final top = tester.getTopLeft(link).dy;
+        await tap(link);
+        expect(find.byType(LicensePage), findsOneWidget);
+        await back();
+        expect(tester.getTopLeft(link).dy, closeTo(top, 1));
+      }
+    }
+    await back();
+    expect(tester.getTopLeft(entry).dy, closeTo(y, 1));
+    await back();
+    await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+  });
 
   testWidgets('DN-328 narrow language choices return without changing locale', (
     tester,

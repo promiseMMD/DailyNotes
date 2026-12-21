@@ -233,13 +233,45 @@ class _LogoTitle extends StatelessWidget {
       spacing: 16,
       children: [
         const MoodiaryLogo(size: 160),
-        Row(
-          mainAxisAlignment: .center,
-          children: [
-            Text(appVersion, style: theme.typography.labelSmall.primary),
-            const SizedBox(height: 10, child: VerticalDivider(thickness: 2)),
-            Text(systemVersion, style: theme.typography.labelSmall.onSurface),
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final style = theme.typography.labelSmall;
+            double width(String value) => TextPainter.computeWidth(
+              text: TextSpan(text: value, style: style.primary),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+            );
+            final app = Text(
+              appVersion,
+              textAlign: .center,
+              style: style.primary,
+            );
+            final system = Text(
+              systemVersion,
+              textAlign: .center,
+              style: style.onSurface,
+            );
+            const gap = 16.0;
+            if (width(appVersion) + gap + width(systemVersion) >
+                constraints.maxWidth) {
+              return Column(
+                mainAxisSize: .min,
+                spacing: 4,
+                children: [app, system],
+              );
+            }
+            return Row(
+              mainAxisAlignment: .center,
+              children: [
+                app,
+                const SizedBox(
+                  height: 10,
+                  child: VerticalDivider(width: gap, thickness: 2),
+                ),
+                system,
+              ],
+            );
+          },
         ),
       ],
     );
