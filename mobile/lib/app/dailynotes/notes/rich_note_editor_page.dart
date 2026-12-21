@@ -1324,9 +1324,16 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       context: context,
       builder: (c) => AlertDialog(
         title: Text(context.l10n.dailynotes.noteTags),
+        scrollable: true,
         content: TextField(
           controller: text,
           autofocus: true,
+          // Wrap visually, but keep the original single-line submission rules.
+          minLines: 1,
+          maxLines: 4,
+          keyboardType: TextInputType.text,
+          textInputAction: TextInputAction.done,
+          inputFormatters: [FilteringTextInputFormatter.singleLineFormatter],
           decoration: InputDecoration(
             hintText: context.l10n.dailynotes.tagsHint,
           ),

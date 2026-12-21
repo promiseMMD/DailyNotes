@@ -1140,6 +1140,8 @@ void main() {
     final pending = store.pendingOperationCount;
     now = DateTime(2026, 1, 2);
     await tester.binding.setSurfaceSize(const Size(320, 900));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       TranslationProvider(
@@ -1164,6 +1166,27 @@ void main() {
       await tap(find.byKey(const ValueKey('note-document-more')));
       await tap(find.byKey(const ValueKey('note-document-tags')));
       final dialog = find.byType(AlertDialog);
+      final field = find.descendant(
+        of: dialog,
+        matching: find.byType(EditableText),
+      );
+      final editable = tester.state<EditableTextState>(field).renderEditable;
+      final value = tester.widget<EditableText>(field).controller.text;
+      expect(value, store.notes.single.tags.join(', '));
+      // A trailing separator space can extend past a soft line break.
+      for (final tag in note.tags) {
+        final start = value.indexOf(tag);
+        final boxes = editable.getBoxesForSelection(
+          TextSelection(baseOffset: start, extentOffset: start + tag.length),
+        );
+        expect(boxes, isNotEmpty);
+        for (final box in boxes) {
+          expect(box.left, greaterThanOrEqualTo(-1));
+          expect(box.right, lessThanOrEqualTo(editable.size.width + 1));
+          expect(box.top, greaterThanOrEqualTo(-1));
+          expect(box.bottom, lessThanOrEqualTo(editable.size.height + 1));
+        }
+      }
       if (input != null) {
         await tester.enterText(
           find.descendant(of: dialog, matching: find.byType(TextField)),

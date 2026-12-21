@@ -174,10 +174,12 @@ class _DiaryClassificationPageState
                 children: [
                   for (final (index, tag) in visible)
                     InputChip(
-                      label: Text(
-                        tag,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                      // Keep the chip's resolved style without its single-line cap.
+                      label: Builder(
+                        builder: (context) => DefaultTextStyle(
+                          style: DefaultTextStyle.of(context).style,
+                          child: Text(tag),
+                        ),
                       ),
                       deleteIcon: Icon(
                         LucideIcons.x,

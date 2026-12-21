@@ -1220,6 +1220,23 @@ void main() {
       await addTag('水位');
       expect(find.text(labels.diaryClassificationDuplicate), findsOneWidget);
       await addTag('雨后');
+      const longTag = '河岸春季候鸟迁徙路线调查记录西岸';
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await addTag(longTag);
+      final remove = find.byKey(const ValueKey('diary-classification-remove-2'));
+      await tester.ensureVisible(remove);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .renderObject<RenderParagraph>(find.text(longTag))
+            .didExceedMaxLines,
+        isFalse,
+      );
+      await tap(remove);
+      expect(find.text(longTag), findsNothing);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await waitFor(find.text(labels.keepEditing));
       await tap(find.text(labels.keepEditing));
