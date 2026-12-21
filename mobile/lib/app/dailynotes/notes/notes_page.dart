@@ -10,6 +10,7 @@ import 'batch_move_conflicts_page.dart';
 import 'folder_pinyin_match.dart';
 import 'knowledge_topic_path.dart';
 import 'note_card.dart';
+import 'pending_link_conflicts_page.dart';
 import 'rich_note_editor_page.dart';
 
 export 'note_card.dart' show DailyNoteCard;
@@ -1392,6 +1393,24 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                     tilePadding: EdgeInsets.zero,
                     title: Text(en ? 'Batch ${i + 1} (${entry.value.length})' : '批次 ${i + 1}（${entry.value.length}）'),
                     children: [
+                      if (entry.value.containsValue(true))
+                        TextButton(
+                          key: ValueKey('pending-conflicts-${entry.key}'),
+                          onPressed: () => Navigator.of(dialog).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => PendingLinkConflictsPage(
+                                store: store,
+                                topicId: topicId,
+                                unlink: unlink,
+                                batchId: entry.key,
+                                batchNumber: i + 1,
+                              ),
+                            ),
+                          ),
+                          child: Text(t.batchMoveShowConflicts(
+                            count: entry.value.values.where((v) => v).length,
+                          )),
+                        ),
                       ...pendingItems(entry.value, reviews.contains(entry.key)),
                       if (reviews.contains(entry.key))
                         TextButton(

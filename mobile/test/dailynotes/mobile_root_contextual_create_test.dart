@@ -9841,6 +9841,105 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  for (final unlink in [false, true]) {
+    testWidgets(
+      'DN-098 reopened pending conflicts are scoped and read only, unlink=$unlink',
+      (tester) async {
+        final writer = DailyNotesStore(database);
+        addTearDown(writer.dispose);
+        await writer.open();
+        final topic = await writer.createTopic('项目准备');
+        final other = await writer.createTopic('其他主题');
+        final folder = await writer.createFolder('执行清单');
+        final target = await writer.saveNote(
+          title: '集合位置',
+          body: '西门',
+          folderId: folder.id,
+        );
+        final namesake = await writer.saveNote(title: target.title, body: '东门');
+        final ordinary = await writer.saveNote(title: '常规失败', body: '未确认');
+        if (unlink) {
+          await writer.linkNote(target.id, topic.id);
+        } else {
+          await writer.linkNote(namesake.id, topic.id);
+        }
+        await writer.recordLinkFailure(
+          topic.id, 'z', target.id, conflict: true, unlink: unlink,
+        );
+        await writer.recordLinkFailure(
+          topic.id, 'z', ordinary.id, conflict: false, unlink: unlink,
+        );
+        await writer.recordLinkFailure(
+          topic.id, 'a', namesake.id, conflict: true, unlink: unlink,
+        );
+        await writer.recordLinkFailure(
+          topic.id, 'z', namesake.id, conflict: true, unlink: !unlink,
+        );
+        await writer.recordLinkFailure(
+          other.id, 'z', namesake.id, conflict: true, unlink: unlink,
+        );
+        final t = l10n.dailynotes;
+        Future<void> tap(Finder target) async {
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target.hitTestable());
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> back() async {
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+        }
+
+        Future<int> changes() async => (await database.customSelect(
+          'SELECT total_changes() AS n',
+        ).getSingle()).read<int>('n');
+
+        await mount(tester, size: const Size(360, 780));
+        await tapTab(tester, t.notesTitle, 2);
+        await tap(find.widgetWithText(Tab, t.knowledgeBase));
+        await tap(find.widgetWithText(ListTile, topic.title));
+        await tap(unlink
+            ? find.byKey(const Key('topic-links-manage'))
+            : find.widgetWithText(TextButton, t.linkNotes));
+        await tap(find.byKey(Key(unlink ? 'topic-unlink-pending' : 'topic-link-pending')));
+        await tap(find.text('批次 1（2）'));
+        final before = await changes();
+        final open = find.byKey(const ValueKey('pending-conflicts-z'));
+        await tap(open);
+        expect(find.text(t.batchMoveConflicts), findsOneWidget);
+        expect(find.text(target.title), findsOneWidget);
+        expect(find.text(ordinary.title), findsNothing);
+        expect(find.text(folder.name), findsOneWidget);
+        expect(find.text(topic.title), findsOneWidget);
+        await tap(find.text(target.title));
+        expect(find.text(t.batchMoveDetails), findsOneWidget);
+        expect(find.text(target.body), findsOneWidget);
+        expect(find.text(namesake.body), findsNothing);
+        expect(find.text(unlink ? t.linked : l10n.dailynotesNavigation.linkCurrentlyAbsent), findsOneWidget);
+        await back();
+        expect(await changes(), before);
+
+        // Another store archives the original while the old list is visible.
+        await writer.setNoteArchived(target.id, archived: true);
+        final afterArchive = await changes();
+        await tap(find.text(target.title));
+        expect(find.text(t.linkNoteUnavailable), findsOneWidget);
+        expect(find.text(target.body), findsNothing);
+        expect(find.text(namesake.body), findsNothing);
+        expect(find.text(t.linked), findsNothing);
+        expect(find.text(l10n.dailynotesNavigation.linkCurrentlyAbsent), findsNothing);
+        await back();
+        expect(find.text(t.linkNoteUnavailable), findsOneWidget);
+        await back();
+        expect(open, findsOneWidget);
+        expect(await changes(), afterArchive);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
   for (final settle in [false, true]) {
     testWidgets(
       'DN-099 review new add failures after reopening, settle=$settle',
