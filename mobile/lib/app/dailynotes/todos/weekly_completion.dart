@@ -31,10 +31,6 @@ class WeeklyCompletionTile extends StatelessWidget {
   final DailyTask task;
   final int? number;
 
-  String _list(BuildContext context) => task.listName.trim().isEmpty
-      ? context.l10n.dailynotes.uncategorized
-      : task.listName;
-
   @override
   Widget build(BuildContext context) => ListTile(
     leading: number == null ? const Icon(LucideIcons.check) : Text('#$number'),
@@ -43,15 +39,32 @@ class WeeklyCompletionTile extends StatelessWidget {
       spacing: 8,
       children: [
         Text(context.l10n.dailynotes.todoHistoryWeekly),
-        Text(_list(context)),
+        Text(_listLabel(context, task)),
         if (task.body.trim().isNotEmpty) Text(task.body),
       ],
     ),
     trailing: const Icon(LucideIcons.chevronRight),
-    onTap: () => showDialog<void>(context: context, builder: _details),
+    onTap: () => showDialog<void>(
+      context: context,
+      builder: (_) => CompletionSnapshotDialog(snapshot: task),
+    ),
   );
+}
 
-  Widget _details(BuildContext context) {
+String _listLabel(BuildContext context, DailyTask task) =>
+    task.listName.trim().isEmpty
+    ? context.l10n.dailynotes.uncategorized
+    : task.listName;
+
+/// Only for a verified ordinary completion or a fixed weekly occurrence.
+class CompletionSnapshotDialog extends StatelessWidget {
+  const CompletionSnapshotDialog({super.key, required this.snapshot});
+
+  final DailyTask snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final task = snapshot;
     final t = context.l10n.dailynotes;
     final dates = MaterialLocalizations.of(context);
     final completed = task.completedAt?.toLocal();
@@ -63,8 +76,8 @@ class WeeklyCompletionTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 10,
         children: [
-          Text(t.todoHistoryWeekly),
-          Text(_list(context)),
+          Text(task.isWeekly ? t.todoHistoryWeekly : t.todoHistoryOrdinary),
+          Text(_listLabel(context, task)),
           if (task.dueAt case final due?)
             Text('${t.dueDate} · ${dates.formatFullDate(due)}'),
           if (completed == null)

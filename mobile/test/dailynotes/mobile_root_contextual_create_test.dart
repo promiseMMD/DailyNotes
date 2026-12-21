@@ -2584,6 +2584,22 @@ void main() {
       expect(find.text(dates.formatMonthYear(planned)), findsNothing);
       expect(tester.widget<ChoiceChip>(ordinary).selected, isTrue);
       expect(find.byTooltip(month), findsOneWidget);
+      await tap(find.widgetWithText(ListTile, title));
+      final details = find.byType(AlertDialog);
+      expect(find.descendant(of: details, matching: find.text(list)), findsOneWidget);
+      expect(
+        find.text('${t.dueDate} · ${dates.formatFullDate(planned)}'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('${t.completed} · ${dates.formatFullDate(today)}'),
+        findsOneWidget,
+      );
+      expect(editor, findsNothing);
+      await tap(find.text(l10n.common.close));
+      expect(tester.widget<TextField>(search).controller!.text, marker);
+      expect(tester.widget<ChoiceChip>(ordinary).selected, isTrue);
+      expect(find.byTooltip(month), findsOneWidget);
       // Ordinary history rows use the current task. Cross-check the separately
       // persisted completion fact too, since the row does not expose its ID.
       final source = tester.widget<TodoCompletionHistoryPage>(history).store;

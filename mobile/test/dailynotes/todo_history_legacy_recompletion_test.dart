@@ -207,7 +207,12 @@ void main() {
     }
 
     Future<DailyTask> finishOrdinary(String title) async {
-      final task = await store.saveTask(title: title, createOrdinary: true);
+      final task = await store.saveTask(
+        title: title,
+        createOrdinary: true,
+        listName: 'Original list',
+        body: 'At completion',
+      );
       await store.setTaskCompleted(task.id, true);
       return task;
     }
@@ -222,6 +227,8 @@ void main() {
     await store.saveTask(
       id: known.id,
       title: known.title,
+      listName: 'Later list',
+      body: 'After editing',
       recurrence: TaskRecurrence.afterCompletion,
       preserveExistingCompletion: true,
     );
@@ -278,6 +285,10 @@ void main() {
     expect(find.text(t.todoHistoryNoMatches), findsOneWidget);
     await tap(find.widgetWithText(ChoiceChip, '全部'));
     expect(find.text('Review ordinary'), findsOneWidget);
+    expect(
+      tester.widget<ListTile>(find.widgetWithText(ListTile, 'Review ordinary')).onTap,
+      isNull,
+    );
     final ordinary = find.widgetWithText(ChoiceChip, t.todoHistoryOrdinary);
     await tap(ordinary);
     expect(find.text(t.todoHistoryNoMatches), findsOneWidget);
@@ -286,6 +297,16 @@ void main() {
     await tester.enterText(field, 'review');
     await tester.pumpAndSettle();
     expect(find.text(known.title), findsOneWidget);
+    await tap(find.text(known.title));
+    final dialog = find.byType(AlertDialog);
+    Finder inside(String label) =>
+        find.descendant(of: dialog, matching: find.text(label));
+    expect(inside('Original list'), findsOneWidget);
+    expect(inside('At completion'), findsOneWidget);
+    expect(inside('Later list'), findsNothing);
+    expect(inside('After editing'), findsNothing);
+    await tap(find.text(l10n.common.close));
+    expect(tester.widget<TextField>(field).controller!.text, 'review');
     expect(find.text('Review February'), findsNothing);
     expect(find.text('Review first month'), findsNothing);
     expect(find.text('Review calendar'), findsNothing);

@@ -1584,6 +1584,9 @@ class Translations$dailynotes$zh {
 	/// zh: '普通任务'
 	String get todoHistoryOrdinary => '普通任务';
 
+	/// zh: '查看完成时的记录'
+	String get todoCompletionSnapshot => '查看完成时的记录';
+
 	/// zh: '只显示完成时能确认为普通任务的记录。类型不明的记录可在「全部」中查看。'
 	String get todoHistoryOrdinaryHint => '只显示完成时能确认为普通任务的记录。类型不明的记录可在「全部」中查看。';
 

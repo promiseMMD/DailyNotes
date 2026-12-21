@@ -14,6 +14,7 @@
   "todoHistoryAllMonths": "All months",
   "todoHistoryAllTypes": "All",
   "todoHistoryOrdinary": "Non-repeating",
+  "todoCompletionSnapshot": "View as completed",
   "todoHistoryOrdinaryHint": "Only tasks confirmed as non-repeating when completed are shown. Select All to see tasks of unknown type.",
   "todoHistoryFixedCalendar": "Fixed schedule",
   "todoHistoryFixedCalendarHint": "Includes weekly tasks. Select Weekly to see just those tasks.",

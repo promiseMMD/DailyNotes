@@ -585,6 +585,7 @@ class _Translations$dailynotes$en extends Translations$dailynotes$zh {
 	@override String get todoHistoryAllMonths => 'All months';
 	@override String get todoHistoryAllTypes => 'All';
 	@override String get todoHistoryOrdinary => 'Non-repeating';
+	@override String get todoCompletionSnapshot => 'View as completed';
 	@override String get todoHistoryOrdinaryHint => 'Only tasks confirmed as non-repeating when completed are shown. Select All to see tasks of unknown type.';
 	@override String get todoHistoryFixedCalendar => 'Fixed schedule';
 	@override String get todoHistoryFixedCalendarHint => 'Includes weekly tasks. Select Weekly to see just those tasks.';

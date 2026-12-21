@@ -88,6 +88,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
     DateTime? month,
     List<DailyTask> tasks,
     Map<DailyTask, _HistoryType?> types,
+    Map<String, DailyTaskCompletion> latest,
   ) sync* {
     final counts = <String, int>{};
     for (final task in tasks) {
@@ -123,7 +124,27 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
         continue;
       }
       final type = types[task];
+      // Only the matching completion may supply historical details. The live
+      // row can have a different title, list or schedule after completion.
+      final fact = latest[task.id];
+      final original = type == _HistoryType.ordinary &&
+              fact != null &&
+              fact.sourceRevision <= (task.storageRevision ?? -1)
+          ? fact.snapshot
+          : null;
       yield () => ListTile(
+        onTap: original == null
+            ? null
+            : () => showDialog<void>(
+                context: context,
+                builder: (_) => CompletionSnapshotDialog(snapshot: original),
+              ),
+        trailing: original == null
+            ? null
+            : Tooltip(
+                message: context.l10n.dailynotes.todoCompletionSnapshot,
+                child: const Icon(LucideIcons.chevronRight),
+              ),
         leading: const Icon(LucideIcons.check),
         title: Text(task.title),
         subtitle: type == null && task.body.trim().isEmpty
@@ -249,7 +270,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
                   style: context.theme.typography.titleSmall.onSurface,
                 ),
               ),
-              ..._monthRows(group.key, group.value, types),
+              ..._monthRows(group.key, group.value, types, latest),
             ],
           ];
           if (tasks.isEmpty &&
