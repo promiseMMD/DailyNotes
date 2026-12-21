@@ -11090,6 +11090,84 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  for (final configured in [false, true]) {
+    testWidgets('assistant settings show provider details, configured=$configured', (
+      tester,
+    ) async {
+      final assistant = _OfflineAssistantProbe();
+      getIt.registerSingleton<AssistantService>(assistant);
+      getIt.registerSingleton<ChatRepository>(ChatRepository(database));
+      const id = 'offline-example';
+      const name = '调研笔记助手配置（测试用）';
+      const model = 'synthetic-offline-model-2026';
+      if (configured) {
+        await tester.runAsync(() => getIt<LlmProviderRepository>().upsertProvider(
+          LlmProvider(
+            id: id,
+            name: name,
+            type: AssistantProviderType.openaiCompletions.id,
+            baseUrl: 'https://provider.invalid',
+            defaultModel: model,
+            createdAt: DateTime.utc(2026),
+            sortOrder: 0,
+          ),
+        ));
+        MoodiaryKVs.assistantActiveProviderId.set(id);
+      }
+      final initial = MoodiaryKVs.assistantActiveProviderId.get();
+      final t = l10n.assistant;
+      await mount(tester, size: const Size(360, 800));
+      await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+      await tester.tap(find.byTooltip(l10n.dailynotes.assistantHistory));
+      await tester.pumpAndSettle();
+      final settings = find.byTooltip(t.menuSettings);
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      final entry = find.widgetWithText(SettingListTile, t.modelProviderTitle);
+      expect(find.text(t.settingTitle), findsOneWidget);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final size in [const Size(320, 568), const Size(480, 240)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        final add = find.byType(FloatingActionButton);
+        expect(add.hitTestable(), findsOneWidget);
+        if (configured) {
+          for (final label in [name, t.modelProviderDefault, model, t.modelProviderNoKey]) {
+            final line = find.text(label);
+            await tester.ensureVisible(line);
+            await tester.pumpAndSettle();
+            expect(tester.renderObject<RenderParagraph>(line).didExceedMaxLines,
+                isFalse, reason: label);
+            expect(line.hitTestable(), findsOneWidget);
+          }
+        } else {
+          final hint = find.text(t.modelProviderEmptyHint);
+          await tester.ensureVisible(hint);
+          await tester.pumpAndSettle();
+          expect(tester.getBottomRight(hint).dy,
+              lessThanOrEqualTo(tester.getTopLeft(add).dy));
+        }
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text(t.settingTitle), findsOneWidget);
+      tester.view.physicalSize = const Size(360, 800);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(settings.hitTestable(), findsOneWidget);
+      expect(MoodiaryKVs.assistantActiveProviderId.get(), initial);
+      expect(assistant.calls, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
+
   testWidgets('no assistant provider preserves draft without a model request', (
     tester,
   ) async {

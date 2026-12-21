@@ -217,35 +217,26 @@ class _ProviderCard extends StatelessWidget {
                     crossAxisAlignment: .start,
                     mainAxisSize: .min,
                     children: [
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Flexible(
-                            child: Text(
-                              provider.name,
-                              maxLines: 1,
-                              overflow: .ellipsis,
-                              style: context
-                                  .theme
-                                  .typography
-                                  .titleMedium
-                                  .onSurface,
-                            ),
+                          Text(
+                            provider.name,
+                            style: context.theme.typography.titleMedium.onSurface,
                           ),
-                          if (isDefault) ...[
-                            const SizedBox(width: 8),
+                          if (isDefault)
                             _Badge(
                               text: l10n.assistant.modelProviderDefault,
                               color: scheme.secondaryContainer,
                               onColor: scheme.onSecondaryContainer,
                             ),
-                          ],
                         ],
                       ),
                       const SizedBox(height: 4),
                       Text(
                         provider.defaultModel,
-                        maxLines: 1,
-                        overflow: .ellipsis,
                         style:
                             context.theme.typography.bodySmall.onSurfaceVariant,
                       ),
@@ -336,22 +327,31 @@ class _EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = context.theme.colors;
     final l10n = context.l10n;
-    return Center(
-      child: Column(
-        mainAxisSize: .min,
-        children: [
-          Icon(LucideIcons.cloudOff, size: 48, color: scheme.outline),
-          const SizedBox(height: 12),
-          Text(
-            l10n.assistant.modelProviderEmptyTitle,
-            style: context.theme.typography.titleMedium.onSurface,
+    return SafeArea(
+      top: false,
+      child: Center(
+        child: SingleChildScrollView(
+          // Leave room to scroll the final line above the existing add button.
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
+          child: Column(
+            mainAxisSize: .min,
+            children: [
+              Icon(LucideIcons.cloudOff, size: 48, color: scheme.outline),
+              const SizedBox(height: 12),
+              Text(
+                l10n.assistant.modelProviderEmptyTitle,
+                textAlign: TextAlign.center,
+                style: context.theme.typography.titleMedium.onSurface,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                l10n.assistant.modelProviderEmptyHint,
+                textAlign: TextAlign.center,
+                style: context.theme.typography.bodySmall.outline,
+              ),
+            ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            l10n.assistant.modelProviderEmptyHint,
-            style: context.theme.typography.bodySmall.outline,
-          ),
-        ],
+        ),
       ),
     );
   }
