@@ -29,17 +29,29 @@ class DailyNoteCard extends StatelessWidget {
     required this.onTap,
     this.trailing,
     this.folderPath,
+    this.recent = false,
   });
   final DailyNote note;
   final VoidCallback onTap;
   final Widget? trailing;
   final String? folderPath;
+  final bool recent;
 
   @override
   Widget build(BuildContext context) {
     final date = note.updatedAt.toLocal();
     final time =
         '${date.month.toString().padLeft(2, '0')}/${date.day.toString().padLeft(2, '0')}';
+    final title = Text(
+      noteCardTitle(note, context.l10n.dailynotes.untitledNote),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: context.theme.typography.titleSmall.onSurface,
+    );
+    final timestamp = Text(
+      time,
+      style: context.theme.typography.labelSmall.onSurfaceVariant,
+    );
     return Card(
       margin: EdgeInsets.zero,
       child: InkWell(
@@ -50,24 +62,28 @@ class DailyNoteCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      noteCardTitle(note, context.l10n.dailynotes.untitledNote),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.theme.typography.titleSmall.onSurface,
+              if (recent)
+                OverflowBar(
+                  alignment: MainAxisAlignment.spaceBetween,
+                  overflowAlignment: OverflowBarAlignment.end,
+                  spacing: 8,
+                  children: [
+                    title,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [Flexible(child: timestamp), ?trailing],
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    time,
-                    style: context.theme.typography.labelSmall.onSurfaceVariant,
-                  ),
-                  ?trailing,
-                ],
-              ),
+                  ],
+                )
+              else
+                Row(
+                  children: [
+                    Expanded(child: title),
+                    const SizedBox(width: 8),
+                    timestamp,
+                    ?trailing,
+                  ],
+                ),
               if (folderPath case final path?)
                 Text(
                   path,

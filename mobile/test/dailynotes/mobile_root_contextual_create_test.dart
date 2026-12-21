@@ -1879,6 +1879,86 @@ void main() {
     },
   );
 
+  testWidgets('DN-171 narrow recent cards keep their identity on return', (
+    tester,
+  ) async {
+    var tick = 0;
+    final seed = DailyNotesStore(
+      database,
+      clock: () => DateTime(2026, 6, 17, 12, tick++),
+    );
+    await seed.open();
+    final folder = await seed.createFolder('东岸');
+    const title = '沿岸采样记录';
+    await seed.saveNote(title: title, body: '另一份原文');
+    final target = await seed.saveNote(
+      title: title,
+      body: '贝壳样本\n现场记录',
+      folderId: folder.id,
+      tags: ['海', '沙', '滩', '岸'],
+    );
+    for (var i = 0; i < 8; i++) {
+      await seed.saveNote(title: '其他记录 $i', body: '合成内容');
+    }
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+    await mount(tester, size: const Size(320, 680));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.notesTitle, 2);
+    final card = find.byKey(ValueKey(target.id));
+    Finder inside(Finder child) => find.descendant(of: card, matching: child);
+    final scrollable = find
+        .descendant(
+          of: find.widgetWithText(ListView, t.recentNotes),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final list = find.byWidget(tester.widget<Scrollable>(scrollable));
+    await tester.scrollUntilVisible(card, 200, scrollable: list);
+    await tester.pumpAndSettle();
+    await Scrollable.ensureVisible(tester.element(card), alignment: .25);
+    await tester.pumpAndSettle();
+    final y = tester.getTopLeft(card).dy;
+    final heading = inside(find.text(title));
+    for (final text in [
+      title,
+      '06/17',
+      folder.name,
+      '贝壳样本 现场记录',
+      '#海  #沙',
+      '+2',
+    ]) {
+      final label = inside(find.text(text));
+      expect(label.hitTestable(), findsOneWidget, reason: text);
+      expect(
+        tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+        isFalse,
+        reason: text,
+      );
+    }
+    expect(
+      inside(find.byTooltip(t.viewFolderNotes)).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(heading);
+    await tester.pumpAndSettle();
+    final editor = tester.widget<RichNoteEditorPage>(
+      find.byType(RichNoteEditorPage),
+    );
+    expect(editor.note!.id, target.id);
+    expect(editor.note!.body, target.body);
+    expect(editor.note!.folderId, folder.id);
+    expect(editor.store.pendingOperationCount, pending);
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(card).dy, closeTo(y, 1));
+    expect(heading.hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'DN-039 recent notes open the exact folder behind a matching title',
     (tester) async {

@@ -972,6 +972,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           padding: const EdgeInsets.only(bottom: 8),
           child: DailyNoteCard(
             note: note,
+            recent: _allNotes && !_noteSearchOpen,
             onTap: () => _openCard(note.id),
             folderPath: path?.locationLabel(uncategorized),
             trailing: path != null && query.isEmpty
