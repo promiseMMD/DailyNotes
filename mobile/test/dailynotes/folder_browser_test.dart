@@ -687,6 +687,59 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('DN-327 narrow folder browser returns to the selected child', (
+    tester,
+  ) async {
+    late DailyFolder branch, target;
+    await tester.runAsync(() async {
+      branch = await store.createFolder('山地观测');
+      final other = await store.createFolder('平原观测');
+      for (var i = 0; i < 16; i++) {
+        await store.createFolder('资料$i', parentId: branch.id);
+      }
+      target = store.folders.lastWhere((f) => f.parentId == branch.id);
+      await store.createFolder(target.name, parentId: other.id);
+    });
+    final pending = store.pendingOperationCount;
+    await mountNotes(tester, viaCategories: true);
+    tester.view.physicalSize = const Size(320, 720);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text(l10n.dailynotesNavigation.manageNoteFolders));
+    final t = l10n.dailynotes;
+    final clipped = tester
+        .renderObject<RenderParagraph>(find.text(t.folderTree))
+        .didExceedMaxLines;
+    expect(find.byTooltip(t.searchFolders).hitTestable(), findsOneWidget);
+    expect(find.byTooltip(t.newFolder).hitTestable(), findsOneWidget);
+    await tap(find.text(branch.name));
+    final row = find.byKey(ValueKey(target.id));
+    await tester.scrollUntilVisible(
+      row,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final y = tester.getTopLeft(row).dy;
+    await tester.tap(find.text(target.name).hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('${branch.name} / ${target.name}'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final visible = row.hitTestable().evaluate().length;
+    expect((clipped, visible), (false, 1));
+    expect(tester.getTopLeft(row).dy, closeTo(y, 1));
+    expect(store.pendingOperationCount, pending);
+  });
+
   for (final viaCategories in [false, true]) {
     testWidgets(
       'folder search is reachable after scrolling (categories=$viaCategories)',

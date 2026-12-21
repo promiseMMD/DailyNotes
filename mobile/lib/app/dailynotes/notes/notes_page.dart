@@ -3200,6 +3200,7 @@ class _FolderSuggestions extends StatelessWidget {
 class _FolderBrowserState extends State<_FolderBrowser> {
   final _search = TextEditingController();
   final _folderScroll = ScrollController();
+  final _returnOffsets = <String, ({String? parent, double offset})>{};
   bool _searchOpen = false;
   String? _branchId;
 
@@ -3222,7 +3223,19 @@ class _FolderBrowserState extends State<_FolderBrowser> {
 
   List<DailyFolder> _branchPath() => _folderBranchPath(widget.store, _branchId);
 
-  void _enterBranch(String? id) {
+  void _enterBranch(String? id, {bool returning = false}) {
+    final previous = _branchId;
+    final origin = returning ? _returnOffsets.remove(previous) : null;
+    if (!returning && id != null) {
+      _returnOffsets.remove(id);
+      if (!_searchOpen &&
+          _folderScroll.hasClients &&
+          widget.store.folders.any(
+            (f) => f.id == id && f.parentId == previous,
+          )) {
+        _returnOffsets[id] = (parent: previous, offset: _folderScroll.offset);
+      }
+    }
     // A whole-tree query hides the current path and its folder actions.
     if (_folderScroll.hasClients) _folderScroll.jumpTo(0);
     setState(() {
@@ -3230,11 +3243,23 @@ class _FolderBrowserState extends State<_FolderBrowser> {
       _search.clear();
       _searchOpen = false;
     });
+    // Wait for the parent list to lay out before restoring its scroll range.
+    if (origin != null && origin.parent == id && origin.offset > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _branchId != id || !_folderScroll.hasClients) return;
+        // A lazy list initially estimates its extent. Let the scroll position
+        // settle against the actual bounds once the target rows are laid out.
+        _folderScroll.jumpTo(origin.offset);
+      });
+    }
   }
 
   void _goUp() {
     final path = _branchPath();
-    _enterBranch(path.length > 1 ? path[path.length - 2].id : null);
+    _enterBranch(
+      path.length > 1 ? path[path.length - 2].id : null,
+      returning: true,
+    );
   }
 
   void _selectFolder(String id) {
@@ -3560,7 +3585,10 @@ class _FolderBrowserState extends State<_FolderBrowser> {
     child: Scaffold(
       appBar: AppBar(
         leading: _branchId == null ? null : BackButton(onPressed: _goUp),
-        title: Text(context.l10n.dailynotes.folderTree),
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(context.l10n.dailynotes.folderTree),
+        ),
         actions: [
           IconButton(
             onPressed: _toggleSearch,
