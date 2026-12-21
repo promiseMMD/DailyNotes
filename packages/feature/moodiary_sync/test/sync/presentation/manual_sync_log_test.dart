@@ -242,4 +242,133 @@ void main() {
       expect(backend.ops, isEmpty);
     },
   );
+
+  for (final pull in [true, false]) {
+    testWidgets(
+      'DN-139 inspect local failed items without a sync, pull=$pull',
+      (tester) async {
+        final (backend, engine) = await _mountSyncPage(tester);
+        final log = getIt<SyncLogger>();
+        final phase = {
+          'backendId': 'webdav',
+          'trigger': 'manual',
+          'direction': pull ? 'pull' : 'push',
+        };
+        const target = '019d1963-61b0-7001-8277-9e3100000021';
+        const other = '019d1963-61b0-7001-8277-9e3100000022';
+        final start = DateTime(2026, 12, 5, 10);
+        void emit(
+          int second,
+          SyncEventKind kind,
+          Map<String, Object?> payload, {
+          bool failed = false,
+        }) {
+          log.log(
+            SyncEvent.fromJson(
+              SyncEvent(
+                at: start.add(Duration(seconds: second)),
+                level: failed ? .error : .info,
+                kind: kind,
+                payload: payload,
+              ).toJson(),
+            ),
+          );
+        }
+
+        emit(0, .lockAcquire, {});
+        emit(1, .syncStart, phase);
+        emit(2, pull ? .diaryDownload : .diaryUpload, {
+          if (pull) ...{
+            'key': SyncKeys.diary(target),
+            'objectId': other,
+          } else ...{
+            'diaryId': target,
+            'title': 'synthetic-private-title',
+            'detail': 'synthetic-private-detail',
+          },
+        }, failed: true);
+        emit(3, pull ? .categoryDownload : .categoryUpload, {
+          if (pull)
+            'key': 'c:synthetic-private-name'
+          else
+            'categoryId': 'synthetic-private-name',
+          'detail': 'synthetic-private-detail',
+        }, failed: true);
+        // A different backend's event in the same log window is not an
+        // item of this manual WebDAV phase.
+        emit(4, pull ? .placeDownload : .placeUpload, {
+          'backendId': 's3',
+          if (pull) 'key': SyncKeys.place(other) else 'placeId': other,
+        }, failed: true);
+        emit(5, .syncEnd, {
+          ...phase,
+          'diaryCount': 1,
+          'categoryCount': 0,
+          'placeCount': 0,
+          'mediaCount': 0,
+          'failed': 2,
+          if (pull) 'mediaFailed': 0 else 'skippedOpen': 0,
+          'cancelled': false,
+        });
+        emit(6, .lockRelease, {});
+        await tester.pumpAndSettle();
+
+        Future<void> tap(String label) async {
+          final f = find.text(label);
+          await tester.ensureVisible(f);
+          await tester.pumpAndSettle();
+          await tester.tap(f.hitTestable());
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> back() async {
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+        }
+
+        final diary = pull
+            ? l10n.sync.kindDiaryDownload
+            : l10n.sync.kindDiaryUpload;
+        final category = pull
+            ? l10n.sync.kindCategoryDownload
+            : l10n.sync.kindCategoryUpload;
+        await tap('部分完成 · 失败 2');
+        await tap('查看失败事件');
+        await tap('按项核对失败');
+        expect(find.text('本次失败明细'), findsOneWidget);
+        expect(find.textContaining('synthetic-private'), findsNothing);
+        expect(find.textContaining(other), findsNothing);
+        expect(find.byType(ChoiceChip), findsNWidgets(3));
+        await tap(diary);
+        expect(find.text('#2 · $category'), findsNothing);
+        await tap('#1 · $diary');
+        expect(find.text('失败事件详情'), findsOneWidget);
+        expect(find.text('目标 ID · $target'), findsOneWidget);
+        expect(
+          find.text('下载对象 ID · $other'),
+          pull ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text('下载对象与清单中的目标 ID 不一致。'),
+          pull ? findsOneWidget : findsNothing,
+        );
+        expect(find.textContaining('synthetic-private'), findsNothing);
+        await back();
+        expect(find.text('#2 · $category'), findsNothing);
+        await tap('全部');
+        await tap('#2 · $category');
+        expect(find.text('无法核实目标 ID'), findsOneWidget);
+        expect(find.text('具体失败原因未知。'), findsOneWidget);
+        expect(find.textContaining('synthetic-private'), findsNothing);
+        await back();
+        await back();
+        expect(find.text('查看失败事件'), findsOneWidget);
+        await back();
+        expect(find.text('部分完成 · 失败 2'), findsOneWidget);
+        expect(log.recent, hasLength(7));
+        expect(backend.ops, isEmpty);
+        expect(engine.starts, 0);
+      },
+    );
+  }
 }

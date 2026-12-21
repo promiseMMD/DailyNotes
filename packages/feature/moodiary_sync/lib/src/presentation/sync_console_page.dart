@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:moodiary_components/moodiary_components.dart';
@@ -15,7 +17,10 @@ import 'package:moodiary_sync/src/application/sync_log_runs.dart';
 import 'package:moodiary_sync/src/application/sync_runner.dart';
 import 'package:moodiary_sync/src/application/sync_stats_controller.dart';
 import 'package:moodiary_sync/src/application/user_key_controller.dart';
+import 'package:moodiary_sync/src/data/model/manifest.dart' show SyncKeys;
 import 'package:moodiary_sync/src/data/model/sync_event.dart';
+import 'package:moodiary_sync/src/data/model/sync_provider.dart'
+    show SyncProviderIds;
 import 'package:moodiary_sync/src/data/sync.dart';
 import 'package:moodiary_sync/src/data/sync_cancellation.dart';
 import 'package:moodiary_sync/src/data/sync_logger.dart';
@@ -23,6 +28,8 @@ import 'package:moodiary_sync/src/presentation/widget/sync_key_guard.dart';
 import 'package:moodiary_sync/src/presentation/widget/sync_labels.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
 import 'package:mui/mui.dart';
+
+part 'manual_failure_pages.dart';
 
 class SyncConsolePage extends ConsumerStatefulWidget {
   const SyncConsolePage({super.key});
@@ -972,8 +979,7 @@ class _RunLine extends StatelessWidget {
           mainAxisSize: .min,
           children: [
             if (summary != null || conflicts.isNotEmpty) ...[
-              if (summary != null)
-                _BatchBreakdown(result: summary, events: run.events),
+              if (summary != null) _BatchBreakdown(result: summary, run: run),
               if (conflicts.isNotEmpty)
                 _issueList(ctx, l10n.sync.logBatchConflicts, conflicts),
               ExpansionTile(
@@ -992,13 +998,19 @@ class _RunLine extends StatelessWidget {
 
 // Show only the event type, time and known reason in the result. The original
 // diagnostic payloads remain behind the existing log's explicit detail action.
-Widget _issueList(BuildContext context, String title, List<SyncEvent> issues) {
+Widget _issueList(
+  BuildContext context,
+  String title,
+  List<SyncEvent> issues, {
+  Widget? action,
+}) {
   final t = context.l10n;
   return ExpansionTile(
     tilePadding: EdgeInsets.zero,
     title: Text(title),
     expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      ?action,
       for (final event in issues)
         Padding(
           padding: const .symmetric(vertical: 4),
@@ -1015,9 +1027,9 @@ Widget _issueList(BuildContext context, String title, List<SyncEvent> issues) {
 }
 
 class _BatchBreakdown extends StatelessWidget {
-  const _BatchBreakdown({required this.result, required this.events});
+  const _BatchBreakdown({required this.result, required this.run});
   final ManualWebDavResult result;
-  final List<SyncEvent> events;
+  final SyncLogRun run;
 
   @override
   Widget build(BuildContext context) {
@@ -1032,7 +1044,7 @@ class _BatchBreakdown extends StatelessWidget {
           places: counts.places,
           media: counts.mediaFiles,
         );
-    final failures = events
+    final failures = run.events
         .where((e) => e.level == .error && e.kind != .keyConflict)
         .toList();
     return Column(
@@ -1065,7 +1077,14 @@ class _BatchBreakdown extends StatelessWidget {
           style: context.theme.typography.bodySmall.onSurfaceVariant,
         ),
         if (failures.isNotEmpty)
-          _issueList(context, t.logBatchIssues, failures),
+          _issueList(
+            context,
+            t.logBatchIssues,
+            failures,
+            action: defaultTargetPlatform == TargetPlatform.android
+                ? _failureIndexButton(context, run)
+                : null,
+          ),
         if (failures.length < result.failedRecords + result.failedMedia)
           Text(t.logBatchNoIssues),
       ],
