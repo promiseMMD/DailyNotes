@@ -1011,6 +1011,9 @@ class _RichDiaryPageState extends State<RichDiaryPage>
                             TextField(
                               controller: _title,
                               readOnly: !_editing,
+                              // Wrap while reading, keep title input single-line.
+                              maxLines: _editing ? 1 : null,
+                              keyboardType: TextInputType.text,
                               // Selection and caret changes must not queue a save.
                               onChanged: _editing ? (_) => _changed() : null,
                               style: context

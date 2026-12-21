@@ -6843,6 +6843,84 @@ void main() {
     await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
   });
 
+  testWidgets('DN-197 locked diary title stays readable through save details', (
+    tester,
+  ) async {
+    final doc = af.Document(
+      root: af.pageNode(children: [af.paragraphNode(text: '合成正文')]),
+    );
+    final diary = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: '春季候鸟观察记录东岸',
+      content: DailyNotesDocumentEnvelope.encode(doc),
+      time: DateTime(2026, 11, 17, 14, 30),
+    );
+    doc.dispose();
+    await tester.runAsync(() async {
+      await diaries.insertDiaries([diary], index: .skip);
+    });
+    MoodiaryKVs.homeViewMode.set(ViewModeType.timeline.number);
+    await mount(tester, size: const Size(320, 680));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    Future<void> waitFor(Finder target) async {
+      for (var i = 0; i < 60 && target.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      expect(target, findsOneWidget);
+    }
+
+    final row = find.byKey(ValueKey(diary.id));
+    await waitFor(row);
+    await tester.ensureVisible(row);
+    await tester.tap(row.hitTestable());
+    final page = find.byType(RichDiaryPage);
+    await waitFor(page);
+    final header = find.byKey(const ValueKey('diary-document-header'));
+    final title = find.descendant(of: header, matching: find.byType(TextField));
+    final date = MaterialLocalizations.of(tester.element(header))
+        .formatFullDate(diary.time.toLocal());
+    final t = l10n.dailynotes;
+    void checkReading() {
+      expect(tester.widget<RichDiaryPage>(page).diary?.id, diary.id);
+      expect(find.text(date).hitTestable(), findsOneWidget);
+      expect(find.byTooltip(t.unlockEditing).hitTestable(), findsOneWidget);
+      expect(find.byTooltip(t.documentActions).hitTestable(), findsOneWidget);
+      final field = tester.widget<TextField>(title);
+      expect(field.readOnly, isTrue);
+      expect(field.controller!.text, diary.title);
+      final text = tester
+          .state<EditableTextState>(
+            find.descendant(of: title, matching: find.byType(EditableText)),
+          )
+          .renderEditable;
+      final boxes = text.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: diary.title.length),
+      );
+      expect(boxes, isNotEmpty);
+      for (final box in boxes) {
+        expect(box.left, greaterThanOrEqualTo(-1));
+        expect(box.right, lessThanOrEqualTo(text.size.width + 1));
+        expect(box.bottom, lessThanOrEqualTo(text.size.height + 1));
+      }
+    }
+
+    checkReading();
+    await tester.tap(find.byTooltip(t.savedLocally).hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text(t.diarySaveConfirmedHint), findsOneWidget);
+    await tester.tap(find.text(l10n.common.close).hitTestable());
+    await tester.pumpAndSettle();
+    checkReading();
+    await tester.binding.handlePopRoute();
+    await waitFor(row);
+    await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+  });
+
   testWidgets('DN-005 narrow timeline keeps category and title readable', (
     tester,
   ) async {
