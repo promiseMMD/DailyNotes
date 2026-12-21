@@ -12,6 +12,8 @@ import 'folder_alias.dart';
 import 'foreground_usage.dart';
 import 'rich_document_guard.dart';
 
+part 'local_knowledge_index.dart';
+
 const _noteArchivePrefix = 'archive:note:';
 const _longRecordArchivePrefix = 'archive:long:';
 const _ordinaryFactPrefix = 'task:ordinary:completion:';
@@ -483,6 +485,23 @@ class DailyNotesStore extends ChangeNotifier {
     @visibleForTesting this.beforeOutboxWrite,
   }) : _clock = clock ?? DateTime.now;
 
+  // Lazily shared by assistant search and its status route for this store.
+  LocalKnowledgeIndex? _index;
+  LocalKnowledgeIndex get knowledgeIndex => _index ??= LocalKnowledgeIndex._(this);
+
+  // Only published snapshots (including refresh and archive) enter the index.
+  // Draft notifications keep using notifyListeners directly.
+  void _publish() {
+    _index?._update();
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _index?.dispose();
+    super.dispose();
+  }
+
   int get pendingOperationCount => _state.pending;
   bool get isOpen => _opened;
   // Keep all existing consumers' query semantics until their UI is migrated.
@@ -675,7 +694,7 @@ class DailyNotesStore extends ChangeNotifier {
           return state;
         });
         _state = next;
-        notifyListeners();
+        _publish();
       });
 
   Future<void> setLongRecordArchived(
@@ -698,7 +717,7 @@ class DailyNotesStore extends ChangeNotifier {
       return state;
     });
     _state = next;
-    notifyListeners();
+    _publish();
   });
 
   Future<void> _writeArchive(
@@ -729,7 +748,7 @@ class DailyNotesStore extends ChangeNotifier {
     if (!_opened) throw StateError('dailynotes_not_open');
     _state = await database.transaction(_readState);
     _completionGeneration++;
-    notifyListeners();
+    _publish();
   });
 
   Future<void> open() => _serialize(() async {
@@ -778,7 +797,7 @@ class DailyNotesStore extends ChangeNotifier {
     }
     _opened = true;
     _completionGeneration++;
-    notifyListeners();
+    _publish();
   });
 
   Future<_State> _readState() async {
@@ -965,7 +984,7 @@ class DailyNotesStore extends ChangeNotifier {
         });
         _state = next;
         if (next.completedTaskWrites.isNotEmpty) _completionGeneration++;
-        notifyListeners();
+        _publish();
         return result;
       });
 

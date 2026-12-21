@@ -6,6 +6,7 @@ import 'package:mui/mui.dart';
 import '../data/daily_notes_store.dart';
 import '../notes/knowledge_topic_path.dart';
 import '../notes/rich_note_editor_page.dart';
+import 'knowledge_index_page.dart';
 import 'knowledge_workbench.dart';
 
 /// These entry points only query the app's local knowledge store.
@@ -70,8 +71,29 @@ class _KnowledgePageState extends State<_KnowledgePage> {
   @override
   Widget build(BuildContext context) {
     final t = context.l10n.dailynotes;
+    final index = widget.search ? widget.store.knowledgeIndex : null;
+    void showIndex() {
+      if (index == null) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => KnowledgeIndexPage(index: index)),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
+        actions: [
+          if (index != null)
+            if (MediaQuery.sizeOf(context).width >=
+                MediaQuery.textScalerOf(context).scale(16) * 22)
+              TextButton(onPressed: showIndex, child: Text(KnowledgeIndexPage.title))
+            else
+              IconButton(
+                tooltip: KnowledgeIndexPage.title,
+                icon: const Icon(LucideIcons.database),
+                onPressed: showIndex,
+              ),
+        ],
         title: Text(
           widget.search
               ? t.assistantKnowledgeSearch
@@ -108,28 +130,25 @@ class _KnowledgePageState extends State<_KnowledgePage> {
             ),
           Expanded(
             child: ListenableBuilder(
-              listenable: widget.store,
+              listenable: index ?? widget.store,
               builder: (context, _) {
+                if (index != null && !index.available) {
+                  return Center(child: Text(KnowledgeIndexPage.unavailable));
+                }
                 if (widget.search && _query.isEmpty) {
                   return Center(child: Text(t.assistantKnowledgeSearchHint));
                 }
-                final allTopics = widget.store.topics;
+                final allTopics = index?.topics ?? widget.store.topics;
                 final activeIds = {for (final topic in allTopics) topic.id};
-                final topics = allTopics.where(
-                  (topic) => widget.search
-                      ? topic.title.toLowerCase().contains(_query)
-                      : !activeIds.contains(topic.parentId),
-                ).toList(growable: false);
+                final topics = index?.matchingTopics(_query) ?? allTopics
+                    .where((topic) => !activeIds.contains(topic.parentId))
+                    .toList(growable: false);
                 final topicPaths = widget.search
                     ? _duplicateTopicPaths(topics, allTopics)
                     : const <String, String>{};
-                // One pass over active links serves both directions. Only
-                // matching topics can contribute extra notes to the results.
-                final links = widget.search
-                    ? widget.store.unarchivedNoteTopicIds(activeIds)
-                    : const <String, Set<String>>{};
-                final hits = widget.search
-                    ? _searchNotes(widget.store, _query, topics, topicPaths, links)
+                final links = index?.links ?? const <String, Set<String>>{};
+                final hits = index != null
+                    ? _searchNotes(index, _query, topics, topicPaths)
                     : (
                         notes: const <DailyNote>[],
                         via: const <String, _TopicMatch>{},
@@ -198,13 +217,11 @@ class _KnowledgePageState extends State<_KnowledgePage> {
 typedef _TopicMatch = ({Set<String> ids, String paths});
 
 ({List<DailyNote> notes, Map<String, _TopicMatch> via}) _searchNotes(
-  DailyNotesStore store,
+  LocalKnowledgeIndex index,
   String query,
   List<KnowledgeTopic> topics,
   Map<String, String> parentPaths,
-  Map<String, Set<String>> links,
 ) {
-  final tagQuery = query.startsWith('#') ? query.substring(1).trim() : query;
   final paths = {
     for (final topic in topics)
       topic.id: [?parentPaths[topic.id], topic.title].join(' / '),
@@ -214,15 +231,12 @@ typedef _TopicMatch = ({Set<String> ids, String paths});
   final via = <String, _TopicMatch>{};
   // Keep direct hits first, including their existing excerpt numbers.
   // Walking the notes once preserves recency and avoids duplicates.
-  for (final note in store.unarchivedNotes) {
-    if (note.title.toLowerCase().contains(query) ||
-        note.body.toLowerCase().contains(query) ||
-        (tagQuery.isNotEmpty &&
-            note.tags.any((tag) => tag.toLowerCase().contains(tagQuery)))) {
+  for (final hit in index.matches(query, matchingTopicIds: paths.keys.toSet())) {
+    final note = hit.note;
+    final ids = hit.via;
+    if (ids.isEmpty) {
       direct.add(note);
-    } else if (links[note.id] case final linked?) {
-      final ids = linked.where(paths.containsKey).toSet();
-      if (ids.isEmpty) continue;
+    } else {
       related.add(note);
       via[note.id] = (ids: ids, paths: ids.map((id) => paths[id]!).join(' · '));
     }

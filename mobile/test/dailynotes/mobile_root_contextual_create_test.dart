@@ -11437,6 +11437,84 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('DN-063 assistant searches the same live index it rebuilds', (
+    tester,
+  ) async {
+    getIt.registerSingleton<AssistantService>(_OfflineAssistantProbe());
+    await mount(tester);
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    final actions = find.byType(AssistantKnowledgeActions);
+    final store = tester.widget<AssistantKnowledgeActions>(actions).store;
+    await tester.tap(find.text(l10n.dailynotes.assistantKnowledgeSearch));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '溪谷');
+    await tester.pumpAndSettle();
+    final row = find.widgetWithText(ListTile, '路线');
+    final none = find.text(l10n.dailynotes.assistantKnowledgeNoMatches);
+    expect(none, findsOneWidget);
+    late DailyNote note;
+    late KnowledgeTopic topic;
+    await tester.runAsync(() async {
+      note = await store.saveNote(title: '路线', body: '走过溪谷小径');
+    });
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
+    await tester.runAsync(() async {
+      note = await store.saveNote(id: note.id, title: note.title, body: '小径');
+      await store.saveDraft('index-test', {'body': '溪谷草稿'});
+    });
+    await tester.pumpAndSettle();
+    expect(none, findsOneWidget);
+    await tester.runAsync(() async {
+      topic = await store.createTopic('溪谷观察');
+      await store.linkNote(note.id, topic.id);
+    });
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
+    await tester.runAsync(() => store.setNoteArchived(note.id, archived: true));
+    await tester.pumpAndSettle();
+    expect(row, findsNothing);
+    expect(find.widgetWithText(ListTile, topic.title), findsOneWidget);
+    await tester.runAsync(() async {
+      final other = DailyNotesStore(database);
+      await other.open();
+      await other.setNoteArchived(note.id, archived: false);
+      other.dispose();
+      await store.refresh();
+    });
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
+    Future<int> changes() async => (await tester.runAsync(() async =>
+        (await database.customSelect('SELECT total_changes() AS n').getSingle())
+            .read<int>('n')))!;
+    final before = await changes();
+    final pending = store.pendingOperationCount;
+    await tester.tap(find.text('本机索引状态'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无成功记录'), findsOneWidget);
+    expect(find.text('普通笔记 1 篇'), findsOneWidget);
+    expect(find.text('知识主题 1 个'), findsOneWidget);
+    expect(find.text('有效直接关联 1 条'), findsOneWidget);
+    await tester.tap(find.text('重建本机索引'));
+    await tester.pumpAndSettle();
+    expect(find.text('索引可用'), findsOneWidget);
+    expect(find.text('暂无成功记录'), findsNothing);
+    expect(store.knowledgeIndex.lastRebuild, isNotNull);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '溪谷');
+    expect(await changes(), before);
+    expect(store.pendingOperationCount, pending);
+    await tester.tap(row.hitTestable());
+    await tester.pumpAndSettle();
+    final original = tester.widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage));
+    expect(original.note!.id, note.id);
+    expect(original.note!.body, '小径');
+    expect(original.note!.storageRevision, note.storageRevision);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('assistant finds linked notes across matching topics', (
     tester,
   ) async {

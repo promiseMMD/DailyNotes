@@ -10,6 +10,20 @@ import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:mui/mui.dart';
 
+class _IndexProbe extends DailyNotesStore {
+  _IndexProbe(super.database);
+
+  bool fail = false;
+  int reads = 0;
+
+  @override
+  List<DailyNote> get unarchivedNotes {
+    reads++;
+    if (fail) throw StateError('synthetic read failure');
+    return super.unarchivedNotes;
+  }
+}
+
 void main() {
   setUpAll(() async {
     getIt.registerSingleton<IKVStorage>(MemoryKVStorage());
@@ -17,6 +31,115 @@ void main() {
     await LocaleSettings.setLocale(AppLocale.zh);
   });
   tearDownAll(() => getIt.reset());
+
+  test('DN-063 rolled-back edits never enter the long-text index', () async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var reject = false;
+    final store = DailyNotesStore(db, beforeOutboxWrite: () async {
+      if (reject) throw StateError('synthetic rollback');
+    });
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final index = store.knowledgeIndex;
+    final prefix = String.fromCharCodes(List.generate(1100, (i) => 0x4e00 + i));
+    final original = await store.saveNote(title: '记录', body: '$prefix溪谷');
+    final pending = store.pendingOperationCount;
+    reject = true;
+    await expectLater(
+      store.saveNote(id: original.id, title: '记录', body: '青山'),
+      throwsStateError,
+    );
+    for (final query in ['溪谷', '溪']) {
+      expect(index.matches(query).single.note.id, original.id);
+    }
+    expect(index.matches('青山'), isEmpty);
+    expect(store.pendingOperationCount, pending);
+    reject = false;
+    await store.saveNote(id: original.id, title: '记录', body: '青山');
+    expect(index.matches('溪谷'), isEmpty);
+    expect(index.matches('青山').single.note.id, original.id);
+  });
+
+  testWidgets('DN-063 rebuild failure and concurrent archive stay read-only', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = _IndexProbe(db);
+    addTearDown(() async {
+      store.dispose();
+      await db.close();
+    });
+    late DailyNote note;
+    await tester.runAsync(() async {
+      await store.open();
+      note = await store.saveNote(title: '条目', body: '春风');
+    });
+    final index = store.knowledgeIndex;
+    final initialReads = store.reads;
+    await tester.runAsync(() => store.saveDraft('only', {'title': '秋风'}));
+    expect(index.matches('秋风'), isEmpty);
+    expect(index.matches('春风').single.note.id, note.id);
+    expect(store.reads, initialReads);
+    await tester.pumpWidget(TranslationProvider(
+      child: MaterialApp(
+        theme: buildMuiTheme(brightness: Brightness.light),
+        localizationsDelegates: const [
+          ...GlobalMaterialLocalizations.delegates,
+          GlobalMuiLocalizations.delegate,
+        ],
+        home: Scaffold(body: AssistantKnowledgeActions(store: store)),
+      ),
+    ));
+    await tester.tap(find.text(l10n.dailynotes.assistantKnowledgeSearch));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '春风');
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, note.title), findsOneWidget);
+    expect(store.reads, initialReads);
+    await tester.tap(find.text('本机索引状态'));
+    await tester.pumpAndSettle();
+    final rebuild = find.text('重建本机索引');
+    await tester.tap(rebuild);
+    await tester.pumpAndSettle();
+    final last = index.lastRebuild;
+    expect(last, isNotNull);
+    store.fail = true;
+    await tester.tap(rebuild);
+    await tester.pumpAndSettle();
+    expect(find.text('本次重建失败，仍在使用原索引。'), findsOneWidget);
+    expect(index.lastRebuild, last);
+    expect(index.matches('春风').single.note.id, note.id);
+    // An incremental read failure must hide the previous snapshot.
+    await tester.runAsync(() => store.setNoteArchived(note.id, archived: true));
+    await tester.pumpAndSettle();
+    expect(index.available, isFalse);
+    expect(index.matches('春风'), isEmpty);
+    store.fail = false;
+    await tester.tap(rebuild);
+    await tester.pumpAndSettle();
+    expect(index.noteCount, 0);
+    expect(index.rebuildFailed, isFalse);
+    await tester.runAsync(() => store.setNoteArchived(note.id, archived: false));
+    expect(index.noteCount, 1);
+    final rebuilding = index.rebuild();
+    expect(index.rebuilding, isTrue);
+    await index.rebuild();
+    await tester.runAsync(() => store.setNoteArchived(note.id, archived: true));
+    final pending = store.pendingOperationCount;
+    await tester.pumpAndSettle();
+    await rebuilding;
+    expect(index.rebuilding, isFalse);
+    expect(index.available, isTrue);
+    expect(find.text('普通笔记 0 篇'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.dailynotes.assistantKnowledgeNoMatches), findsOneWidget);
+    expect(store.pendingOperationCount, pending);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('search separates same-name topics under different parents', (
     tester,
