@@ -15,6 +15,9 @@ class LanguageDialog extends StatelessWidget {
       orElse: () => Language.system,
     );
     return SimpleDialog(
+      insetPadding: MediaQuery.sizeOf(context).width < 360
+          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 24)
+          : null,
       title: Text(context.l10n.app.language),
       children: [
         for (final lang in Language.values)
@@ -51,7 +54,7 @@ class _Option extends StatelessWidget {
         children: [
           Icon(selected ? LucideIcons.check : LucideIcons.languages),
           const SizedBox(width: 8),
-          Text(label),
+          Flexible(child: Text(label)),
         ],
       ),
     );

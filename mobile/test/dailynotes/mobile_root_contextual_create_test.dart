@@ -4684,6 +4684,71 @@ void main() {
     });
   }
 
+  testWidgets('DN-328 narrow language choices return without changing locale', (
+    tester,
+  ) async {
+    const channel = MethodChannel('io.material.plugins/dynamic_color');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    getIt.registerSingleton<FontRepository>(FontRepository(database));
+    getIt.registerSingleton<ThemeManager>(ThemeManager());
+    await mount(tester, size: const Size(320, 720));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final app = l10n.app;
+    Future<void> tap(Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip(l10n.diary.allCategories));
+    await tap(find.text(l10n.dailynotesNavigation.settings));
+    final entry = find.text(app.language);
+    await tester.scrollUntilVisible(
+      entry,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final y = tester.getTopLeft(entry).dy;
+    final original = MoodiaryKVs.language.get();
+    await tap(entry);
+    for (final label in [
+      app.languageSystem,
+      app.languageSimplifiedChinese,
+      app.languageEnglish,
+    ]) {
+      final option = find.descendant(
+        of: find.byType(SimpleDialog),
+        matching: find.text(label),
+      );
+      await tester.ensureVisible(option);
+      await tester.pumpAndSettle();
+      expect(option.hitTestable(), findsOneWidget);
+      final row = find.ancestor(
+        of: option,
+        matching: find.byType(SimpleDialogOption),
+      );
+      expect(
+        tester.getRect(option).right,
+        lessThanOrEqualTo(tester.getRect(row).right),
+      );
+    }
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(MoodiaryKVs.language.get(), original);
+    expect(tester.getTopLeft(entry).dy, closeTo(y, 1));
+    await back();
+    await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+  });
+
   testWidgets(
     'DN-069 bottom drawer settings opens diary preferences and returns home',
     (tester) async {
