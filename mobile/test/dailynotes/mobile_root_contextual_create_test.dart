@@ -2119,6 +2119,74 @@ void main() {
     }
   });
 
+  testWidgets('DN-327 narrow drawer categories show names and list totals', (
+    tester,
+  ) async {
+    const name = '秋季户外观察记录分类';
+    final category = Category.create(categoryName: name);
+    await tester.runAsync(() async {
+      await getIt<CategoryRepository>().insertACategory(category);
+    });
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    const list = '周末出发前需要准备的材料';
+    final task = await seed.saveTask(title: '整理观测资料', listName: list);
+    await seed.saveTask(title: '准备电池', listName: list);
+    await seed.saveTask(title: '洗衣服', listName: '家务');
+    seed.dispose();
+    await mount(tester, size: const Size(320, 720));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotesNavigation;
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip(l10n.diary.allCategories));
+    await tap(find.text(t.categories));
+    await tap(find.text(t.manageDiaryCategories));
+    for (var i = 0; i < 40 && find.text(name).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pumpAndSettle();
+    }
+    final clipped = tester
+        .renderObject<RenderParagraph>(find.text(name))
+        .didExceedMaxLines;
+    expect(find.byTooltip(l10n.common.more).hitTestable(), findsWidgets);
+    await back();
+    await tap(find.text(t.manageTaskLists));
+    final count = find.text('${l10n.dailynotes.todosTitle} · 2');
+    final visible = count.hitTestable().evaluate().length;
+    await tap(find.text(list));
+    await tap(find.text(task.title));
+    expect(
+      tester
+          .widget<DailyNotesTodoEditorPage>(
+            find.byType(DailyNotesTodoEditorPage),
+          )
+          .task!
+          .id,
+      task.id,
+    );
+    await back();
+    expect(find.text(task.title).hitTestable(), findsOneWidget);
+    await back();
+    expect(find.text(t.categories), findsOneWidget);
+    expect((clipped, visible), (false, 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('DN-170 narrow task views retain list count and edit controls', (
     tester,
   ) async {

@@ -303,6 +303,62 @@ class _CategoryTile extends StatelessWidget {
     final colors = context.theme.colors;
     final color = categoryColorOf(colorValue: category.color, id: category.id);
     final onColor = onCategoryColor(color);
+    final compact =
+        MediaQuery.sizeOf(context).width <
+        198 + MediaQuery.textScalerOf(context).scale(16) * 10;
+    final summary = Text(
+      count > 0
+          ? context.l10n.diary.categoryDiaryCount(count: count)
+          : context.l10n.diary.categoryNoDiary,
+      style: context.theme.typography.labelSmall.onSurfaceVariant,
+    );
+    final actions = Row(
+      mainAxisSize: .min,
+      children: [
+        MMenuButton<String>(
+          tooltip: context.l10n.common.more,
+          onSelected: (key) {
+            switch (key) {
+              case 'rename':
+                onRename();
+              case 'delete':
+                onDelete();
+            }
+          },
+          entries: [
+            MMenuEntry(
+              value: 'rename',
+              label: context.l10n.diary.rename,
+              icon: LucideIcons.squarePen,
+            ),
+            MMenuEntry(
+              value: 'delete',
+              label: context.l10n.common.delete,
+              icon: LucideIcons.trash2,
+              isDestructive: true,
+            ),
+          ],
+          child: Padding(
+            padding: const .all(12),
+            child: Icon(
+              LucideIcons.ellipsisVertical,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+        if (dragIndex != null)
+          ReorderableDragStartListener(
+            index: dragIndex!,
+            child: Padding(
+              padding: const .only(left: 4),
+              child: Icon(
+                LucideIcons.gripHorizontal,
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+      ],
+    );
     return Card.filled(
       margin: const .symmetric(vertical: 4),
       color: colors.surfaceContainerLow,
@@ -317,63 +373,17 @@ class _CategoryTile extends StatelessWidget {
         ),
         title: Text(
           category.categoryName,
-          maxLines: 1,
-          overflow: .ellipsis,
+          softWrap: true,
           style: context.theme.typography.titleMedium.onSurface,
         ),
-        subtitle: Text(
-          count > 0
-              ? context.l10n.diary.categoryDiaryCount(count: count)
-              : context.l10n.diary.categoryNoDiary,
-          style: context.theme.typography.labelSmall.onSurfaceVariant,
-        ),
-        trailing: Row(
-          mainAxisSize: .min,
-          children: [
-            MMenuButton<String>(
-              tooltip: context.l10n.common.more,
-              onSelected: (key) {
-                switch (key) {
-                  case 'rename':
-                    onRename();
-                  case 'delete':
-                    onDelete();
-                }
-              },
-              entries: [
-                MMenuEntry(
-                  value: 'rename',
-                  label: context.l10n.diary.rename,
-                  icon: LucideIcons.squarePen,
-                ),
-                MMenuEntry(
-                  value: 'delete',
-                  label: context.l10n.common.delete,
-                  icon: LucideIcons.trash2,
-                  isDestructive: true,
-                ),
-              ],
-              child: Padding(
-                padding: const .all(12),
-                child: Icon(
-                  LucideIcons.ellipsisVertical,
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ),
-            if (dragIndex != null)
-              ReorderableDragStartListener(
-                index: dragIndex!,
-                child: Padding(
-                  padding: const .only(left: 4),
-                  child: Icon(
-                    LucideIcons.gripHorizontal,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-          ],
-        ),
+        subtitle: compact
+            ? Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [summary, actions],
+              )
+            : summary,
+        trailing: compact ? null : actions,
       ),
     );
   }

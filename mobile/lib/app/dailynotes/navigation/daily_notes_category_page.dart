@@ -152,6 +152,9 @@ class DailyNotesTaskListsPage extends StatelessWidget {
                 ExpansionTile(
                   key: PageStorageKey(group.key),
                   title: Text(group.key),
+                  subtitle: Text(
+                    '${t.dailynotes.todosTitle} · ${group.value.length}',
+                  ),
                   children: [
                     for (final task in group.value) _taskTile(context, task),
                   ],
