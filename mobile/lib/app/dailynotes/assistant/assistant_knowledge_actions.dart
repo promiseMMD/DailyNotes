@@ -297,9 +297,7 @@ class _TopicResult extends StatelessWidget {
     key: ValueKey(topic.id),
     leading: const Icon(LucideIcons.folderTree),
     title: Text(topic.title),
-    subtitle: parentPath == null
-        ? null
-        : Text(parentPath!, maxLines: 2, overflow: TextOverflow.ellipsis),
+    subtitle: parentPath == null ? null : Text(parentPath!),
     trailing: const Icon(LucideIcons.chevronRight),
     onTap: () {
       if (!store.topics.any((current) => current.id == topic.id)) return;
@@ -578,8 +576,7 @@ class _NoteResult extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (folderPath != null)
-                Text(folderPath!, maxLines: 2, overflow: TextOverflow.ellipsis),
+              if (folderPath != null) Text(folderPath!),
               if (via case final match?)
                 Text(
                   context.l10n.dailynotes.assistantKnowledgeLinkedVia(

@@ -9577,6 +9577,81 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('DN-061 narrow results distinguish long topic and folder paths', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    const root = '候鸟迁徙路线连续多年野外调查';
+    final folder = await seed.createFolder(root);
+    final parent = await seed.createTopic(root);
+    final notes = <String, DailyNote>{};
+    for (final side in ['东岸', '西岸']) {
+      final branch = await seed.createTopic(side, parentId: parent.id);
+      final topic = await seed.createTopic('白鹭', parentId: branch.id);
+      final leaf = await seed.createFolder('资料$side', parentId: folder.id);
+      final note = await seed.saveNote(
+        title: '白鹭观察',
+        body: '记录$side',
+        folderId: leaf.id,
+      );
+      await seed.linkNote(note.id, topic.id);
+      notes[side] = note;
+    }
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+    await mount(tester, size: const Size(320, 800));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    final t = l10n.dailynotes;
+    await tester.tap(find.text(t.assistantKnowledgeSearch));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '白鹭');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byType(Scrollable),
+    );
+    final clipped = <String>[];
+    for (final label in ['$root / 东岸', '$root / 资料东岸']) {
+      final path = find.text(label);
+      await tester.scrollUntilVisible(path, 90, scrollable: scroll);
+      await Scrollable.ensureVisible(tester.element(path), alignment: .45);
+      await tester.pumpAndSettle();
+      if (tester.renderObject<RenderParagraph>(path).didExceedMaxLines) {
+        clipped.add(label);
+      }
+    }
+    final path = find.text('$root / 资料东岸');
+    final y = tester.getTopLeft(path).dy;
+    final tile = find.ancestor(of: path, matching: find.byType(ListTile));
+    expect(
+      find
+          .descendant(of: tile, matching: find.byTooltip(t.topicPath))
+          .hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(path.hitTestable());
+    await tester.pumpAndSettle();
+    final editor = tester.widget<RichNoteEditorPage>(
+      find.byType(RichNoteEditorPage),
+    );
+    expect(editor.note!.id, notes['东岸']!.id);
+    expect(editor.store.pendingOperationCount, pending);
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '白鹭',
+    );
+    expect(tester.getTopLeft(path).dy, closeTo(y, 1));
+    expect(clipped, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   Future<void> checkAssistantPaths(
     WidgetTester tester, {
     required bool organize,
