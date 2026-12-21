@@ -9489,9 +9489,10 @@ void main() {
         await writer.open();
         final topic = await writer.createTopic('旅行安排');
         final other = await writer.createTopic('另一主题');
+        final folder = await writer.createFolder('春季旅行筹备记录');
         final notes = [
           for (final route in ['北门', '南门', '东门', '西门'])
-            await writer.saveNote(title: '集合地点', body: route),
+            await writer.saveNote(title: '集合地点', body: route, folderId: folder.id),
         ];
         final [ok, chosen, changed, later] = notes;
         await writer.linkNote(chosen.id, other.id);
@@ -9573,6 +9574,10 @@ void main() {
         Future<void> openFailures() async {
           await enter();
           await tap(find.byKey(const Key('topic-link-pending')));
+          tester.view.physicalSize = const Size(480, 260);
+          tester.platformDispatcher.textScaleFactorTestValue = 2;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await tester.pumpAndSettle();
           final rows = within(pendingDialog, find.byType(ExpansionTile));
           expect(rows, findsNWidgets(2));
           final old = within(pendingDialog, find.textContaining('（1）'));
@@ -9581,6 +9586,13 @@ void main() {
           await tap(old);
           await tap(within(pendingDialog, find.textContaining('（3）')));
           expect(review, findsOneWidget);
+          for (final note in [chosen, changed, later]) {
+            final excerpt = within(pendingDialog, find.text(note.body));
+            expect(excerpt, findsOneWidget);
+            await tester.ensureVisible(excerpt);
+            await tester.pumpAndSettle();
+            expect(excerpt.hitTestable(), findsOneWidget);
+          }
           await tap(review);
           await tap(within(result, find.text(t.topicUnlinkFailureDetails)));
           expect(within(result, check(ok)), findsNothing);
@@ -9588,7 +9600,9 @@ void main() {
 
         await openFailures();
         await verify([ok], 1);
-        await tap(within(result, check(chosen)));
+        final box = within(check(chosen), find.byType(Checkbox));
+        await tap(within(result, box));
+        expect(tester.widget<CheckboxListTile>(within(result, check(chosen))).value, isTrue);
         await tap(within(result, button(t.batchMoveRetrySelected)));
         final confirmation = find.byKey(const Key('topic-link-retry-confirm'));
         final details = find.byKey(const Key('topic-link-retry-details'));
@@ -9596,7 +9610,15 @@ void main() {
         await tap(within(details, find.text(topic.title)));
         expect(within(details, find.text(chosen.body)), findsOneWidget);
         expect(within(details, find.text(later.body)), findsNothing);
+        final chosenLine = within(details, find.text(chosen.body));
+        await tester.ensureVisible(chosenLine);
+        await tester.pumpAndSettle();
+        expect(chosenLine.hitTestable(), findsOneWidget);
+        expect(within(confirmation, button(t.confirm)).hitTestable(), findsOneWidget);
         await tap(within(confirmation, button(t.cancel)));
+        tester.view.physicalSize = const Size(360, 800);
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        await tester.pumpAndSettle();
         await verify([ok], 1);
         await tap(within(result, find.text(t.topicUnlinkFailureDetails)));
         await tap(within(result, check(chosen)));

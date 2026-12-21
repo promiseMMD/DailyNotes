@@ -1228,6 +1228,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     }
   }
 
+  String _linkExcerpt(DailyNote note) =>
+      note.body.trim().characters.take(80).join().replaceAll(RegExp(r'\s+'), ' ');
+
   Map<String, Widget?> _linkSubtitles(
     Iterable<DailyNote> candidates,
     String Function(DailyNote) titleOf, {
@@ -1269,9 +1272,8 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           : Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis);
       final key = (note.folderId, titleOf(note));
       if (!showDetails && !collisions.contains(key)) return pathLabel;
-      final body = note.body.trim();
-      if (body.isEmpty) return pathLabel;
-      final excerpt = body.characters.take(80).join().replaceAll(RegExp(r'\s+'), ' ');
+      final excerpt = _linkExcerpt(note);
+      if (excerpt.isEmpty) return pathLabel;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -1324,7 +1326,12 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                   : (en ? 'No pending links' : '暂无待处理关联'));
             }
             final notes = {for (final n in store.unarchivedNotes) n.id: n};
-            Widget item(String id, bool conflict, {bool resolved = false}) {
+            Widget item(
+              String id,
+              bool conflict, {
+              bool resolved = false,
+              String excerpt = '',
+            }) {
               final note = notes[id];
               final path = note == null ? null : store.folderPathSnapshot(note.folderId)?.path;
               return ListTile(
@@ -1332,19 +1339,51 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                 title: Text(note == null
                     ? (en ? 'Note unavailable' : '笔记暂不可用')
                     : noteCardTitle(note, t.untitledNote)),
-                subtitle: Text([
-                  if (note != null) path ?? t.uncategorized,
-                  if (resolved)
-                    (en ? 'Resolved' : '已解决')
-                  else if (conflict)
-                    (en ? 'State changed' : '状态已变化')
-                  else if (unlink)
-                    (en ? 'Unlink not confirmed' : '解除关联未确认')
-                  else
-                    (en ? 'Link not saved' : '关联未保存'),
-                ].join(' · ')),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text([
+                      if (note != null) path ?? t.uncategorized,
+                      if (resolved)
+                        (en ? 'Resolved' : '已解决')
+                      else if (conflict)
+                        (en ? 'State changed' : '状态已变化')
+                      else if (unlink)
+                        (en ? 'Unlink not confirmed' : '解除关联未确认')
+                      else
+                        (en ? 'Link not saved' : '关联未保存'),
+                    ].join(' · ')),
+                    if (excerpt.isNotEmpty) Text(excerpt),
+                  ],
+                ),
               );
             }
+
+            Iterable<Widget> pendingItems(Map<String, bool> failures, bool reviewable) sync* {
+              // Match the picker only for visible, ambiguous originals in this batch.
+              (String?, String) key(DailyNote n) =>
+                  (n.folderId, noteCardTitle(n, t.untitledNote));
+              final seen = <(String?, String)>{};
+              final duplicates = <(String?, String)>{};
+              if (reviewable) {
+                for (final id in failures.keys) {
+                  final note = notes[id];
+                  if (note != null && !seen.add(key(note))) duplicates.add(key(note));
+                }
+              }
+              for (final failure in failures.entries) {
+                final note = notes[failure.key];
+                yield item(
+                  failure.key,
+                  failure.value,
+                  excerpt: note != null && duplicates.contains(key(note))
+                      ? _linkExcerpt(note)
+                      : '',
+                );
+              }
+            }
+
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1353,7 +1392,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                     tilePadding: EdgeInsets.zero,
                     title: Text(en ? 'Batch ${i + 1} (${entry.value.length})' : '批次 ${i + 1}（${entry.value.length}）'),
                     children: [
-                      for (final e in entry.value.entries) item(e.key, e.value),
+                      ...pendingItems(entry.value, reviews.contains(entry.key)),
                       if (reviews.contains(entry.key))
                         TextButton(
                           key: ValueKey('review-link-batch-${entry.key}'),
