@@ -5173,6 +5173,103 @@ void main() {
     );
   }
 
+  testWidgets('DN-271 narrow archive keeps tabs, topic and return context', (
+    tester,
+  ) async {
+    final topics = List.generate(
+      12,
+      (i) => Diary.empty(type: DiaryType.tiptap).copyWith(
+        id: 'travel-$i',
+        title: '春季旅行每日观察记录$i',
+        time: DateTime(2026, 4, 20 - i).toUtc(),
+        tags: [longRecordTopicTag],
+      ),
+    );
+    final seed = DailyNotesStore(database);
+    addTearDown(seed.dispose);
+    await seed.open();
+    await tester.runAsync(() => diaries.insertDiaries(topics, index: .skip));
+    for (final topic in topics) {
+      await seed.setLongRecordArchived(topic.id, archived: true);
+    }
+    await mount(tester, size: const Size(320, 720));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final nav = l10n.dailynotesNavigation;
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    final clipped = <String>[];
+    void checkText(Finder finder) {
+      final p = tester.renderObject<RenderParagraph>(finder);
+      if (p.didExceedMaxLines) clipped.add(p.text.toPlainText());
+    }
+
+    await tap(find.byTooltip(l10n.diary.allCategories));
+    await tester.ensureVisible(find.text(nav.archive));
+    await tap(find.text(nav.archive));
+    for (final label in [
+      nav.archiveDiary,
+      nav.archiveNotes,
+      nav.archiveLongRecords,
+    ]) {
+      checkText(find.text(label).hitTestable());
+    }
+    await tap(find.widgetWithText(Tab, nav.archiveNotes));
+    checkText(find.text(l10n.dailynotes.ordinaryNotes).hitTestable());
+    await tap(find.widgetWithText(Tab, l10n.dailynotes.knowledgeBase));
+    await tap(find.widgetWithText(Tab, nav.archiveLongRecords));
+    final list = find.byKey(const PageStorageKey('archive-long-records'));
+    for (var i = 0; i < 60 && list.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pumpAndSettle();
+    }
+    final scroll = find
+        .descendant(of: list, matching: find.byType(Scrollable))
+        .first;
+    final target = topics[8];
+    final row = find.byKey(ValueKey('long-record-${target.id}-all'));
+    await tester.scrollUntilVisible(row, 180, scrollable: scroll);
+    await Scrollable.ensureVisible(tester.element(row), alignment: .4);
+    await tester.pumpAndSettle();
+    final y = tester.getTopLeft(row).dy;
+    final title = find.descendant(of: row, matching: find.text(target.title));
+    checkText(title);
+    debugPrint('clipped labels: $clipped');
+    expect(
+      find
+          .descendant(of: row, matching: find.byTooltip(l10n.common.more))
+          .hitTestable(),
+      findsOneWidget,
+    );
+    await tap(title);
+    expect(
+      tester.widget<ModMonthPage>(find.byType(ModMonthPage)).topicId,
+      target.id,
+    );
+    final status = find.textContaining(l10n.dailynotes.archiveSucceeded);
+    for (var i = 0; i < 60 && status.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pumpAndSettle();
+    }
+    final marked = status.hitTestable().evaluate().isNotEmpty;
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(row).dy, closeTo(y, 1));
+    expect(seed.isLongRecordArchived(target.id), isTrue);
+    expect(clipped, isEmpty);
+    expect(marked, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets(
     'DN-271 archived namesakes open their own read-only revisions directly',
     (tester) async {

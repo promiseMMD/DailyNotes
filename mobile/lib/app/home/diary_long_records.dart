@@ -229,7 +229,7 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     Future<void> open({required bool append}) =>
         _open(topic, append: append, code: code);
     // The three full-list actions otherwise compete with the title for
-    // the same line. Keep the home preview and archived list unchanged.
+    // the same line. Archived rows have only the menu, so keep it inline.
     final stacked = showMore &&
         !archived &&
         MediaQuery.sizeOf(context).width <
@@ -328,7 +328,7 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
     );
     return ListTile(
       key: ValueKey('long-record-${topic.id}-${showMore ? 'all' : 'home'}'),
-      minLeadingWidth: stacked ? 4 : null,
+      minLeadingWidth: stacked || archived ? 4 : null,
       leading: Container(
         width: 3,
         height: 32,
@@ -337,11 +337,17 @@ class _DiaryLongRecordsState extends State<DiaryLongRecords> {
           borderRadius: BorderRadius.circular(2),
         ),
       ),
-      title: Text(
-        name,
-        maxLines: stacked ? 2 : 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: archived
+          ? Tooltip(
+              message: name,
+              excludeFromSemantics: true,
+              child: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+            )
+          : Text(
+              name,
+              maxLines: stacked ? 2 : 1,
+              overflow: TextOverflow.ellipsis,
+            ),
       isThreeLine: code != null,
       subtitle: stacked
           ? Column(

@@ -618,6 +618,19 @@ class _ModMonthPageState extends State<ModMonthPage>
     final months = {...?snapshot?.months, _month}.toList()
       ..sort((a, b) => b.compareTo(a));
     final archiveStore = widget.archiveStore;
+    Widget topicStatus(bool archived) {
+      final code = widget.topicCode;
+      if (!archived && code == null) return const SizedBox.shrink();
+      return Text(
+        [
+          l10n.dailynotes.diaryLongRecords,
+          if (archived) l10n.dailynotes.archiveSucceeded,
+          if (code != null) '#$code',
+        ].join(' · '),
+        style: context.theme.typography.labelSmall.onSurfaceVariant,
+      );
+    }
+
     final title = _day == null
         ? snapshot?.topic.title ?? l10n.month.title
         : l10n.month.dayTitle(
@@ -678,11 +691,16 @@ class _ModMonthPageState extends State<ModMonthPage>
       body: Column(
         children: [
           if (_loading) const LinearProgressIndicator(),
-          if (widget.topicCode case final code? when snapshot != null)
-            Text(
-              '${l10n.dailynotes.diaryLongRecords} · #$code',
-              style: context.theme.typography.labelSmall.onSurfaceVariant,
-            ),
+          if (snapshot != null)
+            if (archiveStore == null)
+              topicStatus(false)
+            else
+              ListenableBuilder(
+                listenable: archiveStore,
+                builder: (_, _) => topicStatus(
+                  archiveStore.isLongRecordArchived(widget.topicId),
+                ),
+              ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
