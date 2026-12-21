@@ -408,11 +408,7 @@ class _DocumentBookmarksDialogState extends State<_DocumentBookmarksDialog> {
                         final valid = _valid(item, digest);
                         return ListTile(
                           key: ValueKey('bookmark-entry-${item.id}'),
-                          title: Text(
-                            item.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          title: Text(item.name),
                           isThreeLine: !valid,
                           subtitle: valid
                               ? null

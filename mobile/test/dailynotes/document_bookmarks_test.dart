@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
@@ -135,6 +136,89 @@ void main() {
     getIt.registerSingleton<IKVStorage>(storage);
   });
   tearDown(() => getIt.reset());
+
+  for (final type in ['diary', 'note']) {
+    testWidgets('locked $type bookmark names remain readable from more', (
+      tester,
+    ) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        store.dispose();
+        await db.close();
+        await tester.binding.setSurfaceSize(null);
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+      await store.open();
+      final document = _document();
+      final Widget reader;
+      if (type == 'note') {
+        final note = await store.saveRichNote(
+          title: '笔记',
+          plainText: '正文',
+          documentJson: jsonEncode(document.toJson()),
+          documentVersion: 1,
+        );
+        reader = RichNoteEditorPage(store: store, note: note);
+      } else {
+        final repository = DiaryRepository(db);
+        final diary = Diary.create(
+          title: '日记',
+          content: DailyNotesDocumentEnvelope.encode(document),
+          contentText: '正文',
+          imageName: [],
+          audioName: [],
+          videoName: [],
+          tags: [],
+          type: DiaryType.tiptap,
+        );
+        await repository.insertADiary(diary);
+        reader = RichDiaryPage(repository: repository, diary: diary);
+      }
+      document.dispose();
+      await tester.pumpWidget(_app(reader));
+      await tester.pumpAndSettle();
+      const name = '河岸调查记录第三节西岸';
+      await _open(tester, type);
+      await _add(tester, name);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      for (final size in [const Size(320, 680), const Size(680, 320)]) {
+        await tester.binding.setSurfaceSize(size);
+        await tester.pumpAndSettle();
+        final canvas = _canvas(tester);
+        canvas.scrollController.itemScrollController.jumpTo(
+          index: 25,
+          alignment: 0.2,
+        );
+        await tester.pumpAndSettle();
+        final before = _leading(tester, 25);
+        await tester.tap(
+          find.byKey(ValueKey('$type-document-more')).hitTestable(),
+        );
+        await tester.pumpAndSettle();
+        final option = find.byKey(ValueKey('$type-document-bookmarks'));
+        await tester.ensureVisible(option);
+        await tester.pumpAndSettle();
+        await tester.tap(option.hitTestable());
+        await tester.pumpAndSettle();
+        final label = find.text(name);
+        expect(
+          tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+          isFalse,
+        );
+        await tester.ensureVisible(label);
+        await tester.pumpAndSettle();
+        expect(label.hitTestable(), findsOneWidget);
+        await tester.tap(find.text(l10n.common.close).hitTestable());
+        await tester.pumpAndSettle();
+        expect(_canvas(tester).editor.editable, isFalse);
+        expect(_leading(tester, 25), closeTo(before, 0.03));
+      }
+    });
+  }
 
   testWidgets('note bookmarks can be named, reopened, jumped to and undone', (
     tester,
