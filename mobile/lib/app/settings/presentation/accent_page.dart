@@ -149,44 +149,66 @@ class _SeedCard extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const .all(15),
-          child: Row(
-            children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  color: seed,
-                  borderRadius: AppBorderRadius.mediumBorderRadius,
-                  border: Border.all(color: scheme.outlineVariant),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final style = context.theme.typography.titleMedium.onSurface;
+              // Keep the entire hex value together beside the sample when it fits.
+              final stacked =
+                  constraints.maxWidth <
+                  52 +
+                      13 +
+                      18 +
+                      MediaQuery.textScalerOf(context).scale(style.fontSize!) *
+                          7;
+              final value = Text(
+                hexOfColor(seed),
+                style: style.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
-              ),
-              const SizedBox(width: 13),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: .start,
-                  mainAxisSize: .min,
-                  children: [
-                    Text(
-                      context.l10n.app.accentSeed,
-                      style:
-                          context.theme.typography.labelSmall.onSurfaceVariant,
+              );
+              final header = Row(
+                children: [
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: seed,
+                      borderRadius: AppBorderRadius.mediumBorderRadius,
+                      border: Border.all(color: scheme.outlineVariant),
                     ),
-                    Text(
-                      hexOfColor(seed),
-                      style: context.theme.typography.titleMedium.onSurface
-                          .copyWith(
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                  ),
+                  const SizedBox(width: 13),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: .start,
+                      mainAxisSize: .min,
+                      children: [
+                        Text(
+                          context.l10n.app.accentSeed,
+                          style: context
+                              .theme
+                              .typography
+                              .labelSmall
+                              .onSurfaceVariant,
+                        ),
+                        if (!stacked) value,
+                      ],
                     ),
-                  ],
-                ),
-              ),
-              Icon(
-                LucideIcons.pipette,
-                size: 18,
-                color: scheme.onSurfaceVariant,
-              ),
-            ],
+                  ),
+                  Icon(
+                    LucideIcons.pipette,
+                    size: 18,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ],
+              );
+              if (!stacked) return header;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [header, value],
+              );
+            },
           ),
         ),
       ),

@@ -4842,6 +4842,72 @@ void main() {
     expect(tester.takeException(), isNull);
   }
 
+  testWidgets('DN-288 narrow accent palette keeps selection readable', (
+    tester,
+  ) async {
+    const channel = MethodChannel('io.material.plugins/dynamic_color');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    getIt.registerSingleton<FontRepository>(FontRepository(database));
+    getIt.registerSingleton<ThemeManager>(ThemeManager());
+    await mount(tester, size: const Size(320, 720), watchTheme: true);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await openStyles(tester);
+    expect(tester.widget<ListTile>(choice('C')).selected, isTrue);
+    await tapStyle(tester, DailyNotesStyle.d);
+    await openCustomization(tester);
+    await tester.tap(find.text(l10n.app.accentTitle).hitTestable());
+    await tester.pumpAndSettle();
+    final palette = find.byType(MSwatchRow);
+    final tiles = find.descendant(
+      of: palette,
+      matching: find.byType(AspectRatio),
+    );
+    final colors = tester.widget<MSwatchRow>(palette).swatches;
+    expect(tiles.hitTestable(), findsNWidgets(colors.length));
+    final width = tester.getSize(tiles.last).width;
+    await tester.tap(tiles.last);
+    await tester.pumpAndSettle();
+    final selected = tester.widget<MSwatchRow>(palette).selected;
+    expect(selected, colors.last);
+    expect(
+      find.descendant(of: tiles.last, matching: find.byIcon(LucideIcons.check)),
+      findsOneWidget,
+    );
+    final hex = hexOfColor(selected);
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.text(hex).first,
+    );
+    final lines = paragraph
+        .getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: hex.length),
+        )
+        .map((box) => box.top)
+        .toSet();
+    final clipped = tester
+        .renderObject<RenderParagraph>(find.text(l10n.app.accentCustomTitle))
+        .didExceedMaxLines;
+    debugPrint(
+      'Swatch width $width, hex lines ${lines.length}, title clipped $clipped',
+    );
+    await tester.tap(
+      find.widgetWithText(TextButton, l10n.common.save).hitTestable(),
+    );
+    await tester.pumpAndSettle();
+    expect(MoodiaryKVs.themeAccentColor.get(), selected.toARGB32());
+    await openStyles(tester);
+    expect(tester.widget<ListTile>(choice('D')).selected, isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(width, greaterThanOrEqualTo(48));
+    expect(lines, hasLength(1));
+    expect(clipped, isFalse);
+    await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+  });
+
   testWidgets(
     'DN-159/288 drawer accent applies on save and keeps the chosen style',
     (tester) async {

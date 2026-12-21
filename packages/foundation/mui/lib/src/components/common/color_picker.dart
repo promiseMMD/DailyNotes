@@ -479,36 +479,52 @@ class MSwatchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      spacing: 8,
-      children: [
-        for (final swatch in swatches)
-          Expanded(
-            child: Semantics(
-              selected: swatch.toARGB32() == selected.toARGB32(),
-              child: AspectRatio(
-                aspectRatio: 1,
-                child: Material(
-                  color: swatch,
-                  borderRadius: MuiRadius.sm,
-                  child: MInkWell(
-                    borderRadius: MuiRadius.sm,
-                    onTap: () => onSelected(swatch),
-                    child: swatch.toARGB32() == selected.toARGB32()
-                        ? Icon(
-                            LucideIcons.check,
-                            size: 15,
-                            color: swatch.computeLuminance() > 0.45
-                                ? Colors.black
-                                : Colors.white,
-                          )
-                        : const SizedBox.expand(),
+    if (swatches.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 8.0;
+        const target = 48.0;
+        final width = constraints.maxWidth;
+        final columns = ((width + gap) ~/ (target + gap)).clamp(
+          1,
+          swatches.length,
+        );
+        final side = (width - gap * (columns - 1)) / columns;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final swatch in swatches)
+              SizedBox(
+                width: side,
+                child: Semantics(
+                  label: hexOfColor(swatch),
+                  selected: swatch.toARGB32() == selected.toARGB32(),
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: Material(
+                      color: swatch,
+                      borderRadius: MuiRadius.sm,
+                      child: MInkWell(
+                        borderRadius: MuiRadius.sm,
+                        onTap: () => onSelected(swatch),
+                        child: swatch.toARGB32() == selected.toARGB32()
+                            ? Icon(
+                                LucideIcons.check,
+                                size: 22,
+                                color: swatch.computeLuminance() > 0.45
+                                    ? Colors.black
+                                    : Colors.white,
+                              )
+                            : const SizedBox.expand(),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
