@@ -326,24 +326,26 @@ class _CalendarPageState extends ConsumerState<CalendarPage> with RouteAware {
 
     final count = _periodCount(byDay);
 
+    // Leave room for a second line when the count no longer fits beside the month.
+    Widget titlePart(String text, TextStyle style) => ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: kToolbarHeight / 2),
+      child: FittedBox(fit: BoxFit.scaleDown, child: Text(text, style: style)),
+    );
+
     return Scaffold(
       bottomNavigationBar: byDay == null ? _indexStatus(dashboard) : null,
       appBar: AppBar(
-        title: Row(
+        title: OverflowBar(
+          overflowAlignment: OverflowBarAlignment.start,
           children: [
-            Flexible(
-              child: Text(
-                _titleText(context),
-                maxLines: 1,
-                overflow: .ellipsis,
-                style: theme.typography.titleMedium.emphasized.onSurface,
-              ),
+            titlePart(
+              _titleText(context),
+              theme.typography.titleMedium.emphasized.onSurface,
             ),
             if (count != null)
-              Text(
+              titlePart(
                 ' [${context.l10n.diary.timelineMonthCount(count: count)}]',
-                maxLines: 1,
-                style: theme.typography.titleMedium.onSurfaceVariant,
+                theme.typography.titleMedium.onSurfaceVariant,
               ),
           ],
         ),
@@ -385,8 +387,11 @@ class _CalendarPageState extends ConsumerState<CalendarPage> with RouteAware {
             : LayoutBuilder(
                 builder: (context, constraints) {
                   final width = constraints.maxWidth;
-                  final scrollTogether =
-                      _monthGridHeight(width) + _kDayPanelSpace >
+                  // The list uses the user's text size even when grid labels
+                  // are capped. Keep enough space to reach a whole entry.
+                  final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+                  final scrollTogether = _monthGridHeight(width) +
+                          _kDayPanelSpace * (scale > 1 ? scale : 1) >
                       constraints.maxHeight;
                   final calendar = Center(
                     child: ConstrainedBox(
@@ -982,6 +987,7 @@ class _DayCell extends StatelessWidget {
     BorderRadius radius,
   ) {
     return DecoratedBox(
+      position: DecorationPosition.foreground,
       decoration: BoxDecoration(
         borderRadius: radius,
         border: isSelected
@@ -1059,12 +1065,19 @@ class _CellHeader extends StatelessWidget {
 
     final row = SizedBox(
       height: _kHeaderHeight,
-      child: Row(
-        children: [
-          Flexible(child: Text('${day.day}', maxLines: 1, style: dateStyle)),
-          const Spacer(),
-          if (count > 1) Text('$count', style: style),
-        ],
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('${day.day}', style: dateStyle),
+            if (count > 1) ...[
+              const SizedBox(width: 4),
+              Text('$count', style: style),
+            ],
+          ],
+        ),
       ),
     );
 

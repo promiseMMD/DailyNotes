@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
@@ -102,6 +103,7 @@ void main() {
     bool partial = false,
     bool editDiary = false,
     bool interruptIndex = false,
+    bool compact = false,
   }) async {
     tester.view.physicalSize = const Size(320, 1040);
     tester.view.devicePixelRatio = 1;
@@ -125,7 +127,8 @@ void main() {
       await db.close();
     });
     final now = DateTime.now();
-    final number = now.day == 7 ? 8 : 7;
+    final target = compact ? 17 : 7;
+    final number = now.day == target ? target + 1 : target;
     final date = DateTime(now.year, now.month, number);
     final adjacent = DateTime(now.year, now.month, number + 1);
     const title = 'Shared calendar title';
@@ -224,6 +227,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(l10n.dailynotesNavigation.calendar));
     await tester.pumpAndSettle();
+    if (compact) {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text('$number').hitTestable().first);
     await tester.pumpAndSettle();
     final taskRow = find.byKey(ValueKey('calendar-task-${pair.$1.id}'));
@@ -284,6 +293,38 @@ void main() {
       expect(find.text(second.title), findsNothing);
     }
     await waitFor(diaryTile);
+    if (compact) {
+      for (final size in [const Size(320, 640), const Size(640, 320)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        final cell = find.descendant(
+          of: find.byType(GridView),
+          matching: find.text('$number'),
+        ).first;
+        await tester.ensureVisible(cell);
+        await tester.pumpAndSettle();
+        for (final text in [find.text(TimeFormat.monthTitle(date)), cell]) {
+          expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
+              isFalse, reason: text.toString());
+        }
+        if (size.width > size.height) {
+          await tester.scrollUntilVisible(
+            taskRow,
+            100,
+            scrollable: find.descendant(
+              of: find.byKey(const PageStorageKey('calendar-and-day-entries')),
+              matching: find.byType(Scrollable),
+            ).first,
+          );
+          await tester.pumpAndSettle();
+          expect(taskRow.hitTestable(), findsOneWidget);
+        }
+        expect(taskRow, findsOneWidget);
+        expect(decoy, findsNothing);
+      }
+      tester.view.physicalSize = const Size(320, 640);
+      await tester.pumpAndSettle();
+    }
     final diaryTitle = find.descendant(of: diaryTile, matching: find.text(title));
     await tester.ensureVisible(diaryTitle);
     await tester.tap(diaryTitle.hitTestable());
@@ -349,6 +390,8 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   }
 
+  testWidgets('DN-327 narrow calendar keeps marked dates readable across rotation',
+      (tester) => roundTrip(tester, compact: true));
   testWidgets('calendar round trips preserve original diary, task and date',
       (tester) => roundTrip(tester));
   testWidgets('DN-327 recover index on the selected date from the drawer',
