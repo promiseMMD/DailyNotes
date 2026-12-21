@@ -4470,6 +4470,72 @@ void main() {
     );
   }
 
+  for (final editing in [true, false]) {
+    testWidgets('DN-328 narrow settings return from editor=$editing', (
+      tester,
+    ) async {
+      const channel = MethodChannel('io.material.plugins/dynamic_color');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      getIt.registerSingleton<FontRepository>(FontRepository(database));
+      getIt.registerSingleton<ThemeManager>(ThemeManager());
+      await mount(tester, size: const Size(320, 720));
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      final app = l10n.app;
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> back() async {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(l10n.dailynotesNavigation.settings));
+      final entry = find.text(editing ? app.diarySettings : app.themeMode);
+      await tester.ensureVisible(entry);
+      await tester.pumpAndSettle();
+      final y = tester.getTopLeft(entry).dy;
+      await tap(entry);
+      if (editing) {
+        final t = l10n.editor.toolbar;
+        await tap(find.text(t.settingsTitle));
+        bool clipped(String title) => tester
+            .renderObject<RenderParagraph>(find.text(title))
+            .didExceedMaxLines;
+        final titleClipped = clipped(t.settingsTitle);
+        await tap(find.byTooltip(t.removeTools));
+        await tap(find.byType(SettingListTile).hitTestable().first);
+        final countClipped = clipped(t.selectedCount(count: 1));
+        expect(find.text(t.remove).hitTestable(), findsOneWidget);
+        await tap(find.byType(CloseButton));
+        expect(find.text(t.settingsTitle), findsOneWidget);
+        await back();
+        await back();
+        expect((titleClipped, countClipped), (false, false));
+      } else {
+        expect(
+          find.widgetWithText(SimpleDialogOption, app.themeModeSystem),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.widgetWithText(SimpleDialogOption, app.themeModeDark),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(app.themeModeDark).hitTestable(), findsOneWidget);
+        expect(MoodiaryKVs.themeMode.get(), 2);
+      }
+      expect(tester.getTopLeft(entry).dy, closeTo(y, 1));
+      await back();
+      await expectTabAndUnmount(tester, 0, app.homePageAddDiaryButton);
+    });
+  }
+
   testWidgets(
     'DN-069 bottom drawer settings opens diary preferences and returns home',
     (tester) async {

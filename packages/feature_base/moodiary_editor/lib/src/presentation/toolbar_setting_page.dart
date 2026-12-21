@@ -52,6 +52,17 @@ class _ToolbarSettingPageState extends State<ToolbarSettingPage> {
   Widget build(BuildContext context) {
     final t = context.l10n.editor.toolbar;
     final removing = _removing;
+    final titleSize = MediaQuery.textScalerOf(context).scale(16);
+    final compact = MediaQuery.sizeOf(context).width < 184 + titleSize * 8;
+    final toolbarHeight = compact ? titleSize * 3 + 8 : null;
+    Widget heading(String text) => compact
+        ? Text(
+            text,
+            style: Theme.of(context).textTheme.titleMedium,
+            softWrap: true,
+            maxLines: 2,
+          )
+        : Text(text);
     final available = [
       for (final tool in ToolbarTool.values)
         if (!_shown.contains(tool)) tool,
@@ -64,7 +75,8 @@ class _ToolbarSettingPageState extends State<ToolbarSettingPage> {
       child: Scaffold(
         appBar: removing == null
             ? AppBar(
-                title: Text(t.settingsTitle),
+                toolbarHeight: toolbarHeight,
+                title: heading(t.settingsTitle),
                 actions: [
                   if (_shown.isNotEmpty)
                     IconButton(
@@ -93,7 +105,8 @@ class _ToolbarSettingPageState extends State<ToolbarSettingPage> {
                 leading: CloseButton(
                   onPressed: () => setState(() => _removing = null),
                 ),
-                title: Text(t.selectedCount(count: removing.length)),
+                toolbarHeight: toolbarHeight,
+                title: heading(t.selectedCount(count: removing.length)),
                 actions: [
                   TextButton(
                     onPressed: removing.isEmpty ? null : _removeSelected,
