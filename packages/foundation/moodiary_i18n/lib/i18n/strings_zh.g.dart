@@ -3123,6 +3123,24 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '统计读取失败，请重试'
 	String get statsUnavailable => '统计读取失败，请重试';
 
+	/// zh: '点按日期，只读查看当天仍可见的本机记录。'
+	String get footprintHint => '点按日期，只读查看当天仍可见的本机记录。';
+
+	/// zh: '当天没有可查看的记录'
+	String get footprintEmpty => '当天没有可查看的记录';
+
+	/// zh: '这条记录已不可查看'
+	String get footprintGone => '这条记录已不可查看';
+
+	/// zh: '记录读取失败'
+	String get footprintError => '记录读取失败';
+
+	/// zh: '只读正文'
+	String get footprintRead => '只读正文';
+
+	/// zh: '没有可显示的文字'
+	String get footprintNoText => '没有可显示的文字';
+
 	/// zh: '最近 84 天的日记及长期记录写作足迹；不包含普通笔记编辑历史。'
 	String get heatmapScope => '最近 84 天的日记及长期记录写作足迹；不包含普通笔记编辑历史。';
 

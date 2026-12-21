@@ -1104,6 +1104,12 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get footprint => 'Writing footprint';
 	@override String get refresh => 'Refresh';
 	@override String get statsUnavailable => 'Unable to read statistics. Please retry.';
+	@override String get footprintHint => 'Tap a date to read local entries still visible for that day.';
+	@override String get footprintEmpty => 'No visible entries for this day';
+	@override String get footprintGone => 'This entry is no longer available';
+	@override String get footprintError => 'Could not load entries';
+	@override String get footprintRead => 'Read-only text';
+	@override String get footprintNoText => 'No readable text';
 	@override String get heatmapScope => 'Diary and long-record activity over the last 84 days. Ordinary note editing history is not included.';
 	@override String get notAvailable => 'Unavailable';
 	@override String get diaryWords => 'Diary characters';

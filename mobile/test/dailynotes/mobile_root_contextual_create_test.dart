@@ -3986,6 +3986,97 @@ void main() {
     },
   );
 
+  testWidgets('DN-156 footprint opens only visible originals for a local day', (
+    tester,
+  ) async {
+    final nav = l10n.dailynotesNavigation;
+    final now = DateTime.now();
+    final day = DateTime(now.year, now.month, now.day);
+    Diary row(
+      String title,
+      String body, {
+      List<String> tags = const [],
+      bool show = true,
+    }) => Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: title,
+      content: body.isEmpty
+          ? ''
+          : '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph",'
+                '"content":[{"type":"text","text":"$body"}]}]}',
+      tags: tags,
+      show: show,
+      time: day.toUtc(),
+    );
+    final chosen = row('日记甲', '甲的正文');
+    final topic = row('日常记录', '', tags: [ModDiary.topicTag]);
+    final archived = row('归档日记', '不可看');
+    await tester.runAsync(() async {
+      await diaries.insertDiaries([
+        chosen,
+        row('日记乙', '乙的正文'),
+        archived,
+        row('已删除', '不可看', show: false),
+        topic,
+        row('旧版追加', '旧版正文', tags: ['${ModDiary.entryPrefix}${topic.id}']),
+      ], index: .skip);
+      await diaries.setDiaryArchived(archived.id, archived: true);
+      await ModMonthStore(database).appendRevision(
+        operationId: 'op-footprint-day',
+        blockId: 'block-day',
+        revisionId: 'rev-footprint-day',
+        topicId: topic.id,
+        monthKey: modMonthKey(now),
+        kind: 'entry',
+        parentRevisionId: null,
+        dayKey: modDayKey(now),
+        occurredAtMs: now.millisecondsSinceEpoch,
+        tiptapJson: '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph","content":[{"type":"text","text":"本月追加"}]}]}',
+      );
+    });
+    await mount(tester);
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip(l10n.diary.allCategories));
+    await tap(find.text(nav.profile));
+    await tap(find.byKey(ValueKey(DateTime(day.year, day.month, day.day - 1))));
+    expect(find.text(nav.footprintEmpty), findsOneWidget);
+    await back();
+    await tap(find.byKey(ValueKey(day)));
+    expect(find.text('归档日记'), findsNothing);
+    expect(find.text('已删除'), findsNothing);
+    expect(find.text('日记乙'), findsOneWidget);
+    expect(find.text('日常记录'), findsNWidgets(2));
+    await tap(find.text('日常记录').last);
+    expect(find.text('本月追加'), findsOneWidget);
+    await back();
+    await tap(find.text('日常记录').first);
+    expect(find.text('旧版正文'), findsOneWidget);
+    await back();
+    await tap(find.text('日记甲'));
+    expect(find.text('甲的正文'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    await tester.runAsync(
+      () => diaries.setDiaryArchived(chosen.id, archived: true),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('甲的正文'), findsNothing);
+    expect(find.text(nav.footprintGone), findsOneWidget);
+    await back();
+    expect(find.text('日记乙'), findsOneWidget);
+    await back();
+    expect(find.text(nav.footprint), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets(
     'DN-158 drawer shows local time in usage trend and annual review',
     (tester) async {

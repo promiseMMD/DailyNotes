@@ -423,7 +423,7 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
                       created: block.createdAtMs,
                       id: block.blockId,
                       legacy: false,
-                      body: () => _readingBody(block.tiptapJson),
+                      body: () => modReadingBody(block.tiptapJson),
                     ),
                 for (final diary in snapshot.legacyAppends)
                   (
@@ -482,7 +482,7 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
                   ),
                 ),
               if (row == null)
-                _readingBody(summary!.tiptapJson)
+                modReadingBody(summary!.tiptapJson)
               else ...[
                 // Mid-day jumps can land below the date heading. Show the
                 // date with the result marker without adding an index entry.
@@ -670,7 +670,7 @@ class _MonthTimelineState extends State<_MonthTimeline> {
   }
 }
 
-Widget _readingBody(String raw) {
+Widget modReadingBody(String raw) {
   final spans = <TextSpan>[];
   var structured = false;
   void line(String text, {bool heading = false, String prefix = ''}) {

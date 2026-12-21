@@ -10,6 +10,7 @@ import 'package:mui/mui.dart';
 import '../data/daily_notes_store.dart';
 import 'daily_notes_health_page.dart';
 import 'daily_notes_recycle_page.dart';
+import 'footprint_day_page.dart';
 
 class DailyNotesProfilePage extends StatefulWidget {
   final DailyNotesStore store;
@@ -190,8 +191,20 @@ WHERE r.deleted = 0 AND d.show = 1
                           _WritingHeatmap(
                             dates: stats.writingDates,
                             today: now,
+                            onDay: (day) async {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => FootprintDayPage(
+                                    day: day,
+                                    store: widget.store,
+                                  ),
+                                ),
+                              );
+                              if (mounted) _refreshStats();
+                            },
                           ),
                           const SizedBox(height: 8),
+                          Text(text.footprintHint),
                           Text(
                             text.heatmapScope,
                             style: context
@@ -335,7 +348,12 @@ WHERE r.deleted = 0 AND d.show = 1
 class _WritingHeatmap extends StatelessWidget {
   final List<DateTime> dates;
   final DateTime today;
-  const _WritingHeatmap({required this.dates, required this.today});
+  final ValueChanged<DateTime> onDay;
+  const _WritingHeatmap({
+    required this.dates,
+    required this.today,
+    required this.onDay,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -356,14 +374,18 @@ class _WritingHeatmap extends StatelessWidget {
               return Tooltip(
                 message:
                     '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}',
-                child: Container(
-                  width: 17,
-                  height: 17,
-                  decoration: BoxDecoration(
-                    color: written
-                        ? colors.primary
-                        : colors.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(4),
+                child: InkWell(
+                  key: ValueKey(day),
+                  onTap: () => onDay(day),
+                  child: Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: written
+                          ? colors.primary
+                          : colors.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
                   ),
                 ),
               );
