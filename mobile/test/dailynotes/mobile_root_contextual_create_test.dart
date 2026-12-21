@@ -8544,6 +8544,101 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('link picker keeps identifying details readable through the result', (
+    tester,
+  ) async {
+    const title = 'Shift note';
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final root = await seed.createFolder('春季河岸巡查');
+    final folder = await seed.createFolder('交接班记录', parentId: root.id);
+    const path = '春季河岸巡查 / 交接班记录';
+    final topic = await seed.createTopic('Shared topic');
+    final eastNote = await seed.saveNote(
+      title: title,
+      body: '本周路线调整东区',
+      folderId: folder.id,
+    );
+    final westNote = await seed.saveNote(
+      title: title,
+      body: '本周路线调整西区',
+      folderId: folder.id,
+    );
+    seed.dispose();
+
+    await mount(tester, size: const Size(320, 800));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final text = l10n.dailynotes;
+    await tapTab(tester, text.notesTitle, 2);
+    await tester.tap(find.widgetWithText(Tab, text.knowledgeBase));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Shared topic'));
+    await tester.pumpAndSettle();
+    final link = find.widgetWithText(TextButton, text.linkNotes);
+    await tester.ensureVisible(link);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(320, 568);
+    await tester.pumpAndSettle();
+    Future<void> show(Finder line) async {
+      await tester.ensureVisible(line);
+      await tester.pumpAndSettle();
+      expect(line.hitTestable(), findsOneWidget);
+    }
+
+    Future<void> identify(Finder row, String excerpt) async {
+      for (final value in [path, excerpt]) {
+        final line = find.descendant(of: row, matching: find.text(value));
+        await show(line);
+        expect(
+          tester.renderObject<RenderParagraph>(line).didExceedMaxLines,
+          isFalse,
+          reason: value,
+        );
+      }
+    }
+
+    for (final note in [westNote, eastNote]) {
+      final row = find.widgetWithText(CheckboxListTile, note.body);
+      await identify(row, note.body);
+      final box = find.descendant(of: row, matching: find.byType(Checkbox));
+      await show(box);
+      await tester.tap(box);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(row).value, isTrue);
+    }
+    final confirm = find.widgetWithText(TextButton, text.confirm);
+    await tester.tap(confirm.hitTestable());
+    await tester.pumpAndSettle();
+    final details = find.byKey(const ValueKey('topic-link-result-details'));
+    final expand = find.descendant(of: details, matching: find.text(text.linkedNotes));
+    await show(expand);
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+    for (final note in [westNote, eastNote]) {
+      await identify(find.widgetWithText(ListTile, note.body), note.body);
+    }
+    await tester.tap(confirm.hitTestable());
+    await tester.pumpAndSettle();
+    expect(details, findsNothing);
+    final persisted = DailyNotesStore(database);
+    await persisted.open();
+    expect(
+      persisted.notesForTopic(topic.id).map((note) => note.id),
+      unorderedEquals([eastNote.id, westNote.id]),
+    );
+    expect(
+      {for (final n in persisted.notes) n.id: n.toJson()},
+      {eastNote.id: eastNote.toJson(), westNote.id: westNote.toJson()},
+    );
+    persisted.dispose();
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets(
     'DN-090 inspect and edit originals without losing the unlink selection',
     (tester) async {

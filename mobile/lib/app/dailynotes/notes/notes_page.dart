@@ -1233,6 +1233,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     String Function(DailyNote) titleOf, {
     Set<String> linked = const {},
     bool showDetails = false,
+    bool wrapLabels = false,
   }) {
     final labels = context.l10n.dailynotes;
     final titleCounts = <String, int>{};
@@ -1261,8 +1262,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     Widget? subtitle(DailyNote note) {
       final detail = description(note);
       if (detail == null) return null;
-      // Unlink selection and confirmation need the same identifying details.
-      final pathLabel = showDetails
+      // Wrapping must not expand which notes qualify for an excerpt.
+      final wrap = showDetails || wrapLabels;
+      final pathLabel = wrap
           ? Text(detail)
           : Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis);
       final key = (note.folderId, titleOf(note));
@@ -1275,7 +1277,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         mainAxisSize: MainAxisSize.min,
         children: [
           pathLabel,
-          if (showDetails)
+          if (wrap)
             Text(excerpt)
           else
             Text(excerpt, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -1406,6 +1408,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       candidates,
       (note) => noteCardTitle(note, context.l10n.dailynotes.untitledNote),
       linked: existing,
+      wrapLabels: true,
     );
     var subtitles = pickerSubtitles();
     final selected = <String>{};
@@ -1592,7 +1595,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         .toList();
     String shownTitle(DailyNote note) => noteCardTitle(note, t.untitledNote);
     final titles = {for (final note in picked) note.id: shownTitle(note)};
-    final subtitles = _linkSubtitles(picked, shownTitle);
+    final subtitles = _linkSubtitles(picked, shownTitle, wrapLabels: true);
     final batchId = resumed?.batchId ?? store.newLinkBatchId();
     var historyWriteFailed = false;
     final linkedIds = <String>[...?resumed?.linked];
