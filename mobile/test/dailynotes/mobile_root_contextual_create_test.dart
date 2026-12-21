@@ -1879,6 +1879,75 @@ void main() {
     },
   );
 
+  testWidgets('DN-197 narrow locked note shows both ends of the title', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final note = await seed.saveNote(title: '春季海鸟观察笔记东岸', body: '合成笔记正文');
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+    await mount(tester, size: const Size(320, 680));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.notesTitle, 2);
+    final card = find.byKey(ValueKey(note.id));
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    final y = tester.getTopLeft(card).dy;
+    Future<void> tap(Finder item) async {
+      await tester.tap(item.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    await tap(card);
+    final title = find.descendant(
+      of: find.byKey(const ValueKey('note-document-header')),
+      matching: find.byType(TextField),
+    );
+    TextField field() => tester.widget<TextField>(title);
+    void checkReading() {
+      expect(field().readOnly, isTrue);
+      expect(field().controller!.text, note.title);
+      expect(find.byTooltip(t.savedLocally).hitTestable(), findsOneWidget);
+      expect(find.byTooltip(t.unlockEditing).hitTestable(), findsOneWidget);
+      final text = tester
+          .state<EditableTextState>(
+            find.descendant(of: title, matching: find.byType(EditableText)),
+          )
+          .renderEditable;
+      final boxes = text.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: note.title.length),
+      );
+      expect(boxes, isNotEmpty);
+      for (final box in boxes) {
+        expect(box.left, greaterThanOrEqualTo(-1));
+        expect(box.right, lessThanOrEqualTo(text.size.width + 1));
+        expect(box.bottom, lessThanOrEqualTo(text.size.height + 1));
+      }
+    }
+
+    checkReading();
+    final controller = field().controller;
+    await tap(find.byTooltip(t.unlockEditing));
+    expect(field().readOnly, isFalse);
+    expect(field().maxLines, 1);
+    expect(field().controller, same(controller));
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tap(find.byTooltip(t.lockEditing));
+    checkReading();
+    final editor = tester.widget<RichNoteEditorPage>(
+      find.byType(RichNoteEditorPage),
+    );
+    expect(editor.store.notes.single.storageRevision, note.storageRevision);
+    expect(editor.store.pendingOperationCount, pending);
+    await tap(find.byIcon(LucideIcons.arrowLeft));
+    expect(tester.getTopLeft(card).dy, closeTo(y, 1));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('DN-171 narrow recent cards keep their identity on return', (
     tester,
   ) async {

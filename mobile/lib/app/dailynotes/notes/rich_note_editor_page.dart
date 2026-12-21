@@ -1676,6 +1676,9 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                             TextField(
                               controller: _title,
                               readOnly: !_editing,
+                              // Wrap for reading without changing single-line title input.
+                              maxLines: _editing ? 1 : null,
+                              keyboardType: TextInputType.text,
                               // Selecting text also notifies the controller in read mode.
                               onChanged: (_) => _changed(),
                               style: context
