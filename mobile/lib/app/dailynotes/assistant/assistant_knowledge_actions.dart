@@ -6,6 +6,7 @@ import 'package:mui/mui.dart';
 import '../data/daily_notes_store.dart';
 import '../notes/knowledge_topic_path.dart';
 import '../notes/rich_note_editor_page.dart';
+import 'knowledge_workbench.dart';
 
 /// These entry points only query the app's local knowledge store.
 class AssistantKnowledgeActions extends StatelessWidget {
@@ -144,6 +145,14 @@ class _KnowledgePageState extends State<_KnowledgePage> {
                     ),
                 };
                 final entries = [
+                  if (!widget.search) ...[
+                    KnowledgeWorkbenchActions(store: widget.store),
+                    if (topics.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Center(child: Text(t.noTopics)),
+                      ),
+                  ],
                   if (sources.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -171,11 +180,7 @@ class _KnowledgePageState extends State<_KnowledgePage> {
                 ];
                 return entries.isEmpty
                     ? Center(
-                        child: Text(
-                          widget.search
-                              ? t.assistantKnowledgeNoMatches
-                              : t.noTopics,
-                        ),
+                        child: Text(t.assistantKnowledgeNoMatches),
                       )
                     : ListView.builder(
                         itemCount: entries.length,

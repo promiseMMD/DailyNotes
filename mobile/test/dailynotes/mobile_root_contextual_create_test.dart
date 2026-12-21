@@ -17,6 +17,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_diary/moodiary_diary.dart' show DiaryDateLayout;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
+import 'package:moodiary_mobile/app/dailynotes/assistant/assistant_knowledge_actions.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/dailynotes/diary/rich_diary_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
@@ -10902,6 +10903,121 @@ void main() {
     expect(tester.getTopLeft(path).dy, closeTo(y, 1));
     expect(clipped, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('DN-068 empty knowledge library still opens both views', (
+    tester,
+  ) async {
+    await mount(tester, size: const Size(320, 640));
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    final labels = l10n.dailynotes;
+    await tester.tap(find.text(labels.assistantKnowledgeOrganize));
+    await tester.pumpAndSettle();
+    for (final (section, status, empty) in [
+      ('变更建议审核', '变更建议未接入', labels.noTopics),
+      ('历史整理记录', '整理执行记录未接入', labels.noLinkedNotes),
+    ]) {
+      expect(find.text(labels.noTopics), findsOneWidget);
+      await tester.tap(find.text(section).hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text(status), findsOneWidget);
+      expect(find.text(empty), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('DN-068 review and history distinguish live links from AI changes', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final parent = await seed.createTopic('研究');
+    final child = await seed.createTopic('资料', parentId: parent.id);
+    final folder = await seed.createFolder('工作');
+    final note = await seed.saveNote(
+      title: '实验记录',
+      body: '合成正文',
+      folderId: folder.id,
+    );
+    await seed.linkNote(note.id, child.id);
+    final hidden = await seed.saveNote(title: '归档样本', body: '');
+    await seed.linkNote(hidden.id, child.id);
+    await seed.setNoteArchived(hidden.id, archived: true);
+    await seed.saveNote(title: '无关笔记', body: '');
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    await mount(tester, size: const Size(360, 760));
+    await tapTab(tester, l10n.app.homeNavigatorAssistant, 3);
+    final store = tester
+        .widget<AssistantKnowledgeActions>(find.byType(AssistantKnowledgeActions))
+        .store;
+    final original = store.unarchivedNotes.singleWhere((n) => n.id == note.id);
+    final revision = original.storageRevision!;
+    Future<void> tap(String text) async {
+      final target = find.text(text);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    void checkDisabled(String action) {
+      final button = find.widgetWithText(FilledButton, action);
+      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      expect(find.byType(Checkbox), findsNothing);
+      expect(find.text(hidden.title), findsNothing);
+      expect(find.text('无关笔记'), findsNothing);
+      expect(find.text(note.body), findsNothing);
+    }
+
+    await tap(l10n.dailynotes.assistantKnowledgeOrganize);
+    await tap('变更建议审核');
+    expect(find.text('变更建议未接入'), findsOneWidget);
+    await tap('前后对比与影响范围');
+    expect(find.text('修改前与修改后'), findsOneWidget);
+    expect(find.text('影响范围'), findsOneWidget);
+    await tap('研究 / 资料');
+    expect(find.text(note.title), findsOneWidget);
+    expect(find.text(folder.name), findsOneWidget);
+    checkDisabled('执行所选变更');
+    await back();
+    await tap('历史整理记录');
+    expect(find.text('整理执行记录未接入'), findsOneWidget);
+    await tap('撤销详情');
+    expect(find.text('撤销条件'), findsOneWidget);
+    await tap(note.title);
+    expect(find.text(revision.toString()), findsOneWidget);
+    expect(find.text('研究 / 资料'), findsOneWidget);
+    checkDisabled('撤销整理');
+    expect(store.pendingOperationCount, pending);
+    expect(
+      store.unarchivedNotesForTopic(child.id).single.toJson(),
+      original.toJson(),
+    );
+
+    // A link removed elsewhere must disappear even while details are open.
+    await store.unlinkNote(note.id, child.id);
+    await tester.pumpAndSettle();
+    expect(find.text(note.title), findsNothing);
+    expect(find.text(l10n.dailynotes.noLinkedNotes), findsOneWidget);
+    expect(find.text('整理执行记录未接入'), findsOneWidget);
+    await back();
+    expect(find.text(parent.title), findsOneWidget);
+    await back();
+    expect(find.text(l10n.dailynotes.assistantKnowledgeSearch), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 
   Future<void> checkAssistantPaths(
