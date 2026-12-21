@@ -516,9 +516,8 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
 
     Widget? sameTitlePreview(DailyNote note) {
       final excerpt = sameTitleExcerpt(note);
-      return excerpt == null
-          ? null
-          : Text(excerpt, maxLines: 2, overflow: TextOverflow.ellipsis);
+      // The bounded excerpt may only distinguish two notes at its end.
+      return excerpt == null ? null : Text(excerpt);
     }
 
     try {

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
@@ -62,12 +63,12 @@ void main() {
     final destination = await store.createFolder('Destination');
     final stay = await store.saveNote(
       title: 'Shift record',
-      body: 'Unchanged body',
+      body: '周一交接班记录河岸巡查东区',
       folderId: source.id,
     );
     final move = await store.saveNote(
       title: 'Shift record',
-      body: 'Selected body',
+      body: '周一交接班记录河岸巡查西区',
       folderId: source.id,
     );
     final pending = store.pendingOperationCount;
@@ -104,11 +105,21 @@ void main() {
     final chosen = find.widgetWithText(CheckboxListTile, move.body);
     expect(left, findsOneWidget);
     expect(chosen, findsOneWidget);
+    void checkExcerpt(Finder row) {
+      final excerpt = find.descendant(of: row, matching: find.text(move.body));
+      expect(
+        tester.renderObject<RenderParagraph>(excerpt).didExceedMaxLines,
+        isFalse,
+      );
+    }
+
+    checkExcerpt(chosen);
     await tap(chosen);
     expect(tester.widget<CheckboxListTile>(left).value, isFalse);
     await tap(find.widgetWithText(TextButton, t.moveNote));
     await tap(find.widgetWithText(ListTile, 'Destination'));
     final dialog = find.byType(AlertDialog);
+    checkExcerpt(dialog);
     expect(find.descendant(of: dialog, matching: find.text(move.body)), findsOneWidget);
     expect(find.descendant(of: dialog, matching: find.text(stay.body)), findsNothing);
     expect(store.pendingOperationCount, pending);
