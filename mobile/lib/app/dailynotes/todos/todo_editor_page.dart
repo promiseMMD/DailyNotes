@@ -310,8 +310,20 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        insetPadding: MediaQuery.sizeOf(dialogContext).height < 360
+            ? const EdgeInsets.all(12)
+            : null,
         title: Text(context.l10n.dailynotes.deleteTodo),
-        content: Text(context.l10n.dailynotes.deleteTodoHint),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(task.title, style: Theme.of(dialogContext).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text(context.l10n.dailynotes.deleteTodoHint),
+          ],
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),

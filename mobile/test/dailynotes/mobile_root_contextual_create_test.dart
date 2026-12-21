@@ -3907,6 +3907,61 @@ void main() {
     await expectTabAndUnmount(tester, 1, l.addTask);
   });
 
+  testWidgets('todo delete prompt on short screens keeps the original task', (
+    tester,
+  ) async {
+    const name = '整理出差返程需要提交的交通和住宿票据第二批';
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final task = await seed.saveTask(title: name, dueAt: DateTime.now());
+    seed.dispose();
+
+    await mount(tester);
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.todosTitle, 1);
+    await tester.tap(find.text(name).hitTestable());
+    await tester.pumpAndSettle();
+    final page = find.byType(DailyNotesTodoEditorPage);
+    final store = tester.widget<DailyNotesTodoEditorPage>(page).store;
+    final pending = store.pendingOperationCount;
+    final title = find
+        .descendant(of: page, matching: find.byType(TextField))
+        .first;
+    await tester.enterText(title, '尚未保存的新标题');
+    tester.view.physicalSize = const Size(480, 240);
+    const bars = FakeViewPadding(top: 24, bottom: 16);
+    tester.view.padding = bars;
+    tester.view.viewPadding = bars;
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip(t.delete).hitTestable());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final dialog = find.byType(AlertDialog);
+    for (final label in [t.deleteTodo, name, t.deleteTodoHint]) {
+      final line = find.descendant(of: dialog, matching: find.text(label));
+      await Scrollable.ensureVisible(tester.element(line), alignment: 0.5);
+      await tester.pumpAndSettle();
+      expect(tester.renderObject<RenderParagraph>(line).didExceedMaxLines, isFalse);
+      expect(line.hitTestable(), findsOneWidget);
+    }
+    expect(find.text(t.delete).hitTestable(), findsOneWidget);
+    await tester.tap(find.text(t.cancel).hitTestable());
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(tester.widget<DailyNotesTodoEditorPage>(page).task!.id, task.id);
+    expect(tester.widget<TextField>(title).controller!.text, '尚未保存的新标题');
+    expect(store.tasks.single.id, task.id);
+    expect(store.tasks.single.title, name);
+    expect(store.pendingOperationCount, pending);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('rapid todo back presses show only one discard prompt', (
     tester,
   ) async {
