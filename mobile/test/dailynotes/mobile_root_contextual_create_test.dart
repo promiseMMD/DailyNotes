@@ -7401,6 +7401,79 @@ void main() {
     });
   }
 
+  testWidgets('DN-072 narrow knowledge cards distinguish branch endings', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final root = await seed.createTopic('沿岸鸟类调查东区');
+    await seed.createTopic('沿岸鸟类调查西区');
+    final child = await seed.createTopic('春季迁徙观察南线', parentId: root.id);
+    await seed.createTopic('春季迁徙观察北线', parentId: root.id);
+    final note = await seed.saveNote(title: '南线', body: '合成观察记录');
+    await seed.linkNote(note.id, child.id);
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    await mount(tester, size: const Size(320, 680));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.notesTitle, 2);
+    Future<void> tap(Finder item) async {
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    final clipped = <String>[];
+    void check(Finder text, String name) {
+      if (tester.renderObject<RenderParagraph>(text).didExceedMaxLines) {
+        clipped.add(name);
+      }
+    }
+
+    await tap(find.widgetWithText(Tab, t.knowledgeBase));
+    expect(find.text(child.title), findsNothing);
+    final page = tester.state<DailyNotesNotesPageState>(
+      find.byType(DailyNotesNotesPage),
+    );
+    for (final topic in [root, child]) {
+      check(find.text(topic.title), topic.title);
+      await tap(find.widgetWithText(ListTile, topic.title));
+      expect(page.currentTopicId, topic.id);
+      final heading = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text(topic.title),
+      );
+      check(heading, 'header ${topic.title}');
+      final toolbar = tester.getRect(find.byType(NavigationToolbar));
+      expect(tester.getTopLeft(heading).dy, greaterThanOrEqualTo(toolbar.top - 1));
+      expect(tester.getBottomRight(heading).dy, lessThanOrEqualTo(toolbar.bottom + 1));
+      check(find.text(t.subtopics), t.subtopics);
+    }
+    check(find.text(t.linkedNotes), t.linkedNotes);
+    final card = find.widgetWithText(DailyNoteCard, note.title);
+    await Scrollable.ensureVisible(tester.element(card), alignment: .45);
+    await tester.pumpAndSettle();
+    final y = tester.getTopLeft(card).dy;
+    await tester.tap(card.hitTestable());
+    await tester.pumpAndSettle();
+    final editor = tester.widget<RichNoteEditorPage>(
+      find.byType(RichNoteEditorPage),
+    );
+    expect(editor.note!.id, note.id);
+    expect(editor.note!.body, note.body);
+    expect(editor.store.pendingOperationCount, pending);
+    await tap(find.byIcon(LucideIcons.arrowLeft).hitTestable());
+    expect(page.currentTopicId, child.id);
+    expect(tester.getTopLeft(card).dy, closeTo(y, 1));
+    await tester.pumpWidget(const SizedBox());
+    expect(clipped, isEmpty);
+  });
+
   testWidgets(
     'DN-072 enter a deep branch from a long topic list and return level by level',
     (tester) async {

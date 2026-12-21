@@ -390,11 +390,14 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             leading: back == null || (!isKnowledgeContext && _noteSearchOpen)
                 ? null
                 : BackButton(onPressed: back),
-            title: Text(
-              isKnowledgeContext
-                  ? topic?.title ?? l10n.dailynotes.knowledgeBase
-                  : l10n.dailynotes.notesTitle,
-            ),
+            title: !isKnowledgeContext
+                ? Text(l10n.dailynotes.notesTitle)
+                : topic == null
+                ? Text(l10n.dailynotes.knowledgeBase)
+                : SizedBox(
+                    height: kToolbarHeight,
+                    child: _TopicHeading(topic.title),
+                  ),
             actions: [
               if (widget.manageTopics)
                 IconButton(
@@ -1036,8 +1039,6 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                     subtitle: siblingHint(topic),
                     title: Text(
                       topic.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: context.theme.typography.titleSmall.onSurface,
                     ),
                     trailing: const Icon(LucideIcons.chevronRight, size: 18),
@@ -1122,11 +1123,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                           child: ListTile(
                             leading: const Icon(LucideIcons.network),
                             subtitle: siblingHint(topic),
-                            title: Text(
-                              topic.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            title: Text(topic.title),
                             trailing: const Icon(
                               LucideIcons.chevronRight,
                               size: 18,
@@ -2654,6 +2651,30 @@ class _TopicLinkPicker extends StatelessWidget {
       },
     );
   }
+}
+
+class _TopicHeading extends StatelessWidget {
+  const _TopicHeading(this.title);
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerStart,
+      // Wrap before fitting the two lines into the existing toolbar height.
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: bounds.maxWidth),
+        child: Text(
+          title,
+          style: context.theme.typography.titleMedium.onSurface,
+          softWrap: true,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    ),
+  );
 }
 
 class _SectionTitle extends StatelessWidget {
