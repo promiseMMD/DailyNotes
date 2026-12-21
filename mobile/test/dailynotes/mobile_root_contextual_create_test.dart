@@ -4342,6 +4342,86 @@ void main() {
     },
   );
 
+  testWidgets(
+    'DN-156 narrow footprint shows the selected date through reading',
+    (tester) async {
+      final now = DateTime.now();
+      final day = DateTime(now.year, now.month, now.day - 2);
+      final records = [
+        for (final hour in [9, 17])
+          Diary.empty(type: DiaryType.tiptap).copyWith(
+            title: '每日观察记录',
+            time: DateTime(day.year, day.month, day.day, hour).toUtc(),
+            content:
+                '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph",'
+                '"content":[{"type":"text","text":"观察 $hour"}]}]}',
+          ),
+      ];
+      await tester.runAsync(() => diaries.insertDiaries(records, index: .skip));
+      await mount(tester, size: const Size(320, 720));
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      final nav = l10n.dailynotesNavigation;
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(nav.profile));
+      final cell = find.byKey(ValueKey(day));
+      await tester.ensureVisible(cell);
+      await tester.pumpAndSettle();
+      final position = tester.getTopLeft(cell);
+      final date = MaterialLocalizations.of(tester.element(cell))
+          .formatFullDate(day);
+      final clipped = <String>[];
+      void checkDate(String screen) {
+        final title = find.text(date).hitTestable();
+        expect(title, findsOneWidget);
+        final bounds = tester.getRect(title);
+        final bar = tester.getRect(find.byType(AppBar).first);
+        if (tester.renderObject<RenderParagraph>(title).didExceedMaxLines ||
+            bounds.top < bar.top ||
+            bounds.bottom > bar.bottom ||
+            bounds.right > bar.right) {
+          clipped.add(screen);
+        }
+      }
+
+      await tap(cell);
+      checkDate('list');
+      final target = find.text('每日观察记录').last;
+      await tap(target);
+      checkDate('reader');
+      expect(find.text('观察 17'), findsOneWidget);
+      expect(find.text('观察 9'), findsNothing);
+      final time = const TimeOfDay(
+        hour: 17,
+        minute: 0,
+      ).format(tester.element(find.byType(AppBar).first));
+      final timeVisible = find
+          .textContaining(time)
+          .hitTestable()
+          .evaluate()
+          .isNotEmpty;
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      checkDate('return');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(cell), position);
+      debugPrint(
+        'Clipped date on $clipped, reading time visible: $timeVisible',
+      );
+      expect(clipped, isEmpty);
+      expect(timeVisible, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('DN-156 footprint opens only visible originals for a local day', (
     tester,
   ) async {

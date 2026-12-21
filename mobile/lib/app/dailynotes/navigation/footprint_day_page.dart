@@ -185,6 +185,26 @@ WHERE b.kind = 'entry' AND r.deleted = 0 AND r.occurred_at_ms >= ? AND r.occurre
     final reading = _selected != null;
     String label(_Entry entry) =>
         entry.identity.topic == null ? text.diaries : text.longRecords;
+    String time(_Entry entry) =>
+        TimeOfDay.fromDateTime(entry.time).format(context);
+    final date = MaterialLocalizations.of(context).formatFullDate(widget.day);
+    // Reserve the back button and both title margins. Localized full dates
+    // can require more than two lines at accessibility text sizes.
+    const spacing = 8.0;
+    const leadingWidth = 56.0;
+    final available = MediaQuery.sizeOf(context).width -
+        MediaQuery.paddingOf(context).horizontal -
+        leadingWidth -
+        2 * spacing;
+    final style = Theme.of(context).textTheme.titleMedium;
+    final measure = TextPainter(
+      text: TextSpan(text: date, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.localeOf(context),
+    )..layout(maxWidth: available.clamp(1.0, double.infinity));
+    final height = measure.height + 12;
+    measure.dispose();
     return PopScope(
       canPop: !reading,
       onPopInvokedWithResult: (popped, _) {
@@ -193,8 +213,14 @@ WHERE b.kind = 'entry' AND r.deleted = 0 AND r.occurred_at_ms >= ? AND r.occurre
       child: Scaffold(
         appBar: AppBar(
           leading: reading ? BackButton(onPressed: () => _select(null)) : null,
+          titleSpacing: spacing,
+          leadingWidth: leadingWidth,
+          toolbarHeight: height > kToolbarHeight ? height : kToolbarHeight,
           title: Text(
-            MaterialLocalizations.of(context).formatFullDate(widget.day),
+            date,
+            style: style,
+            softWrap: true,
+            overflow: TextOverflow.visible,
           ),
         ),
         body: FutureBuilder<List<_Entry>?>(
@@ -223,7 +249,13 @@ WHERE b.kind = 'entry' AND r.deleted = 0 AND r.occurred_at_ms >= ? AND r.occurre
               return ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  Text('${label(item)} · ${text.footprintRead}'),
+                  Wrap(
+                    spacing: 12,
+                    children: [
+                      Text('${label(item)} · ${text.footprintRead}'),
+                      Text(time(item)),
+                    ],
+                  ),
                   Text(
                     item.title,
                     style: Theme.of(context).textTheme.titleLarge,
@@ -248,7 +280,7 @@ WHERE b.kind = 'entry' AND r.deleted = 0 AND r.occurred_at_ms >= ? AND r.occurre
                   key: ValueKey(item.identity),
                   title: Text(item.title.isEmpty ? label(item) : item.title),
                   subtitle: Text(
-                    '${i + 1} · ${label(item)} · ${TimeOfDay.fromDateTime(item.time).format(context)}',
+                    '${i + 1} · ${label(item)} · ${time(item)}',
                   ),
                   trailing: const Icon(LucideIcons.chevronRight),
                   onTap: () => _select(item.identity),
