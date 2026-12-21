@@ -218,7 +218,7 @@ class _Content extends StatelessWidget {
             const SizedBox(height: 3),
             Text(
               diary.title.trim(),
-              maxLines: 1,
+              maxLines: MediaQuery.textScalerOf(context).scale(16) > 20 ? 2 : 1,
               overflow: .ellipsis,
               style: typo.titleMedium.onSurface,
             ),
@@ -269,38 +269,45 @@ class _MetaLine extends StatelessWidget {
     final style = context.theme.typography.labelSmall.onSurfaceVariant;
     final weather = diary.weather;
 
-    return Row(
+    return OverflowBar(
+      alignment: MainAxisAlignment.spaceBetween,
+      overflowAlignment: OverflowBarAlignment.start,
+      spacing: 8,
+      overflowSpacing: 4,
       children: [
-        Expanded(
-          child: Row(
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(TimeFormat.clock(stamp), style: style),
+            if (weather != null) ...[
+              const SizedBox(width: 8),
+              Icon(
+                qweatherIcon(weather.icon) ?? LucideIcons.cloud,
+                size: 12,
+                color: onVariant,
+              ),
+              const SizedBox(width: 3),
+              Flexible(
+                child: Text(
+                  weather.displayText,
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                  style: style,
+                ),
+              ),
+            ],
+          ],
+        ),
+        if (syncState != .none || categoryLabel != null)
+          Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(TimeFormat.clock(stamp), style: style),
-              if (weather != null) ...[
+              if (syncState != .none) DiarySyncBadge(state: syncState),
+              if (syncState != .none && categoryLabel != null)
                 const SizedBox(width: 8),
-                Icon(
-                  qweatherIcon(weather.icon) ?? LucideIcons.cloud,
-                  size: 12,
-                  color: onVariant,
-                ),
-                const SizedBox(width: 3),
-                Flexible(
-                  child: Text(
-                    weather.displayText,
-                    maxLines: 1,
-                    overflow: .ellipsis,
-                    style: style,
-                  ),
-                ),
-              ],
+              if (categoryLabel != null) Flexible(child: categoryLabel!),
             ],
           ),
-        ),
-        const SizedBox(width: 8),
-        if (syncState != .none) ...[
-          DiarySyncBadge(state: syncState),
-          const SizedBox(width: 8),
-        ],
-        ?categoryLabel,
       ],
     );
   }

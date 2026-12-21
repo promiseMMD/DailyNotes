@@ -160,6 +160,31 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
         Tab(text: context.l10n.dailynotes.diaryLongRecords),
       ],
     );
+    // Reserve space for the drawer, four actions and the filter chevron.
+    const toolbarControls = 52 + 4 * kMinInteractiveDimension + 16;
+    final separateFilter =
+        !_showLongRecords &&
+        !filter.isAll &&
+        MediaQuery.sizeOf(context).width <
+            toolbarControls + MediaQuery.textScalerOf(context).scale(14) * 6;
+    final filterButton = Tooltip(
+      message: context.l10n.dailynotesNavigation.categoryFilter,
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          onTap: () => CategoryDrawer.showFilter(context),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: _FilterTitle(filter: filter, inline: separateFilter),
+              ),
+              const Icon(LucideIcons.chevronDown, size: 16),
+            ],
+          ),
+        ),
+      ),
+    );
     return AppBar(
       leadingWidth: 52,
       leading: ValueListenableBuilder(
@@ -175,31 +200,28 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
         ),
       ),
       titleSpacing: 0,
-      title: _showLongRecords
+      title: _showLongRecords || separateFilter
           ? const _FilterTitle(filter: DiaryFilter.all())
-          : Tooltip(
-              message: context.l10n.dailynotesNavigation.categoryFilter,
-              child: Semantics(
-                button: true,
-                child: InkWell(
-                  onTap: () => CategoryDrawer.showFilter(context),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(child: _FilterTitle(filter: filter)),
-                      const Icon(LucideIcons.chevronDown, size: 16),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          : filterButton,
       bottom: PreferredSize(
-        preferredSize: tabs.preferredSize,
-        child: Row(
+        preferredSize: Size.fromHeight(
+          tabs.preferredSize.height + (separateFilter ? kToolbarHeight : 0),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Expanded(child: tabs),
-            if (!_showLongRecords && store != null)
-              _newNoteShortcut(context, store),
+            if (separateFilter)
+              SizedBox(
+                height: kToolbarHeight,
+                child: Center(child: filterButton),
+              ),
+            Row(
+              children: [
+                Expanded(child: tabs),
+                if (!_showLongRecords && store != null)
+                  _newNoteShortcut(context, store),
+              ],
+            ),
           ],
         ),
       ),
@@ -300,7 +322,9 @@ class _DiaryListViewState extends ConsumerState<_DiaryListView>
 class _FilterTitle extends ConsumerWidget {
   final DiaryFilter filter;
 
-  const _FilterTitle({required this.filter});
+  final bool inline;
+
+  const _FilterTitle({required this.filter, this.inline = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -328,6 +352,21 @@ class _FilterTitle extends ConsumerWidget {
       ),
     };
 
+    final name = Text(
+      label,
+      maxLines: 1,
+      overflow: .ellipsis,
+      style: count == null ? null : context.theme.typography.titleSmall.onSurface,
+    );
+    final total = count == null
+        ? null
+        : Text(
+            context.l10n.diary.searchResult(count: count),
+            maxLines: 1,
+            overflow: .ellipsis,
+            style: context.theme.typography.labelSmall.onSurfaceVariant,
+          );
+
     return Row(
       mainAxisSize: .min,
       children: [
@@ -349,31 +388,20 @@ class _FilterTitle extends ConsumerWidget {
           ),
           const SizedBox(width: 8),
         ],
-        Flexible(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                maxLines: 1,
-                overflow: .ellipsis,
-                style: count == null
-                    ? null
-                    : context.theme.typography.titleSmall.onSurface,
-              ),
-              if (count != null)
-                Flexible(
-                  child: Text(
-                    context.l10n.diary.searchResult(count: count),
-                    maxLines: 1,
-                    overflow: .ellipsis,
-                    style: context.theme.typography.labelSmall.onSurfaceVariant,
-                  ),
-                ),
-            ],
+        if (inline) ...[
+          Flexible(child: name),
+          if (total != null) ...[
+            const SizedBox(width: 8),
+            Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: total)),
+          ],
+        ] else
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [name, if (total != null) Flexible(child: total)],
+            ),
           ),
-        ),
       ],
     );
   }

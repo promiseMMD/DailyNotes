@@ -106,7 +106,9 @@ class DiaryCategoryLabel extends StatelessWidget {
         const SizedBox(width: 4),
         Flexible(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 84),
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.textScalerOf(context).scale(12) * 7,
+            ),
             child: Text(
               category.categoryName,
               maxLines: 1,

@@ -6608,6 +6608,81 @@ void main() {
     await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
   });
 
+  testWidgets('DN-005 narrow timeline keeps category and title readable', (
+    tester,
+  ) async {
+    final category = Category.create(categoryName: '野外观察');
+    final doc = af.Document(
+      root: af.pageNode(children: [af.paragraphNode(text: '合成正文')]),
+    );
+    final diary = Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: '春季候鸟观察记录',
+      content: DailyNotesDocumentEnvelope.encode(doc),
+      categoryId: category.id,
+      time: DateTime(2026, 11, 17, 14, 30),
+    );
+    doc.dispose();
+    await tester.runAsync(() async {
+      await getIt<CategoryRepository>().insertACategory(category);
+      await diaries.insertDiaries([diary], index: .skip);
+    });
+    MoodiaryKVs.homeViewMode.set(ViewModeType.timeline.number);
+    await mount(tester, size: const Size(320, 680));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    Future<void> waitFor(Finder target) async {
+      for (var i = 0; i < 60 && target.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      expect(target, findsOneWidget);
+    }
+
+    final row = find.byKey(ValueKey(diary.id));
+    final chip = find.descendant(
+      of: row,
+      matching: find.text(category.categoryName),
+    );
+    await waitFor(chip);
+    expect(
+      tester.renderObject<RenderParagraph>(chip).didExceedMaxLines,
+      isFalse,
+    );
+    await tester.ensureVisible(chip);
+    await tester.tap(chip.hitTestable());
+    final count = find.text(l10n.diary.searchResult(count: 1));
+    await waitFor(count);
+    final selected = find.descendant(
+      of: find.byTooltip(l10n.dailynotesNavigation.categoryFilter),
+      matching: find.text(category.categoryName),
+    );
+    final title = find.descendant(of: row, matching: find.text(diary.title));
+    await waitFor(title);
+    for (final text in [selected, count, title]) {
+      expect(
+        tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
+        isFalse,
+        reason: text.toString(),
+      );
+    }
+    await tester.ensureVisible(title);
+    await tester.tap(title.hitTestable());
+    await waitFor(find.byType(RichDiaryPage));
+    expect(
+      tester.widget<RichDiaryPage>(find.byType(RichDiaryPage)).diary?.id,
+      diary.id,
+    );
+    await tester.binding.handlePopRoute();
+    await waitFor(title);
+    expect(selected.hitTestable(), findsOneWidget);
+    expect(count, findsOneWidget);
+    await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+  });
+
   testWidgets('DN-290/292 keep the original diary across month layouts', (
     tester,
   ) async {
