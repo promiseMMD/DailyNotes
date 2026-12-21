@@ -370,18 +370,19 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
                       context,
                       text.localDatabase,
                       [
-                        text.databaseScope,
-                        if (database != null) ...[
-                          quickStatus,
-                          text.healthLastCheck(time: checkTime(databaseAt)),
-                          if (database.error case final error?)
-                            error.toString(),
-                          ...database.rows,
-                        ],
-                        text.deepCheckScope,
+                        if (database == null &&
+                            deep == null &&
+                            _deepFailureAt == null)
+                          text.notChecked,
                         if (_deepFailureAt != null) ...[
                           text.deepCheckFailed,
                           text.healthLastCheck(time: checkTime(_deepFailureAt)),
+                        ],
+                        if (database != null) ...[
+                          quickStatus,
+                          text.healthLastCheck(time: checkTime(databaseAt)),
+                          if (deep == null && _deepFailureAt == null)
+                            text.deepCheckPending,
                         ],
                         if (deep != null) ...[
                           text.deepCheckPrevious,
@@ -395,6 +396,13 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
                                 '${pair.child} → ${pair.parent} × ${pair.count}',
                             ].join('\n'),
                         ],
+                        text.databaseScope,
+                        if (database != null) ...[
+                          if (database.error case final error?)
+                            error.toString(),
+                          ...database.rows,
+                        ],
+                        text.deepCheckScope,
                       ].join('\n\n'),
                       action: (text.runLocalCheck, _checkDatabase),
                       secondary: (text.runDeepCheck, _checkDeep),

@@ -3936,6 +3936,57 @@ void main() {
     },
   );
 
+  for (final size in [const Size(320, 720), const Size(568, 320)]) {
+    testWidgets('DN-175 health details show pending status and scope $size', (
+      tester,
+    ) async {
+      await mount(tester, size: size);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      final nav = l10n.dailynotesNavigation;
+      Future<void> tap(Finder target) async {
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tester.scrollUntilVisible(
+        find.text(nav.health),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tap(find.text(nav.health));
+      final clipped = tester
+          .renderObject<RenderParagraph>(find.text(nav.health))
+          .didExceedMaxLines;
+      final db = find.text(nav.localDatabase);
+      await Scrollable.ensureVisible(tester.element(db), alignment: .35);
+      await tester.pumpAndSettle();
+      final y = tester.getTopLeft(db).dy;
+      await tap(db);
+      final details = find.byType(SelectableText);
+      final message = tester.widget<SelectableText>(details).data!;
+      expect(message, contains(nav.databaseScope));
+      expect(message, contains(nav.deepCheckScope));
+      expect(message, startsWith(nav.notChecked));
+      expect(message, isNot(contains(nav.checkFailed)));
+      expect(message, isNot(contains(nav.quickCheckPassed)));
+      expect(details.hitTestable(at: const Alignment(0, -.98)), findsOneWidget);
+      for (final label in [nav.runLocalCheck, nav.runDeepCheck]) {
+        expect(find.text(label).hitTestable(), findsOneWidget);
+      }
+      await tap(find.text(l10n.common.close));
+      expect(tester.getTopLeft(db).dy, closeTo(y, 1));
+      expect(find.text(nav.healthPending(count: 4)), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+      expect(clipped, isFalse);
+    });
+  }
+
   testWidgets('DN-024 narrow recycle paths survive topic preview and cancel', (
     tester,
   ) async {
