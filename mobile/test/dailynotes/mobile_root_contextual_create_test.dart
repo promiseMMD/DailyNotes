@@ -2954,6 +2954,24 @@ void main() {
       await openTask();
       var editor = tester.widget<DailyNotesTodoEditorPage>(page);
       await choose();
+      // Reopen before saving. The draft selection can differ from the task.
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row.hitTestable());
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(480, 260);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ListTile>(choice).selected, isTrue);
+      final mark = find.descendant(of: choice, matching: find.byIcon(LucideIcons.check));
+      expect(mark.hitTestable(), findsOneWidget);
+      final selectedName = find.descendant(of: choice, matching: find.text(dest));
+      expect(tester.renderObject<RenderParagraph>(selectedName).didExceedMaxLines, isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(choice, findsNothing);
+      tester.view.physicalSize = const Size(320, 900);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: row, matching: find.text(dest)), findsOneWidget);
       expect(editor.store.pendingOperationCount, pending);
       expect(
         editor.store.tasks.singleWhere((task) => task.id == target.id).listName,

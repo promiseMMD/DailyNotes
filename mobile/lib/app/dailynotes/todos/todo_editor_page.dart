@@ -158,17 +158,19 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       if (widget.task case final task?) task.listName,
       ..._existingLists(),
     };
+    // Show the draft choice first only while it remains an eligible option.
+    final displayed = [if (choices.remove(current)) current, ...choices];
     final selected = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (sheetContext) => SafeArea(
         child: FractionallySizedBox(
-          heightFactor: .65,
+          heightFactor: MediaQuery.sizeOf(sheetContext).height < 400 ? .92 : .65,
           child: ListView(
             children: [
               ListTile(title: Text(t.dailynotesNavigation.manageTaskLists)),
-              for (final name in choices)
+              for (final name in displayed)
                 ListTile(
                   key: ValueKey(('todo-list-choice', name)),
                   title: Text(
