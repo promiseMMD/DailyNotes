@@ -103,6 +103,16 @@ class _LocalReply implements AssistantService {
   }
 }
 
+class _ConfigurationProbe extends Fake implements IRemoteSyncBackend {
+  final result = Completer<bool>();
+
+  @override
+  String get persistentBackendId => 'webdav';
+
+  @override
+  Future<bool> isReady() => result.future;
+}
+
 class _IdleSyncRunner implements SyncRunner {
   @override
   final ValueNotifier<SyncStatus> status = ValueNotifier(const SyncStatus());
@@ -824,6 +834,79 @@ void main() {
       await expectTabAndUnmount(tester, 0, action);
     },
   );
+
+  for (final failed in [true, false]) {
+    testWidgets(
+      'DN-325 diary tools distinguish configuration read failure=$failed',
+      (tester) async {
+        final probe = _ConfigurationProbe();
+        getIt.registerSingleton<IRemoteSyncBackend>(probe);
+        await mount(tester, size: const Size(320, 720));
+        tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        Future<void> tap(Finder target) async {
+          await tester.tap(target.hitTestable());
+          await tester.pumpAndSettle();
+        }
+
+        await tap(find.byTooltip(l10n.diary.allCategories));
+        await tap(find.text(l10n.dailynotesNavigation.sync));
+        final t = l10n.sync;
+        expect(find.text(t.overviewChecking), findsWidgets);
+        expect(find.text(t.overviewBackupUnverified), findsOneWidget);
+        final scroll = find.descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byType(Scrollable),
+        );
+        final config = find.widgetWithText(
+          SettingListTile,
+          t.methodConfig(name: 'WebDAV'),
+        );
+        await tester.scrollUntilVisible(config, 150, scrollable: scroll);
+        await tester.pumpAndSettle();
+        Finder subtitle(String text) =>
+            find.descendant(of: config, matching: find.text(text));
+        expect(subtitle(t.overviewChecking), findsOneWidget);
+        if (failed) {
+          probe.result.completeError(StateError('synthetic read failure'));
+        } else {
+          probe.result.complete(false);
+        }
+        await tester.pumpAndSettle();
+        expect(
+          subtitle(
+            failed ? t.overviewConfigurationUnknown : t.notConfiguredTap,
+          ),
+          findsOneWidget,
+        );
+        final tools = find.text(t.diaryBackupTools);
+        await tester.scrollUntilVisible(tools, 150, scrollable: scroll);
+        await tester.pumpAndSettle();
+        expect(find.text(t.diaryBackupToolsScope), findsOneWidget);
+        final y = tester.getTopLeft(tools).dy;
+        await tap(tools);
+        expect(find.text(l10n.export.pageTitle), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(tools).dy, closeTo(y, 1));
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, 2400));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            failed
+                ? t.overviewConfigurationUnknown
+                : t.backupSyncWebdavNoOption,
+          ),
+          findsWidgets,
+        );
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(MobileRootShell), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   testWidgets('bottom diary action opens the real new diary route', (
     tester,

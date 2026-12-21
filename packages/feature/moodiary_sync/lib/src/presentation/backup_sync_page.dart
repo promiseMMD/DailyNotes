@@ -124,8 +124,13 @@ class _RemoteSectionState extends ConsumerState<_RemoteSection> {
     }
   }
 
-  Widget _backendSubtitle(BuildContext context, bool configured) {
-    if (!configured) return Text(context.l10n.sync.notConfiguredTap);
+  Widget _backendSubtitle(BuildContext context, AsyncSnapshot<bool> config) {
+    final t = context.l10n.sync;
+    if (config.connectionState != ConnectionState.done) {
+      return Text(t.overviewChecking);
+    }
+    if (!config.hasData) return Text(t.overviewConfigurationUnknown);
+    if (config.data == false) return Text(t.notConfiguredTap);
     return ValueListenableBuilder(
       valueListenable: getIt<SyncRunner>().status,
       builder: (context, status, _) {
@@ -179,12 +184,7 @@ class _RemoteSectionState extends ConsumerState<_RemoteSection> {
               ),
             ),
           ),
-          _build(
-            context,
-            snapshot.connectionState == ConnectionState.done &&
-                snapshot.data == true,
-            running: running,
-          ),
+          _build(context, snapshot, running: running),
         ],
       ),
     );
@@ -192,9 +192,11 @@ class _RemoteSectionState extends ConsumerState<_RemoteSection> {
 
   Widget _build(
     BuildContext context,
-    bool configured, {
+    AsyncSnapshot<bool> config, {
     required bool running,
   }) {
+    final configured =
+        config.connectionState == ConnectionState.done && config.data == true;
     final current = SyncProviderType.current();
     final backend = getIt<IRemoteSyncBackend>();
     return MSliverSettingGroup(
@@ -246,7 +248,7 @@ class _RemoteSectionState extends ConsumerState<_RemoteSection> {
           leading: Icon(
             current == .webdav ? LucideIcons.cloud : LucideIcons.database,
           ),
-          subtitle: _backendSubtitle(context, configured),
+          subtitle: _backendSubtitle(context, config),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: running
               ? null
