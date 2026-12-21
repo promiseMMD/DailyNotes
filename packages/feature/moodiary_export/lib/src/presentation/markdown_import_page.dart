@@ -34,7 +34,7 @@ class _MarkdownImportPageState extends State<MarkdownImportPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.export.importTitle)),
+      appBar: AppBar(title: Text(context.l10n.export.sectionImport)),
       body: ListView(
         padding: const .symmetric(horizontal: 8, vertical: 8),
         children: [_fileSection(), const SizedBox(height: 4), _specSection()],
@@ -50,7 +50,7 @@ class _MarkdownImportPageState extends State<MarkdownImportPage> {
     return Column(
       crossAxisAlignment: .stretch,
       children: [
-        SettingTitleTile(title: l10n.export.importSectionFile),
+        SettingTitleTile(title: l10n.export.importTitle),
         Card.filled(
           color: theme.colors.surfaceContainerLow,
           margin: .zero,
@@ -182,8 +182,8 @@ class _MarkdownImportPageState extends State<MarkdownImportPage> {
         crossAxisAlignment: .stretch,
         children: [
           if (_running && _progress != null) _progressBar(_progress!, l10n),
-          SizedBox(
-            height: 52,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 52),
             child: FilledButton.icon(
               onPressed: _running
                   ? _cancelRun
@@ -199,7 +199,7 @@ class _MarkdownImportPageState extends State<MarkdownImportPage> {
                 _running
                     ? l10n.common.cancel
                     : (count == 0
-                          ? l10n.export.importPickFile
+                          ? l10n.export.sectionImport
                           : l10n.export.importRunButton(count: count)),
               ),
             ),
