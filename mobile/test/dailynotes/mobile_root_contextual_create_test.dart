@@ -3966,28 +3966,61 @@ void main() {
           matching: find.byType(TextField),
         )
         .first;
+    tester.view.physicalSize = const Size(480, 240);
+    const bars = FakeViewPadding(top: 24, bottom: 16);
+    tester.view.padding = bars;
+    tester.view.viewPadding = bars;
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
     await tester.enterText(title, 'R10 unsaved task');
     await tester.pumpAndSettle();
+    final origin = tester.getTopLeft(title);
+
+    Future<void> choose(String label) async {
+      expect(find.text(text.unsavedChanges), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      for (final item in [text.unsavedChangesHint, label]) {
+        final target = find.text(item);
+        expect(
+          tester.renderObject<RenderParagraph>(target).didExceedMaxLines,
+          isFalse,
+          reason: item,
+        );
+        await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
+        await tester.pumpAndSettle();
+        expect(target.hitTestable(), findsOneWidget);
+      }
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
 
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    expect(find.text(text.unsavedChanges), findsOneWidget);
-    await tester.tap(find.text(text.keepEditing));
-    await tester.pumpAndSettle();
+    await choose(text.keepEditing);
+    expect(tester.getTopLeft(title), origin);
     expect(
       tester.widget<TextField>(title).controller!.text,
       'R10 unsaved task',
     );
 
     await tester.enterText(title, '');
+    await tester.dragUntilVisible(
+      find.byTooltip(text.clearDate).hitTestable(),
+      find.descendant(
+        of: find.byType(DailyNotesTodoEditorPage),
+        matching: find.byType(ListView),
+      ),
+      const Offset(0, -80),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(text.clearDate));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text(text.unsavedChanges), findsOneWidget);
-
-    await tester.tap(find.text(text.discardChanges));
-    await tester.pumpAndSettle();
+    await choose(text.discardChanges);
     await expectTabAndUnmount(tester, 1, text.addTask);
     expect(store.tasks, isEmpty);
     expect(store.pendingOperationCount, 0);

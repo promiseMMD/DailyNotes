@@ -354,6 +354,10 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
     final discard = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        insetPadding: MediaQuery.sizeOf(dialogContext).height < 360
+            ? const EdgeInsets.all(12)
+            : null,
         title: Text(context.l10n.dailynotes.unsavedChanges),
         content: Text(context.l10n.dailynotes.unsavedChangesHint),
         actions: [
