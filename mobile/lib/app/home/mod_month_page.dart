@@ -354,6 +354,9 @@ class _ModMonthPageState extends State<ModMonthPage>
     String action = 'edit',
   }) async {
     if (!_verified || _loading || _composing || _trashingDay) return;
+    final topic = _snapshot?.topic;
+    final repository = widget.repository;
+    final code = widget.topicCode;
     _composing = true;
     try {
       final saved =
@@ -365,10 +368,26 @@ class _ModMonthPageState extends State<ModMonthPage>
           ? await widget.testAppend!(_month, _day)
           : await showModMonthComposer(
               context: context,
-              repository: widget.repository,
+              repository: repository,
               topicId: widget.topicId,
-              topicTitle: _snapshot?.topic.title,
-              topicCode: widget.topicCode,
+              topicTitle: topic?.title,
+              topicCode: code,
+              historyBuilder:
+                  topic != null &&
+                      topic.id == widget.topicId &&
+                      isVisibleLongRecord(topic) &&
+                      !_recycle &&
+                      action == 'edit' &&
+                      block != null &&
+                      !block.deleted &&
+                      block.topicId == topic.id
+                  ? (_) => LongRecordHistoryPage(
+                      topic: topic,
+                      topicCode: code,
+                      repository: repository,
+                      source: (blockId: block.blockId, revisionId: null),
+                    )
+                  : null,
               monthKey: draft?.monthKey ?? _month,
               block: block,
               summary: summary,

@@ -23,7 +23,9 @@ class LongRecordHistoryPage extends StatefulWidget {
   final ModNativeMonthRepository repository;
   final String? topicCode;
   final String? monthKey;
-  final ModTopicRevision? source;
+  // Only a history preview supplies a previously viewed revision. An open
+  // document can contain a draft, so it scopes the list by block alone.
+  final ({String blockId, String? revisionId})? source;
 
   @override
   State<LongRecordHistoryPage> createState() => _LongRecordHistoryPageState();
@@ -49,7 +51,9 @@ class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
         repository: widget.repository,
         topicCode: widget.topicCode,
         monthKey: month,
-        source: source,
+        source: source == null
+            ? null
+            : (blockId: source.blockId, revisionId: source.revisionId),
       );
 
   Future<void> _pickMonth() async {

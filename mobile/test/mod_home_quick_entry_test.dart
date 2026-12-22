@@ -573,6 +573,99 @@ void main() {
     },
   );
 
+  for (final kind in ['entry', 'summary']) {
+    testWidgets('DN-266 opens only the saved revisions of the current $kind', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      final month = modMonthKey(now);
+      final topic = repository.topic;
+      final store = ModMonthStore(db);
+      Future<ModStoredBlock> save(String type, String id, {String? parent}) =>
+          store.appendRevision(
+            operationId: 'operation-$id',
+            blockId: 'block-$type',
+            revisionId: 'revision-$id',
+            parentRevisionId: parent,
+            topicId: topic.id,
+            monthKey: month,
+            kind: type,
+            dayKey: type == 'entry' ? modDayKey(now) : null,
+            occurredAtMs: now.millisecondsSinceEpoch,
+            tiptapJson: DailyNotesDocumentEnvelope.encode(
+              af.Document(
+                root: af.pageNode(children: [af.paragraphNode(text: id)]),
+              ),
+            ),
+          );
+      final first = await save(kind, 'original');
+      final current = await save(kind, 'updated', parent: first.revisionId);
+      final other = await save(kind == 'entry' ? 'summary' : 'entry', 'other');
+      Future<int> writes() async =>
+          (await db.customSelect('SELECT total_changes() AS n').getSingle())
+              .read<int>('n');
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await mountHome(tester);
+      await tap(find.text(topic.title));
+      if (kind == 'entry') {
+        await tap(find.widgetWithText(ListTile, 'updated'));
+      } else {
+        final tile = find.byKey(ValueKey('summary-$month'));
+        await tap(
+          find.descendant(of: tile, matching: find.text(l10n.month.summary)),
+        );
+        await tap(
+          find.descendant(of: tile, matching: find.text(l10n.diary.edit)),
+        );
+      }
+      final editor = find.byType(af.AppFlowyEditor);
+      final original = tester.widget<af.AppFlowyEditor>(editor).editorState;
+      expect(original.editable, isFalse);
+      final editing = kind == 'entry';
+      if (editing) {
+        await tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+        await original.insertText('updated'.length, ' draft', path: [0]);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+      }
+      final before = await writes();
+      await tap(find.byKey(const ValueKey('long-document-more')));
+      final history = find.text(l10n.month.revisionHistory);
+      expect(history, findsOneWidget);
+      await tap(history);
+      expect(find.text(l10n.month.revisionBlockTitle), findsOneWidget);
+      expect(find.byKey(ValueKey(current.revisionId)), findsOneWidget);
+      expect(find.byKey(ValueKey(other.revisionId)), findsNothing);
+      await tap(find.byKey(ValueKey(first.revisionId)));
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is SelectableText && w.data == 'original',
+        ),
+        findsOneWidget,
+      );
+      for (var i = 0; i < 2; i++) {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      expect(
+        tester.widget<af.AppFlowyEditor>(editor).editorState,
+        same(original),
+      );
+      expect(original.editable, editing);
+      expect(
+        DailyNotesDocumentEnvelope.plainText(original.document),
+        editing ? 'updated draft' : 'updated',
+      );
+      expect(await writes(), before);
+    });
+  }
+
   testWidgets(
     'DN-197 leaving a reopened long record preserves unsubmitted edits',
     (tester) async {

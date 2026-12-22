@@ -194,6 +194,7 @@ Future<ModStoredBlock?> showModMonthComposer({
   String? initialDayKey,
   MoodiaryEditorController? editorController,
   ModAppendDraft? resumeDraft,
+  WidgetBuilder? historyBuilder,
 }) async {
   final drafts = DailyNotesStore(repository.store.db);
   try {
@@ -249,6 +250,7 @@ Future<ModStoredBlock?> showModMonthComposer({
           draftStore: drafts,
           draftKey: key,
           initialDraft: initialDraft,
+          historyBuilder: historyBuilder,
         ),
       ),
     );
@@ -280,6 +282,7 @@ class ModMonthComposer extends StatefulWidget {
   final DailyNotesStore? draftStore;
   final String? draftKey;
   final Map<String, Object?>? initialDraft;
+  final WidgetBuilder? historyBuilder;
   @visibleForTesting
   final EmergencyDocumentExporter? testEmergencyExporter;
   const ModMonthComposer({
@@ -297,6 +300,7 @@ class ModMonthComposer extends StatefulWidget {
     this.draftStore,
     this.draftKey,
     this.initialDraft,
+    this.historyBuilder,
     this.testEmergencyExporter,
   });
   @override
@@ -306,6 +310,7 @@ class ModMonthComposer extends StatefulWidget {
 enum _ComposerDocumentAction {
   outline,
   bookmarks,
+  history,
   copyDraft,
   emergencyExport,
   info,
@@ -852,6 +857,9 @@ class _ModMonthComposerState extends State<ModMonthComposer>
 
   Future<void> _showDocumentActions() async {
     final editor = _documentEditor;
+    final history = widget.block?.blockId == _blockId
+        ? widget.historyBuilder
+        : null;
     final action = await showDialog<_ComposerDocumentAction>(
       context: context,
       requestFocus: false,
@@ -871,6 +879,13 @@ class _ModMonthComposerState extends State<ModMonthComposer>
               onPressed: () =>
                   Navigator.pop(dialog, _ComposerDocumentAction.bookmarks),
               child: Text(context.l10n.dailynotes.documentBookmarks),
+            ),
+          if (history != null)
+            SimpleDialogOption(
+              key: const ValueKey('long-document-history'),
+              onPressed: () =>
+                  Navigator.pop(dialog, _ComposerDocumentAction.history),
+              child: Text(context.l10n.month.revisionHistory),
             ),
           SimpleDialogOption(
             key: const ValueKey('long-document-copy'),
@@ -913,6 +928,11 @@ class _ModMonthComposerState extends State<ModMonthComposer>
         if (editor != null) await _openOutline(editor);
       case _ComposerDocumentAction.bookmarks:
         if (editor != null) await _openBookmarks(editor);
+      case _ComposerDocumentAction.history:
+        if (history != null && !_busy) {
+          await Navigator.of(context)
+              .push<void>(MaterialPageRoute(builder: history));
+        }
       case _ComposerDocumentAction.copyDraft:
         if (!_busy) await _copyDraft();
       case _ComposerDocumentAction.emergencyExport:
