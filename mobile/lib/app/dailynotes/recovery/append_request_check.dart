@@ -7,6 +7,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import '../../home/long_record_identity.dart';
 import '../../home/mod_month_document.dart';
 import '../../home/mod_month_order.dart';
+import '../../home/mod_month_store.dart';
 
 /// Identifies the exact write-ahead copy, even if the same draft key is reused.
 typedef AppendRequestRef = ({String key, String digest});
@@ -33,7 +34,28 @@ final _id = RegExp(r'^[a-zA-Z0-9_-]{8,120}$');
 Future<AppendChecks> readAppendChecks(
   MoodiaryDatabase db, {
   bool changes = false,
-}) => db.transaction(() async {
+}) => db.transaction(() => _checkRequests(db, changes: changes));
+
+/// Recheck the exact request, topic visibility and receipt in the same
+/// snapshot as the history read. Never fall back to the draft or latest head.
+Future<ModStoredBlock?> readVerifiedRevision(
+  MoodiaryDatabase db,
+  AppendCheck selected,
+) => db.transaction(() async {
+  if (!selected.verified) return null;
+  final current = await _checkRequests(
+    db,
+    changes: selected.day == null || selected.parentRevisionId != null,
+  );
+  if (!current.items.contains(selected)) return null;
+  return ModMonthStore(db)
+      .readRevision(selected.blockId, selected.revisionId, selected.topicId);
+});
+
+Future<AppendChecks> _checkRequests(
+  MoodiaryDatabase db, {
+  required bool changes,
+}) async {
   final rows = await db
       .customSelect(
         "SELECT key, value FROM dn_metadata WHERE key GLOB 'draft:long-record:*:*:*:edit' "
@@ -199,4 +221,4 @@ Future<AppendChecks> readAppendChecks(
     );
   }
   return (items: checks.values.toList(), incomplete: incomplete);
-});
+}

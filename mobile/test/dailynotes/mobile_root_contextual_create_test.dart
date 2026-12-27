@@ -4480,6 +4480,26 @@ void main() {
     });
   }
 
+  Future<void> previewSubmission(
+    WidgetTester tester,
+    ModMonthMutation request,
+    String expected,
+  ) async {
+    await tester.tap(find.text('只读查看本次提交').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.textContaining(request.revisionId), findsOneWidget);
+    expect(find.text(l10n.month.revisionPreviewScope), findsOneWidget);
+    expect(
+      tester.widget<SelectableText>(find.byType(SelectableText)).data,
+      expected,
+    );
+    expect(find.byType(af.AppFlowyEditor), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text(request.operationId), findsOneWidget);
+    expect(find.text('已核实本机提交'), findsOneWidget);
+  }
+
   testWidgets(
     'DN-248 retained append checks verify only matching local commits',
     (tester) async {
@@ -4571,12 +4591,14 @@ void main() {
       expect(find.text(first.blockId), findsOneWidget);
       expect(find.text(first.revisionId), findsOneWidget);
       expect(find.textContaining('私有合成正文'), findsNothing);
+      await previewSubmission(tester, first, '私有合成正文');
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tap(find.text(second.operationId));
       expect(find.text('提交结果未知'), findsOneWidget);
       expect(find.text(b.id), findsOneWidget);
       expect(find.textContaining('请勿重复追加'), findsOneWidget);
+      expect(find.text('只读查看本次提交'), findsNothing);
       expect(await writes(), before);
       await tester.runAsync(() => store.removeDraft(key(second)));
       await tap(find.byTooltip('重新核对'));
@@ -4719,12 +4741,21 @@ void main() {
       expect(find.text('追加条目修订'), findsOneWidget);
       expect(find.text(entry.revisionId), findsOneWidget);
       expect(find.text(moved.revisionId), findsOneWidget);
+      await previewSubmission(tester, moved, '合成原文moved');
       await back();
       await tap(find.text(pending.operationId));
       expect(find.text('新建月总结'), findsOneWidget);
       expect(find.text('提交结果未知'), findsOneWidget);
       expect(find.text('父修订 ID'), findsNothing);
       expect(find.text('2026-11'), findsOneWidget);
+      expect(find.text('只读查看本次提交'), findsNothing);
+      expect(await writes(), before);
+      await tester.runAsync(() async {
+        await native.commit(pending);
+      });
+      await tap(find.byTooltip('重新核对'));
+      await previewSubmission(tester, pending, '合成原文pending');
+      final afterCommit = await writes();
       await back();
       await tap(find.text(edited.operationId));
       expect(find.text('月总结修订'), findsOneWidget);
@@ -4733,12 +4764,21 @@ void main() {
       expect(find.text(edited.revisionId), findsOneWidget);
       expect(find.text(latest.revisionId), findsNothing);
       expect(find.textContaining('合成原文'), findsNothing);
-      expect(await writes(), before);
+      await previewSubmission(tester, edited, '合成原文updated');
+      expect(await writes(), afterCommit);
       // Same slot and operation, but the retained copy no longer matches its parent.
       await tester.runAsync(
         () => retain(edited, source: first, claimedParent: entry.revisionId),
       );
-      await tap(find.byTooltip('重新核对'));
+      // The previously verified detail is still on screen. Opening the
+      // preview must verify again, including on retry.
+      await tap(find.text('只读查看本次提交'));
+      expect(find.text('已无法核实这次提交，请返回重新核对。'), findsOneWidget);
+      expect(find.byType(SelectableText), findsNothing);
+      await tap(find.text(l10n.common.retry));
+      expect(find.text('已无法核实这次提交，请返回重新核对。'), findsOneWidget);
+      expect(find.byType(SelectableText), findsNothing);
+      await back();
       expect(find.textContaining('原请求已变化或不可用'), findsOneWidget);
       await back();
       expect(find.text('月总结修订 · 2026-10 · 提交结果未知'), findsOneWidget);

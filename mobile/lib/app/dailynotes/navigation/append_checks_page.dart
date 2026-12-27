@@ -2,6 +2,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
+import '../../home/long_record_history_page.dart';
 import '../recovery/append_request_check.dart';
 
 String _text(String zh, String en) =>
@@ -59,6 +60,27 @@ class _AppendChecksPageState extends State<AppendChecksPage> {
           database: widget.database,
           request: item.ref,
           changes: widget.changes,
+        ),
+      ),
+    );
+    if (mounted) _refresh();
+  }
+
+  Future<void> _preview(AppendCheck item) async {
+    final kind = widget.changes ? _changeType(item) : _text('新追加', 'New entry');
+    final label =
+        '${_title(item)} · $kind · ${item.day ?? item.month}\n'
+        '${_text('修订 ID', 'Revision ID')} · ${item.revisionId}';
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => LongRecordRevisionPreview(
+          title: _text('本次提交的正式修订', 'Committed revision'),
+          topicLabel: label,
+          unavailableText: _text(
+            '已无法核实这次提交，请返回重新核对。',
+            'This submission can no longer be verified. Return to check again.',
+          ),
+          load: () => readVerifiedRevision(widget.database, item),
         ),
       ),
     );
@@ -142,6 +164,13 @@ class _AppendChecksPageState extends State<AppendChecksPage> {
                             ),
                     ),
                   ),
+                  if (item.verified)
+                    ListTile(
+                      leading: const Icon(LucideIcons.history),
+                      title: Text(_text('只读查看本次提交', 'View committed revision')),
+                      trailing: const Icon(LucideIcons.chevronRight),
+                      onTap: () => _preview(item),
+                    ),
                   ListTile(
                     title: Text(_title(item)),
                     subtitle: Text(item.topicId),

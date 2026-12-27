@@ -204,7 +204,7 @@ class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
                 trailing: const Icon(LucideIcons.chevronRight),
                 onTap: () => Navigator.of(context).push<void>(
                   MaterialPageRoute(
-                    builder: (_) => _VersionPage(
+                    builder: (_) => LongRecordRevisionPreview(
                       title: '$title · $date',
                       topicLabel: label,
                       historyBuilder: widget.source == null
@@ -226,33 +226,38 @@ class _LongRecordHistoryPageState extends State<LongRecordHistoryPage> {
   }
 }
 
-class _VersionPage extends StatefulWidget {
-  const _VersionPage({
+class LongRecordRevisionPreview extends StatefulWidget {
+  const LongRecordRevisionPreview({
+    super.key,
+    this.unavailableText,
     required this.title,
     required this.topicLabel,
-    required this.historyBuilder,
+    this.historyBuilder,
     required this.load,
   });
 
   final String title;
   final String topicLabel;
   final WidgetBuilder? historyBuilder;
-  final Future<ModStoredBlock> Function() load;
+  final String? unavailableText;
+  final Future<ModStoredBlock?> Function() load;
 
   @override
-  State<_VersionPage> createState() => _VersionPageState();
+  State<LongRecordRevisionPreview> createState() =>
+      _LongRecordRevisionPreviewState();
 }
 
-class _VersionPageState extends State<_VersionPage> {
-  late Future<ModStoredBlock> _version = widget.load();
+class _LongRecordRevisionPreviewState extends State<LongRecordRevisionPreview> {
+  Future<ModStoredBlock?>? _version;
 
   @override
   Widget build(BuildContext context) {
     final text = context.l10n;
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
-      body: FutureBuilder<ModStoredBlock>(
-        future: _version,
+      body: FutureBuilder<ModStoredBlock?>(
+        // Attach the error listener in the same frame as the load, even on retry.
+        future: _version ??= Future.sync(widget.load),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
@@ -260,10 +265,14 @@ class _VersionPageState extends State<_VersionPage> {
           final block = snapshot.data;
           if (block == null) {
             return ListTile(
-              title: Text(text.common.loadFailed),
+              title: Text(
+                snapshot.hasError
+                    ? text.common.loadFailed
+                    : widget.unavailableText ?? text.common.loadFailed,
+              ),
               trailing: TextButton(
                 onPressed: () => setState(() {
-                  _version = widget.load();
+                  _version = null;
                 }),
                 child: Text(text.common.retry),
               ),
