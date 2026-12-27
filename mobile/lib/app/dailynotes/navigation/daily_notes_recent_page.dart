@@ -34,6 +34,7 @@ class DailyNotesRecentPage extends StatefulWidget {
 
 class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
   late StreamSubscription<DiaryEvent> _diaryChanges;
+  late StreamSubscription<void> _archiveChanges;
   late List<RecentVisit> _visits;
   late Set<String> _diaryIds;
   late Future<_DiaryVisits> _diaries;
@@ -44,7 +45,14 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
     super.initState();
     _resetReads();
     widget.history.changes.addListener(_historyChanged);
+    _listenToDiaries();
+  }
+
+  void _listenToDiaries() {
     _diaryChanges = widget.diaries.diaryEvents.listen((_) => _refresh());
+    _archiveChanges = widget.diaries.diaryArchiveChanges.listen(
+      (_) => _refresh(),
+    );
   }
 
   @override
@@ -56,7 +64,8 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
     }
     if (oldWidget.diaries != widget.diaries) {
       unawaited(_diaryChanges.cancel());
-      _diaryChanges = widget.diaries.diaryEvents.listen((_) => _refresh());
+      unawaited(_archiveChanges.cancel());
+      _listenToDiaries();
     }
     if (oldWidget.diaries != widget.diaries ||
         oldWidget.history != widget.history) {
@@ -100,6 +109,7 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
   void dispose() {
     widget.history.changes.removeListener(_historyChanged);
     unawaited(_diaryChanges.cancel());
+    unawaited(_archiveChanges.cancel());
     super.dispose();
   }
 
@@ -109,7 +119,7 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
     final entries = await Future.wait(
       ids.map((id) async {
         try {
-          return await repository.getDiaryByBusinessId(id);
+          return await repository.getActiveOrdinaryDiary(id);
         } catch (_) {
           hadError = true;
           return null;
@@ -129,10 +139,16 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
   Future<void> _openStoredRecord(RecentVisit visit) async {
     if (_checkingRecord) return;
     final store = widget.store;
+    final repository = widget.diaries;
+    Diary? currentDiary;
     _checkingRecord = true;
     try {
       // Another store can remove the record without notifying this list.
-      await store.refresh();
+      if (visit.kind == RecentRecordKind.diary) {
+        currentDiary = await repository.getActiveOrdinaryDiary(visit.id);
+      } else {
+        await store.refresh();
+      }
     } catch (_) {
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -145,6 +161,7 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
     }
     if (!mounted ||
         widget.store != store ||
+        widget.diaries != repository ||
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
@@ -152,9 +169,15 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
     WidgetBuilder? editor;
     switch (visit.kind) {
       case RecentRecordKind.note:
-        final note = store.notes.where((n) => n.id == visit.id).firstOrNull;
+        final note = store.unarchivedNotes
+            .where((n) => n.id == visit.id)
+            .firstOrNull;
         if (note != null) {
-          editor = (_) => RichNoteEditorPage(store: store, note: note);
+          editor = (_) => RichNoteEditorPage(
+            store: store,
+            note: note,
+            browseLocations: true,
+          );
         }
       case RecentRecordKind.task:
         final task = store.tasks.where((t) => t.id == visit.id).firstOrNull;
@@ -162,7 +185,11 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
           editor = (_) => DailyNotesTodoEditorPage(store: store, task: task);
         }
       case RecentRecordKind.diary:
-        return;
+        if (currentDiary?.id == visit.id) {
+          await DiaryRoute(diaryId: visit.id).push<void>(context);
+          return;
+        }
+        _refresh();
     }
     if (editor == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -198,7 +225,9 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
     final visits = _visits.toList()..sort((a, b) => b.at.compareTo(a.at));
     final diaries = snapshot.data?.entries ?? const <String, Diary>{};
     final refreshing = snapshot.connectionState != ConnectionState.done;
-    final notes = {for (final note in widget.store.notes) note.id: note};
+    final notes = {
+      for (final note in widget.store.unarchivedNotes) note.id: note,
+    };
     final tasks = {for (final task in widget.store.tasks) task.id: task};
     String displayTitle(String title) =>
         title.trim().isEmpty ? t.common.untitled : title;
@@ -234,7 +263,7 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
           diary.title,
           t.dailynotesNavigation.diaries,
           LucideIcons.bookOpen,
-          () => DiaryRoute(diaryId: diary.id).push(context),
+          () => _openStoredRecord(visit),
         ),
         RecentRecordKind.note when note != null => (
           note.title,
@@ -285,7 +314,8 @@ class _DailyNotesRecentPageState extends State<DailyNotesRecentPage> {
                       if (widget.store.folderPathSnapshot(note.folderId)
                           case final folder?)
                         Text(folder.locationLabel(t.dailynotes.uncategorized)),
-                    if (visit.kind == RecentRecordKind.task && task != null) ...[
+                    if (visit.kind == RecentRecordKind.task &&
+                        task != null) ...[
                       Text(task.listName),
                       Text(
                         task.dueAt == null

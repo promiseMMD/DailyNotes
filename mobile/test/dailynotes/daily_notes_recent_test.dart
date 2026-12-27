@@ -26,7 +26,10 @@ class _Diaries implements DiaryRepository {
   Stream<DiaryEvent> get diaryEvents => const Stream.empty();
 
   @override
-  Future<Diary?> getDiaryByBusinessId(String id) async {
+  Stream<void> get diaryArchiveChanges => const Stream.empty();
+
+  @override
+  Future<Diary?> getActiveOrdinaryDiary(String id) async {
     reads.add(id);
     await gate;
     if (failures.contains(id)) throw StateError('cannot load $id');

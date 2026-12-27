@@ -5417,6 +5417,212 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'DN-004 recent diary browses active category and exact tag peers',
+    (tester) async {
+      final category = Category.create(categoryName: '西岸调查');
+      Diary entry(String id, int day, List<String> tags, {bool here = true}) {
+        final doc = af.Document(
+          root: af.pageNode(children: [af.paragraphNode(text: '日志 $id')]),
+        );
+        final content = DailyNotesDocumentEnvelope.encode(doc);
+        doc.dispose();
+        return Diary.empty(type: DiaryType.tiptap).copyWith(
+          id: id,
+          title: '观测',
+          content: content,
+          categoryId: here ? category.id : null,
+          time: DateTime(2026, 5, day, 10).toUtc(),
+          tags: tags,
+        );
+      }
+
+      final source = entry('original', 8, ['潮汐', '清晨', '__moodiary_mod_other']);
+      final sameDay = entry('same-day', 8, ['水位']);
+      final another = entry('next-day', 9, ['潮汐时间']);
+      final cross = entry('other-group', 10, ['潮汐'], here: false);
+      final hidden = entry('archived', 11, ['潮汐']);
+      final removed = entry('deleted', 12, ['潮汐']).copyWith(show: false);
+      final topic = entry('long-topic', 13, ['潮汐', '__moodiary_mod_topic_v1']);
+      await tester.runAsync(() async {
+        await getIt<CategoryRepository>().insertACategory(category);
+        await diaries.insertDiaries([
+          source,
+          sameDay,
+          another,
+          cross,
+          hidden,
+          removed,
+          topic,
+        ], index: .skip);
+        await diaries.setDiaryArchived(hidden.id, archived: true);
+      });
+      final history = RecentVisits(getIt<IKVStorage>());
+      for (final d in [topic, removed, hidden, source]) {
+        history.record(RecentRecordKind.diary, d.id);
+      }
+      final t = l10n.dailynotes;
+      final editor = find.byType(RichDiaryPage);
+      final more = find.byKey(const ValueKey('diary-document-more'));
+      final categoryRow = find.byKey(
+        const ValueKey('diary-classification-category'),
+      );
+      Finder peer(Diary d) => find.byKey(ValueKey(('diary-peer', d.id)));
+      Finder recent(Diary d) =>
+          find.byKey(ValueKey((RecentRecordKind.diary, d.id)));
+      Future<void> waitFor(Finder target) async {
+        for (var i = 0; i < 60 && target.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(target, findsOneWidget);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tap(Finder f) async {
+        await tester.tap(f.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+
+      await mount(tester, size: const Size(390, 850));
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      final menu = find.text(l10n.dailynotesNavigation.recent);
+      await tester.ensureVisible(menu);
+      await tap(menu);
+      await waitFor(recent(source));
+      for (final d in [hidden, removed, topic]) {
+        expect(recent(d), findsNothing);
+      }
+      await tap(recent(source));
+      await waitFor(more);
+      final initial = tester.state(editor);
+      await tap(more);
+      await tap(find.widgetWithText(SimpleDialogOption, t.diaryClassification));
+      await waitFor(categoryRow);
+      expect(find.text('__moodiary_mod_other'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('diary-classification-save')),
+        findsNothing,
+      );
+      await tap(categoryRow);
+      await waitFor(peer(sameDay));
+      expect(peer(another), findsOneWidget);
+      for (final d in [source, cross, hidden, removed, topic]) {
+        expect(peer(d), findsNothing);
+      }
+      final date = MaterialLocalizations.of(tester.element(peer(sameDay)))
+          .formatFullDate(sameDay.time.toLocal());
+      expect(
+        find.descendant(of: peer(sameDay), matching: find.textContaining(date)),
+        findsOneWidget,
+      );
+      await tap(peer(sameDay));
+      await waitFor(more);
+      expect(tester.widget<RichDiaryPage>(editor).diary!.id, sameDay.id);
+      expect(find.byTooltip(t.unlockEditing), findsOneWidget);
+      await back();
+      await waitFor(peer(sameDay));
+      await back();
+      await tap(find.text('潮汐'));
+      await waitFor(peer(cross));
+      for (final d in [source, sameDay, another, hidden, removed, topic]) {
+        expect(peer(d), findsNothing);
+      }
+      await tap(peer(cross));
+      await waitFor(more);
+      expect(tester.widget<RichDiaryPage>(editor).diary!.id, cross.id);
+      await back();
+      await waitFor(peer(cross));
+      await tester.runAsync(
+        () => diaries.setDiaryArchived(cross.id, archived: true),
+      );
+      await tap(peer(cross));
+      await waitFor(find.text(t.diaryReferencesEmpty));
+      expect(editor, findsNothing);
+      await back();
+      await tap(find.text('清晨'));
+      await waitFor(find.text(t.diaryReferencesEmpty));
+      await back();
+      await back();
+      expect(tester.state(editor), same(initial));
+      expect(find.byTooltip(t.unlockEditing), findsOneWidget);
+      final stored = await tester.runAsync(
+        () => diaries.getDiaryByBusinessId(source.id),
+      );
+      expect(stored!.content, source.content);
+      expect(stored.tags, source.tags);
+      expect(stored.categoryId, category.id);
+      await back();
+      await waitFor(recent(source));
+      await tester.runAsync(
+        () => diaries.setDiaryArchived(source.id, archived: true),
+      );
+      await tap(recent(source));
+      await waitFor(recent(sameDay));
+      expect(editor, findsNothing);
+      expect(recent(source), findsNothing);
+      expect(history.read().any((visit) => visit.id == source.id), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'DN-174 recent active note keeps organization routes and rejects archive',
+    (tester) async {
+      final writer = DailyNotesStore(database);
+      addTearDown(writer.dispose);
+      await writer.open();
+      final note = await writer.saveNote(title: '计划', body: '原文', tags: ['出行']);
+      final hidden = await writer.saveNote(title: note.title, body: '归档');
+      await writer.setNoteArchived(hidden.id, archived: true);
+      final history = RecentVisits(getIt<IKVStorage>());
+      history.record(RecentRecordKind.note, hidden.id);
+      history.record(RecentRecordKind.note, note.id);
+      Finder row(DailyNote n) =>
+          find.byKey(ValueKey((RecentRecordKind.note, n.id)));
+      Future<void> tap(Finder f) async {
+        await tester.tap(f.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await mount(tester, size: const Size(390, 850));
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      final menu = find.text(l10n.dailynotesNavigation.recent);
+      await tester.ensureVisible(menu);
+      await tap(menu);
+      expect(row(hidden), findsNothing);
+      await tap(row(note));
+      final editor = find.byType(RichNoteEditorPage);
+      expect(tester.widget<RichNoteEditorPage>(editor).note!.id, note.id);
+      await tap(find.byKey(const ValueKey('note-document-more')));
+      expect(find.byKey(const ValueKey('note-current-topics')), findsOneWidget);
+      expect(find.byKey(const ValueKey('note-current-folder')), findsOneWidget);
+      await tap(find.byKey(const ValueKey('note-document-tags')));
+      await tap(find.widgetWithText(ListTile, '#出行'));
+      await tap(find.widgetWithText(DailyNoteCard, note.title));
+      expect(find.byTooltip(l10n.dailynotes.unlockEditing), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => writer.setNoteArchived(note.id, archived: true),
+      );
+      await tap(row(note));
+      expect(editor, findsNothing);
+      expect(row(note), findsNothing);
+      expect(history.read().any((v) => v.id == note.id), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('DN-174 distinguish recent tasks and diaries before opening', (
     tester,
   ) async {

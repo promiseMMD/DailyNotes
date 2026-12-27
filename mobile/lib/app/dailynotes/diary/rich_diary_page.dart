@@ -711,11 +711,20 @@ class _RichDiaryPageState extends State<RichDiaryPage>
           return;
         }
         final current = _saved!;
+        // Preserve classification viewing on archived records, without
+        // exposing the ordinary browse actions if archive status is unknown.
+        final browse = !_editing &&
+            await archiveState?.catchError((_) => true) == false;
+        if (!mounted || _leaving || _allowPop || !identical(current, _saved) ||
+            ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
         final updated = await Navigator.of(context).push<Diary>(
           MaterialPageRoute(
             builder: (_) => DiaryClassificationPage(
               diary: current,
               repository: widget.repository,
+              browse: browse,
               editable: _editing && editor.editable,
             ),
           ),

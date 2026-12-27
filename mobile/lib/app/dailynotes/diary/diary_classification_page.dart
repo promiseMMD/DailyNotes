@@ -6,6 +6,8 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:mui/mui.dart';
 
+import 'diary_peers_page.dart';
+
 /// Edits a local copy until the user explicitly saves the classification.
 class DiaryClassificationPage extends ConsumerStatefulWidget {
   const DiaryClassificationPage({
@@ -13,11 +15,13 @@ class DiaryClassificationPage extends ConsumerStatefulWidget {
     required this.diary,
     required this.repository,
     required this.editable,
+    this.browse = false,
   });
 
   final Diary diary;
   final DiaryRepository repository;
   final bool editable;
+  final bool browse;
 
   @override
   ConsumerState<DiaryClassificationPage> createState() =>
@@ -42,6 +46,20 @@ class _DiaryClassificationPageState
   void dispose() {
     _input.dispose();
     super.dispose();
+  }
+
+  void _browse({String? tag}) {
+    if (widget.editable || !widget.browse) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DiaryPeersPage(
+          repository: widget.repository,
+          sourceId: widget.diary.id,
+          categoryId: _categoryId,
+          tag: tag,
+        ),
+      ),
+    );
   }
 
   Future<void> _pickCategory() async {
@@ -119,6 +137,8 @@ class _DiaryClassificationPageState
     final t = labels.dailynotes;
     final category = ref.watch(categoryByIdProvider(_categoryId));
     final canEdit = widget.editable && !_saving;
+    final browse = !widget.editable && widget.browse;
+    final browseCategory = browse && (_categoryId == null || category != null);
     final visible = _tags.indexed.where(
       (entry) => !DiaryRepository.isInternalTag(entry.$2),
     );
@@ -154,10 +174,14 @@ class _DiaryClassificationPageState
                       ? t.uncategorized
                       : category?.categoryName ?? labels.diary.unknownCategory,
                 ),
-                trailing: widget.editable
+                trailing: widget.editable || browseCategory
                     ? const Icon(LucideIcons.chevronRight)
                     : null,
-                onTap: canEdit ? _pickCategory : null,
+                onTap: canEdit
+                    ? _pickCategory
+                    : browseCategory
+                    ? _browse
+                    : null,
               ),
               const Divider(),
               const SizedBox(height: 12),
@@ -174,6 +198,9 @@ class _DiaryClassificationPageState
                 children: [
                   for (final (index, tag) in visible)
                     InputChip(
+                      onPressed: browse && tag.trim().isNotEmpty
+                          ? () => _browse(tag: tag)
+                          : null,
                       // Keep the chip's resolved style without its single-line cap.
                       label: Builder(
                         builder: (context) => DefaultTextStyle(

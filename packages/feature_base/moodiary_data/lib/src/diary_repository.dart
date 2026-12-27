@@ -682,6 +682,26 @@ class DiaryRepository {
     }
   }
 
+  /// Non-archive reading routes must recheck visibility at the point of use.
+  Future<Diary?> getActiveOrdinaryDiary(String id) async {
+    final query = _visible()
+      ..where((d) => d.id.equals(id) & _ordinaryArchiveStatus(false));
+    return _assembleOne(await query.getSingleOrNull());
+  }
+
+  /// Match the saved tag itself, without loading unrelated documents.
+  Future<List<Diary>> getActiveOrdinaryDiariesByTag(String tag) async {
+    if (tag.trim().isEmpty || isInternalTag(tag)) return const [];
+    final tags = _db.diaryTags;
+    final tagged = _db.selectOnly(tags)
+      ..addColumns([tags.diaryId])
+      ..where(tags.tag.equals(tag));
+    final query = _visible()
+      ..where((d) => d.id.isInQuery(tagged) & _ordinaryArchiveStatus(false));
+    _orderBy(query, .timeDesc);
+    return _assemble(await query.get());
+  }
+
   Future<List<Diary>> getDiaryByCategory({
     String? categoryId,
     bool uncategorized = false,
