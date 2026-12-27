@@ -70,6 +70,7 @@ class RichNoteEditorPage extends StatefulWidget {
     this.note,
     this.initialFolder,
     this.onOpenLinkedTopic,
+    this.archivedTopicsBuilder,
     this.testEditor,
     this.testEmergencyExporter,
   });
@@ -77,6 +78,7 @@ class RichNoteEditorPage extends StatefulWidget {
   final DailyNote? note;
   final DailyFolderPathSnapshot? initialFolder;
   final void Function(String noteId, String topicId)? onOpenLinkedTopic;
+  final WidgetBuilder? archivedTopicsBuilder;
   String? get folderId => initialFolder?.folderId;
   @visibleForTesting
   final EditorState? testEditor;
@@ -127,6 +129,7 @@ enum _NoteDocumentAction {
   folder,
   tags,
   linkTopics,
+  archivedTopics,
   archive,
   unarchive,
   delete,
@@ -784,6 +787,16 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                   : null,
               child: Text(context.l10n.dailynotes.noteTags),
             ),
+            if (!_editing &&
+                widget.archivedTopicsBuilder != null &&
+                _id != null &&
+                widget.store.isNoteArchived(_id!))
+              SimpleDialogOption(
+                key: const ValueKey('note-archived-topics'),
+                onPressed: () =>
+                    Navigator.pop(dialog, _NoteDocumentAction.archivedTopics),
+                child: Text(context.l10n.dailynotesNavigation.topics),
+              ),
             if (_id != null && !widget.store.isNoteArchived(_id!))
               SimpleDialogOption(
                 key: const ValueKey('note-document-link-topics'),
@@ -854,6 +867,14 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         if (_editing && editor.editable) await _editTags();
       case _NoteDocumentAction.linkTopics:
         await _linkTopics(editor);
+      case _NoteDocumentAction.archivedTopics:
+        final builder = widget.archivedTopicsBuilder;
+        if (!_editing && builder != null && _id != null &&
+            widget.store.isNoteArchived(_id!)) {
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute(builder: builder),
+          );
+        }
       case _NoteDocumentAction.archive:
         await _setArchived(editor, archived: true);
       case _NoteDocumentAction.unarchive:

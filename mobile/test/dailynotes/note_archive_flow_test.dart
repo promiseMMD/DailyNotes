@@ -66,6 +66,83 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
+  testWidgets('DN-273 archived note opens its direct topic paths and peers', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    await tester.binding.setSurfaceSize(const Size(400, 920));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+      await tester.binding.setSurfaceSize(null);
+    });
+    await store.open();
+    final root = await store.createTopic('Projects');
+    final leaf = await store.createTopic('Trips', parentId: root.id);
+    final other = await store.createTopic('Trips');
+    final source = await store.saveNote(title: 'Plan', body: 'Source');
+    final peer = await store.saveNote(title: 'Plan', body: 'Peer');
+    final active = await store.saveNote(title: 'Plan', body: 'Private');
+    for (final n in [source, peer, active]) {
+      await store.linkNote(n.id, leaf.id);
+    }
+    await store.linkNote(source.id, other.id);
+    await store.setNoteArchived(source.id, archived: true);
+    await store.setNoteArchived(peer.id, archived: true);
+    final pending = store.pendingOperationCount;
+    final shell = GlobalKey<ScaffoldState>();
+    await tester.pumpWidget(
+      _app(Scaffold(key: shell, drawer: DailyNotesDrawer(store: store))),
+    );
+    shell.currentState!.openDrawer();
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('归档管理'));
+    await tap(find.text('Source'));
+    final editor = find.byType(RichNoteEditorPage);
+    final original = tester.state(editor);
+    await _menu(tester);
+    await tap(find.byKey(const ValueKey('note-archived-topics')));
+    expect(find.text('Trips'), findsOneWidget);
+    expect(find.text('Projects'), findsNothing);
+    await tap(find.text('Projects / Trips'));
+    expect(find.text('Private'), findsNothing);
+    await tap(find.text('Peer'));
+    expect(tester.widget<RichNoteEditorPage>(editor).note!.id, peer.id);
+    expect(find.byTooltip('解锁编辑'), findsOneWidget);
+    await back();
+    expect(find.text('Peer'), findsOneWidget);
+    expect(store.pendingOperationCount, pending);
+    // A stale card must not open a note that just left the archive.
+    await store.setNoteArchived(peer.id, archived: false);
+    await tester.tap(find.text('Peer').hitTestable());
+    await tester.pumpAndSettle();
+    expect(editor, findsNothing);
+    expect(find.text('Peer'), findsNothing);
+    await tap(find.text('Source'));
+    expect(tester.state(editor), same(original));
+    expect(find.byTooltip('解锁编辑'), findsOneWidget);
+    await back();
+    expect(find.text('Source'), findsOneWidget);
+    expect(store.topicsForNote(source.id).map((t) => t.id), unorderedEquals([leaf.id, other.id]));
+    expect(store.isNoteArchived(peer.id), isFalse);
+    expect(store.isNoteArchived(source.id), isTrue);
+    expect(store.pendingOperationCount, pending);
+  });
+
   testWidgets('archive from note, browse folder and restore nearest path', (
     tester,
   ) async {

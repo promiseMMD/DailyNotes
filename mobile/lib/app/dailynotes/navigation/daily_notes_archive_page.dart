@@ -3,6 +3,7 @@ import 'package:mui/mui.dart';
 
 import '../../home/diary_long_records.dart';
 import '../data/daily_notes_store.dart';
+import '../notes/knowledge_topic_path.dart';
 import '../notes/note_card.dart';
 import '../notes/rich_note_editor_page.dart';
 import 'daily_notes_archived_diaries.dart';
@@ -107,11 +108,16 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
   }
 
   Future<void> _openNote(String id) async {
-    final note = widget.store.notes.where((item) => item.id == id).firstOrNull;
+    final note = widget.store.archivedNotes.where((item) => item.id == id).firstOrNull;
     if (note == null) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => RichNoteEditorPage(store: widget.store, note: note),
+        builder: (_) => RichNoteEditorPage(
+          store: widget.store,
+          note: note,
+          archivedTopicsBuilder: (_) =>
+              _ArchivedNoteTopics(store: widget.store, noteId: id),
+        ),
       ),
     );
     if (mounted) await _refresh();
@@ -368,4 +374,94 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
     trailing: const Icon(LucideIcons.chevronRight, size: 18),
     onTap: () => _openNote(note.id),
   );
+}
+
+/// Direct references only. Ancestors identify the path, not additional links.
+class _ArchivedNoteTopics extends StatelessWidget {
+  const _ArchivedNoteTopics({required this.store, required this.noteId});
+
+  final DailyNotesStore store;
+  final String noteId;
+
+  Map<String, String> _paths() {
+    if (!store.archivedNotes.any((note) => note.id == noteId)) return {};
+    final visible = {
+      for (final topic in store.topicsWithArchivedNotes) topic.id: topic,
+    };
+    final paths = knowledgeTopicPaths(visible);
+    return {
+      for (final topic in store.topicsForNote(noteId))
+        topic.id: ?paths[topic.id],
+    };
+  }
+
+  void _open(BuildContext context, String topicId, String path, String id) {
+    if (_paths()[topicId] != path) return;
+    final note = store.archivedNotesForTopic(topicId)
+        .where((item) => item.id == id)
+        .firstOrNull;
+    if (note == null) return;
+    if (id == noteId) {
+      Navigator.of(context).pop();
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => RichNoteEditorPage(store: store, note: note),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.l10n;
+    final zh = LocaleSettings.currentLocale == AppLocale.zh;
+    return Scaffold(
+      appBar: AppBar(title: Text(t.dailynotesNavigation.topics)),
+      body: ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          final paths = _paths();
+          if (paths.isEmpty) {
+            return Center(
+              child: Text(zh ? '当前没有可查看的归档关联路径' : 'No archived links available'),
+            );
+          }
+          final codes = topicDisplayCodes(paths);
+          final entries = paths.entries.toList();
+          return ListView.builder(
+            itemCount: entries.length,
+            itemBuilder: (context, index) {
+              final entry = entries[index];
+              final id = entry.key;
+              final notes = store.archivedNotesForTopic(id);
+              return ExpansionTile(
+                key: PageStorageKey(id),
+                title: Text(entry.value),
+                subtitle: Text([
+                  if (codes[id] case final code?) '#$code',
+                  t.dailynotesNavigation.archive,
+                  '${t.dailynotes.linkedNotes} · ${notes.length}',
+                ].join(' · ')),
+                children: [
+                  for (final note in notes)
+                    DailyNoteCard(
+                      key: ValueKey(('archive-linked', id, note.id)),
+                      note: note,
+                      trailing: note.id == noteId
+                          ? Tooltip(
+                              message: zh ? '返回当前笔记' : 'Return to this note',
+                              child: const Icon(LucideIcons.arrowLeft),
+                            )
+                          : const Icon(LucideIcons.chevronRight),
+                      onTap: () => _open(context, id, entry.value, note.id),
+                    ),
+                ],
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
 }
