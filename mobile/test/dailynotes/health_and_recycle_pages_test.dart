@@ -11,6 +11,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_health_page.dart';
 import 'package:moodiary_mobile/app/dailynotes/navigation/daily_notes_recycle_page.dart';
+import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
 import 'package:moodiary_sync/moodiary_sync.dart';
@@ -46,6 +47,91 @@ void main() {
         ),
       ),
     );
+  }
+
+  for (final stale in [false, true]) {
+    testWidgets('DN-049 restored note opens current topic by link stale=$stale',
+        (tester) async {
+      final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+      final store = DailyNotesStore(db);
+      addTearDown(db.close);
+      addTearDown(store.dispose);
+      late KnowledgeTopic target, twin, paused;
+      late DailyNote original;
+      await tester.runAsync(() async {
+        await store.open();
+        final north = await store.createTopic('北线');
+        final south = await store.createTopic('南线');
+        target = await store.createTopic('车站', parentId: north.id);
+        twin = await store.createTopic('车站', parentId: south.id);
+        paused = await store.createTopic('旧站', parentId: north.id);
+        final removed = await store.createTopic('已解除');
+        original = await store.saveNote(title: '路线卡', body: '站内图');
+        await store.linkNoteToTopics(original.id, [
+          target.id, twin.id, paused.id, removed.id,
+        ]);
+        await store.unlinkNote(original.id, removed.id);
+        await store.deleteTopic(paused.id);
+        await store.deleteNote(original.id);
+      });
+      final pending = store.pendingOperationCount;
+      await showPage(tester, DailyNotesRecyclePage(store: store));
+      final nav = l10n.dailynotesNavigation;
+      await tester.tap(find.widgetWithText(ChoiceChip, nav.archiveNotes));
+      await tester.pumpAndSettle();
+      Future<void> tapAndRead(Finder item) async {
+        await tester.runAsync(() async {
+          await tester.tap(item.hitTestable());
+          await store.open();
+        });
+        await tester.pumpAndSettle();
+      }
+
+      await tapAndRead(find.text(nav.restore));
+      await tapAndRead(find.byKey(const Key('restored-note-topics')));
+      expect(find.text('已关联 (2)'), findsOneWidget);
+      expect(find.text('北线 / 车站'), findsOneWidget);
+      expect(find.text('南线 / 车站'), findsOneWidget);
+      expect(find.textContaining('已解除'), findsNothing);
+      expect(tester.widget<ListTile>(
+        find.widgetWithText(ListTile, '北线 / 旧站'),
+      ).onTap, isNull);
+      expect(store.pendingOperationCount, pending + 1);
+
+      if (stale) {
+        await tester.runAsync(() async {
+          final writer = DailyNotesStore(db);
+          addTearDown(writer.dispose);
+          await writer.open();
+          await writer.unlinkNote(original.id, target.id);
+        });
+      }
+      await tapAndRead(find.text('北线 / 车站'));
+      if (stale) {
+        expect(find.byType(DailyNotesNotesPage), findsNothing);
+        expect(find.text(nav.recycleRevisionConflict), findsOneWidget);
+        expect(find.text('北线 / 车站'), findsNothing);
+        expect(find.text('南线 / 车站'), findsOneWidget);
+      } else {
+        expect(
+          tester.state<DailyNotesNotesPageState>(find.byType(DailyNotesNotesPage)).currentTopicId,
+          target.id,
+        );
+        expect(find.text(original.title), findsOneWidget);
+        for (var i = 0; i < 3 && find.byType(DailyNotesNotesPage).evaluate().isNotEmpty; i++) {
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('北线 / 车站'), findsOneWidget);
+      }
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(DailyNotesRecyclePage), findsOneWidget);
+      expect(store.pendingOperationCount, pending + (stale ? 2 : 1));
+      expect(store.notesForTopic(twin.id).single.id, original.id);
+      expect(store.deletedTopics.single.id, paused.id);
+      expect(store.notes.single.body, original.body);
+    });
   }
 
   testWidgets('recycle filters keep single note restore scoped to that note', (

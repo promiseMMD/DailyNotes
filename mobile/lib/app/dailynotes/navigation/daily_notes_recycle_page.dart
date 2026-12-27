@@ -10,6 +10,9 @@ import '../data/daily_notes_store.dart';
 import '../notes/notes_page.dart';
 import '../notes/rich_note_editor_page.dart';
 import 'long_record_recycle_page.dart';
+import 'restored_note_topics_page.dart';
+
+enum _RestoredNoteAction { open, topics }
 
 enum _RecycleFilter { all, diaries, notes, longRecords, topics }
 
@@ -261,7 +264,7 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
     final archived = store.isNoteArchived(id);
     final linked = store.topicsForNote(id);
     final title = note.title.trim().isEmpty ? text.untitled : note.title;
-    final open = await showDialog<bool>(
+    final action = await showDialog<_RestoredNoteAction>(
       context: context,
       builder: (dialog) => AlertDialog(
         title: Text(text.longRecycleRestored),
@@ -281,23 +284,31 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
                 ),
                 for (final topic in linked) Text(topic.title),
               ],
+              if (!archived && (linked.isNotEmpty || notice != null))
+                TextButton(
+                  key: const Key('restored-note-topics'),
+                  onPressed: () => Navigator.pop(dialog, _RestoredNoteAction.topics),
+                  child: Text(LocaleSettings.currentLocale == AppLocale.en
+                      ? 'View linked topics'
+                      : '查看关联主题'),
+                ),
             ],
           ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
+            onPressed: () => Navigator.pop(dialog),
             child: Text(text.recycleDone),
           ),
           if (!archived)
             TextButton(
-              onPressed: () => Navigator.pop(dialog, true),
+              onPressed: () => Navigator.pop(dialog, _RestoredNoteAction.open),
               child: Text(t.editor.toolbar.open),
             ),
         ],
       ),
     );
-    if (open != true || !mounted) return;
+    if (action == null || !mounted) return;
     // Opening is a separate read. Never reopen the deleted snapshot, or
     // report a failed read as a failed restore after the transaction committed.
     try {
@@ -318,7 +329,9 @@ class _DailyNotesRecyclePageState extends State<DailyNotesRecyclePage> {
     }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => RichNoteEditorPage(store: store, note: current),
+        builder: (_) => action == _RestoredNoteAction.topics
+            ? RestoredNoteTopicsPage(store: store, noteId: current.id)
+            : RichNoteEditorPage(store: store, note: current),
       ),
     );
   }

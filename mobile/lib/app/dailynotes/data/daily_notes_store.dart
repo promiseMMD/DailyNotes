@@ -595,6 +595,23 @@ class DailyNotesStore extends ChangeNotifier {
     return List.unmodifiable(topics.where((t) => ids.contains(t.id)));
   }
 
+  /// Retained local references, including suspended ones. A missing or
+  /// archived source is not a note with zero references.
+  Map<String, (String, int)>? restoredNoteLinks(String noteId) {
+    final note = _state.records[noteId];
+    if (note == null ||
+        note.kind != 'note' ||
+        note.value['deletedAt'] != null ||
+        isNoteArchived(noteId)) {
+      return null;
+    }
+    return {
+      for (final link in _state.links.values)
+        if (link.noteId == noteId && link.deletedAt == null)
+          link.topicId: (link.id, link.revision),
+    };
+  }
+
   /// Archive state is an organizational property, not a replacement note,
   /// deleted record, user-content revision, or trigger for WebDAV.
   bool isNoteArchived(String noteId) => _state.archivedNoteIds.contains(noteId);
