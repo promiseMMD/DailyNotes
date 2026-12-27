@@ -115,6 +115,8 @@ class _DailyNotesArchivePageState extends State<DailyNotesArchivePage>
         builder: (_) => RichNoteEditorPage(
           store: widget.store,
           note: note,
+          archivedFolderBuilder: (_) =>
+              _ArchivedNoteFolder(store: widget.store, noteId: id),
           archivedTopicsBuilder: (_) =>
               _ArchivedNoteTopics(store: widget.store, noteId: id),
         ),
@@ -461,6 +463,134 @@ class _ArchivedNoteTopics extends StatelessWidget {
             },
           );
         },
+      ),
+    );
+  }
+}
+
+/// A separate stack keeps both archive tabs at their original locations.
+class _ArchivedNoteFolder extends StatefulWidget {
+  const _ArchivedNoteFolder({required this.store, required this.noteId});
+
+  final DailyNotesStore store;
+  final String noteId;
+
+  @override
+  State<_ArchivedNoteFolder> createState() => _ArchivedNoteFolderState();
+}
+
+class _ArchivedNoteFolderState extends State<_ArchivedNoteFolder> {
+  final _children = <String>[];
+  DailyNotesStore get _store => widget.store;
+
+  DailyNote? _archived(String id) =>
+      _store.archivedNotes.where((note) => note.id == id).firstOrNull;
+
+  @override
+  void initState() {
+    super.initState();
+    _store.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    _store.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    final source = _archived(widget.noteId);
+    final visible = {
+      for (final folder in _store.foldersWithArchivedNotes) folder.id: folder,
+    };
+    var parent = source?.folderId;
+    var depth = 0;
+    if (parent != null) {
+      for (final id in _children) {
+        if (visible[id]?.parentId != parent) break;
+        depth++;
+        parent = id;
+      }
+    }
+    setState(() => _children.length = depth);
+  }
+
+  DailyFolderPathSnapshot? get _location {
+    final source = _archived(widget.noteId);
+    if (source == null) return null;
+    return _store.folderPathSnapshot(_children.lastOrNull ?? source.folderId);
+  }
+
+  void _open(DailyFolderPathSnapshot shown, String id) {
+    final note = _archived(id);
+    if (note == null || note.folderId != shown.folderId ||
+        !shown.matches(_location)) {
+      return;
+    }
+    if (id == widget.noteId) {
+      Navigator.of(context).pop();
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => RichNoteEditorPage(store: _store, note: note),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.l10n.dailynotes;
+    final path = _location;
+    final current = path?.folderId;
+    final folders = current == null
+        ? const <DailyFolder>[]
+        : _store.foldersWithArchivedNotes
+              .where((folder) => folder.parentId == current)
+              .toList();
+    return PopScope(
+      canPop: _children.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _children.isNotEmpty) setState(_children.removeLast);
+      },
+      child: Scaffold(
+        appBar: AppBar(title: Text(t.currentFolder)),
+        body: path == null
+            ? Center(child: Text(t.promotedFolderUnavailable))
+            : ListView(
+                key: PageStorageKey(('archive-location', current)),
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Text(path.locationLabel(t.uncategorized)),
+                  for (final folder in folders)
+                    ListTile(
+                      leading: const Icon(LucideIcons.folder),
+                      title: Text(folder.name),
+                      trailing: const Icon(LucideIcons.chevronRight),
+                      onTap: () {
+                        if (!path.matches(_location)) return;
+                        if (_store.foldersWithArchivedNotes.any(
+                          (f) => f.id == folder.id && f.parentId == current &&
+                              f.name == folder.name,
+                        )) {
+                          setState(() => _children.add(folder.id));
+                        }
+                      },
+                    ),
+                  for (final note in _store.archivedNotes)
+                    if (note.folderId == current)
+                      DailyNoteCard(
+                        key: ValueKey(('archive-location-note', note.id)),
+                        note: note,
+                        trailing: Icon(
+                          note.id == widget.noteId
+                              ? LucideIcons.arrowLeft
+                              : LucideIcons.chevronRight,
+                        ),
+                        onTap: () => _open(path, note.id),
+                      ),
+                ],
+              ),
       ),
     );
   }

@@ -66,6 +66,105 @@ void main() {
   });
   tearDownAll(() => getIt.reset());
 
+  testWidgets('DN-274 archive topic opens original folder and returns', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    await tester.binding.setSurfaceSize(const Size(400, 920));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+      await tester.binding.setSurfaceSize(null);
+    });
+    await store.open();
+    final root = await store.createFolder('Projects');
+    final other = await store.createFolder('Personal');
+    final folder = await store.createFolder('Trips', parentId: root.id);
+    final namesake = await store.createFolder('Trips', parentId: other.id);
+    final child = await store.createFolder('Maps', parentId: folder.id);
+    await store.createFolder('Empty', parentId: folder.id);
+    final topic = await store.createTopic('Routes');
+    Future<DailyNote> archive(String body, String? folderId) async {
+      final n = await store.saveNote(title: 'Plan', body: body, folderId: folderId);
+      await store.setNoteArchived(n.id, archived: true);
+      return n;
+    }
+
+    final source = await archive('Source', folder.id);
+    final peer = await archive('Peer', folder.id);
+    final nested = await archive('Nested', child.id);
+    await archive('Wrong branch', namesake.id);
+    await archive('Loose', null);
+    await store.saveNote(title: 'Plan', body: 'Active', folderId: folder.id);
+    await store.linkNote(source.id, topic.id);
+    final pending = store.pendingOperationCount;
+    final shell = GlobalKey<ScaffoldState>();
+    await tester.pumpWidget(
+      _app(Scaffold(key: shell, drawer: DailyNotesDrawer(store: store))),
+    );
+    shell.currentState!.openDrawer();
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> location() async {
+      await _menu(tester);
+      await tap(find.byKey(const ValueKey('note-archived-folder')));
+    }
+
+    await tap(find.text('归档管理'));
+    await tap(find.text('Loose'));
+    await location();
+    expect(find.text(l10n.dailynotes.uncategorized), findsOneWidget);
+    expect(find.text('Projects'), findsNothing);
+    await tap(find.text('Loose'));
+    await back();
+    await tap(find.widgetWithText(Tab, '知识库'));
+    await tap(find.text('Routes'));
+    await tap(find.text('Source'));
+    final editor = find.byType(RichNoteEditorPage);
+    final original = tester.state(editor);
+    await location();
+    expect(find.text('Projects / Trips'), findsOneWidget);
+    for (final hidden in ['Active', 'Wrong branch', 'Nested', 'Empty', 'Loose']) {
+      expect(find.text(hidden), findsNothing);
+    }
+    await tap(find.text('Peer'));
+    expect(tester.widget<RichNoteEditorPage>(editor).note!.id, peer.id);
+    await back();
+    await tap(find.text('Maps'));
+    expect(find.text('Projects / Trips / Maps'), findsOneWidget);
+    expect(find.text('Source'), findsNothing);
+    await tap(find.text('Nested'));
+    expect(tester.widget<RichNoteEditorPage>(editor).note!.id, nested.id);
+    await back();
+    await store.setNoteArchived(nested.id, archived: false);
+    await tester.tap(find.text('Nested').hitTestable());
+    await tester.pumpAndSettle();
+    expect(editor, findsNothing);
+    expect(find.text('Maps'), findsNothing);
+    expect(find.text('Projects / Trips'), findsOneWidget);
+    await tap(find.text('Source'));
+    expect(tester.state(editor), same(original));
+    expect(find.byTooltip('解锁编辑'), findsOneWidget);
+    await back();
+    expect(find.text('Source'), findsOneWidget);
+    expect(find.text('Peer'), findsNothing);
+    expect(store.archivedNotes.singleWhere((n) => n.id == source.id).folderId, folder.id);
+    expect(store.pendingOperationCount, pending);
+  });
+
   testWidgets('DN-273 archived note opens its direct topic paths and peers', (
     tester,
   ) async {

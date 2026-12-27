@@ -71,6 +71,7 @@ class RichNoteEditorPage extends StatefulWidget {
     this.initialFolder,
     this.onOpenLinkedTopic,
     this.archivedTopicsBuilder,
+    this.archivedFolderBuilder,
     this.testEditor,
     this.testEmergencyExporter,
   });
@@ -79,6 +80,7 @@ class RichNoteEditorPage extends StatefulWidget {
   final DailyFolderPathSnapshot? initialFolder;
   final void Function(String noteId, String topicId)? onOpenLinkedTopic;
   final WidgetBuilder? archivedTopicsBuilder;
+  final WidgetBuilder? archivedFolderBuilder;
   String? get folderId => initialFolder?.folderId;
   @visibleForTesting
   final EditorState? testEditor;
@@ -130,6 +132,7 @@ enum _NoteDocumentAction {
   tags,
   linkTopics,
   archivedTopics,
+  archivedFolder,
   archive,
   unarchive,
   delete,
@@ -773,13 +776,24 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                     Navigator.pop(dialog, _NoteDocumentAction.history),
                 child: Text(context.l10n.dailynotes.noteLocalHistory),
               ),
-            SimpleDialogOption(
-              key: const ValueKey('note-document-folder'),
-              onPressed: _editing
-                  ? () => Navigator.pop(dialog, _NoteDocumentAction.folder)
-                  : null,
-              child: Text(context.l10n.dailynotes.chooseFolder),
-            ),
+            if (!_editing &&
+                widget.archivedFolderBuilder != null &&
+                _id != null &&
+                widget.store.isNoteArchived(_id!))
+              SimpleDialogOption(
+                key: const ValueKey('note-archived-folder'),
+                onPressed: () =>
+                    Navigator.pop(dialog, _NoteDocumentAction.archivedFolder),
+                child: Text(context.l10n.dailynotes.currentFolder),
+              )
+            else
+              SimpleDialogOption(
+                key: const ValueKey('note-document-folder'),
+                onPressed: _editing
+                    ? () => Navigator.pop(dialog, _NoteDocumentAction.folder)
+                    : null,
+                child: Text(context.l10n.dailynotes.chooseFolder),
+              ),
             SimpleDialogOption(
               key: const ValueKey('note-document-tags'),
               onPressed: _editing
@@ -867,8 +881,11 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         if (_editing && editor.editable) await _editTags();
       case _NoteDocumentAction.linkTopics:
         await _linkTopics(editor);
+      case _NoteDocumentAction.archivedFolder:
       case _NoteDocumentAction.archivedTopics:
-        final builder = widget.archivedTopicsBuilder;
+        final builder = action == _NoteDocumentAction.archivedFolder
+            ? widget.archivedFolderBuilder
+            : widget.archivedTopicsBuilder;
         if (!_editing && builder != null && _id != null &&
             widget.store.isNoteArchived(_id!)) {
           await Navigator.of(context).push<void>(
