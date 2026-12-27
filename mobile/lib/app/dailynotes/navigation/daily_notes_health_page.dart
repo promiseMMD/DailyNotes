@@ -9,6 +9,7 @@ import 'package:mui/mui.dart';
 
 import '../../settings/storage/recovery_inventory_panel.dart';
 import '../data/daily_notes_store.dart';
+import 'append_checks_page.dart';
 import 'local_attachment_inspection.dart';
 import 'local_database_inspection.dart';
 
@@ -518,7 +519,9 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
               subtitle: Text(_riskStatus),
               trailing: const Icon(LucideIcons.chevronRight),
               onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(builder: (_) => const _RecoveryRisksPage()),
+                MaterialPageRoute(
+                  builder: (_) => _RecoveryRisksPage(widget.store.database),
+                ),
               ),
             ),
           ),
@@ -540,7 +543,9 @@ String get _riskTitle => _riskText('恢复风险中心', 'Recovery risks');
 String get _riskStatus => _riskText('待处理风险数量未知', 'Pending risk count unknown');
 
 class _RecoveryRisksPage extends StatefulWidget {
-  const _RecoveryRisksPage();
+  const _RecoveryRisksPage(this.database);
+
+  final MoodiaryDatabase database;
 
   @override
   State<_RecoveryRisksPage> createState() => _RecoveryRisksPageState();
@@ -565,6 +570,17 @@ class _RecoveryRisksPageState extends State<_RecoveryRisksPage> {
             ),
           ),
           if (defaultTargetPlatform == TargetPlatform.android) ...[
+            SliverToBoxAdapter(
+              child: ListTile(
+                title: Text(appendChecksTitle),
+                trailing: const Icon(LucideIcons.chevronRight),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => AppendChecksPage(database: widget.database),
+                  ),
+                ),
+              ),
+            ),
             SliverToBoxAdapter(
               child: ListTile(
                 title: Text(_riskText('隔离副本检查', 'Isolated copy inspection')),

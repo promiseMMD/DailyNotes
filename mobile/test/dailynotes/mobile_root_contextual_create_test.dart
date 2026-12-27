@@ -4480,6 +4480,120 @@ void main() {
     });
   }
 
+  testWidgets(
+    'DN-248 retained append checks verify only matching local commits',
+    (tester) async {
+      final store = DailyNotesStore(database);
+      addTearDown(store.dispose);
+      Diary topic() =>
+          Diary.empty(type: DiaryType.tiptap)
+              .copyWith(title: '散步', tags: [longRecordTopicTag]);
+      final a = topic(), b = topic(), hidden = topic();
+      final day = DateTime(2026, 11, 7, 12);
+      final doc = af.Document(
+        root: af.pageNode(children: [af.paragraphNode(text: '私有合成正文')]),
+      );
+      final body = DailyNotesDocumentEnvelope.encode(doc);
+      doc.dispose();
+      ModMonthMutation op(Diary owner, String suffix) => ModMonthMutation(
+        operationId: 'operation-$suffix',
+        revisionId: 'revision-$suffix',
+        blockId: 'append-block-$suffix',
+        topicId: owner.id,
+        monthKey: modMonthKey(day),
+        dayKey: modDayKey(day),
+        kind: 'entry',
+        parentRevisionId: null,
+        occurredAtMs: day.millisecondsSinceEpoch,
+        tiptapJson: body,
+      );
+      String key(ModMonthMutation m) =>
+          'long-record:${m.topicId}:2026-11:append-${m.operationId}:edit';
+      final first = op(a, 'first'),
+          second = op(b, 'second'),
+          archived = op(hidden, 'archived');
+      Future<void> seed(ModMonthMutation m) => store.saveDraft(key(m), {
+        'schemaVersion': 1,
+        'blockId': m.blockId,
+        'parentRevisionId': null,
+        'body': body,
+        'baselineBody': body,
+        'baselineEventMs': m.occurredAtMs,
+        'baselineDay': m.dayKey,
+        'occurredAtMs': m.occurredAtMs,
+        'dayKey': m.dayKey,
+        'attempt': {...m.toJson(), 'tiptapJson': body},
+      });
+      await tester.runAsync(() async {
+        await store.open();
+        await diaries.insertDiaries([a, b, hidden], index: .skip);
+        await seed(first);
+        await seed(second);
+        await seed(archived);
+        await store.setLongRecordArchived(hidden.id, archived: true);
+        await ModNativeMonthRepository(
+          store: ModMonthStore(database),
+          diaries: diaries,
+        ).commit(first);
+      });
+      await mount(tester);
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(l10n.dailynotesNavigation.health));
+      final risks = find.text('恢复风险中心');
+      await tester.scrollUntilVisible(
+        risks,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tap(risks);
+      Future<int> writes() async =>
+          (await database
+                  .customSelect('SELECT total_changes() AS n')
+                  .getSingle())
+              .read<int>('n');
+      final before = await writes();
+      await tap(find.text('长期记录追加核对'));
+      expect(find.text('散步'), findsNWidgets(2));
+      expect(find.text(hidden.id), findsNothing);
+      expect(find.text('2026-11-07 · 已核实本机提交'), findsOneWidget);
+      expect(find.text('2026-11-07 · 提交结果未知'), findsOneWidget);
+      await tap(find.text(first.operationId));
+      expect(find.text('已核实本机提交'), findsOneWidget);
+      expect(find.text(a.id), findsOneWidget);
+      expect(find.text(first.blockId), findsOneWidget);
+      expect(find.text(first.revisionId), findsOneWidget);
+      expect(find.textContaining('私有合成正文'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap(find.text(second.operationId));
+      expect(find.text('提交结果未知'), findsOneWidget);
+      expect(find.text(b.id), findsOneWidget);
+      expect(find.textContaining('请勿重复追加'), findsOneWidget);
+      expect(await writes(), before);
+      await tester.runAsync(() => store.removeDraft(key(second)));
+      await tap(find.byTooltip('重新核对'));
+      expect(find.textContaining('原请求已变化或不可用'), findsOneWidget);
+      expect(find.text(second.operationId), findsNothing);
+      await tester.runAsync(() => store.removeDraft(key(first)));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('未找到可核对的新追加请求'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('待处理风险数量未知'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('DN-248 recovery risks separate reports from isolated copies', (
     tester,
   ) async {

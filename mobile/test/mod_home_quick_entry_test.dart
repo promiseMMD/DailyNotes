@@ -11,6 +11,7 @@ import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
+import 'package:moodiary_mobile/app/dailynotes/recovery/append_request_check.dart';
 import 'package:moodiary_mobile/app/home/diary_long_records.dart';
 import 'package:moodiary_mobile/app/home/mod_continuous.dart';
 import 'package:moodiary_mobile/app/home/mod_lan_page.dart';
@@ -251,6 +252,9 @@ void main() {
     ) async {
       final t = l10n.month;
       const text = '回执待确认的追加';
+      await tester.runAsync(() async {
+        await DiaryRepository(db).insertDiaries([repository.topic], index: .skip);
+      });
       await mountHome(tester);
       await tap(tester, find.byTooltip(t.append));
       final input = editor(tester);
@@ -271,6 +275,11 @@ void main() {
       final pending = composer.draftStore!.draft(composer.draftKey!)!;
       expect((pending['attempt'] as Map)['blockId'], saved.blockId);
       final before = await changes();
+      final checked = (await readAppendChecks(db)).items.single;
+      expect(checked.verified, isTrue);
+      expect(checked.blockId, saved.blockId);
+      expect(checked.revisionId, saved.revisionId);
+      expect(checked.operationId, (pending['attempt'] as Map)['operationId']);
       await tap(tester, read);
       expect(find.text(text), findsOneWidget);
       expect(find.text(t.savedLocal), findsNothing);
