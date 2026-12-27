@@ -5,6 +5,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
 import '../dailynotes/editor/document_envelope.dart';
+import 'mod_month_day_preview.dart';
 import 'mod_month_native.dart';
 import 'mod_month_updates.dart';
 import 'mod_period_document.dart';
@@ -402,57 +403,14 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
         final summary = snapshot.blocks
             .where((block) => block.kind == 'summary' && !block.deleted)
             .singleOrNull;
-        final rows =
-            <
-                ({
-                  String day,
-                  int time,
-                  int created,
-                  String id,
-                  bool legacy,
-                  Widget Function() body,
-                })
-              >[
-                for (final block in snapshot.blocks)
-                  if (!block.deleted &&
-                      block.kind == 'entry' &&
-                      block.dayKey != null)
-                    (
-                      day: block.dayKey!,
-                      time: block.occurredAtMs,
-                      created: block.createdAtMs,
-                      id: block.blockId,
-                      legacy: false,
-                      body: () => modReadingBody(
-                        block.tiptapJson,
-                        key: ValueKey((block.blockId, block.revisionId)),
-                      ),
-                    ),
-                for (final diary in snapshot.legacyAppends)
-                  (
-                    day: ModNativeMonthRepository.legacyAppendDay(diary),
-                    time: diary.time.millisecondsSinceEpoch,
-                    created: diary.time.millisecondsSinceEpoch,
-                    id: diary.id,
-                    legacy: true,
-                    body: () => SelectableText(diary.contentText),
-                  ),
-              ]
-              ..sort((a, b) {
-                final byDay = a.day.compareTo(b.day);
-                if (byDay != 0) return byDay;
-                final byTime = a.time.compareTo(b.time);
-                if (byTime != 0) return byTime;
-                final byCreation = a.created.compareTo(b.created);
-                return byCreation != 0 ? byCreation : a.id.compareTo(b.id);
-              });
+        final rows = modTimelineRows(snapshot.blocks, snapshot.legacyAppends);
         final offset = summary == null ? 0 : 1;
         final target = widget.target;
         int? restoredIndex;
         if (target != null) {
           final index = rows.indexWhere(
             (row) =>
-                row.day == target.day &&
+                row.dayKey == target.day &&
                 target.entries.contains((id: row.id, legacy: row.legacy)),
           );
           if (index < 0) {
@@ -468,8 +426,8 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
         final headings = <int, String>{
           if (summary != null) 0: t.summary,
           for (var i = 0; i < rows.length; i++)
-            if (i == 0 || rows[i - 1].day != rows[i].day)
-              i + offset: rows[i].day,
+            if (i == 0 || rows[i - 1].dayKey != rows[i].dayKey)
+              i + offset: rows[i].dayKey!,
         };
         Widget entry(int index) {
           final row = index < offset ? null : rows[index - offset];
@@ -498,7 +456,7 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
                     children: [
                       if (!headings.containsKey(index))
                         Text(
-                          row.day,
+                          row.dayKey!,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       Text(
@@ -514,7 +472,7 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
                     ).format(context),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
-                row.body(),
+                modTimelineBody(row),
               ],
             ],
           );
@@ -674,6 +632,15 @@ class _MonthTimelineState extends State<_MonthTimeline> {
       ),
     );
   }
+}
+
+Widget modTimelineBody(ModTimelineRow row) {
+  final block = row.block;
+  if (block == null) return SelectableText(row.text);
+  return modReadingBody(
+    block.tiptapJson,
+    key: ValueKey((block.blockId, block.revisionId)),
+  );
 }
 
 Widget modReadingBody(String raw, {Key? key}) {

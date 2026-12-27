@@ -500,6 +500,113 @@ void main() {
   );
 
   testWidgets(
+    'DN-011/013/015 topic and day share mixed entries and legacy-only months',
+    (tester) async {
+      final now = DateTime.now();
+      final day = DateTime(now.year, now.month, 3, 9);
+      final older = DateTime(now.year, now.month - 1, 6, 10);
+      final topic = repository.topic;
+      Diary legacy(String id, String text, DateTime at, String parent) =>
+          Diary.empty(type: DiaryType.tiptap).copyWith(
+            id: id,
+            contentText: text,
+            time: at,
+            tags: ['${ModDiary.entryPrefix}$parent'],
+          );
+      const morning = 'early\nline two\nline three\nline four';
+      repository.records.addAll([
+        legacy('shared-id', morning, day, topic.id),
+        legacy('late', 'Evening', day.add(const Duration(hours: 10)), topic.id),
+        legacy('old', 'Last month', older, topic.id),
+        legacy('other', 'Other topic', day, 'other-topic'),
+        legacy('hidden', 'Hidden', day, topic.id).copyWith(show: false),
+      ]);
+      const code = 'one\ntwo\nthree\nfour\nfive';
+      final document = af.Document(
+        root: af.pageNode(
+          children: [
+            documentCodeNode(
+              language: 'python',
+              delta: af.Delta()..insert(code),
+            ),
+          ],
+        ),
+      );
+      final raw = DailyNotesDocumentEnvelope.encode(document);
+      document.dispose();
+      await ModMonthStore(db).appendRevision(
+        operationId: 'operation-midday',
+        blockId: 'shared-id',
+        revisionId: 'revision-midday',
+        parentRevisionId: null,
+        topicId: topic.id,
+        monthKey: modMonthKey(day),
+        kind: 'entry',
+        dayKey: modDayKey(day),
+        occurredAtMs: day.add(const Duration(hours: 3)).millisecondsSinceEpoch,
+        tiptapJson: raw,
+        deleted: false,
+      );
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<int> changes() async =>
+          (await db.customSelect('SELECT total_changes() AS n').getSingle())
+              .read<int>('n');
+
+      await mountHome(tester);
+      tester.view.physicalSize = const Size(390, 1600);
+      await tester.pumpAndSettle();
+      await tap(find.text(topic.title));
+      final before = await changes();
+      final t = l10n.month;
+      expect(find.textContaining('3 · early'), findsOneWidget);
+      await tap(find.text(modDayKey(day)));
+      expect(find.text(t.dayCount(count: 3)), findsOneWidget);
+      final first = find.byKey(const ValueKey(('legacy', 'shared-id')));
+      final native = find.byKey(const ValueKey('shared-id'));
+      final last = find.byKey(const ValueKey(('legacy', 'late')));
+      double top(Finder row) => tester.getTopLeft(row).dy;
+      expect(top(first), lessThan(top(native)));
+      expect(top(native), lessThan(top(last)));
+      expect(
+        find.descendant(of: first, matching: find.byType(SelectableText)),
+        findsOneWidget,
+      );
+      expect(find.text(morning), findsOneWidget);
+      expect(find.text(code, findRichText: true), findsWidgets);
+      expect(find.text(l10n.diary.edit), findsOneWidget);
+      expect(find.text('Hidden'), findsNothing);
+      expect(find.text('Other topic'), findsNothing);
+      final time = TimeOfDay.fromDateTime(day).format(tester.element(first));
+      expect(find.textContaining(time), findsOneWidget);
+      await tap(find.byTooltip(t.hideEntryTimes));
+      expect(find.textContaining(time), findsNothing);
+      await tester.enterText(find.byType(TextField), 'EVENING');
+      await tester.pumpAndSettle();
+      expect(first, findsNothing);
+      expect(native, findsNothing);
+      expect(last, findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap(find.byType(DropdownButton<String>));
+      await tap(find.text(modMonthKey(older)).last);
+      await tap(find.text(modDayKey(older)));
+      expect(find.text(t.dayCount(count: 1)), findsOneWidget);
+      expect(find.text('Last month'), findsOneWidget);
+      expect(find.text(l10n.diary.edit), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text(modDayKey(older)), findsOneWidget);
+      expect(await changes(), before);
+    },
+  );
+
+  testWidgets(
     'DN-011/013/014/015 home opens a continuous month with a dated index',
     (tester) async {
       final now = DateTime.now();

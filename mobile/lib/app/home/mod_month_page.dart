@@ -580,40 +580,38 @@ class _ModMonthPageState extends State<ModMonthPage>
     final blocks = snapshot?.blocks ?? const <ModStoredBlock>[];
     final summaries = blocks.where((b) => b.kind == 'summary').toList();
     final summary = summaries.isEmpty ? null : summaries.single;
-    final hasMonthSummary = _day == null && !_recycle && summary?.deleted == false;
+    final hasMonthSummary =
+        _day == null && !_recycle && summary?.deleted == false;
+    if (snapshot != null) {
+      validateModPreviewBlocks(widget.topicId, _month, blocks);
+    }
+    final query = _query.toLowerCase();
     final entries =
-        blocks
-            .where(
-              (b) =>
-                  b.deleted == _recycle &&
-                  (_recycle || b.kind == 'entry') &&
-                  (_day == null || b.dayKey == _day) &&
-                  (b.blockId == _locatedBlockId ||
-                      modBlockText(b.tiptapJson)
-                          .toLowerCase()
-                          .contains(_query.toLowerCase())),
+        modTimelineRows(
+              blocks,
+              snapshot?.legacyAppends ?? const <Diary>[],
+              recycle: _recycle,
             )
-            .toList()
-          ..sort((a, b) {
-            final day = (a.dayKey ?? '').compareTo(b.dayKey ?? '');
-            if (day != 0) return day;
-            return modCompareBlocks(a, b);
-          });
+            .where(
+              (row) =>
+                  (_day == null || row.dayKey == _day) &&
+                  (query.isEmpty ||
+                      row.block != null && row.id == _locatedBlockId ||
+                      row.text.toLowerCase().contains(query)),
+            )
+            .toList();
     final locatedIndex = entries.indexWhere(
-      (block) => block.blockId == _locatedBlockId,
+      (row) => row.block != null && row.id == _locatedBlockId,
     );
     final visibleLimit = locatedIndex >= _limit ? locatedIndex + 1 : _limit;
     final shown = entries.take(visibleLimit).toList();
-    final previews = snapshot == null
-        ? const <ModDayPreview>[]
-        : buildModDayPreviews(
-            topicId: widget.topicId,
-            monthKey: _month,
-            blocks: blocks,
-          );
-    final previewByDay = <String, ModDayPreview>{
-      for (final item in previews) item.dayKey: item,
-    };
+    // Count the whole day, even if the page break falls within it.
+    final previewByDay = <String, List<ModTimelineRow>>{};
+    if (!_recycle && _day == null && query.isEmpty) {
+      for (final row in entries) {
+        (previewByDay[row.dayKey!] ??= []).add(row);
+      }
+    }
     final writable = _verified && !_loading && !_trashingDay;
     final day = _day;
     final dayEntries = day == null
@@ -634,8 +632,11 @@ class _ModMonthPageState extends State<ModMonthPage>
                     ModNativeMonthRepository.legacyAppendDay(diary) == day,
               )
               .toList();
-    final months = {...?snapshot?.months, _month}.toList()
-      ..sort((a, b) => b.compareTo(a));
+    final months = {
+      ...?snapshot?.months,
+      if (!_recycle) ...?snapshot?.readingMonths,
+      _month,
+    }.toList()..sort((a, b) => b.compareTo(a));
     final archiveStore = widget.archiveStore;
     Widget topicStatus(bool archived) {
       final code = widget.topicCode;
@@ -853,7 +854,11 @@ class _ModMonthPageState extends State<ModMonthPage>
                 spacing: 12,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(l10n.month.dayCount(count: dayEntries.length)),
+                  Text(
+                    l10n.month.dayCount(
+                      count: dayEntries.length + dayLegacy.length,
+                    ),
+                  ),
                   if (!_recycle &&
                       (dayEntries.isNotEmpty || dayLegacy.isNotEmpty))
                     TextButton.icon(
@@ -991,12 +996,9 @@ class _ModMonthPageState extends State<ModMonthPage>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(shown[i].dayKey ?? l10n.month.summary),
-                            if (!_recycle &&
-                                _query.isEmpty &&
-                                previewByDay.containsKey(shown[i].dayKey))
+                            if (previewByDay[shown[i].dayKey] case final rows?)
                               Text(
-                                '${previewByDay[shown[i].dayKey]?.count ?? 0}'
-                                ' · ${previewByDay[shown[i].dayKey]?.previewText ?? ''}',
+                                _dayPreview(rows),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: context
@@ -1018,50 +1020,7 @@ class _ModMonthPageState extends State<ModMonthPage>
                         ),
                       ),
                     ),
-                  Card(
-                    key: shown[i].blockId == _locatedBlockId
-                        ? _locatedBlockKey
-                        : ValueKey(shown[i].blockId),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ListTile(
-                          title: Text(
-                            modBlockText(shown[i].tiptapJson),
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: shown[i].kind == 'summary'
-                              ? Text(l10n.month.summary)
-                              : _showEntryTimes
-                              ? Text(
-                                  TimeOfDay.fromDateTime(
-                                    DateTime.fromMillisecondsSinceEpoch(
-                                      shown[i].occurredAtMs,
-                                    ),
-                                  ).format(context),
-                                )
-                              : null,
-                          onTap: writable
-                              ? () => _compose(
-                                  block: shown[i],
-                                  action: shown[i].deleted ? 'restore' : 'edit',
-                                )
-                              : null,
-                        ),
-                        if (shown[i].blockId == _locatedBlockId &&
-                            _query.isNotEmpty &&
-                            !modBlockText(shown[i].tiptapJson)
-                                .toLowerCase()
-                                .contains(_query.toLowerCase()))
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Text(l10n.month.locatedOutsideFilter),
-                          ),
-                        _actions(shown[i], writable),
-                      ],
-                    ),
-                  ),
+                  _entryCard(shown[i], writable),
                 ],
                 if (entries.length > visibleLimit)
                   TextButton(
@@ -1071,6 +1030,65 @@ class _ModMonthPageState extends State<ModMonthPage>
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  String _dayPreview(List<ModTimelineRow> rows) {
+    final recent = rows.skip(rows.length > 3 ? rows.length - 3 : 0);
+    final text = recent.map((row) => row.text).where((s) => s.isNotEmpty);
+    return '${rows.length} · ${text.join(' · ')}';
+  }
+
+  Widget _entryCard(ModTimelineRow row, bool writable) {
+    final block = row.block;
+    final located = block != null && row.id == _locatedBlockId;
+    final full = _day != null && !_recycle;
+    final time = _showEntryTimes
+        ? TimeOfDay.fromDateTime(DateTime.fromMillisecondsSinceEpoch(row.time))
+              .format(context)
+        : null;
+    return Card(
+      key: located
+          ? _locatedBlockKey
+          : block == null
+          ? ValueKey(('legacy', row.id))
+          : ValueKey(row.id),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ListTile(
+            title: full
+                ? modTimelineBody(row)
+                : Text(row.text, maxLines: 3, overflow: TextOverflow.ellipsis),
+            subtitle: block == null
+                ? Text(
+                    [
+                      l10n.dailynotesNavigation.footprintRead,
+                      ?time,
+                    ].join(' · '),
+                  )
+                : block.kind == 'summary'
+                ? Text(l10n.month.summary)
+                : time == null
+                ? null
+                : Text(time),
+            onTap: block != null && writable
+                ? () => _compose(
+                    block: block,
+                    action: block.deleted ? 'restore' : 'edit',
+                  )
+                : null,
+          ),
+          if (located &&
+              _query.isNotEmpty &&
+              !row.text.toLowerCase().contains(_query.toLowerCase()))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(l10n.month.locatedOutsideFilter),
+            ),
+          if (block != null) _actions(block, writable),
         ],
       ),
     );
