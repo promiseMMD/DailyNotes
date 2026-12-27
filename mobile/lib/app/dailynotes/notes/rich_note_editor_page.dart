@@ -299,12 +299,13 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     _refreshSaveStatus();
   }
 
-  String _text() =>
+  String _text({Set<Node> excluding = const {}}) =>
       NodeIterator(
             document: _editor!.document,
             startNode: _editor!.document.root,
           )
           .toList()
+          .where((node) => !excluding.contains(node))
           .map(DocumentEquation.noteText)
           .whereType<String>()
           .join('\n');
@@ -1673,6 +1674,9 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                         onPointerUp: _finishCursorTap,
                         child: DailyNotesDocumentCanvas(
                         tableMode: DocumentTableMode.note,
+                        canRemoveTableText: (paragraphs) =>
+                            _title.text.trim().isNotEmpty ||
+                            _text(excluding: paragraphs).trim().isNotEmpty,
                         enableEquations: true,
                         backController: _editorBack,
                         outlineNavigation: _outlineNavigation,

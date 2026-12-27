@@ -4,8 +4,8 @@ import 'document_limits.dart';
 import 'document_text_safety.dart';
 import 'document_toggle_model.dart';
 
-/// Notes allow inserting blank rows and columns. Destructive and advanced
-/// actions stay in the disposable preview.
+/// Notes support basic axis operations. Whole-table deletion, clipboard
+/// export and header changes stay in the disposable preview.
 enum DocumentTableMode {
   disabled,
   note,
@@ -221,7 +221,7 @@ class DocumentSimpleTableEditor {
       _edit(editor, table, index, row: false, insert: false, canEdit: canEdit);
 
   /// Duplicate the selected axis immediately after its source. Only the
-  /// currently supported plain cell structure can be copied in the preview.
+  /// currently supported single-paragraph cells can be duplicated.
   Future<DocumentSimpleTableEditResult> duplicateRow(
     af.EditorState editor,
     af.Node table,
@@ -317,7 +317,7 @@ class DocumentSimpleTableEditor {
   }
 
   /// Clear text without removing cells or their paragraph and table metadata.
-  /// The preview supports one ordinary paragraph per cell; complex content
+  /// Only one ordinary paragraph per cell is supported; complex content
   /// must remain untouched until it can be restored completely by undo.
   Future<DocumentSimpleTableEditResult> clearRow(
     af.EditorState editor,
@@ -418,6 +418,9 @@ class DocumentSimpleTableEditor {
     required bool confirmed,
     required bool Function() canEdit,
   }) async {
+    if (mode != DocumentTableMode.preview) {
+      return DocumentSimpleTableEditResult.unsupportedContent;
+    }
     if (!confirmed) return DocumentSimpleTableEditResult.confirmationRequired;
     try {
       if (editor.isDisposed ||
@@ -571,18 +574,28 @@ class DocumentSimpleTableEditor {
     int index, {
     required bool row,
     required int columns,
+    required int? duplicateIndex,
   }) {
     final document = editor.document.toJson();
     final blocks = (document['document'] as Map)['children'] as List;
     final grid = blocks[table.path.single] as Map;
     final rows = grid['children'] as List;
     if (row) {
-      grid['children'] = List.of(rows)..insert(index, _row(columns).toJson());
+      // Count the real text and inline attributes of a duplicate. A blank
+      // row of the same shape can fit when the actual copy cannot.
+      final added = duplicateIndex == null
+          ? _row(columns).toJson()
+          : rows[duplicateIndex];
+      grid['children'] = List.of(rows)..insert(index, added);
     } else {
       final blank = _cell().toJson();
       for (final entry in rows) {
-        entry['children'] = List.of(entry['children'] as List)
-          ..insert(index, blank);
+        final cells = entry['children'] as List;
+        entry['children'] = List.of(cells)
+          ..insert(
+            index,
+            duplicateIndex == null ? blank : cells[duplicateIndex],
+          );
       }
     }
     DocumentLimits.checkStructuredNote(document);
@@ -652,17 +665,21 @@ class DocumentSimpleTableEditor {
         return DocumentSimpleTableEditResult.unsupportedSelection;
       }
       if (mode == DocumentTableMode.note) {
-        if (!insert || duplicateIndex != null || table.path.length != 1) {
+        if (table.path.length != 1 ||
+            (!insert && !_canEditPlainAxis(table, index, row: row))) {
           return DocumentSimpleTableEditResult.unsupportedContent;
         }
         try {
-          _checkNoteExpansion(
-            editor,
-            table,
-            index,
-            row: row,
-            columns: shape.columns,
-          );
+          if (insert) {
+            _checkNoteExpansion(
+              editor,
+              table,
+              index,
+              row: row,
+              columns: shape.columns,
+              duplicateIndex: duplicateIndex,
+            );
+          }
         } on FormatException {
           return DocumentSimpleTableEditResult.tooLarge;
         }

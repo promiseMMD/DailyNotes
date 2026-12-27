@@ -92,10 +92,10 @@ void _validateLegacyTable(Object? rawData, Object? rawChildren) {
   }
 }
 
-/// Accept only the top-level 2 x 2 note grid and its rectangular expansions.
+/// The initial 2 × 2 note grid can shrink to a nonempty rectangle (DN-258).
 /// Never rebuild a table from preview text or from legacy coordinates.
 /// Check raw fields before the SDK has a chance to drop them.
-void _validateNoteTable(Map<String, dynamic> table) {
+void validateNoteTable(Map<String, dynamic> table) {
   Never invalid() => throw const FormatException('unsupported_note_table');
 
   List children(Object? node, String type, int count) {
@@ -116,13 +116,13 @@ void _validateNoteTable(Map<String, dynamic> table) {
       data[DocumentSimpleTableKeys.headerRow] != false ||
       data[DocumentSimpleTableKeys.headerColumn] != false ||
       rows is! List ||
-      rows.length < 2 ||
+      rows.isEmpty ||
       rows.first is! Map ||
       rows.first['children'] is! List) {
     invalid();
   }
   final columns = (rows.first['children'] as List).length;
-  if (columns < 2) invalid();
+  if (columns < 1) invalid();
   for (final row in rows) {
     for (final cell in children(row, DocumentSimpleTableKeys.row, columns)) {
       final paragraph = children(cell, DocumentSimpleTableKeys.cell, 1).single;
@@ -221,7 +221,7 @@ Map<String, dynamic> _validateRichDocument(String raw, String? noteText) {
       return;
     }
     if (structuredNote && topLevel && type == DocumentSimpleTableKeys.type) {
-      _validateNoteTable(value);
+      validateNoteTable(value);
       return;
     }
     if (type is! String ||

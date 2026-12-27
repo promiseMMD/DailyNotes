@@ -10,6 +10,7 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/data/note_local_versions.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/rich_document_guard.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_canvas.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
@@ -140,13 +141,7 @@ void main() {
 
       Future<void> insert(Finder button, String where) async {
         await tap(button);
-        for (final blocked in [
-          'delete',
-          'delete-table',
-          'duplicate',
-          'clear',
-          'header',
-        ]) {
+        for (final blocked in ['delete-table', 'copy-text', 'header']) {
           expect(
             find.byKey(ValueKey('simple-table-axis-$blocked')),
             findsNothing,
@@ -242,6 +237,159 @@ void main() {
     },
   );
 
+  testWidgets('DN-257 note axis edits preserve rich history down to 1x1', (
+    tester,
+  ) async {
+    await phone(tester);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var store = DailyNotesStore(db);
+    await store.open();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    final grid = createDocumentSimpleTable();
+    grid.children.first.children.first.children.single.updateAttributes({
+      af.blockComponentDelta:
+          (af.Delta()..insert('苹果🍎', attributes: {'bold': true})).toJson(),
+    });
+    final doc = af.Document(root: af.pageNode(children: [grid]));
+    final original = await store.saveRichNote(
+      title: '',
+      plainText: '苹果🍎\n\n\n',
+      documentJson: jsonEncode(doc.toJson()),
+      documentVersion: 1,
+    );
+    doc.dispose();
+    af.EditorState editor() => tester
+        .widget<DailyNotesDocumentCanvas>(find.byType(DailyNotesDocumentCanvas))
+        .editor;
+    af.Node table() => editor().document.root.children.first;
+    af.Node cell(int r, int c) => table().children[r].children[c];
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> open(String axis, int r, int c) async {
+      await tap(find.byKey(cell(r, c).key));
+      await tap(find.byKey(ValueKey('note-table-$axis-actions')));
+      expect(
+        find.byKey(const ValueKey('simple-table-axis-delete-table')),
+        findsNothing,
+      );
+    }
+
+    Finder action(String name) =>
+        find.byKey(ValueKey('simple-table-axis-$name'));
+    Future<void> saved() async {
+      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pumpAndSettle();
+      expect(store.notes.single.id, original.id);
+      expect(
+        jsonDecode(store.notes.single.documentJson!),
+        editor().document.toJson(),
+      );
+    }
+
+    var before = jsonDecode(original.documentJson!);
+    Future<void> checkUndo() async {
+      final edited = editor().document.toJson();
+      await saved();
+      final revision = store.notes.single.storageRevision!;
+      await tap(find.byKey(const ValueKey('document-top-undo')));
+      await saved();
+      expect(editor().document.toJson(), before);
+      expect(store.notes.single.storageRevision!, greaterThan(revision));
+      await tap(find.byKey(const ValueKey('document-top-redo')));
+      await saved();
+      expect(editor().document.toJson(), edited);
+      before = edited;
+    }
+
+    Future<void> showNote() async {
+      await tester.pumpWidget(
+        app(RichNoteEditorPage(store: store, note: store.notes.single)),
+      );
+      await tester.pumpAndSettle();
+      expect(editor().editable, isFalse);
+      expect(
+        find.byKey(const ValueKey('note-table-row-actions')),
+        findsNothing,
+      );
+    }
+
+    await showNote();
+    await tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+    final rich = cell(0, 0).toJson();
+    await open('row', 0, 0);
+    // Removing the only text in an untitled note would fail the normal save.
+    for (final name in ['delete', 'clear']) {
+      expect(tester.widget<ListTile>(action(name)).enabled, isFalse);
+    }
+    await tap(action('duplicate'));
+    expect(cell(1, 0).toJson(), rich);
+    await checkUndo();
+    await open('column', 0, 0);
+    await tap(action('duplicate'));
+    expect(cell(1, 1).toJson(), rich);
+    await checkUndo();
+    for (final axis in ['row', 'column']) {
+      await open(axis, 0, 0);
+      await tap(action('clear'));
+      // The first pass removes row zero before column zero is cleared.
+      expect(inspectDocumentSimpleTable(table()), (
+        rows: axis == 'row' ? 3 : 2,
+        columns: 3,
+      ));
+      expect(cell(0, 0).children.single.delta!.toPlainText(), isEmpty);
+      expect(cell(axis == 'row' ? 1 : 0, 1).toJson(), rich);
+      await checkUndo();
+      await open(axis, 0, 0);
+      await tap(action('delete'));
+      await checkUndo();
+    }
+    expect(inspectDocumentSimpleTable(table()), (rows: 2, columns: 2));
+    expect(cell(0, 0).toJson(), rich);
+    await open('column', 0, 1);
+    await tap(action('delete'));
+    await saved();
+    expect(inspectDocumentSimpleTable(table()), (rows: 2, columns: 1));
+    await open('row', 1, 0);
+    await tap(action('delete'));
+    await saved();
+    await tester.pumpWidget(const SizedBox());
+    store.dispose();
+    store = DailyNotesStore(db);
+    await store.open();
+    await showNote();
+    expect(inspectDocumentSimpleTable(table()), (rows: 1, columns: 1));
+    expect(cell(0, 0).toJson(), rich);
+    final note = store.notes.single;
+    final versions = await store.savedVersions(note);
+    final first = (await store.readSavedVersions(note, [versions.last])).single;
+    expect(first.documentJson, original.documentJson);
+    await tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+    for (final axis in ['row', 'column']) {
+      await open(axis, 0, 0);
+      expect(tester.widget<ListTile>(action('delete')).enabled, isFalse);
+      expect(
+        find.text(l10n.dailynotes.editorTablePreviewMinimum),
+        findsOneWidget,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    await open('row', 0, 0);
+    await tap(action('after'));
+    await saved();
+    expect(inspectDocumentSimpleTable(table()), (rows: 2, columns: 1));
+    expect(tester.takeException(), isNull);
+  });
+
   test(
     'DN-259 note expansion respects remaining UTF-8 storage before undo',
     () async {
@@ -268,7 +416,12 @@ void main() {
       final selection = af.Selection.collapsed(af.Position(path: [1, 0, 0, 0]));
       editor.selection = selection;
       const commands = DocumentSimpleTableEditor(mode: DocumentTableMode.note);
-      for (final add in [commands.insertRow, commands.insertColumn]) {
+      for (final add in [
+        commands.insertRow,
+        commands.insertColumn,
+        commands.duplicateRow,
+        commands.duplicateColumn,
+      ]) {
         expect(
           await add(editor, table, 1, canEdit: () => true),
           DocumentSimpleTableEditResult.tooLarge,

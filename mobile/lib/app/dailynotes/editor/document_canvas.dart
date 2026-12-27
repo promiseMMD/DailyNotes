@@ -54,6 +54,7 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
     this.metadataSaveController,
     this.outlineNavigation,
     this.tableMode = DocumentTableMode.disabled,
+    this.canRemoveTableText,
     this.enableEquations = false,
     this.enableClipboardPreview = false,
     this.enableSelectionPaste = false,
@@ -82,8 +83,8 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
   final DocumentMetadataSaveController? metadataSaveController;
   final DocumentOutlineNavigation? outlineNavigation;
 
-  /// Formal notes edit cell text only. Structural actions are preview-only.
   final DocumentTableMode tableMode;
+  final bool Function(Set<af.Node>)? canRemoveTableText;
   final bool enableEquations;
 
   /// Enables experimental clipboard controls only on a disposable canvas.
@@ -468,6 +469,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
                 widget.editor,
                 _showTableActionFailed,
                 mode: widget.tableMode,
+                canRemoveText: widget.canRemoveTableText,
                 focusNode: widget.focusNode,
               ),
           },

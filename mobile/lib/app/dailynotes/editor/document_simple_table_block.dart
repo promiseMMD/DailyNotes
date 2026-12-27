@@ -4,6 +4,7 @@ import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
+import '../data/rich_document_guard.dart';
 import 'document_simple_table.dart';
 import 'document_simple_table_palette.dart';
 import 'document_visible_text.dart';
@@ -15,6 +16,7 @@ Map<String, af.BlockComponentBuilder> simpleTableBuilders(
   ValueChanged<DocumentSimpleTableEditResult> onFailure, {
   required FocusNode focusNode,
   required DocumentTableMode mode,
+  required bool Function(Set<af.Node>)? canRemoveText,
 }) {
   final paragraph =
       af.standardBlockComponentBuilderMap[af.ParagraphBlockKeys.type]!
@@ -52,6 +54,7 @@ Map<String, af.BlockComponentBuilder> simpleTableBuilders(
       onFailure,
       focusNode,
       mode,
+      canRemoveText,
     ),
     DocumentSimpleTableKeys.row: _RowBuilder(editor),
     DocumentSimpleTableKeys.cell: _CellBuilder(editor),
@@ -80,11 +83,18 @@ bool _isHeaderCell(af.Node node) {
 }
 
 class _TableBuilder extends af.BlockComponentBuilder {
-  _TableBuilder(this.editor, this.onFailure, this.focusNode, this.mode);
+  _TableBuilder(
+    this.editor,
+    this.onFailure,
+    this.focusNode,
+    this.mode,
+    this.canRemoveText,
+  );
   final af.EditorState editor;
   final ValueChanged<DocumentSimpleTableEditResult> onFailure;
   final FocusNode focusNode;
   final DocumentTableMode mode;
+  final bool Function(Set<af.Node>)? canRemoveText;
 
   @override
   af.BlockComponentWidget build(af.BlockComponentContext context) =>
@@ -96,6 +106,7 @@ class _TableBuilder extends af.BlockComponentBuilder {
         onFailure: onFailure,
         focusNode: focusNode,
         mode: mode,
+        canRemoveText: canRemoveText,
       );
 
   @override
@@ -112,11 +123,13 @@ class _TableWidget extends af.BlockComponentStatefulWidget {
     required this.onFailure,
     required this.focusNode,
     required this.mode,
+    required this.canRemoveText,
   });
   final af.EditorState editor;
   final ValueChanged<DocumentSimpleTableEditResult> onFailure;
   final FocusNode focusNode;
   final DocumentTableMode mode;
+  final bool Function(Set<af.Node>)? canRemoveText;
 
   @override
   State<_TableWidget> createState() => _TableWidgetState();
@@ -269,6 +282,31 @@ class _TableWidgetState extends State<_TableWidget>
     final inputRevision = keyboard.inputRevision;
     final index = row ? selected.row : selected.column;
     final length = row ? shape.rows : shape.columns;
+    if (mode == DocumentTableMode.note) {
+      try {
+        validateNoteTable(table.toJson());
+      } on FormatException {
+        widget.onFailure(DocumentSimpleTableEditResult.unsupportedContent);
+        return;
+      }
+    }
+    // An untitled note cannot persist an empty text projection. Consult the
+    // owning editor again at execution time, even if the grid did not change.
+    bool canRemove() {
+      if (mode == DocumentTableMode.preview) return true;
+      final cells = row
+          ? table.children[index].children
+          : table.children.map((r) => r.children[index]);
+      return widget.canRemoveText?.call({
+            for (final cell in cells) cell.children.single,
+          }) ??
+          false;
+    }
+
+    final removable = canRemove();
+    final emptyHint = LocaleSettings.currentLocale == AppLocale.zh
+        ? '请先填写笔记标题或在此范围外保留正文。'
+        : 'Add a note title or keep text outside this selection.';
     final headerEnabled =
         table.attributes[row
             ? DocumentSimpleTableKeys.headerRow
@@ -370,17 +408,17 @@ class _TableWidgetState extends State<_TableWidget>
                       ),
                       onTap: () => Navigator.pop(sheet, _AxisAction.append),
                     ),
-                  if (mode == DocumentTableMode.preview) ...[
-                    ListTile(
-                      key: const ValueKey('simple-table-axis-duplicate'),
-                      leading: const Icon(LucideIcons.copy),
-                      title: Text(
-                        row
-                            ? text.editorTableDuplicateRow
-                            : text.editorTableDuplicateColumn,
-                      ),
-                      onTap: () => Navigator.pop(sheet, _AxisAction.duplicate),
+                  ListTile(
+                    key: const ValueKey('simple-table-axis-duplicate'),
+                    leading: const Icon(LucideIcons.copy),
+                    title: Text(
+                      row
+                          ? text.editorTableDuplicateRow
+                          : text.editorTableDuplicateColumn,
                     ),
+                    onTap: () => Navigator.pop(sheet, _AxisAction.duplicate),
+                  ),
+                  if (mode == DocumentTableMode.preview)
                     ListTile(
                       key: const ValueKey('simple-table-axis-copy-text'),
                       leading: const Icon(LucideIcons.clipboard),
@@ -391,32 +429,39 @@ class _TableWidgetState extends State<_TableWidget>
                       ),
                       onTap: () => Navigator.pop(sheet, _AxisAction.copyText),
                     ),
-                    ListTile(
-                      key: const ValueKey('simple-table-axis-clear'),
-                      leading: const Icon(LucideIcons.eraser),
-                      title: Text(
-                        row
-                            ? text.editorTableClearRow
-                            : text.editorTableClearColumn,
-                      ),
-                      onTap: () => Navigator.pop(sheet, _AxisAction.clear),
+                  ListTile(
+                    key: const ValueKey('simple-table-axis-clear'),
+                    leading: const Icon(LucideIcons.eraser),
+                    title: Text(
+                      row
+                          ? text.editorTableClearRow
+                          : text.editorTableClearColumn,
                     ),
-                    ListTile(
-                      key: const ValueKey('simple-table-axis-delete'),
-                      leading: const Icon(LucideIcons.trash2),
-                      title: Text(
-                        row
-                            ? text.editorTableDeleteRow
-                            : text.editorTableDeleteColumn,
-                      ),
-                      subtitle: length > 1
-                          ? null
-                          : Text(text.editorTablePreviewMinimum),
-                      enabled: length > 1,
-                      onTap: length > 1
-                          ? () => Navigator.pop(sheet, _AxisAction.delete)
-                          : null,
+                    enabled: removable,
+                    subtitle: removable ? null : Text(emptyHint),
+                    onTap: removable
+                        ? () => Navigator.pop(sheet, _AxisAction.clear)
+                        : null,
+                  ),
+                  ListTile(
+                    key: const ValueKey('simple-table-axis-delete'),
+                    leading: const Icon(LucideIcons.trash2),
+                    title: Text(
+                      row
+                          ? text.editorTableDeleteRow
+                          : text.editorTableDeleteColumn,
                     ),
+                    subtitle: length == 1
+                        ? Text(text.editorTablePreviewMinimum)
+                        : removable
+                        ? null
+                        : Text(emptyHint),
+                    enabled: length > 1 && removable,
+                    onTap: length > 1 && removable
+                        ? () => Navigator.pop(sheet, _AxisAction.delete)
+                        : null,
+                  ),
+                  if (mode == DocumentTableMode.preview) ...[
                     ListTile(
                       key: const ValueKey('simple-table-axis-delete-table'),
                       leading: Icon(
@@ -452,9 +497,14 @@ class _TableWidgetState extends State<_TableWidget>
         return;
       }
       if (mode != DocumentTableMode.preview &&
-          action != _AxisAction.before &&
-          action != _AxisAction.after &&
-          action != _AxisAction.append) {
+          (action == _AxisAction.deleteTable ||
+              action == _AxisAction.toggleHeader ||
+              action == _AxisAction.copyText)) {
+        return;
+      }
+      if ((action == _AxisAction.clear || action == _AxisAction.delete) &&
+          !canRemove()) {
+        widget.onFailure(DocumentSimpleTableEditResult.staleContext);
         return;
       }
       if (action == _AxisAction.deleteTable) {
