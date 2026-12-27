@@ -11901,6 +11901,116 @@ void main() {
     (tester) => checkAssistantPaths(tester, organize: true),
   );
 
+  testWidgets('DN-042 locked tags open exact cross-folder originals and return', (
+    tester,
+  ) async {
+    var tick = 0;
+    final seed = DailyNotesStore(
+      database,
+      clock: () => DateTime.utc(2026, 6, 1, 12, tick++),
+    );
+    await seed.open();
+    final east = await seed.createFolder('东岸');
+    final west = await seed.createFolder('西岸');
+    final here = await seed.createFolder('观测', parentId: east.id);
+    final there = await seed.createFolder('观测', parentId: west.id);
+    Future<DailyNote> note(String body, String? folder, List<String> tags) =>
+        seed.saveNote(title: '记录', body: body, folderId: folder, tags: tags);
+    final peer = await note('原始数据', there.id, ['潮汐']);
+    for (var i = 0; i < 12; i++) {
+      await note('测量 $i', null, ['潮汐']);
+    }
+    final other = await note('其他日期', null, ['日落']);
+    final partial = await note('#日落', there.id, ['日落时间']);
+    final archived = await note('归档', there.id, ['潮汐', '日落']);
+    await seed.setNoteArchived(archived.id, archived: true);
+    final source = await note('原稿', here.id, ['日落', '海鸟', '潮汐']);
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    await mount(tester, size: const Size(400, 850));
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.notesTitle, 2);
+    final editor = find.byType(RichNoteEditorPage);
+    Finder card(DailyNote n) => find.byWidgetPredicate(
+      (w) => w is DailyNoteCard && w.note.id == n.id,
+    );
+    Future<void> tap(Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openTags() async {
+      await tap(find.byKey(const ValueKey('note-document-more')));
+      await tap(find.byKey(const ValueKey('note-document-tags')));
+    }
+
+    await tap(card(source));
+    final initial = tester.state(editor);
+    final store = tester.widget<RichNoteEditorPage>(editor).store;
+    await openTags();
+    await tap(find.text('#日落'));
+    expect(card(partial), findsNothing);
+    expect(card(archived), findsNothing);
+    expect(card(other), findsOneWidget);
+    expect(tester.widget<DailyNoteCard>(card(other)).folderPath, t.uncategorized);
+    expect(tester.widget<DailyNoteCard>(card(source)).folderPath, '东岸 / 观测');
+    await back();
+    await tap(find.text('#潮汐'));
+    final scroll = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byType(Scrollable),
+    ).first;
+    await tester.scrollUntilVisible(card(peer), 330, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(tester.widget<DailyNoteCard>(card(peer)).folderPath, '西岸 / 观测');
+    final y = tester.getTopLeft(card(peer)).dy;
+    await tap(card(peer));
+    expect(tester.widget<RichNoteEditorPage>(editor).note!.id, peer.id);
+    expect(find.byTooltip(t.unlockEditing), findsOneWidget);
+    await back();
+    expect(tester.getTopLeft(card(peer)).dy, closeTo(y, 1));
+    await back();
+    await tap(find.text('#海鸟'));
+    await tap(card(source));
+    expect(tester.state(editor), same(initial));
+    expect(find.byTooltip(t.unlockEditing), findsOneWidget);
+    expect(store.pendingOperationCount, pending);
+
+    await openTags();
+    await tap(find.text('#日落'));
+    Future<void> clearTags(DailyNote n) async {
+      await tester.runAsync(() => store.saveNote(
+        id: n.id,
+        title: n.title,
+        body: n.body,
+        folderId: n.folderId,
+        tags: const [],
+      ));
+    }
+
+    // Both ends must still have the selected tag even before repaint.
+    await clearTags(other);
+    await tap(card(other));
+    expect(editor, findsNothing);
+    expect(card(other), findsNothing);
+    await clearTags(source);
+    await tap(card(source));
+    expect(editor, findsNothing);
+    expect(find.text(t.noMatches), findsOneWidget);
+    await back();
+    expect(find.text(t.diaryClassificationNoTags), findsOneWidget);
+    await back();
+    expect(tester.state(editor), same(initial));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('DN-040 locked originals browse only live folder and topic peers', (
     tester,
   ) async {
@@ -12044,6 +12154,11 @@ void main() {
     expect(find.text(sibling.title), findsNothing);
     expect(find.text(hidden.title), findsNothing);
     await tap(find.widgetWithText(ListTile, original.title));
+    await tap(find.byKey(const ValueKey('note-document-more')));
+    await tap(find.byKey(const ValueKey('note-document-tags')));
+    expect(find.text(t.diaryClassificationNoTags), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tap(find.byKey(const ValueKey('note-document-more')));
     await tap(find.byKey(const ValueKey('note-current-folder')));
     expect(find.text(t.uncategorized), findsOneWidget);

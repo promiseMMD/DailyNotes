@@ -136,6 +136,7 @@ enum _NoteDocumentAction {
   linkTopics,
   archivedTopics,
   browseFolder,
+  browseTags,
   browseTopics,
   archivedFolder,
   archive,
@@ -816,7 +817,9 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                 ),
               SimpleDialogOption(
                 key: const ValueKey('note-document-tags'),
-                onPressed: _editing
+                onPressed: browse
+                    ? () => Navigator.pop(dialog, _NoteDocumentAction.browseTags)
+                    : _editing
                     ? () => Navigator.pop(dialog, _NoteDocumentAction.tags)
                     : null,
                 child: Text(context.l10n.dailynotes.noteTags),
@@ -910,6 +913,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
       case _NoteDocumentAction.linkTopics:
         await _linkTopics(editor);
       case _NoteDocumentAction.browseFolder:
+      case _NoteDocumentAction.browseTags:
       case _NoteDocumentAction.browseTopics:
         if (!_canBrowseLocations) return;
         final sourceId = _id!;
@@ -918,7 +922,11 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
             builder: (_) => NoteLocationPage(
               store: widget.store,
               noteId: sourceId,
-              topics: action == _NoteDocumentAction.browseTopics,
+              location: switch (action) {
+                _NoteDocumentAction.browseTags => NoteLocation.tags,
+                _NoteDocumentAction.browseTopics => NoteLocation.topics,
+                _ => NoteLocation.folder,
+              },
               buildNote: (note) =>
                   RichNoteEditorPage(store: widget.store, note: note),
             ),
