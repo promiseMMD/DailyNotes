@@ -331,6 +331,7 @@ class DailyTask {
 /// A local completion fact, identified by (task id, source revision).
 /// The snapshot carries the completion time; legacy tasks have no recurrence discriminator.
 typedef DailyTaskCompletion = ({
+  String taskId,
   int sourceRevision,
   String? operationId,
   DailyTask snapshot,
@@ -2136,6 +2137,7 @@ class DailyNotesStore extends ChangeNotifier {
       final snapshot = DailyTask.fromJson(raw);
       final ordinaryAt = row.readNullable<String>('ordinary_at');
       return (
+        taskId: row.read<String>('task_id'),
         sourceRevision: row.read<int>('source_revision'),
         operationId: row.readNullable<String>('operation_id'),
         snapshot: snapshot,

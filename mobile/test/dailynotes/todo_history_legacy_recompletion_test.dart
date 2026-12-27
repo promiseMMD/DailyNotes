@@ -188,6 +188,113 @@ void main() {
     expect(store.pendingOperationCount, pending);
   });
 
+  testWidgets('DN-311 repeated tasks open only their verified completion', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(400, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final now = DateTime(2027, 2, 7, 12);
+    final store = DailyNotesStore(db, clock: () => now);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    const fixed = TaskRecurrence.fixedCalendar;
+    const interval = TaskRecurrence.afterCompletion;
+    final due = DateTime(2027, 2, 5);
+    Future<String> finish(String name, TaskRecurrence type) async {
+      final task = await store.saveTask(
+        title: 'Original $name',
+        listName: 'List $name',
+        body: 'Body $name',
+        dueAt: due,
+        recurrence: type,
+      );
+      await store.setTaskCompleted(task.id, true);
+      await store.saveTask(
+        id: task.id,
+        title: 'Edited $name',
+        listName: 'Moved',
+        body: 'New notes',
+        recurrence: type == fixed ? interval : fixed,
+        preserveExistingCompletion: true,
+      );
+      return task.id;
+    }
+
+    final original = await finish('A', fixed);
+    await finish('B', interval);
+    final mismatch = await finish('C', fixed);
+    // Same time and type, but the payload belongs to a different task.
+    await db.customStatement(
+      'UPDATE dn_task_completions SET snapshot = '
+      '(SELECT snapshot FROM dn_task_completions WHERE task_id = ?) '
+      'WHERE task_id = ?',
+      [original, mismatch],
+    );
+    Future<int> changes() async => (await db.customSelect(
+      'SELECT total_changes() AS n',
+    ).getSingle()).read<int>('n');
+    final before = await changes();
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesTodosPage(store: store),
+        ),
+      ),
+    );
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    await tap(find.byTooltip(t.todoHistory));
+    final invalid = find.widgetWithText(ListTile, 'Edited C');
+    expect(tester.widget<ListTile>(invalid).onTap, isNull);
+    expect(find.text('无法核实完成快照，仅显示列表'), findsOneWidget);
+    final field = find.byType(TextField);
+    final dates = MaterialLocalizations.of(tester.element(field));
+    await tester.enterText(field, 'Edited');
+    await tester.pumpAndSettle();
+    for (final (name, label) in [
+      ('A', t.todoHistoryFixedCalendar),
+      ('B', t.todoHistoryInterval),
+    ]) {
+      final chip = find.widgetWithText(ChoiceChip, label);
+      await tap(chip);
+      expect(find.text('Edited C'), findsNothing);
+      await tap(find.text('Edited $name'));
+      final dialog = find.byType(AlertDialog);
+      for (final value in [
+        label,
+        'Original $name',
+        'List $name',
+        'Body $name',
+        '${t.dueDate} · ${dates.formatFullDate(due)}',
+      ]) {
+        expect(find.descendant(of: dialog, matching: find.text(value)), findsOneWidget);
+      }
+      expect(find.textContaining(dates.formatFullDate(now)), findsOneWidget);
+      expect(find.text('Moved'), findsNothing);
+      await tap(find.text(l10n.common.close));
+      expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
+      expect(tester.widget<TextField>(field).controller!.text, 'Edited');
+    }
+    expect(await changes(), before);
+  });
+
   testWidgets('DN-315 interval filter uses completed types with month and search', (tester) async {
     await tester.binding.setSurfaceSize(const Size(400, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));

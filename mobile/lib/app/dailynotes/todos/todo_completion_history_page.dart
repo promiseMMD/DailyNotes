@@ -126,12 +126,7 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
       final type = types[task];
       // Only the matching completion may supply historical details. The live
       // row can have a different title, list or schedule after completion.
-      final fact = latest[task.id];
-      final original = type == _HistoryType.ordinary &&
-              fact != null &&
-              fact.sourceRevision <= (task.storageRevision ?? -1)
-          ? fact.snapshot
-          : null;
+      final original = type == null ? null : latest[task.id]?.snapshot;
       yield () => ListTile(
         onTap: original == null
             ? null
@@ -147,21 +142,20 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
               ),
         leading: const Icon(LucideIcons.check),
         title: Text(task.title),
-        subtitle: type == null && task.body.trim().isEmpty
-            ? null
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (type != null)
-                    Text(
-                      type.label(context),
-                      style:
-                          context.theme.typography.labelMedium.onSurfaceVariant,
-                    ),
-                  if (task.body.trim().isNotEmpty) Text(task.body),
-                ],
-              ),
+        subtitle: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              type?.label(context) ??
+                  (LocaleSettings.currentLocale == AppLocale.zh
+                      ? '无法核实完成快照，仅显示列表'
+                      : 'Completion snapshot unavailable. List only.'),
+              style: context.theme.typography.labelMedium.onSurfaceVariant,
+            ),
+            if (task.body.trim().isNotEmpty) Text(task.body),
+          ],
+        ),
       );
     }
   }
@@ -200,13 +194,17 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
           // A later edit can change recurrence. Match the current completion
           // to its frozen type without adding undone or deleted rows.
           final latest = <String, DailyTaskCompletion>{
-            for (final fact in snapshot.requireData) fact.snapshot.id: fact,
+            for (final fact in snapshot.requireData) fact.taskId: fact,
           };
           _HistoryType? completedType(DailyTask task) {
             if (task.isWeekly) return _HistoryType.weekly;
             final fact = latest[task.id];
             final completedAt = task.completedAt;
             if (fact == null ||
+                fact.snapshot.id != task.id ||
+                fact.sourceRevision <= 0 ||
+                fact.sourceRevision > (task.storageRevision ?? -1) ||
+                fact.snapshot.deletedAt != null ||
                 !fact.snapshot.completed ||
                 completedAt == null ||
                 fact.snapshot.completedAt?.isAtSameMomentAs(completedAt) !=

@@ -56,7 +56,7 @@ String _listLabel(BuildContext context, DailyTask task) =>
     ? context.l10n.dailynotes.uncategorized
     : task.listName;
 
-/// Only for a verified ordinary completion or a fixed weekly occurrence.
+/// Read the type and content from the verified completion, never the live task.
 class CompletionSnapshotDialog extends StatelessWidget {
   const CompletionSnapshotDialog({super.key, required this.snapshot});
 
@@ -76,7 +76,12 @@ class CompletionSnapshotDialog extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 10,
         children: [
-          Text(task.isWeekly ? t.todoHistoryWeekly : t.todoHistoryOrdinary),
+          Text(switch (task.recurrence) {
+            TaskRecurrence.fixedCalendar when task.isWeekly => t.todoHistoryWeekly,
+            TaskRecurrence.fixedCalendar => t.todoHistoryFixedCalendar,
+            TaskRecurrence.afterCompletion => t.todoHistoryInterval,
+            null => t.todoHistoryOrdinary,
+          }),
           Text(_listLabel(context, task)),
           if (task.dueAt case final due?)
             Text('${t.dueDate} · ${dates.formatFullDate(due)}'),
