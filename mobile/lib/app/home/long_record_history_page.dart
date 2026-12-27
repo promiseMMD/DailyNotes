@@ -8,6 +8,7 @@ import 'mod_month_document.dart';
 import 'mod_month_native.dart';
 import 'mod_month_order.dart';
 import 'mod_month_store.dart';
+import 'mod_period_document.dart';
 
 class LongRecordHistoryPage extends StatefulWidget {
   const LongRecordHistoryPage({
@@ -279,10 +280,20 @@ class _LongRecordRevisionPreviewState extends State<LongRecordRevisionPreview> {
             );
           }
           final raw = block.tiptapJson;
-          final String body;
+          // Only the selected, verified revision may supply the preview.
+          final native = isNativeModMonthDocument(raw);
+          final Widget body;
           try {
             validateModMonthDocument(raw);
-            body = modBlockText(raw);
+            if (native) {
+              body = ModPeriodDocument(
+                key: ValueKey((block.topicId, block.blockId, block.revisionId)),
+                raw: raw,
+              );
+            } else {
+              final plain = modBlockText(raw);
+              body = SelectableText(plain.isEmpty ? text.month.empty : plain);
+            }
           } catch (_) {
             return UnsupportedDocumentRecoveryView(
               raw: raw,
@@ -297,7 +308,13 @@ class _LongRecordRevisionPreviewState extends State<LongRecordRevisionPreview> {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
-              Text(text.month.revisionPreviewScope),
+              Text(
+                !native
+                    ? text.month.revisionPreviewScope
+                    : LocaleSettings.currentLocale == AppLocale.zh
+                    ? '只读预览，显示已支持的正文格式，不加载附件。'
+                    : 'Read-only preview of supported formatting. Attachments are not loaded.',
+              ),
               if (widget.historyBuilder case final builder?)
                 Align(
                   alignment: AlignmentDirectional.centerStart,
@@ -310,7 +327,7 @@ class _LongRecordRevisionPreviewState extends State<LongRecordRevisionPreview> {
                   ),
                 ),
               const SizedBox(height: 12),
-              SelectableText(body.isEmpty ? text.month.empty : body),
+              body,
             ],
           );
         },

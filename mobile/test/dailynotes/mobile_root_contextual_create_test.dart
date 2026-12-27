@@ -4488,11 +4488,12 @@ void main() {
     await tester.tap(find.text('只读查看本次提交').hitTestable());
     await tester.pumpAndSettle();
     expect(find.textContaining(request.revisionId), findsOneWidget);
-    expect(find.text(l10n.month.revisionPreviewScope), findsOneWidget);
-    expect(
-      tester.widget<SelectableText>(find.byType(SelectableText)).data,
-      expected,
-    );
+    expect(find.text('只读预览，显示已支持的正文格式，不加载附件。'), findsOneWidget);
+    final body = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(body.textSpan?.toPlainText() ?? body.data, expected);
+    if (request.revisionId == 'revision-updated') {
+      expect(body.textSpan!.children!.first.style?.fontWeight, FontWeight.bold);
+    }
     expect(find.byType(af.AppFlowyEditor), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -4635,7 +4636,14 @@ void main() {
       }) {
         final day = DateTime(2026, month, 7, 12);
         final doc = af.Document(
-          root: af.pageNode(children: [af.paragraphNode(text: '合成原文$id')]),
+          root: af.pageNode(
+            children: [
+              if (id == 'updated')
+                af.headingNode(level: 2, text: '合成原文$id')
+              else
+                af.paragraphNode(text: '合成原文$id'),
+            ],
+          ),
         );
         final body = DailyNotesDocumentEnvelope.encode(doc);
         doc.dispose();

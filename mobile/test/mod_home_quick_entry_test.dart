@@ -10,7 +10,9 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_code_model.dart';
 import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_model.dart';
 import 'package:moodiary_mobile/app/dailynotes/recovery/append_request_check.dart';
 import 'package:moodiary_mobile/app/home/diary_long_records.dart';
 import 'package:moodiary_mobile/app/home/mod_continuous.dart';
@@ -728,7 +730,23 @@ void main() {
             occurredAtMs: now.millisecondsSinceEpoch,
             tiptapJson: DailyNotesDocumentEnvelope.encode(
               af.Document(
-                root: af.pageNode(children: [af.paragraphNode(text: id)]),
+                root: af.pageNode(
+                  children: [
+                    af.paragraphNode(text: id),
+                    if (id == 'original')
+                      documentToggleNode(
+                        collapsed: true,
+                        delta: af.Delta()..insert('原版细节'),
+                        children: [
+                          af.todoListNode(checked: true, text: '已检查'),
+                          documentCodeNode(
+                            language: 'python',
+                            delta: af.Delta()..insert('  print("$kind")\n'),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
               ),
             ),
           );
@@ -796,6 +814,18 @@ void main() {
         ),
         findsOneWidget,
       );
+      expect(find.byType(af.AppFlowyEditor), findsNothing);
+      expect(find.text('Python'), findsNothing);
+      await tap(find.byTooltip(l10n.dailynotes.toggleExpand));
+      expect(find.text('Python'), findsOneWidget);
+      final parts = tester.widgetList<SelectableText>(find.byType(SelectableText))
+          .map((w) => w.textSpan?.toPlainText() ?? w.data).toList();
+      expect(parts, contains('  [x] 已检查'));
+      expect(parts, contains('  print("$kind")\n'));
+      expect(parts, isNot(contains('updated')));
+      expect(find.byType(Checkbox), findsNothing);
+      await tap(find.byTooltip(l10n.dailynotes.toggleCollapse));
+      expect(find.text('Python'), findsNothing);
       for (var i = 0; i < 2; i++) {
         await tester.pageBack();
         await tester.pumpAndSettle();
