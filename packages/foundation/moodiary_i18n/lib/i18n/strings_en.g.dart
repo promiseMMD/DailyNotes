@@ -2311,6 +2311,9 @@ class _Translations$sync$en extends Translations$sync$zh {
 	@override String get logBatchIssues => 'View failure events';
 	@override String get logBatchNoIssues => 'Some failure details are missing from the local log.';
 	@override String get logBatchConflicts => 'View conflict events';
+	@override String get logReceipt => 'View completed phases';
+	@override String get logReceiptScope => 'Manual WebDAV · Local history. Only phases with complete results are shown. This does not verify the current connection or that all data is in sync.';
+	@override String get logPhaseEvents => 'Phase log · Event counts are not change totals';
 	@override String get logBatchEvents => 'All log events';
 	@override String get logRunUpToDate => 'Up to date';
 	@override String get directionSync => 'Sync';

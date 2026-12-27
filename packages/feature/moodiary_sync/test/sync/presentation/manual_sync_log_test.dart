@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_di/moodiary_di.dart';
@@ -92,6 +95,113 @@ Future<(FakeRemoteBackend, _CountingEngine)> _mountSyncPage(
 }
 
 void main() {
+  testWidgets('DN-325 local completed phases stay separate from live status', (
+    tester,
+  ) async {
+    final (backend, engine) = await _mountSyncPage(tester);
+    final log = getIt<SyncLogger>();
+    final t = l10n.sync;
+    final base = DateTime(2026, 12, 10, 12);
+    const manual = {'trigger': 'manual', 'backendId': 'webdav'};
+    final lines = <String>[];
+    void emit(SyncEventKind kind, [Map<String, Object?>? payload]) {
+      lines.add(
+        jsonEncode(
+          SyncEvent(
+            at: base.add(Duration(seconds: lines.length)),
+            level: .info,
+            kind: kind,
+            payload: payload,
+          ).toJson(),
+        ),
+      );
+    }
+
+    emit(.lockAcquire);
+    for (final pull in [true, false]) {
+      final phase = {...manual, 'direction': pull ? 'pull' : 'push'};
+      emit(.syncStart, phase);
+      emit(pull ? .diaryDownload : .categoryUpload, {'detail': 'private-item'});
+      emit(.syncEnd, {
+        ...phase,
+        'diaryCount': pull ? 2 : 0,
+        'categoryCount': pull ? 0 : 1,
+        'placeCount': 0,
+        'mediaCount': 0,
+        'failed': 0,
+        if (pull) 'mediaFailed': 0 else 'skippedOpen': 0,
+        'cancelled': false,
+      });
+    }
+    emit(.lockRelease);
+    final dir = Directory.systemTemp.createTempSync('dn-receipts-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/synthetic.jsonl')
+      ..writeAsStringSync(lines.join('\n'));
+    for (final event in SyncLogger.parseDayFile(file.path)) {
+      log.log(event);
+    }
+    await tester.pumpAndSettle();
+    final row = find.text('↑ 1 · ↓ 2');
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(row);
+    await tap(find.text(t.logReceipt));
+    expect(find.text(t.logReceiptScope), findsOneWidget);
+    expect(find.textContaining('拉取 · 日记 2，分类 0'), findsOneWidget);
+    expect(find.text(t.kindDiaryDownload), findsOneWidget);
+    expect(find.text(t.kindCategoryUpload), findsNothing);
+    expect(find.textContaining('private-item'), findsNothing);
+    await tap(find.text(t.directionPush));
+    expect(find.textContaining('推送 · 日记 0，分类 1'), findsOneWidget);
+    expect(find.text(t.kindDiaryDownload), findsNothing);
+    expect(find.text(t.kindCategoryUpload), findsOneWidget);
+    expect(find.textContaining('private-item'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text(t.logReceipt), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
+    expect(log.recent, hasLength(lines.length));
+    expect(engine.starts, 0);
+    expect(backend.ops, isEmpty);
+  });
+
+  testWidgets('DN-325 missing phase counts cannot open completed details', (
+    tester,
+  ) async {
+    final (backend, engine) = await _mountSyncPage(tester);
+    final log = getIt<SyncLogger>();
+    const pull = {
+      'backendId': 'webdav',
+      'trigger': 'manual',
+      'direction': 'pull',
+    };
+    for (final kind in [SyncEventKind.syncStart, SyncEventKind.syncEnd]) {
+      log.log(
+        SyncEvent(
+          kind: kind,
+          level: .info,
+          at: DateTime(2026, 12, 10, 12, 0, kind.index),
+          payload: pull,
+        ),
+      );
+    }
+    await tester.pumpAndSettle();
+    final unknown = find.text(l10n.sync.logBatchUnknown);
+    await tester.ensureVisible(unknown);
+    await tester.tap(unknown);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.sync.logReceipt), findsNothing);
+    expect(engine.starts, 0);
+    expect(backend.ops, isEmpty);
+  });
+
   testWidgets('DN-128 WebDAV preflight waits for a manual retry', (
     tester,
   ) async {

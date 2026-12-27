@@ -6503,6 +6503,15 @@ class Translations$sync$zh {
 	/// zh: '查看冲突事件'
 	String get logBatchConflicts => '查看冲突事件';
 
+	/// zh: '查看本次完成明细'
+	String get logReceipt => '查看本次完成明细';
+
+	/// zh: '手动 WebDAV · 本机历史记录。仅显示有完整结果的阶段，不代表当前连接状态或全部数据已同步。'
+	String get logReceiptScope => '手动 WebDAV · 本机历史记录。仅显示有完整结果的阶段，不代表当前连接状态或全部数据已同步。';
+
+	/// zh: '阶段内日志 · 事件数不等于变更数'
+	String get logPhaseEvents => '阶段内日志 · 事件数不等于变更数';
+
 	/// zh: '全部日志事件'
 	String get logBatchEvents => '全部日志事件';
 

@@ -30,6 +30,7 @@ import 'package:moodiary_utils/moodiary_utils.dart';
 import 'package:mui/mui.dart';
 
 part 'manual_failure_pages.dart';
+part 'manual_receipt_page.dart';
 
 class SyncConsolePage extends ConsumerStatefulWidget {
   const SyncConsolePage({super.key});
@@ -953,6 +954,9 @@ class _RunLine extends StatelessWidget {
         ? run.manualResult
         : null;
     final conflicts = run.manualKeyConflicts;
+    final phases = defaultTargetPlatform == TargetPlatform.android
+        ? _completedPhases(run)
+        : null;
     final events = [
       for (final entry in foldSameKind(run.events))
         switch (entry) {
@@ -978,6 +982,17 @@ class _RunLine extends StatelessWidget {
           crossAxisAlignment: .stretch,
           mainAxisSize: .min,
           children: [
+            if (phases != null)
+              TextButton.icon(
+                icon: const Icon(LucideIcons.list),
+                label: Text(l10n.sync.logReceipt),
+                onPressed: () =>
+                    Navigator.of(ctx, rootNavigator: true).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => _ManualReceiptPage(phases: phases),
+                      ),
+                    ),
+              ),
             if (summary != null || conflicts.isNotEmpty) ...[
               if (summary != null) _BatchBreakdown(result: summary, run: run),
               if (conflicts.isNotEmpty)
