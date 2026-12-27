@@ -38,7 +38,7 @@ class DashboardController extends _$DashboardController {
     final cats = await getIt<CategoryRepository>().getAllCategories();
 
     final visible = diaries.where((d) => d.show).toList(growable: false);
-    final byDay = _aggregateByDay(visible);
+    final byDay = aggregateByDay(visible);
 
     return DashboardStats(
       journalDays: _journalDays(byDay.keys),
@@ -65,7 +65,7 @@ class DashboardController extends _$DashboardController {
     return diff < 0 ? 1 : diff + 1;
   }
 
-  Map<DateTime, DayWriting> _aggregateByDay(List<Diary> diaries) {
+  static Map<DateTime, DayWriting> aggregateByDay(List<Diary> diaries) {
     final grouped = <DateTime, List<Diary>>{};
     for (final d in diaries) {
       final t = d.time.toLocal();
@@ -89,7 +89,7 @@ class DashboardController extends _$DashboardController {
     };
   }
 
-  DayWriting _dayOf(
+  static DayWriting _dayOf(
     List<Diary> sameDay,
     int words,
     int Function(int, int) levelOf,

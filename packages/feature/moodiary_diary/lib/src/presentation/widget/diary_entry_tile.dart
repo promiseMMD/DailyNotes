@@ -11,8 +11,9 @@ import 'package:moodiary_utils/moodiary_utils.dart';
 class DiaryEntryTile extends ConsumerWidget {
   final Diary diary;
   final bool showDate;
+  final VoidCallback? onTap;
 
-  const DiaryEntryTile({super.key, required this.diary, this.showDate = false});
+  const DiaryEntryTile({super.key, required this.diary, this.showDate = false, this.onTap});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -33,7 +34,7 @@ class DiaryEntryTile extends ConsumerWidget {
         ),
         child: MInkWell(
           borderRadius: .circular(14),
-          onTap: () => DiaryRoute(diaryId: diary.id).push(context),
+          onTap: onTap ?? () => DiaryRoute(diaryId: diary.id).push(context),
           child: Padding(
             padding: const .all(10),
             child: Row(

@@ -30,12 +30,12 @@ class _PartialRead extends DiaryRepository {
   String? failOnce;
 
   @override
-  Future<Diary?> getDiaryByBusinessId(String id) async {
+  Future<Diary?> getActiveOrdinaryDiary(String id) async {
     if (id == failOnce) {
       failOnce = null;
       throw StateError('synthetic read failure');
     }
-    return super.getDiaryByBusinessId(id);
+    return super.getActiveOrdinaryDiary(id);
   }
 }
 
@@ -60,34 +60,11 @@ class _RetryDiaries extends Fake implements DiaryRepository {
   final retry = Completer<Diary?>();
 
   @override
-  Future<Diary?> getDiaryByBusinessId(String id) async {
+  Future<Diary?> getActiveOrdinaryDiary(String id) async {
     reads.add(id);
     if (reads.length == 1) throw StateError('read failed');
     return retry.future;
   }
-}
-
-class _FailedCalendarIndex extends DashboardController {
-  @override
-  Future<DashboardStats> build() async => throw StateError('index unavailable');
-}
-
-class _CalendarDashboard extends DashboardController {
-  _CalendarDashboard([this.days = const {}]);
-  final Map<DateTime, DayWriting> days;
-
-  @override
-  Future<DashboardStats> build() async => DashboardStats(
-    journalDays: 0,
-    diaryCount: 0,
-    wordCount: 0,
-    categoryCount: 0,
-    streakDays: 0,
-    thisMonthCount: 0,
-    tagCount: 0,
-    byDay: days,
-    lastYearCount: 0,
-  );
 }
 
 void main() {
@@ -104,6 +81,7 @@ void main() {
     bool editDiary = false,
     bool interruptIndex = false,
     bool compact = false,
+    bool organize = false,
   }) async {
     tester.view.physicalSize = const Size(320, 1040);
     tester.view.devicePixelRatio = 1;
@@ -149,10 +127,26 @@ void main() {
     ).copyWith(time: editDiary ? date.add(const Duration(hours: 1)) : date);
     if (repo is _PartialRead) repo.failOnce = second.id;
     final records = [diary, if (partial || editDiary) second];
+    if (organize) {
+      Diary extra(String name, {List<String> tags = const [], bool show = true}) =>
+          Diary.empty(type: DiaryType.tiptap).copyWith(
+            title: name, time: date.add(const Duration(minutes: 30)),
+            content: diary.content, tags: tags, show: show,
+          );
+      final hidden = extra('Archived before entry');
+      records.addAll([
+        hidden,
+        extra('Deleted before entry', show: false),
+        extra('Long record', tags: ['__moodiary_mod_topic_v1']),
+        extra('Long entry', tags: ['__moodiary_mod_entry_v1:parent']),
+        second.copyWith(time: date.add(const Duration(hours: 2))),
+      ]);
+    }
     document.dispose();
     final pair = (await tester.runAsync(() async {
       await store.open();
       await repo.insertDiaries(records, index: .skip);
+      if (organize) await repo.setDiaryArchived(records[1].id, archived: true);
       final original = await store.saveTask(title: title, dueAt: date);
       final decoy = await store.saveTask(title: title, dueAt: adjacent);
       return (original, decoy);
@@ -325,6 +319,13 @@ void main() {
       tester.view.physicalSize = const Size(320, 640);
       await tester.pumpAndSettle();
     }
+    if (organize) {
+      expect(find.byType(DiaryEntryTile), findsNWidgets(2));
+      expect(find.text('Archived before entry'), findsNothing);
+      expect(find.text('Long record'), findsNothing);
+      expect(find.text('Long entry'), findsNothing);
+      expect(find.text('Deleted before entry'), findsNothing);
+    }
     final diaryTitle = find.descendant(of: diaryTile, matching: find.text(title));
     await tester.ensureVisible(diaryTitle);
     await tester.tap(diaryTitle.hitTestable());
@@ -334,6 +335,35 @@ void main() {
       tester.widget<RichDiaryPage>(find.byType(RichDiaryPage)).diary?.id,
       diary.id,
     );
+    if (organize) {
+      final more = find.byKey(const ValueKey('diary-document-more'));
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(
+        SimpleDialogOption, l10n.dailynotes.diaryClassification,
+      ));
+      await tester.pumpAndSettle();
+      final category = find.byKey(const ValueKey('diary-classification-category'));
+      await waitFor(category);
+      await tester.tap(category);
+      await tester.pumpAndSettle();
+      await waitFor(find.byKey(ValueKey(('diary-peer', second.id))));
+      for (var i = 0; i < 2; i++) {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      expect(find.byTooltip(l10n.dailynotes.unlockEditing), findsOneWidget);
+      await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('diary-document-more')));
+      await waitFor(find.text(l10n.dailynotes.archiveNote));
+      await tester.pumpAndSettle();
+      final action = find.byKey(const ValueKey('diary-document-archive'));
+      await tester.ensureVisible(action);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      await waitFor(find.text(l10n.dailynotes.archiveSucceeded));
+    }
     const updatedTitle = '日历返回时的新标题';
     if (editDiary) {
       await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
@@ -352,6 +382,24 @@ void main() {
     }
     await tester.tap(find.byTooltip(l10n.common.close));
     await tester.pumpAndSettle();
+    if (organize) {
+      final survivor = find.byWidgetPredicate(
+        (w) => w is DiaryEntryTile && w.diary.id == second.id,
+      );
+      await waitFor(survivor);
+      await waitFor(find.descendant(of: find.byType(GridView), matching: find.text(second.title)));
+      expect(diaryTile, findsNothing);
+      expect(find.byType(DiaryEntryTile), findsOneWidget);
+      expect(taskRow, findsOneWidget);
+      expect(decoy, findsNothing);
+      await tester.tap(survivor);
+      await waitFor(find.byType(RichDiaryPage));
+      await tester.pumpAndSettle();
+      expect(tester.widget<RichDiaryPage>(find.byType(RichDiaryPage)).diary?.id, second.id);
+      await tester.tap(find.byTooltip(l10n.common.close));
+      await tester.pumpAndSettle();
+      await waitFor(survivor);
+    }
     if (repo is _InterruptedIndex && editDiary) await recoverIndex(repo);
     if (editDiary) {
       await waitFor(
@@ -390,6 +438,8 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   }
 
+  testWidgets('DN-327 calendar uses active ordinary entries before and after archiving',
+      (tester) => roundTrip(tester, organize: true));
   testWidgets('DN-327 narrow calendar keeps marked dates readable across rotation',
       (tester) => roundTrip(tester, compact: true));
   testWidgets('calendar round trips preserve original diary, task and date',
@@ -428,7 +478,7 @@ void main() {
       ProviderScope(
         retry: (_, _) => null,
         overrides: [
-          dashboardControllerProvider.overrideWith(_FailedCalendarIndex.new),
+          ordinaryCalendarIndex.overrideWith((_) async => throw StateError('index unavailable')),
         ],
         child: TranslationProvider(
           child: MaterialApp(
@@ -530,10 +580,10 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          dashboardControllerProvider.overrideWith(() => _CalendarDashboard({
+          ordinaryCalendarIndex.overrideWith((_) async => {
             day: writing(diary.id),
             DateTime(day.year, day.month, day.day + 1): writing('other'),
-          })),
+          }),
         ],
         child: TranslationProvider(
           child: MaterialApp(
@@ -610,7 +660,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            dashboardControllerProvider.overrideWith(_CalendarDashboard.new),
+            ordinaryCalendarIndex.overrideWith((_) async => const {}),
           ],
           child: TranslationProvider(
             child: MaterialApp(
@@ -731,7 +781,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            dashboardControllerProvider.overrideWith(_CalendarDashboard.new),
+            ordinaryCalendarIndex.overrideWith((_) async => const {}),
           ],
           child: TranslationProvider(
             child: MaterialApp(

@@ -1,10 +1,39 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:moodiary_data/moodiary_data.dart';
+import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_diary/moodiary_diary.dart' show CalendarPage;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
+import '../../home/mod_continuous.dart' show ModDiary;
 import '../data/daily_notes_store.dart';
 import '../todos/task_groups.dart';
 import '../todos/todo_editor_page.dart';
+
+/// The shared dashboard also counts archived and legacy long records.
+/// Filter before grouping so even the first title and cover are from an
+/// eligible diary. Local archiving has its own stream, separate from edits.
+final ordinaryCalendarIndex =
+    FutureProvider.autoDispose<Map<DateTime, DayWriting>>((ref) async {
+      final repo = getIt<DiaryRepository>();
+      final edits = repo.diaryEvents.listen((_) => ref.invalidateSelf());
+      final archives = repo.diaryArchiveChanges.listen(
+        (_) => ref.invalidateSelf(),
+      );
+      ref.onDispose(edits.cancel);
+      ref.onDispose(archives.cancel);
+      // Keep the dashboard's original input order for equal timestamps.
+      // The category query imposes a different secondary sort by ID.
+      final diaries = await repo.getAllDiaries();
+      final archived = await repo.archivedDiaryIds();
+      return DashboardController.aggregateByDay([
+        for (final diary in diaries)
+          if (diary.show &&
+              !archived.contains(diary.id) &&
+              !ModDiary.hideFromOrdinaryList(diary))
+            diary,
+      ]);
+    });
 
 class DailyNotesCalendarPage extends StatelessWidget {
   const DailyNotesCalendarPage({super.key, required this.store});
@@ -22,6 +51,7 @@ class DailyNotesCalendarPage extends StatelessWidget {
         }
       }
       return CalendarPage(
+        activeOrdinaryIndex: ordinaryCalendarIndex,
         scheduledTaskCounts: {
           for (final entry in byDay.entries) entry.key: entry.value.length,
         },
