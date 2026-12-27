@@ -307,6 +307,8 @@ class ModMonthComposer extends StatefulWidget {
   State<ModMonthComposer> createState() => _ModMonthComposerState();
 }
 
+enum _DraftExit { retain, export, discard }
+
 enum _ComposerDocumentAction {
   outline,
   bookmarks,
@@ -1020,6 +1022,91 @@ class _ModMonthComposerState extends State<ModMonthComposer>
     );
   }
 
+  // A pending formal request must keep its immutable payload and identity.
+  // Only ordinary draft failures can offer an exit without another write.
+  bool get _canLeaveFailedDraft =>
+      _editing &&
+      _attempt == null &&
+      widget.draftKey != null &&
+      widget.draftStore != null &&
+      (_documentEditor != null || widget.editorController != null);
+
+  Future<_DraftExit?> _chooseDraftExit({required bool failed}) {
+    final t = context.l10n;
+    return showDialog<_DraftExit>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: Text(t.month.leaveTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              failed
+                  ? t.month.draftSaveFailed
+                  : _attempt != null
+                  ? t.month.retainUncertain
+                  : t.month.retainDraftMessage,
+            ),
+            if (_editing &&
+                (_documentEditor != null || widget.editorController != null))
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, _DraftExit.export),
+                child: Text(t.dailynotes.emergencyExport),
+              ),
+            if (failed)
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, _DraftExit.discard),
+                child: Text(t.dailynotes.discardUnsavedAction),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(t.month.keepEditing),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, _DraftExit.retain),
+            child: Text(t.month.retainAndLeave),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool?> _confirmDraftLoss() {
+    final t = context.l10n.dailynotes;
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: Text(t.discardUnsavedTitle),
+        content: Text(t.discardUnsavedWarning),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: Text(t.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(t.discardUnsavedConfirm),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _captureExitDraft() async {
+    // Capture the last keystroke even if its debounced callback is pending.
+    await _blur();
+    final snapshot = await _snapshot();
+    jsonDecode(snapshot);
+    _body = snapshot;
+  }
+
   Future<void> _leave() async {
     if (_busy || _allowExit || _leaving) return;
     if (_editorBack.handleBack()) return;
@@ -1027,11 +1114,15 @@ class _ModMonthComposerState extends State<ModMonthComposer>
     _draftTimer?.cancel();
     try {
       await _draftWrites;
+      if (!mounted) return;
       if (_editing && _attempt == null) {
-        // An acknowledged snapshot includes the final keystroke, even when the
-        // WebView's debounced onChanged callback has not reached Flutter yet.
-        await _blur();
-        _body = await _snapshot();
+        try {
+          await _captureExitDraft();
+        } catch (_) {
+          if (!_canLeaveFailedDraft) rethrow;
+          await _resolveDraftExit(failed: true);
+          return;
+        }
       }
       final unchanged =
           _attempt == null &&
@@ -1057,41 +1148,56 @@ class _ModMonthComposerState extends State<ModMonthComposer>
         await _finishExit();
         return;
       }
-      if (!mounted) return;
-      final retain = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: Text(l10n.month.leaveTitle),
-          content: Text(
-            _attempt != null
-                ? l10n.month.retainUncertain
-                : l10n.month.retainDraftMessage,
-          ),
-          actions: [
-            if (_editing &&
-                (_documentEditor != null || widget.editorController != null))
-              TextButton(
-                onPressed: _emergencyExport,
-                child: Text(context.l10n.dailynotes.emergencyExport),
-              ),
-            TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: Text(l10n.month.keepEditing),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: Text(l10n.month.retainAndLeave),
-            ),
-          ],
-        ),
+      await _resolveDraftExit(
+        failed: _canLeaveFailedDraft && _draftWriteFailed,
       );
-      if (retain != true || !mounted) return;
-      await _persistDraft();
-      await _finishExit();
     } catch (_) {
       if (mounted) setState(() => _error = l10n.month.draftSaveFailed);
     } finally {
       if (mounted) setState(() => _leaving = false);
+    }
+  }
+
+  Future<void> _resolveDraftExit({required bool failed}) async {
+    bool current() => mounted && ModalRoute.of(context)?.isCurrent == true;
+    while (current()) {
+      if (failed) {
+        setState(() {
+          if (_autoDraft) {
+            _draftWriteFailed = true;
+          } else {
+            _error = l10n.month.draftSaveFailed;
+          }
+        });
+      }
+      final choice = await _chooseDraftExit(failed: failed);
+      if (choice == null || !current()) return;
+      switch (choice) {
+        case _DraftExit.export:
+          await _emergencyExport();
+          return;
+        case _DraftExit.discard:
+          if (!failed || !_canLeaveFailedDraft) return;
+          if (await _confirmDraftLoss() != true) continue;
+          if (current() && _canLeaveFailedDraft) {
+            // Leave any last successfully stored draft untouched.
+            await _finishExit();
+          }
+          return;
+        case _DraftExit.retain:
+          try {
+            // Never write an older buffer after a failed editor read.
+            if (failed) await _captureExitDraft();
+            if (!current()) return;
+            await _persistDraft();
+          } catch (_) {
+            if (!_canLeaveFailedDraft) rethrow;
+            failed = true;
+            continue;
+          }
+          if (current()) await _finishExit();
+          return;
+      }
     }
   }
 

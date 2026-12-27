@@ -255,6 +255,15 @@ void main() {
     await tester.tap(find.text(l10n.month.retainAndLeave));
     await tester.pumpAndSettle();
     expect(find.byType(ModMonthComposer), findsOneWidget);
+    expect(find.text(l10n.dailynotes.discardUnsavedAction), findsOneWidget);
+    saved = null;
+    await tester.tap(find.text(l10n.dailynotes.emergencyExport));
+    await _password(tester);
+    expect(saved?.body, '尚未提交');
+    expect(drafts.draft('draft-1'), isNull);
+    expect(find.byType(ModMonthComposer), findsOneWidget);
+    expect(find.text(l10n.month.draftAutosaveFailed), findsOneWidget);
+    expect(find.byTooltip(l10n.month.draftAutosaved), findsNothing);
     expect(editor.document.toJson().toString(), contains('尚未提交'));
     expect(await store.monthKeysForTopic('topic-1'), isEmpty);
   });

@@ -119,6 +119,86 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  for (final retry in [true, false]) {
+    testWidgets(
+      'DN-212 failed append exit ${retry ? "retries only the draft" : "keeps earlier draft after explicit loss confirmation"}',
+      (tester) async {
+        final t = l10n.month;
+        final risk = l10n.dailynotes;
+        Future<void> tap(Finder target) async {
+          await tester.tap(target.hitTestable());
+          await tester.pumpAndSettle();
+        }
+
+        await mountHome(tester);
+        await tap(find.byTooltip(t.append));
+        final composer = tester.widget<ModMonthComposer>(
+          find.byType(ModMonthComposer),
+        );
+        final key = composer.draftKey!;
+        final input = tester
+            .widget<af.AppFlowyEditor>(find.byType(af.AppFlowyEditor))
+            .editorState;
+        const first = '之前保留的内容';
+        const extra = '，尚未落盘';
+        await input.insertText(0, first, path: [0]);
+        await tester.pump(const Duration(milliseconds: 700));
+        await tester.pumpAndSettle();
+        final previous = composer.draftStore!.draft(key)!;
+        expect(modBlockText(previous['body'] as String), first);
+        await db.customStatement('''
+          CREATE TEMP TRIGGER fail_exit_draft BEFORE INSERT ON dn_metadata
+          WHEN NEW.key LIKE 'draft:long-record:%'
+          BEGIN SELECT RAISE(ABORT, 'synthetic draft failure'); END
+        ''');
+        await input.insertText(first.length, extra, path: [0]);
+        await tester.pump();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text(risk.discardUnsavedAction), findsNothing);
+        await tap(find.text(t.retainAndLeave));
+        expect(find.text(t.draftSaveFailed), findsOneWidget);
+        expect(composer.draftStore!.draft(key), previous);
+        await tap(find.text(risk.discardUnsavedAction));
+        expect(find.text(risk.discardUnsavedWarning), findsOneWidget);
+        await tap(find.text(risk.cancel));
+        await tap(find.text(t.keepEditing));
+        expect(find.byType(ModMonthComposer), findsOneWidget);
+        expect(
+          DailyNotesDocumentEnvelope.plainText(input.document),
+          first + extra,
+        );
+        expect(find.text(t.draftAutosaveFailed), findsOneWidget);
+        await tap(find.byTooltip(l10n.common.close));
+        expect(find.text(risk.discardUnsavedAction), findsOneWidget);
+        if (retry) {
+          await db.customStatement('DROP TRIGGER fail_exit_draft');
+          await tap(find.text(t.retainAndLeave));
+        } else {
+          await tap(find.text(risk.discardUnsavedAction));
+          await tap(find.text(risk.discardUnsavedConfirm));
+        }
+        expect(find.byType(ModMonthComposer), findsNothing);
+        expect(find.text('Original home'), findsOneWidget);
+        final fresh = DailyNotesStore(db);
+        addTearDown(fresh.dispose);
+        await fresh.open();
+        final retained = fresh.draft(key)!;
+        expect(retained['blockId'], previous['blockId']);
+        expect(retained['attempt'], isNull);
+        expect(
+          modBlockText(retained['body'] as String),
+          retry ? first + extra : first,
+        );
+        if (!retry) expect(retained, previous);
+        expect(
+          await ModMonthStore(db).monthKeysForTopic(repository.topic.id),
+          isEmpty,
+        );
+      },
+    );
+  }
+
   group('DN-237 long record references', () {
     Future<void> tap(WidgetTester tester, Finder target) async {
       await tester.tap(target.hitTestable());

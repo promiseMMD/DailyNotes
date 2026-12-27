@@ -248,6 +248,27 @@ void main() {
     expect(find.byKey(const ValueKey('launch-composer')), findsOneWidget);
   });
 
+  testWidgets('DN-212 retry reads a fresh snapshot after editor failure', (
+    tester,
+  ) async {
+    final drafts = _DraftStore(db);
+    addTearDown(drafts.dispose);
+    await drafts.open();
+    await mount(tester, drafts: drafts);
+    editor.fail = true;
+    await tester.tap(find.byTooltip(l10n.common.close));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.month.draftSaveFailed), findsOneWidget);
+    expect(drafts.draft('composer-test'), isNull);
+    editor.fail = false;
+    editor.document = validBody.replaceFirst('native draft', 'latest edit');
+    await tester.tap(find.text(l10n.month.retainAndLeave));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('launch-composer')), findsOneWidget);
+    expect(drafts.draft('composer-test')!['body'], editor.document);
+    expect(repository.attempts, isEmpty);
+  });
+
   testWidgets('typing saves the newest draft locally without submitting', (
     tester,
   ) async {
@@ -435,6 +456,7 @@ void main() {
       );
       await tester.tap(find.byTooltip(l10n.common.close));
       await tester.pumpAndSettle();
+      expect(find.text(l10n.dailynotes.discardUnsavedAction), findsNothing);
       await tester.tap(find.text(l10n.month.retainAndLeave));
       await tester.pumpAndSettle();
       await mount(
