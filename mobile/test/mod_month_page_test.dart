@@ -1,3 +1,4 @@
+import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moodiary_data/moodiary_data.dart';
@@ -5,6 +6,10 @@ import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_editor/moodiary_editor.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_callout_model.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_code_model.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_envelope.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_model.dart';
 import 'package:moodiary_mobile/app/home/mod_continuous.dart';
 import 'package:moodiary_mobile/app/home/mod_month_composer.dart';
 import 'package:moodiary_mobile/app/home/mod_month_native.dart';
@@ -120,6 +125,145 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'DN-015/016 month and year drill-down read a rich revision without writing',
+    (tester) async {
+      final store = DailyNotesStore(db);
+      await store.open();
+      store.dispose();
+      final source = ModNativeMonthRepository(
+        store: ModMonthStore(db),
+        diaries: DiaryRepository(db),
+      );
+      await source.diaries.insertADiary(
+        Diary.create(
+          title: 'Period reader',
+          content: body,
+          contentText: 'Review',
+          imageName: [],
+          audioName: [],
+          videoName: [],
+          tags: [ModDiary.topicTag],
+          type: DiaryType.tiptap,
+        ).copyWith(id: topicId),
+      );
+      final now = DateTime.now();
+      final month = modMonthKey(now);
+      final day = modDayKey(now);
+      Future<ModStoredBlock> commit(String id, String raw, {String? parent}) =>
+          source.commit(
+            ModMonthMutation(
+              operationId: 'operation-$id',
+              revisionId: 'revision-$id',
+              blockId: 'period-entry',
+              topicId: topicId,
+              monthKey: month,
+              kind: 'entry',
+              parentRevisionId: parent,
+              dayKey: day,
+              occurredAtMs: now.millisecondsSinceEpoch,
+              tiptapJson: raw,
+            ),
+          );
+
+      final first = await commit('first', body);
+      final code = '  x = 1\n\n${'a' * 8500}\n  return x\n';
+      final document = af.Document(
+        root: af.pageNode(
+          children: [
+            documentCalloutNode(delta: af.Delta()..insert('观察提示')),
+            af.quoteNode(
+              delta: af.Delta()..insert('原话', attributes: {'italic': true}),
+            ),
+            documentToggleNode(
+              level: 2,
+              collapsed: true,
+              delta: af.Delta()..insert('观察细节'),
+              children: [
+                af.numberedListNode(
+                  number: 3,
+                  delta: af.Delta()..insert('第三项'),
+                  children: [af.todoListNode(checked: true, text: '完成')],
+                ),
+                af.numberedListNode(delta: af.Delta()..insert('第四项')),
+              ],
+            ),
+            documentCodeNode(
+              language: 'python',
+              delta: af.Delta()..insert(code),
+            ),
+          ],
+        ),
+      );
+      final raw = DailyNotesDocumentEnvelope.encode(document);
+      document.dispose();
+      final saved = await commit('updated', raw, parent: first.revisionId);
+      Future<int> changes() async =>
+          (await db.customSelect('SELECT total_changes() AS n').getSingle())
+              .read<int>('n');
+      final before = await changes();
+      await mount(tester, source: source);
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      final t = l10n.month;
+      final labels = l10n.dailynotes;
+      final scale = find.byKey(const ValueKey('long-record-reading-scale'));
+      Finder text(String value) => find.byWidgetPredicate(
+        (w) =>
+            w is SelectableText &&
+            (w.textSpan?.toPlainText() ?? w.data) == value,
+      );
+      for (final year in [false, true]) {
+        await tap(scale);
+        await tap(find.text(year ? t.yearView : t.monthView));
+        if (year) {
+          expect(text('观察提示'), findsNothing);
+          await tap(find.text(month));
+        }
+        expect(find.text(day), findsOneWidget);
+        expect(text('cached native record'), findsNothing);
+        expect(text('观察提示'), findsOneWidget);
+        expect(find.text('${DocumentCalloutKeys.pin} '), findsOneWidget);
+        final quote = tester.widget<SelectableText>(text('原话')).textSpan!;
+        expect(quote.children!.single.style?.fontStyle, FontStyle.italic);
+        expect(text('观察细节'), findsOneWidget);
+        expect(text('    [x] 完成'), findsNothing);
+        await tap(find.byTooltip(labels.toggleExpand));
+        expect(text('  3. 第三项'), findsOneWidget);
+        expect(text('  4. 第四项'), findsOneWidget);
+        expect(find.byType(Checkbox), findsNothing);
+        await tap(text('    [x] 完成'));
+        await tap(find.byTooltip(t.hideEntryTimes));
+        expect(text('    [x] 完成'), findsOneWidget);
+        expect(find.byTooltip(t.showEntryTimes), findsOneWidget);
+        expect(find.text('Python'), findsOneWidget);
+        expect(
+          tester.widget<SelectableText>(text(code)).style?.fontFamily,
+          'monospace',
+        );
+        expect(find.byType(ModMonthComposer), findsNothing);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        if (year) {
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+        }
+        expect(scale, findsOneWidget);
+      }
+      final persisted = (await source.load(topicId, month)).blocks.single;
+      expect(persisted.topicId, topicId);
+      expect(persisted.blockId, saved.blockId);
+      expect(persisted.revisionId, saved.revisionId);
+      expect(persisted.tiptapJson, raw);
+      expect(await changes(), before);
+    },
+  );
 
   testWidgets(
     'DN-016 year index opens a summary-only month without reporting it empty',

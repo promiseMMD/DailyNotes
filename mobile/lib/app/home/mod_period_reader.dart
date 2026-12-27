@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
 import '../dailynotes/editor/document_envelope.dart';
 import 'mod_month_native.dart';
 import 'mod_month_updates.dart';
+import 'mod_period_document.dart';
 
 enum ModReadingScale { month, quarter, year }
 
@@ -423,7 +423,10 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
                       created: block.createdAtMs,
                       id: block.blockId,
                       legacy: false,
-                      body: () => modReadingBody(block.tiptapJson),
+                      body: () => modReadingBody(
+                        block.tiptapJson,
+                        key: ValueKey((block.blockId, block.revisionId)),
+                      ),
                     ),
                 for (final diary in snapshot.legacyAppends)
                   (
@@ -482,7 +485,10 @@ class _PeriodMonthEntriesState extends State<_PeriodMonthEntries> {
                   ),
                 ),
               if (row == null)
-                modReadingBody(summary!.tiptapJson)
+                modReadingBody(
+                  summary!.tiptapJson,
+                  key: ValueKey((summary.blockId, summary.revisionId)),
+                )
               else ...[
                 // Mid-day jumps can land below the date heading. Show the
                 // date with the result marker without adding an index entry.
@@ -670,73 +676,45 @@ class _MonthTimelineState extends State<_MonthTimeline> {
   }
 }
 
-Widget modReadingBody(String raw) {
+Widget modReadingBody(String raw, {Key? key}) {
+  if (DailyNotesDocumentEnvelope.hasNativeDocument(raw)) {
+    return ModPeriodDocument(key: key, raw: raw);
+  }
   final spans = <TextSpan>[];
   var structured = false;
-  void line(String text, {bool heading = false, String prefix = ''}) {
-    if (spans.isNotEmpty) spans.add(const TextSpan(text: '\n'));
-    if (heading || prefix.isNotEmpty) structured = true;
-    spans.add(TextSpan(
-      text: '$prefix$text',
-      style: heading ? const TextStyle(fontWeight: FontWeight.bold) : null,
-    ));
-  }
-
   try {
-    if (DailyNotesDocumentEnvelope.hasNativeDocument(raw)) {
-      void visit(af.Node node) {
-        final delta = node.delta;
-        if (delta != null) {
-          // Keep checklist state selectable without adding an editable control.
-          final prefix = switch (node.type) {
-            af.BulletedListBlockKeys.type => '• ',
-            af.TodoListBlockKeys.type =>
-              switch (node.attributes[af.TodoListBlockKeys.checked]) {
-                true => '[x] ',
-                false => '[ ] ',
-                _ => '',
-              },
-            _ => '',
-          };
-          line(
-            delta.toPlainText(),
-            heading: node.type == af.HeadingBlockKeys.type,
-            prefix: prefix,
-          );
-        }
-        for (final child in node.children) {
-          visit(child);
-        }
+    final root = jsonDecode(raw) as Map;
+    for (final block in root['content'] as List) {
+      final type = block['type'];
+      if (type != 'heading' && type != 'paragraph') {
+        return SelectableText(modBlockText(raw));
       }
-      visit(DailyNotesDocumentEnvelope.decode(raw).root);
-    } else {
-      final root = jsonDecode(raw) as Map;
-      for (final block in root['content'] as List) {
-        final type = block['type'];
-        if (type != 'heading' && type != 'paragraph') {
+      final text = StringBuffer();
+      for (final part in block['content'] as List? ?? const []) {
+        if (part['type'] == 'hardBreak') {
+          text.writeln();
+        } else if (part['type'] == 'text') {
+          text.write(part['text'] as String);
+        } else {
           return SelectableText(modBlockText(raw));
         }
-        final text = StringBuffer();
-        for (final part in block['content'] as List? ?? const []) {
-          if (part['type'] == 'hardBreak') {
-            text.writeln();
-          } else if (part['type'] == 'text') {
-            text.write(part['text'] as String);
-          } else {
-            return SelectableText(modBlockText(raw));
-          }
-        }
-        line(text.toString(), heading: type == 'heading');
       }
+      final heading = type == 'heading';
+      if (heading) structured = true;
+      if (spans.isNotEmpty) spans.add(const TextSpan(text: '\n'));
+      spans.add(TextSpan(
+        text: text.toString(),
+        style: heading ? const TextStyle(fontWeight: FontWeight.bold) : null,
+      ));
     }
     final body = TextSpan(children: spans);
-    // line() inserts separators only between blocks. Leading spaces and
+    // Insert separators only between blocks. Leading spaces and
     // trailing empty paragraphs belong to the user's selectable text.
     return structured
         ? SelectableText.rich(body)
         : SelectableText(body.toPlainText());
   } catch (_) {
-    // Keep the readable projection if the native envelope is unsupported.
+    // Keep the readable projection of other legacy blocks.
   }
   try {
     return SelectableText(modBlockText(raw));
