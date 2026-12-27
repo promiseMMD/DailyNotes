@@ -127,6 +127,157 @@ void main() {
   setUp(() => getIt.registerSingleton<IKVStorage>(MemoryKVStorage()));
   tearDown(() => getIt.reset());
 
+  testWidgets('DN-260 reorder folded and nested toggles in a saved note', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    var store = DailyNotesStore(db);
+    await store.open();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    final doc = af.Document(
+      root: af.pageNode(
+        children: [
+          af.paragraphNode(text: '前文'),
+          documentToggleNode(
+            level: 2,
+            delta: af.Delta()..insert('标题'),
+            children: [
+              af.todoListNode(checked: true, text: '完成'),
+              documentToggleNode(
+                delta: af.Delta()..insert('清单'),
+                children: [
+                  af.paragraphNode(
+                    delta: af.Delta()
+                      ..insert('保留🍎', attributes: {'bold': true}),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final note = await store.saveRichNote(
+      title: '笔记',
+      plainText: '前文\n标题\n完成\n清单\n保留🍎',
+      documentJson: jsonEncode(doc.toJson()),
+      documentVersion: 1,
+    );
+    doc.dispose();
+    final more = find.byKey(const ValueKey('rich-toolbar-more'));
+    final labels = l10n.editor.toolbar;
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> showLocked() async {
+      await tester.pumpWidget(
+        _app(RichNoteEditorPage(store: store, note: store.notes.single)),
+      );
+      await tester.pumpAndSettle();
+      expect(_editor(tester).editable, isFalse);
+      expect(more, findsNothing);
+    }
+
+    await showLocked();
+    final editor = _editor(tester);
+    final root = editor.document.root;
+    final heading = root.children.last;
+    final nested = heading.children.last;
+    final hidden = nested.children.single;
+    final original = editor.document.toJson();
+    final arrow = find.byKey(ValueKey('toggle-block-${heading.id}'));
+    await tap(arrow);
+    expect(nested.key.currentContext, isNull);
+    await tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+    Future<void> menu(af.Node node) async {
+      editor.selection = af.Selection.collapsed(
+        af.Position(path: node.path, offset: 1),
+      );
+      tester
+          .widget<DailyNotesDocumentCanvas>(
+            find.byType(DailyNotesDocumentCanvas),
+          )
+          .focusNode
+          .requestFocus();
+      await tester.pumpAndSettle();
+      await tap(more);
+      expect(find.text(labels.moveUp), findsOneWidget);
+      expect(find.text(labels.moveDown), findsNothing);
+    }
+
+    await menu(heading);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(editor.document.toJson(), original);
+    expect(editor.undoManager.undoStack, isEmpty);
+    expect(store.notes.single.storageRevision, note.storageRevision);
+    await menu(heading);
+    await tap(find.text(labels.moveUp));
+    expect(root.children.first, same(heading));
+    expect(heading.children.last, same(nested));
+    expect(nested.key.currentContext, isNull);
+    expect(editor.selection!.start.path, [0]);
+    expect(editor.selection!.start.offset, 1);
+    await tap(find.byKey(const ValueKey('document-top-undo')));
+    expect(editor.document.toJson(), original);
+    expect(root.children.last, same(heading));
+    await tap(find.byKey(const ValueKey('document-top-redo')));
+    expect(root.children.first, same(heading));
+    expect(nested.key.currentContext, isNull);
+    await tap(arrow);
+    expect(hidden.key.currentContext, isNotNull);
+    final before = editor.document.toJson();
+    await menu(nested);
+    await tap(find.text(labels.moveUp));
+    expect(editor.selection!.start.path, [0, 0]);
+    expect(editor.selection!.start.offset, 1);
+    expect(heading.children.first, same(nested));
+    expect(nested.children.single, same(hidden));
+    expect(
+      heading.children.last.attributes[af.TodoListBlockKeys.checked],
+      true,
+    );
+    final after = editor.document.toJson();
+    await tap(find.byKey(const ValueKey('document-top-undo')));
+    expect(editor.document.toJson(), before);
+    await tap(find.byKey(const ValueKey('document-top-redo')));
+    expect(editor.document.toJson(), after);
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    store.dispose();
+    store = DailyNotesStore(db);
+    await store.open();
+    final saved = store.notes.single;
+    expect(saved.id, note.id);
+    expect(saved.body, '标题\n清单\n保留🍎\n完成\n前文');
+    expect(jsonDecode(saved.documentJson!), after);
+    await showLocked();
+    final reopened = _editor(tester).document;
+    expect(reopened.toJson(), after);
+    final first = reopened.root.children.first;
+    expect(first.attributes[DocumentToggleKeys.level], 2);
+    expect(first.attributes[DocumentToggleKeys.collapsed], false);
+    expect(
+      first.children.first.children.single.delta!.first.attributes?['bold'],
+      true,
+    );
+  });
+
   testWidgets('note autosaves and reopens a nested toggle subtree', (
     tester,
   ) async {

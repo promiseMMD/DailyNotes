@@ -36,6 +36,7 @@ class RichEditorToolbar extends StatefulWidget {
     this.backController,
     this.toggleNesting,
     this.tableMode = DocumentTableMode.disabled,
+    this.enableToggleReorder = false,
     this.enableEquations = false,
     this.enableClipboardPreview = false,
     this.enableSelectionPaste = false,
@@ -50,6 +51,7 @@ class RichEditorToolbar extends StatefulWidget {
   final DocumentEditorBackController? backController;
   final DocumentToggleNesting? toggleNesting;
   final DocumentTableMode tableMode;
+  final bool enableToggleReorder;
   final bool enableEquations;
   final bool enableClipboardPreview;
   final bool enableSelectionPaste;
@@ -1519,11 +1521,20 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     af.TodoListBlockKeys.type,
   };
 
-  // Only move complete list branches made of supported text blocks. Never
-  // cross a fold, enter a table or separate an item from its descendants.
-  bool _sortableBlock(af.Node node) {
-    if (_listTypes.contains(node.type)) {
-      return node.children.every(_sortableBlock);
+  // Inspect the live subtree, including hidden children. A fold travels with
+  // its node, never by copying visible text or changing the stored flag.
+  bool _sortableBlock(af.Node node, {required bool insideToggle}) {
+    final toggle = node.type == DocumentToggleKeys.type;
+    if (toggle &&
+        (!widget.enableToggleReorder || widget.toggleNesting == null)) {
+      return false;
+    }
+    if (toggle ||
+        _listTypes.contains(node.type) ||
+        (insideToggle && node.type == af.ParagraphBlockKeys.type)) {
+      return node.children.every(
+        (child) => _sortableBlock(child, insideToggle: toggle || insideToggle),
+      );
     }
     if (node.children.isNotEmpty) return false;
     return switch (node.type) {
@@ -1554,11 +1565,24 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       return null;
     }
     var parent = current.parent;
+    var insideToggle = false;
     while (!identical(parent, document.root)) {
-      if (parent == null || !_listTypes.contains(parent.type)) return null;
+      if (parent == null) return null;
+      if (parent.type == DocumentToggleKeys.type) {
+        final folds = widget.toggleNesting?.folds;
+        if (!widget.enableToggleReorder ||
+            folds == null ||
+            folds.isCollapsed(parent)) {
+          return null;
+        }
+        insideToggle = true;
+      } else if (!_listTypes.contains(parent.type)) {
+        return null;
+      }
       parent = parent.parent;
     }
-    return _sortableBlock(current) && _sortableBlock(neighbour)
+    return _sortableBlock(current, insideToggle: insideToggle) &&
+            _sortableBlock(neighbour, insideToggle: insideToggle)
         ? neighbour
         : null;
   }

@@ -235,3 +235,12 @@ DN-257、DN-258、DN-259。沿用普通笔记正文和两组行列菜单，新�
 - 未把体验页的整表删除、表头或复制到剪贴板接入正式笔记。永久操作历史、异常退出恢复、附件引用恢复、PC 往返及真机均未验收。本机版本只证明实际留存的提交，不替代完整操作历史。
 - DN-203 复核 [AppFlowy 最新正式版 0.16.0](https://github.com/AppFlowy-IO/AppFlowy/releases/tag/0.16.0) 和[公开标签的移动端表格操作面板](https://github.com/AppFlowy-IO/AppFlowy/blob/8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/simple_table/simple_table_widgets/_simple_table_bottom_sheet_actions.dart#L390-L403)。复用本仓库已有行列事务与菜单，未更换编辑器依赖或对比官方 APK。
 - Flutter 3.47.8 合成自检去重 13 项通过。首次用例在删除一行后仍期待三行，修正测试为两行并加强逐步撤销的整篇 JSON 核对后通过。普通笔记入口覆盖两轴复制、清空和删除、撤销和重做、SQLite 版本递增、读取原始版本、缩至 1 × 1 后锁定重开并解锁扩展。另验超限拒绝、原插入流程、复杂数据保护及体验页独立整表确认等边界。
+
+## R403 普通笔记的折叠区块排序
+
+DN-256、DN-260。新增独立页面 0 个，沿用正文工具栏和原有展开箭头。
+
+- 普通笔记 → 打开原文 → 解锁 → 把光标放在折叠标题或折叠列表文字中 → 工具栏「更多」→ 上移或下移。只显示可用方向，收起的子内容随父块一起移动。展开后可在同一父块内调整支持的子项顺序。
+- 不跨父级，不拆分子树，不对跨字符选区、隐藏项或含不支持节点的相邻组合提供移动。锁定时仍能阅读、展开和收起。未引入展开状态持久化、结构转换或拖动，未开放到日记和长期记录。
+- DN-203 复核 [AppFlowy 正式版 0.16.0](https://github.com/AppFlowy-IO/AppFlowy/releases/tag/0.16.0) 与[同版折叠组件源码](https://github.com/AppFlowy-IO/AppFlowy/blob/8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/toggle/toggle_block_component.dart#L23-L64)。复用本仓库已有节点、折叠控制器与移动事务，未对比官方 APK 或进行真机验收。
+- Flutter 3.47.8 合成自检 7/7 通过。普通笔记从锁定阅读收起标题、解锁、取消菜单、上移整棵标题、展开并上移嵌套折叠列表，两次操作各验撤销和重做，再经 SQLite 重开原 ID 核对完整 JSON、勾选、粗体和锁定状态。下移由既有同级排序用例覆盖，未单测折叠块下移。另验缩进、日记自动保存和长期记录显式保存边界。

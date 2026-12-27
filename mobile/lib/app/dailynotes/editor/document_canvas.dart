@@ -55,6 +55,7 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
     this.outlineNavigation,
     this.tableMode = DocumentTableMode.disabled,
     this.canRemoveTableText,
+    this.enableToggleReorder = false,
     this.enableEquations = false,
     this.enableClipboardPreview = false,
     this.enableSelectionPaste = false,
@@ -85,6 +86,7 @@ class DailyNotesDocumentCanvas extends StatefulWidget {
 
   final DocumentTableMode tableMode;
   final bool Function(Set<af.Node>)? canRemoveTableText;
+  final bool enableToggleReorder;
   final bool enableEquations;
 
   /// Enables experimental clipboard controls only on a disposable canvas.
@@ -429,6 +431,7 @@ class _DailyNotesDocumentCanvasState extends State<DailyNotesDocumentCanvas> {
       focusNode: widget.focusNode,
       editable: widget.editable,
       tableMode: widget.tableMode,
+      enableToggleReorder: widget.enableToggleReorder,
       enableEquations: widget.enableEquations,
       enableClipboardPreview: widget.enableClipboardPreview,
       enableSelectionPaste: widget.enableSelectionPaste,

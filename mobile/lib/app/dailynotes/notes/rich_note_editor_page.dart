@@ -1677,6 +1677,7 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
                         canRemoveTableText: (paragraphs) =>
                             _title.text.trim().isNotEmpty ||
                             _text(excluding: paragraphs).trim().isNotEmpty,
+                        enableToggleReorder: true,
                         enableEquations: true,
                         backController: _editorBack,
                         outlineNavigation: _outlineNavigation,
