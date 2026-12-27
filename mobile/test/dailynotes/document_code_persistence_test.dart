@@ -65,6 +65,10 @@ Future<void> _insertBlock(WidgetTester tester, String kind) async {
   );
   canvas.focusNode.requestFocus();
   await tester.pumpAndSettle();
+  await _chooseBlock(tester, kind);
+}
+
+Future<void> _chooseBlock(WidgetTester tester, String kind) async {
   await tester.tap(find.byKey(const ValueKey('rich-toolbar-insert')));
   await tester.pumpAndSettle();
   await tester.drag(find.byType(ListView).last, const Offset(0, -650));
@@ -366,6 +370,73 @@ void main() {
   });
   setUp(() => getIt.registerSingleton<IKVStorage>(MemoryKVStorage()));
   tearDown(() => getIt.reset());
+
+  testWidgets('DN-260 insert after code, move with callout, undo and reopen', (
+    tester,
+  ) async {
+    final (store, note) = await _openNote(tester);
+    await _insertCode(tester);
+    await _choosePython(tester);
+    final canvas = _canvas(tester);
+    final editor = canvas.editor;
+    final code = editor.document.root.children[1].toJson();
+    final caret = af.Position(path: [1], offset: 3);
+    editor.selection = af.Selection.collapsed(caret);
+    canvas.focusNode.requestFocus();
+    await tester.pumpAndSettle();
+    final format = find.byKey(const ValueKey('rich-toolbar-format'));
+    expect(tester.widget<IconButton>(format).onPressed, isNull);
+    await _chooseBlock(tester, 'callout');
+    expect(editor.selection!.start.path, [2]);
+    await _enterMessage(tester, _message);
+    final callout = editor.document.root.children[2].toJson();
+
+    void check(af.Document document, {required bool moved}) {
+      final nodes = document.root.children;
+      expect(nodes, hasLength(4));
+      expect(nodes.first.delta!.toPlainText(), '已有');
+      expect(nodes[moved ? 2 : 1].toJson(), code);
+      expect(nodes[moved ? 1 : 2].toJson(), callout);
+      expect(nodes[moved ? 1 : 2].delta!.toPlainText(), _message);
+      expect(nodes.last.type, af.ParagraphBlockKeys.type);
+    }
+
+    check(editor.document, moved: false);
+    editor.selection = af.Selection.collapsed(caret);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('rich-toolbar-more')));
+    await tester.pumpAndSettle();
+    final down = find.text(l10n.editor.toolbar.moveDown);
+    await tester.ensureVisible(down);
+    await tester.tap(down);
+    await tester.pumpAndSettle();
+    expect(editor.selection!.start.path, [2]);
+    expect(editor.selection!.start.offset, 3);
+    check(editor.document, moved: true);
+    for (final action in ['undo', 'redo']) {
+      await tester.tap(find.byKey(ValueKey('document-top-$action')));
+      await tester.pumpAndSettle();
+      check(editor.document, moved: action == 'redo');
+    }
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(l10n.dailynotes.savedLocally), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    final fresh = DailyNotesStore(store.database);
+    await fresh.open();
+    final saved = fresh.notes.single;
+    expect(saved.id, note.id);
+    await tester.pumpWidget(
+      _app(RichNoteEditorPage(store: fresh, note: saved)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(l10n.dailynotes.unlockEditing), findsOneWidget);
+    expect(find.byKey(const ValueKey('rich-toolbar-more')), findsNothing);
+    expect(find.text('Python'), findsOneWidget);
+    check(_canvas(tester).editor.document, moved: true);
+    await tester.pumpWidget(const SizedBox());
+    fresh.dispose();
+  });
 
   testWidgets('DN-256 note moves a styled paragraph, undoes and reopens', (
     tester,

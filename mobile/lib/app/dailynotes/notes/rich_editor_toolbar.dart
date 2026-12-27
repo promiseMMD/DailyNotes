@@ -1496,41 +1496,73 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     }
   }
 
-  bool _canMoveParagraph(af.Selection selection, int step) {
+  // Code accepts sibling blocks, never inline formatting or conversion.
+  bool _codeCaret(af.Selection selection) {
+    if (!selection.isCollapsed || selection.start.path.length != 1) {
+      return false;
+    }
+    final node = widget.editor.document.nodeAtPath(selection.start.path);
+    return node != null &&
+        node.type == DocumentCodeKeys.type &&
+        node.children.isEmpty &&
+        visibleDocumentTextSpans(
+              widget.editor,
+              selection,
+              allowCodeBlock: true,
+            ) !=
+            null;
+  }
+
+  bool _canMoveBlock(af.Selection selection, int step) {
     if (!selection.isCollapsed || selection.start.path.length != 1) {
       return false;
     }
     final index = selection.start.path.single;
     final nodes = widget.editor.document.root.children;
-    bool standalone(int i) =>
-        i >= 0 &&
-        i < nodes.length &&
-        nodes[i].type == af.ParagraphBlockKeys.type &&
-        nodes[i].children.isEmpty;
+    bool standalone(int i) {
+      if (i < 0 || i >= nodes.length) return false;
+      final node = nodes[i];
+      if (node.children.isNotEmpty) return false;
+      return switch (node.type) {
+        af.ParagraphBlockKeys.type => true,
+        DocumentCodeKeys.type => node.attributes.keys.every(
+          (key) =>
+              key == DocumentCodeKeys.delta || key == DocumentCodeKeys.language,
+        ),
+        DocumentCalloutKeys.type => isSupportedCalloutData(node.attributes),
+        _ => false,
+      };
+    }
+
     return standalone(index) && standalone(index + step);
   }
 
-  Future<void> _moveParagraph(af.Selection selection, int step) async {
-    final editor = widget.editor;
-    if (!_canMoveParagraph(selection, step) ||
-        editor.service.keyboardService?.isInputSettled != true) {
-      _selectionExpired();
-      return;
-    }
-    final index = selection.start.path.single;
-    final destination = index + step;
-    final nodes = editor.document.root.children;
-    if (!isSafeDocumentTextRange(nodes[destination], 0, 0)) return;
+  Future<void> _moveBlock(int step) async {
+    final session = _capture();
+    if (session == null || _formatSession != null) return;
+    await _runSession(session, (selection) async {
+      final editor = widget.editor;
+      if (!_canMoveBlock(selection, step) ||
+          !(_canFormatText(selection) || _codeCaret(selection)) ||
+          editor.service.keyboardService?.isInputSettled != true) {
+        _selectionExpired();
+        return;
+      }
+      final index = selection.start.path.single;
+      final destination = index + step;
+      final nodes = editor.document.root.children;
+      if (!isSafeDocumentTextRange(nodes[destination], 0, 0)) return;
 
-    // Always move the later node before its neighbour. Both paths then
-    // refer to the original document, even when moving the caret down.
-    final first = step < 0 ? destination : index;
-    final transaction = editor.transaction
-      ..moveNode([first], nodes[first + 1])
-      ..afterSelection = af.Selection.collapsed(
-        selection.start.copyWith(path: [destination]),
-      );
-    await _applyBlockTransaction(transaction);
+      // Always move the later node before its neighbour. Both paths then
+      // refer to the original document, even when moving the caret down.
+      final first = step < 0 ? destination : index;
+      final transaction = editor.transaction
+        ..moveNode([first], nodes[first + 1])
+        ..afterSelection = af.Selection.collapsed(
+          selection.start.copyWith(path: [destination]),
+        );
+      await _applyBlockTransaction(transaction);
+    }, allowMovedSelection: true);
   }
 
   Future<void> _quick(
@@ -1552,7 +1584,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     final session = _capture();
     if (session == null ||
         !session.selection.isCollapsed ||
-        !_canFormatText(session.selection)) {
+        !(_canFormatText(session.selection) || _codeCaret(session.selection))) {
       return;
     }
     final chosen = await showModalBottomSheet<_InsertBlock>(
@@ -1571,6 +1603,13 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       ),
     );
     if (chosen == null || !mounted) return;
+    if (session.startNode.type == DocumentCodeKeys.type &&
+        (!_sessionValid(session) ||
+            !_codeCaret(session.selection) ||
+            widget.editor.service.keyboardService?.isInputSettled != true)) {
+      _selectionExpired();
+      return;
+    }
     if (chosen == _InsertBlock.equation) {
       await _insertEquation(session);
       return;
@@ -2644,6 +2683,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     final inSimpleTableCell = _isSimpleTableCell(selected);
     final canAdvancedText = canText && !inSimpleTableCell;
     final canBlock = canAdvancedText && selected.isSingle;
+    final canStructure =
+        canBlock || (!_busy && !hasPanel && _codeCaret(selected));
     final canConvertBlock = canBlock && _canConvert(selected);
     final canClipboard = !_busy && _canUsePreviewClipboard(selected);
     final linkEligible = _linkSpansFor(selected) != null;
@@ -2777,19 +2818,16 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
           LucideIcons.link,
           canText ? _openLink : null,
         ),
-      if (!hasPanel && canBlock)
+      if (!hasPanel && canStructure)
         for (final step in const [-1, 1])
-          if (_canMoveParagraph(selected, step))
+          if (_canMoveBlock(selected, step))
             _ToolbarAction(
               step < 0 ? 'moveUp' : 'moveDown',
               step < 0
                   ? l10n.editor.toolbar.moveUp
                   : l10n.editor.toolbar.moveDown,
               step < 0 ? LucideIcons.arrowUp : LucideIcons.arrowDown,
-              () => _quick(
-                (s) => _moveParagraph(s, step),
-                allowMovedSelection: true,
-              ),
+              () => _moveBlock(step),
             ),
       if (widget.showHistoryActionsInToolbar)
         _ToolbarAction(
@@ -2828,7 +2866,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
       'insert',
       l10n.editor.toolbar.insert,
       LucideIcons.plus,
-      !isRange && canBlock ? _openInsert : null,
+      !isRange && canStructure ? _openInsert : null,
     );
     final formatAction = _ToolbarAction(
       'format',

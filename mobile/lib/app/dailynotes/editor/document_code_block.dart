@@ -250,6 +250,10 @@ class _DocumentCodeWidgetState extends State<_DocumentCodeWidget>
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
+            // A moved block keeps its GlobalKey. Recreate only the tooltip
+            // portals at the new path so undo never reuses their old
+            // traversal parents. The text field and its selection stay put.
+            key: ValueKey(node.path.join('/')),
             children: [
               Expanded(child: _languageHeader(context, language)),
               IconButton(
