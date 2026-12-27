@@ -106,6 +106,7 @@ typedef ModTrashedAppend = ({
 });
 
 typedef ModDayRestoreFailure = ({
+  ModAppendIdentity identity,
   int occurredAtMs,
   String? title,
   String code,
@@ -550,10 +551,10 @@ class ModNativeMonthRepository {
         await action();
         restoredEntries.add(identity);
       } on ModMonthStoreException catch (error) {
-        failures.add((occurredAtMs: occurredAtMs, title: title, code: error.code));
+        failures.add((identity: identity, occurredAtMs: occurredAtMs, title: title, code: error.code));
       } catch (error, stack) {
         logger.e('Long record entry restore failed', error: error, stackTrace: stack);
-        failures.add((occurredAtMs: occurredAtMs, title: title, code: 'write_failed'));
+        failures.add((identity: identity, occurredAtMs: occurredAtMs, title: title, code: 'write_failed'));
       }
     }
 

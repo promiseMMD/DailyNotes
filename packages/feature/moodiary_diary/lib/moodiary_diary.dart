@@ -20,6 +20,7 @@ export 'src/application/diary_filter.dart';
 export 'src/application/diary_selection.dart';
 export 'src/presentation/calendar/calendar_page.dart';
 export 'src/presentation/map/map_tile_source.dart';
+export 'src/presentation/recycle/restore_batch_dialog.dart';
 export 'src/presentation/widget/category_drawer.dart';
 export 'src/presentation/widget/diary_layout_viewport.dart' hide DiaryLayoutEntry;
 export 'src/presentation/widget/feed_view.dart';

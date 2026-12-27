@@ -1,3 +1,5 @@
+import 'package:moodiary_diary/moodiary_diary.dart'
+    show RestoreBatchIssue, showRestoreBatchResult;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:moodiary_models/moodiary_models.dart';
@@ -117,11 +119,12 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
             children: [
               Text(topic.title.isEmpty ? text.untitled : topic.title),
               Text(text.longRecycleDayPreview(day: day, count: count)),
-              for (final append in selection.appends)
-                Text(_when(append.occurredAtMs, day)),
-              for (final append in selection.legacyAppends)
+              for (final (index, append) in selection.appends.indexed)
+                Text('#${index + 1} · ${_when(append.occurredAtMs, day)}'),
+              for (final (index, append) in selection.legacyAppends.indexed)
                 Text(
                   [
+                    '#${selection.appends.length + index + 1}',
                     append.title.isEmpty ? text.untitled : append.title,
                     TimeFormat.listDateTime(append.time),
                   ].join(' · '),
@@ -143,38 +146,94 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     );
     if (confirmed != true || !mounted || _restoring) return;
     setState(() => _restoring = true);
-    final ModDayRestoreResult result;
-    try {
-      result = await widget.repository.restoreDay(
-        topicId: topic.id,
-        dayKey: day,
-        appends: selection.appends,
-        legacyAppends: selection.legacyAppends,
-      );
-    } on ModMonthStoreException catch (error) {
+    final positions = <ModAppendIdentity, int>{
+      for (final (i, item) in selection.appends.indexed)
+        (id: item.blockId, legacy: false): i + 1,
+      for (final (i, item) in selection.legacyAppends.indexed)
+        (id: item.id, legacy: true): selection.appends.length + i + 1,
+    };
+    final restored = <ModAppendIdentity>{};
+    final failures =
+        <ModAppendIdentity, RestoreBatchIssue<ModAppendIdentity>>{};
+    Set<ModAppendIdentity>? retry;
+    do {
+      final chosen = retry;
+      bool included(ModAppendIdentity id) =>
+          chosen == null ||
+          (chosen.contains(id) && failures[id]?.retryable == true);
+      final ModDayRestoreResult result;
+      try {
+        result = await widget.repository.restoreDay(
+          topicId: topic.id,
+          dayKey: day,
+          appends: [
+            for (final item in selection.appends)
+              if (included((id: item.blockId, legacy: false))) item,
+          ],
+          legacyAppends: [
+            for (final item in selection.legacyAppends)
+              if (included((id: item.id, legacy: true))) item,
+          ],
+        );
+      } on ModMonthStoreException catch (error) {
+        if (!mounted) return;
+        _reloadAfterRestore();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_failureText(error.code, translations))),
+        );
+        return;
+      }
       if (!mounted) return;
       _reloadAfterRestore();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_failureText(error.code, translations))),
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      restored.addAll(result.restoredEntries);
+      for (final id in result.restoredEntries) {
+        failures.remove(id);
+      }
+      for (final failure in result.failures) {
+        final id = failure.identity;
+        failures[id] = (
+          id: id,
+          label: [
+            '#${positions[id]}',
+            if (failure.title case final title? when title.isNotEmpty) title,
+            _when(failure.occurredAtMs, day),
+          ].join(' · '),
+          reason: _failureText(failure.code, translations),
+          retryable: failure.code == 'write_failed',
+        );
+      }
+      final archived = widget.archiveStore.isLongRecordArchived(topic.id);
+      final action = await showRestoreBatchResult<ModAppendIdentity>(
+        context,
+        scope: [
+          topic.title.isEmpty ? text.untitled : topic.title,
+          day,
+          if (archived) translations.dailynotes.archiveSucceeded,
+        ],
+        restored: restored.length,
+        failures: failures.values.toList(),
+        allowRetry: chosen == null,
+        openLabel: !archived && restored.isNotEmpty && modValidArchiveDay(day)
+            ? translations.month.openDay
+            : null,
       );
-      return;
-    }
-    if (!mounted) return;
-    _reloadAfterRestore();
-    await _showResult(
-      topic,
-      day,
-      result.restoredEntries,
-      failures: result.failures,
-    );
+      if (!mounted || _restoring || action == null) return;
+      if (action.open) {
+        await _openRestored(topic.id, day, restored);
+        return;
+      }
+      if (chosen != null || action.retry.isEmpty) return;
+      retry = action.retry;
+      setState(() => _restoring = true);
+    } while (true);
   }
 
   Future<void> _showResult(
     Diary topic,
     String day,
-    Set<ModAppendIdentity> restored, {
-    List<ModDayRestoreFailure>? failures,
-  }) async {
+    Set<ModAppendIdentity> restored,
+  ) async {
     if (ModalRoute.of(context)?.isCurrent != true) return;
     final t = context.l10n;
     final text = t.dailynotesNavigation;
@@ -182,11 +241,7 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     final open = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(
-          failures == null
-              ? text.longRecycleRestored
-              : text.recycleRestoreResult,
-        ),
+        title: Text(text.longRecycleRestored),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -195,25 +250,6 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
               Text(topic.title.isEmpty ? text.untitled : topic.title),
               Text(day),
               if (archived) Text(t.dailynotes.archiveSucceeded),
-              if (failures != null)
-                Text(
-                  text.recycleRestoreCounts(
-                    restored: restored.length,
-                    failed: failures.length,
-                  ),
-                ),
-              for (final failure in failures ?? const <ModDayRestoreFailure>[])
-                Padding(
-                  padding: const .only(top: 8),
-                  child: Text(
-                    [
-                      if (failure.title case final title? when title.isNotEmpty)
-                        title,
-                      _when(failure.occurredAtMs, day),
-                      _failureText(failure.code, t),
-                    ].join('\n'),
-                  ),
-                ),
             ],
           ),
         ),

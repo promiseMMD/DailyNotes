@@ -389,9 +389,13 @@ void main() {
     });
   });
 
-  testWidgets('day restore previews the scope and preserves a conflicting append', (
-    tester,
-  ) async {
+  testWidgets('day restore previews the scope and preserves a conflicting append',
+      (tester) => _dayRestore(tester, retry: false));
+  testWidgets('DN-029 day restore retries only original failed entries',
+      (tester) => _dayRestore(tester, retry: true));
+}
+
+Future<void> _dayRestore(WidgetTester tester, {required bool retry}) async {
     await LocaleSettings.setLocale(AppLocale.zh);
     final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
     final diaryRepository = DiaryRepository(db);
@@ -667,6 +671,18 @@ void main() {
         ),
       );
       await diaryRepository.insertADiary(addedAfterPreview, index: .skip);
+      if (retry) {
+        await db.customStatement('''
+          CREATE TEMP TRIGGER reject_entry BEFORE INSERT ON mod_month_revisions
+          WHEN NEW.block_id = 'append-original' AND NEW.deleted = 0
+          BEGIN SELECT RAISE(ABORT, 'blocked'); END
+        ''');
+        await db.customStatement('''
+          CREATE TEMP TRIGGER reject_legacy BEFORE UPDATE ON diaries
+          WHEN NEW.title = 'Legacy day entry' AND NEW.show = 1
+          BEGIN SELECT RAISE(ABORT, 'blocked'); END
+        ''');
+      }
       await tester.tap(find.widgetWithText(FilledButton, text.restore));
       final result = find.text(text.recycleRestoreResult);
       for (var i = 0; i < 25 && result.evaluate().isEmpty; i++) {
@@ -676,6 +692,38 @@ void main() {
       await waitForSnapshot();
     });
     await tester.pumpAndSettle();
+    if (retry) {
+      expect(find.text(text.recycleRestoreCounts(restored: 0, failed: 3)), findsOneWidget);
+      expect(find.textContaining(text.recycleRevisionConflict), findsOneWidget);
+      expect(find.text(l10n.month.openDay), findsNothing);
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+      await tap(find.text(l10n.dailynotes.batchMoveFailureDetails));
+      final choices = find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(CheckboxListTile),
+      );
+      expect(choices, findsNWidgets(2));
+      await tap(choices.first);
+      await tap(choices.last);
+      await tap(find.text(l10n.dailynotes.batchMoveRetrySelected));
+      await tester.runAsync(() async {
+        await db.customStatement('DROP TRIGGER reject_entry');
+        await db.customStatement('DROP TRIGGER reject_legacy');
+        await tester.tap(find.text(text.recycleRestoreSelected(count: 2)));
+        final done = find.text(text.recycleRestoreCounts(restored: 2, failed: 1));
+        for (var i = 0; i < 40 && done.evaluate().isEmpty; i++) {
+          await repository.listTrashedAppends();
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        await waitForSnapshot();
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.dailynotes.batchMoveRetrySelected), findsNothing);
+    }
     expect(
       find.text(text.recycleRestoreCounts(restored: 2, failed: 1)),
       findsOneWidget,
@@ -814,5 +862,4 @@ void main() {
     expect(find.byType(ModPeriodReader), findsNothing);
     expect(find.text(text.recycleRevisionConflict), findsOneWidget);
     expect(find.text(text.restoreFailed), findsNothing);
-  });
-}
+ }

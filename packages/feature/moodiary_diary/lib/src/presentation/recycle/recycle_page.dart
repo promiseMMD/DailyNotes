@@ -7,6 +7,8 @@ import 'package:moodiary_logging/moodiary_logging.dart';
 import 'package:moodiary_models/moodiary_models.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
 
+import 'restore_batch_dialog.dart';
+
 class RecyclePage extends ConsumerStatefulWidget {
   /// A scoped, restore-only view. Only records matching this filter can be
   /// browsed or selected in this view.
@@ -24,7 +26,7 @@ class _RecyclePageState extends ConsumerState<RecyclePage> {
   var _managing = false;
   var _restoring = false;
 
-  Future<String?> _restoreSnapshot(
+  Future<({String reason, bool retryable})?> _restoreSnapshot(
     Diary diary,
     Translations translations,
   ) async {
@@ -35,64 +37,67 @@ class _RecyclePageState extends ConsumerState<RecyclePage> {
         expectedSnapshot: diary,
         index: .skip,
       );
-      return updated ? null : text.recycleRevisionConflict;
+      return updated
+          ? null
+          : (reason: text.recycleRevisionConflict, retryable: false);
     } catch (error, stack) {
       logger.e('Diary restore failed', error: error, stackTrace: stack);
-      return text.restoreFailed;
+      return (reason: text.restoreFailed, retryable: true);
     }
   }
 
   Future<void> _restoreSelected(List<Diary> visible) async {
-    final selection = [for (final diary in visible) ?_selected[diary.id]];
+    // Pin the displayed positions and checked snapshots before the live list
+    // starts shrinking. A retry never looks up a replacement by title or date.
+    final selection = {
+      for (final (index, row) in visible.indexed)
+        if (_selected[row.id] case final diary?) row.id: (index + 1, diary),
+    };
     if (_restoring || selection.isEmpty) return;
     final translations = context.l10n;
-    final text = translations.dailynotesNavigation;
-    final untitled = translations.common.untitled;
-    setState(() => _restoring = true);
-
-    final failures = <(String, String)>[];
-    for (final diary in selection) {
-      final reason = await _restoreSnapshot(diary, translations);
-      if (reason != null) {
-        failures.add((diary.title.isEmpty ? untitled : diary.title, reason));
-      }
-    }
-    if (!mounted) return;
+    final failures = <String, RestoreBatchIssue<String>>{};
     setState(() {
+      _restoring = true;
       _selected.clear();
-      _restoring = false;
     });
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(text.recycleRestoreResult),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                text.recycleRestoreCounts(
-                  restored: selection.length - failures.length,
-                  failed: failures.length,
-                ),
-              ),
-              for (final (title, reason) in failures)
-                Padding(
-                  padding: const .only(top: 8),
-                  child: Text('$title\n$reason'),
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(text.recycleDone),
-          ),
-        ],
-      ),
-    );
+    try {
+      Set<String>? retry;
+      do {
+        for (final (position, diary) in selection.values) {
+          if (retry != null &&
+              (!retry.contains(diary.id) ||
+                  failures[diary.id]?.retryable != true)) {
+            continue;
+          }
+          final failure = await _restoreSnapshot(diary, translations);
+          if (failure == null) {
+            failures.remove(diary.id);
+          } else {
+            final title = diary.title.isEmpty
+                ? translations.common.untitled
+                : diary.title;
+            failures[diary.id] = (
+              id: diary.id,
+              label:
+                  '#$position · $title\n${TimeFormat.listDateTime(diary.time)}',
+              reason: failure.reason,
+              retryable: failure.retryable,
+            );
+          }
+        }
+        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+        final result = await showRestoreBatchResult<String>(
+          context,
+          restored: selection.length - failures.length,
+          failures: failures.values.toList(),
+          allowRetry: retry == null,
+        );
+        if (!mounted || retry != null) return;
+        retry = result?.retry;
+      } while (retry != null && retry.isNotEmpty);
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
   }
 
   @override
@@ -185,7 +190,9 @@ class _RecyclePageState extends ConsumerState<RecyclePage> {
                                   ? context.l10n.common.untitled
                                   : diary.title,
                             ),
-                            subtitle: Text(TimeFormat.listDateTime(diary.time)),
+                            subtitle: Text(
+                              '#${index + 1} · ${TimeFormat.listDateTime(diary.time)}',
+                            ),
                             value: _selected.containsKey(diary.id),
                             onChanged: _restoring
                                 ? null
@@ -224,7 +231,7 @@ class _RecyclePageState extends ConsumerState<RecyclePage> {
       if (failure == null) {
         toast.success(message: l10n.diary.recycleRestored);
       } else {
-        toast.error(message: failure);
+        toast.error(message: failure.reason);
       }
       return;
     }
