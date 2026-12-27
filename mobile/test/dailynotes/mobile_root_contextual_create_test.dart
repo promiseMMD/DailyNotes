@@ -3719,6 +3719,78 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('DN-057 open the plan including tasks completed another day', (
+    tester,
+  ) async {
+    final reader = DailyNotesStore(database);
+    addTearDown(reader.dispose);
+    await reader.open();
+    final now = reader.taskNow;
+    final day = DateTime(now.year, now.month, now.day == 15 ? 14 : 15);
+    final done = await reader.saveTask(
+      title: 'Review',
+      listName: 'Home',
+      dueAt: day,
+      completed: true,
+    );
+    final active = await reader.saveTask(
+      title: 'Review',
+      listName: 'Work',
+      dueAt: day,
+    );
+    await reader.saveTask(title: 'Elsewhere', dueAt: now);
+    final pending = reader.pendingOperationCount;
+    await mount(tester, size: const Size(380, 920));
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.todosTitle, 1);
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip(t.chooseDate));
+    final picker = find.byType(CalendarDatePicker);
+    await tap(find.descendant(of: picker, matching: find.text('${day.day}')));
+    final plan = find.byKey(const ValueKey('todo-selected-plan'));
+    expect(find.text('Review'), findsOneWidget);
+    expect(find.text('${t.completed} · 1'), findsNothing);
+    await tap(plan);
+    expect(find.text('Review'), findsNWidgets(2));
+    expect(find.text('Elsewhere'), findsNothing);
+    expect(find.text(t.completed), findsOneWidget);
+    final editor = find.byType(DailyNotesTodoEditorPage);
+    await tap(find.text('Home'));
+    expect(tester.widget<DailyNotesTodoEditorPage>(editor).task!.id, done.id);
+    await back();
+    await tap(find.text('Work'));
+    expect(tester.widget<DailyNotesTodoEditorPage>(editor).task!.id, active.id);
+    await tester.enterText(find.byType(TextField).first, 'Revised');
+    await tap(find.widgetWithText(TextButton, t.save));
+    expect(find.text('Revised'), findsOneWidget);
+    expect(find.text('Review'), findsOneWidget);
+    await back();
+    expect(tester.widget<CalendarDatePicker>(picker).initialDate, day);
+    expect(find.text('Revised'), findsOneWidget);
+    expect(find.text('Review'), findsNothing);
+    await tap(plan);
+    await tap(find.text('Review'));
+    expect(tester.widget<DailyNotesTodoEditorPage>(editor).task!.id, done.id);
+    await back();
+    await back();
+    await reader.refresh();
+    expect(reader.pendingOperationCount, pending + 1);
+    expect(reader.tasks.singleWhere((t) => t.id == done.id).toJson(), done.toJson());
+    expect(reader.tasks.singleWhere((t) => t.id == active.id).title, 'Revised');
+    await expectTabAndUnmount(tester, 1, t.addTask);
+  });
+
   testWidgets('DN-057 reselecting the original day keeps task time and order', (
     tester,
   ) async {

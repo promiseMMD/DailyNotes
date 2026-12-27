@@ -2,6 +2,7 @@ import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
+import '../navigation/daily_notes_calendar_page.dart' show ScheduledTasksPage;
 import '../navigation/daily_notes_category_page.dart' show DailyNotesTaskListsPage;
 import 'fixed_weekly.dart';
 import 'task_groups.dart';
@@ -197,12 +198,9 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
   }) {
     final selectedDay = _pickedDay ?? today;
     final active = tasks.where((task) => !task.completed);
-    final onDay = _sorted(
-      active.where(
-        (task) =>
-            task.dueAt != null && taskCalendarDay(task.dueAt!) == selectedDay,
-      ),
-    );
+    final planned = ScheduledTasksPage.onDay(tasks, selectedDay).toList();
+    final onDay = _sorted(planned.where((task) => !task.completed));
+    final showPlan = _calendarVisible && planned.isNotEmpty;
     final upcomingCount = selectedDay == today
         ? _upcoming(tasks, today).length
         : 0;
@@ -277,6 +275,25 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
             lastDate: DateTime(2100, 12, 31),
             onDateChanged: (date) => setState(() => _pickedDay = date),
           ),
+        if (showPlan)
+          ListTile(
+            key: const ValueKey('todo-selected-plan'),
+            leading: const Icon(LucideIcons.calendarDays),
+            title: Text(
+              context.l10n.dailynotesNavigation.calendarScheduledTaskCount(
+                count: planned.length,
+              ),
+            ),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => ScheduledTasksPage(
+                  store: widget.store,
+                  day: selectedDay,
+                ),
+              ),
+            ),
+          ),
         if (onDay.isNotEmpty)
           _section(
             selectedDay == today
@@ -298,7 +315,8 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
               child: Text(context.l10n.common.retry),
             ),
           )
-        else if (onDay.isEmpty &&
+        else if (!showPlan &&
+            onDay.isEmpty &&
             undated.isEmpty &&
             completed.isEmpty &&
             upcomingCount == 0 &&

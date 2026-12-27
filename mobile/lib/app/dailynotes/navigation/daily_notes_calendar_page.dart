@@ -35,6 +35,40 @@ class DailyNotesCalendarPage extends StatelessWidget {
   );
 }
 
+/// The same scheduled records as the overview, without the diary section.
+/// A task completed on a different day still belongs to its planned date.
+class ScheduledTasksPage extends StatelessWidget {
+  const ScheduledTasksPage({super.key, required this.store, required this.day});
+
+  final DailyNotesStore store;
+  final DateTime day;
+
+  static Iterable<DailyTask> onDay(Iterable<DailyTask> tasks, DateTime day) =>
+      tasks.where(
+        (task) => task.dueAt != null && taskCalendarDay(task.dueAt!) == day,
+      );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text(MaterialLocalizations.of(context).formatFullDate(day)),
+    ),
+    body: ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        children: [
+          _CalendarDayTasks(
+            store: store,
+            day: day,
+            tasks: onDay(store.tasks, day).toList(),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 /// Tasks are read from the same store as the dedicated to-do tab.
 class _CalendarDayTasks extends StatelessWidget {
   const _CalendarDayTasks({required this.store, required this.day, required this.tasks});
