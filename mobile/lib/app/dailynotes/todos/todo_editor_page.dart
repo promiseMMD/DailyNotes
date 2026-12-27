@@ -9,13 +9,15 @@ class DailyNotesTodoEditorPage extends StatefulWidget {
   final DailyNotesStore store;
   final DailyTask? task;
   final DateTime? initialDueDate;
+  final String? initialListName;
 
   const DailyNotesTodoEditorPage({
     super.key,
     required this.store,
     this.task,
     this.initialDueDate,
-  });
+    this.initialListName,
+  }) : assert(task == null || initialListName == null);
 
   @override
   State<DailyNotesTodoEditorPage> createState() => _TodoEditorState();
@@ -44,7 +46,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       _body.text != _initial.body ||
       !DateUtils.isSameDay(_dueAt, _initial.dueAt) ||
       _reminder != widget.task?.reminder ||
-      _listName != widget.task?.listName;
+      _listName != (widget.task?.listName ?? widget.initialListName);
 
   @override
   void initState() {
@@ -61,7 +63,7 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
     _body = TextEditingController(text: _initial.body);
     _dueAt = _initial.dueAt;
     _reminder = widget.task?.reminder;
-    _listName = widget.task?.listName;
+    _listName = widget.task?.listName ?? widget.initialListName;
   }
 
   void _onTextChanged(String _) => setState(() {});
@@ -224,10 +226,11 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
       return;
     }
     setState(() {
-      _listName =
-          widget.task == null && selected == t.dailynotes.defaultTaskList
-          ? null
-          : selected;
+      // Returning to the explicitly opened list must restore the clean form.
+      final implicitDefault = widget.task == null &&
+          selected == t.dailynotes.defaultTaskList &&
+          selected != widget.initialListName;
+      _listName = implicitDefault ? null : selected;
       _error = null;
     });
   }
@@ -398,7 +401,11 @@ class _TodoEditorState extends State<DailyNotesTodoEditorPage> {
         _existingLists().any((candidate) => candidate != name) ||
         (widget.task == null && name != t.dailynotes.defaultTaskList) ||
         (widget.task != null && widget.task!.listName != name);
-    if (!canChoose && (widget.task == null || name.trim().isEmpty)) return null;
+    if (!canChoose &&
+        ((widget.task == null && widget.initialListName == null) ||
+            name.trim().isEmpty)) {
+      return null;
+    }
     return ListTile(
       key: const ValueKey('todo-list-membership'),
       contentPadding: EdgeInsets.zero,

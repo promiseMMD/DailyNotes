@@ -5,6 +5,7 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 import '../notes/notes_page.dart';
+import '../todos/task_groups.dart' show taskCalendarDay;
 import '../todos/todo_editor_page.dart';
 
 class DailyNotesCategoryPage extends StatelessWidget {
@@ -80,6 +81,29 @@ class DailyNotesTaskListsPage extends StatelessWidget {
     return groups;
   }
 
+  void _openList(BuildContext context, String name) {
+    if (!store.tasks.any((task) => task.listName == name)) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DailyNotesTaskListsPage(store: store, listName: name),
+      ),
+    );
+  }
+
+  void _createInList(BuildContext context, String name) {
+    if (!store.tasks.any((task) => task.listName == name)) return;
+    final today = taskCalendarDay(store.taskNow);
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DailyNotesTodoEditorPage(
+          store: store,
+          initialListName: name,
+          initialDueDate: today,
+        ),
+      ),
+    );
+  }
+
   void _openTask(BuildContext context, DailyTask shown) {
     // A store change can commit before the previous list row is repainted.
     final current = store.tasks
@@ -137,8 +161,15 @@ class DailyNotesTaskListsPage extends StatelessWidget {
               return Center(child: Text(t.dailynotes.noTodos));
             }
             return ListView.builder(
-              itemCount: tasks.length,
-              itemBuilder: (context, index) => _taskTile(context, tasks[index]),
+              itemCount: tasks.length + 1,
+              itemBuilder: (context, index) {
+                if (index > 0) return _taskTile(context, tasks[index - 1]);
+                return ListTile(
+                  leading: const Icon(LucideIcons.plus),
+                  title: Text(t.dailynotes.newTodo),
+                  onTap: () => _createInList(context, listName!),
+                );
+              },
             );
           }
           if (groups.isEmpty) {
@@ -151,6 +182,14 @@ class DailyNotesTaskListsPage extends StatelessWidget {
               for (final group in groups.entries)
                 ExpansionTile(
                   key: PageStorageKey(group.key),
+                  leading: IconButton(
+                    key: ValueKey(('open-task-list', group.key)),
+                    tooltip: LocaleSettings.currentLocale == AppLocale.zh
+                        ? '打开清单：${group.key}'
+                        : 'Open list: ${group.key}',
+                    icon: const Icon(LucideIcons.listTodo),
+                    onPressed: () => _openList(context, group.key),
+                  ),
                   title: Text(group.key),
                   subtitle: Text(
                     '${t.dailynotes.todosTitle} · ${group.value.length}',

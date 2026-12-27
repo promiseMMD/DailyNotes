@@ -2542,6 +2542,80 @@ void main() {
     }
   });
 
+  testWidgets(
+    'DN-327 open one list from categories and explicitly create in it',
+    (tester) async {
+      const list = '本月采购';
+      const title = '整理清单';
+      final reader = DailyNotesStore(database);
+      addTearDown(reader.dispose);
+      await reader.open();
+      final source = await reader.saveTask(title: '核对库存', listName: list);
+      final other = await reader.saveTask(title: title, listName: '其他');
+      final pending = reader.pendingOperationCount;
+      await mount(tester, size: const Size(360, 800));
+      final nav = l10n.dailynotesNavigation;
+      final t = l10n.dailynotes;
+      final editor = find.byType(DailyNotesTodoEditorPage);
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> back() async {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(nav.categories));
+      await tap(find.text(nav.manageTaskLists));
+      await tap(find.text(list));
+      final open = find.byKey(const ValueKey(('open-task-list', list)));
+      await tap(open);
+      expect(find.text(source.title), findsOneWidget);
+      expect(find.text(title), findsNothing);
+      await tap(find.text(t.newTodo));
+      expect(find.text(list), findsOneWidget);
+      await back();
+      expect(editor, findsNothing);
+      final today = taskCalendarDay(reader.taskNow);
+      await tap(find.text(t.newTodo));
+      await tester.enterText(find.byType(TextField).first, title);
+      final store = tester.widget<DailyNotesTodoEditorPage>(editor).store;
+      expect(store.pendingOperationCount, pending);
+      await tap(find.widgetWithText(TextButton, t.save));
+      expect(find.text(title), findsOneWidget);
+      await reader.refresh();
+      final saved = reader.tasks.singleWhere(
+        (task) => task.title == title && task.listName == list,
+      );
+      expect(saved.dueAt, today);
+      expect(saved.reminder, isNull);
+      expect(reader.pendingOperationCount, pending + 1);
+      expect(reader.tasks, hasLength(3));
+      for (final original in [source, other]) {
+        expect(
+          reader.tasks.singleWhere((t) => t.id == original.id).toJson(),
+          original.toJson(),
+        );
+      }
+      await back();
+      expect(find.text(source.title), findsOneWidget);
+      expect(find.text('${t.todosTitle} · 2'), findsOneWidget);
+      await tap(open);
+      await tap(find.text(title));
+      expect(tester.widget<DailyNotesTodoEditorPage>(editor).task!.id, saved.id);
+      await back();
+      await back();
+      await back();
+      expect(find.text(nav.categories), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('DN-327 narrow drawer categories show names and list totals', (
     tester,
   ) async {

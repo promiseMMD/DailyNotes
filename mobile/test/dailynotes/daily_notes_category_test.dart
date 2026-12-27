@@ -33,6 +33,39 @@ void main() {
     );
   }
 
+  testWidgets('DN-327 vanished list rejects creation and keeps the draft', (
+    tester,
+  ) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    final task = await store.saveTask(title: 'Plans', listName: 'Travel');
+    await mount(tester, store);
+    Future<void> tap(Finder target) async {
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text(l10n.dailynotesNavigation.manageTaskLists));
+    await tap(find.byKey(const ValueKey(('open-task-list', 'Travel'))));
+    await tap(find.text(l10n.dailynotes.newTodo));
+    await tester.enterText(find.byType(TextField).first, 'Keep draft');
+    await store.saveTask(id: task.id, title: task.title, listName: 'Work');
+    final pending = store.pendingOperationCount;
+    await tester.pumpAndSettle();
+    await tap(find.widgetWithText(TextButton, l10n.dailynotes.save));
+    expect(find.text(l10n.dailynotes.saveFailed), findsOneWidget);
+    expect(find.text('Keep draft'), findsOneWidget);
+    expect(store.pendingOperationCount, pending);
+    expect(store.tasks.single.id, task.id);
+    expect(store.tasks.single.listName, 'Work');
+  });
+
   for (final moved in [false, true]) {
     testWidgets('DN-327 rechecks list membership (moved=$moved)', (
       tester,
