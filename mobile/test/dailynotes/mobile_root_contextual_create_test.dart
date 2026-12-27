@@ -78,9 +78,9 @@ class _SelectedFiles implements IFilePicker, IBackupArchive {
     inspected.add(zipPath);
     if (zipPath.endsWith('unknown.zip')) throw StateError(zipPath);
     if (zipPath.endsWith('partial.zip')) {
-      return (status: BackupStructureStatus.requiredEntriesMissing, entryCount: 2);
+      return (status: BackupStructureStatus.requiredEntriesMissing, markers: null, entryCount: 2);
     }
-    return (status: BackupStructureStatus.directoryChecked, entryCount: 4);
+    return (status: BackupStructureStatus.directoryChecked, markers: null, entryCount: 4);
   }
 
   @override

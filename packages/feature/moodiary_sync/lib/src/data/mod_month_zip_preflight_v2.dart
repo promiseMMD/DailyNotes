@@ -50,12 +50,22 @@ final class ModMonthZipPreflightV2 {
 
   /// An archive with exactly one W9 marker is an incomplete full backup:
   /// never silently downgrade its import to a normal/snapshot restore.
+  static ({bool historyManifest, bool graph}) historyMarkers(
+    Iterable<String> names,
+  ) {
+    final paths = names.toSet();
+    return (
+      historyManifest: paths.contains('verified-day-bundle-v2.json'),
+      graph: paths.contains(ModMonthVerifiedManifestV2.graphPath),
+    );
+  }
+
   static bool hasCompleteFullHistoryMarkers(Iterable<String> names) {
-    final paths=names.toSet();
-    final manifest=paths.contains('verified-day-bundle-v2.json');
-    final graph=paths.contains(ModMonthVerifiedManifestV2.graphPath);
-    if(manifest!=graph) _fail('incomplete_full_history_markers');
-    return manifest && graph;
+    final markers = historyMarkers(names);
+    if (markers.historyManifest != markers.graph) {
+      _fail('incomplete_full_history_markers');
+    }
+    return markers.historyManifest && markers.graph;
   }
 
   static Future<List<String>> _inspect(

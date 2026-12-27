@@ -99,7 +99,7 @@ class _FilesPageState extends State<_FilesPage> {
         try {
           result = await getIt<IBackupArchive>().inspectStructure(file.path);
         } catch (_) {
-          result = (status: BackupStructureStatus.unverified, entryCount: null);
+          result = (status: BackupStructureStatus.unverified, markers: null, entryCount: null);
         }
       }
       if (!mounted) return;

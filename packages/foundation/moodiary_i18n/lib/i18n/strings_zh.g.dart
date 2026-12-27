@@ -3147,6 +3147,27 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '目录条目：{count}'
 	String backupZipEntryCount({required Object count}) => '目录条目：${count}';
 
+	/// zh: '备份结构明细'
+	String get backupDetails => '备份结构明细';
+
+	/// zh: '普通包目录检查 · 未发现完整历史标记，仅核对基础清单'
+	String get backupOrdinaryScope => '普通包目录检查 · 未发现完整历史标记，仅核对基础清单';
+
+	/// zh: '检测到历史标记 · 完整历史包需要以下三项'
+	String get backupHistoryScope => '检测到历史标记 · 完整历史包需要以下三项';
+
+	/// zh: '无法确认备份类型和必需项是否存在'
+	String get backupUnknownScope => '无法确认备份类型和必需项是否存在';
+
+	/// zh: '目录中已找到'
+	String get backupMarkerFound => '目录中已找到';
+
+	/// zh: '缺失'
+	String get backupMarkerMissing => '缺失';
+
+	/// zh: '无法确认'
+	String get backupMarkerUnknown => '无法确认';
+
 	/// zh: '无法检查备份文件，请重试。'
 	String get backupOpenFailed => '无法检查备份文件，请重试。';
 

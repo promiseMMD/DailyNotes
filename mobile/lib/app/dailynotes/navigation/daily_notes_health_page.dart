@@ -11,6 +11,7 @@ import '../../settings/storage/recovery_inventory_panel.dart';
 import '../data/daily_notes_store.dart';
 import 'append_checks_page.dart';
 import 'attachment_issues_page.dart';
+import 'backup_structure_page.dart';
 import 'local_attachment_inspection.dart';
 import 'local_database_inspection.dart';
 
@@ -497,6 +498,24 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
                     text.healthLastCheck(time: checkTime(backup.at)),
                   ],
                 ].join('\n\n'),
+                detailLink: backup != null && !_checkingBackup
+                    ? TextButton.icon(
+                        icon: const Icon(LucideIcons.list),
+                        label: Text(text.backupDetails),
+                        onPressed: () => Navigator.of(
+                          context,
+                          rootNavigator: true,
+                        ).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => BackupStructurePage(
+                              inspection: backup.inspection,
+                              name: backup.name,
+                              checkedAt: checkTime(backup.at),
+                            ),
+                          ),
+                        ),
+                      )
+                    : null,
                 action: _checkingBackup
                     ? null
                     : (text.chooseBackupZip, _checkBackup),

@@ -169,7 +169,7 @@ with zipfile.ZipFile(sys.argv[1], 'w', compression=zipfile.ZIP_STORED) as archiv
     );
     expect(
       unavailable,
-      (status: BackupStructureStatus.unverified, entryCount: null),
+      (status: BackupStructureStatus.unverified, markers: null, entryCount: null),
     );
   });
 
@@ -192,6 +192,7 @@ with zipfile.ZipFile(sys.argv[1], 'w', compression=zipfile.ZIP_STORED) as archiv
       final result = await archive.inspectStructure(partialPath);
       expect(result, (
         status: BackupStructureStatus.unverified,
+        markers: null,
         entryCount: null,
       ));
       expect(await File(sourcePath).readAsBytes(), originalBytes);

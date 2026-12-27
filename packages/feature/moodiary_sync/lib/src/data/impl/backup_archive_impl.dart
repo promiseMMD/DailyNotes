@@ -6,12 +6,15 @@ import 'package:moodiary_di/moodiary_di.dart';
 
 import '../mod_month_full_backup_archive_v1.dart';
 import '../mod_month_verified_manifest_v1.dart';
+import '../mod_month_verified_manifest_v2.dart';
 import '../mod_month_zip_preflight_v2.dart';
 import 'local_archive.dart';
 
 @LazySingleton(as: IBackupArchive)
 class SyncBackupArchive implements IBackupArchive {
   const SyncBackupArchive();
+
+  static const historyGraphPath = ModMonthVerifiedManifestV2.graphPath;
 
   @override
   Future<String> export() =>
@@ -22,6 +25,7 @@ class SyncBackupArchive implements IBackupArchive {
     const unverified = (
       status: BackupStructureStatus.unverified,
       entryCount: null,
+      markers: null,
     );
     late final List<String> names;
     try {
@@ -32,21 +36,18 @@ class SyncBackupArchive implements IBackupArchive {
       return unverified;
     }
 
-    final incomplete = (
-      status: BackupStructureStatus.requiredEntriesMissing,
-      entryCount: names.length,
-    );
-    if (!names.contains('manifest.json')) {
-      return incomplete;
-    }
-    try {
-      ModMonthZipPreflightV2.hasCompleteFullHistoryMarkers(names);
-    } on ModBundleInvalid {
-      return incomplete;
-    }
+    final history = ModMonthZipPreflightV2.historyMarkers(names);
+    final manifest = names.contains('manifest.json');
     return (
-      status: BackupStructureStatus.directoryChecked,
+      status: manifest && history.historyManifest == history.graph
+          ? BackupStructureStatus.directoryChecked
+          : BackupStructureStatus.requiredEntriesMissing,
       entryCount: names.length,
+      markers: (
+        manifest: manifest,
+        historyManifest: history.historyManifest,
+        graph: history.graph,
+      ),
     );
   }
 

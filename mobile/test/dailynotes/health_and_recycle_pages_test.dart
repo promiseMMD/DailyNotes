@@ -1132,6 +1132,80 @@ void main() {
     },
   );
 
+  testWidgets('DN-175 backup details show only verified routing markers',
+      (tester) async {
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final store = DailyNotesStore(db);
+    addTearDown(store.dispose);
+    addTearDown(db.close);
+    final dir = Directory.systemTemp.createTempSync('dn-structure-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final picker = _BackupPicker([]);
+    getIt.registerSingleton<IFilePicker>(picker);
+    getIt.registerSingleton<IBackupArchive>(const SyncBackupArchive());
+    addTearDown(getIt.reset);
+    await showPage(tester, DailyNotesHealthPage(store: store));
+    final text = l10n.dailynotesNavigation;
+    const base = 'manifest.json';
+    const history = 'verified-day-bundle-v2.json';
+    const graph = 'structured/month-day-graph-v2.json';
+    for (final (entries, scope, found, missing, unknown) in [
+      ([base], text.backupOrdinaryScope, 1, 0, 0),
+      ([base, history], text.backupHistoryScope, 2, 1, 0),
+      ([graph], text.backupHistoryScope, 1, 2, 0),
+      ([base, history, graph], text.backupHistoryScope, 3, 0, 0),
+      (['structured/month-graph.json'], text.backupUnknownScope, 0, 0, 3),
+    ]) {
+      final file = File('${dir.path}/sample.zip');
+      final created = Process.runSync('python3', [
+        '-c',
+        r"""
+import sys,zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    for name in sys.argv[2:]:
+        z.writestr(name, 'not a real manifest')
+""",
+        file.path,
+        'diary/private-name.json',
+        ...entries,
+      ]);
+      expect(created.exitCode, 0);
+      picker.files.add(XFile(file.path));
+      await tester.tap(find.text(text.backups));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(find.text(text.chooseBackupZip));
+        for (var i = 0; i < 100; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+          if (find.textContaining(text.checking).evaluate().isEmpty) break;
+        }
+      });
+      await tester.pumpAndSettle();
+      file.deleteSync();
+      await tester.tap(find.text(text.backups));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(text.backupDetails));
+      await tester.pumpAndSettle();
+      expect(find.text(scope), findsOneWidget, reason: entries.join(', '));
+      if (scope != text.backupOrdinaryScope) {
+        expect(find.text(graph), findsOneWidget);
+      }
+      expect(find.text(text.backupMarkerFound), findsNWidgets(found));
+      expect(find.text(text.backupMarkerMissing), findsNWidgets(missing));
+      expect(find.text(text.backupMarkerUnknown), findsNWidgets(unknown));
+      expect(find.textContaining('private-name'), findsNothing);
+      expect(find.textContaining('not a real manifest'), findsNothing);
+      expect(find.text(text.backupRestorePending), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text(l10n.common.close));
+      await tester.pumpAndSettle();
+    }
+    expect(store.pendingOperationCount, 0);
+  });
+
   testWidgets(
     'backup card inspects a selected ZIP without treating it as restorable',
     (tester) async {
@@ -1328,11 +1402,11 @@ class _BackupInspector implements IBackupArchive {
   Future<BackupStructureInspection> inspectStructure(String zipPath) async {
     inspected.add(zipPath);
     if (zipPath.endsWith('/unverified.zip')) {
-      return (status: BackupStructureStatus.unverified, entryCount: null);
+      return (status: BackupStructureStatus.unverified, markers: null, entryCount: null);
     }
     return zipPath.endsWith('/incomplete.zip')
-        ? (status: BackupStructureStatus.requiredEntriesMissing, entryCount: 2)
-        : (status: BackupStructureStatus.directoryChecked, entryCount: 4);
+        ? (status: BackupStructureStatus.requiredEntriesMissing, markers: null, entryCount: 2)
+        : (status: BackupStructureStatus.directoryChecked, markers: null, entryCount: 4);
   }
 
   @override

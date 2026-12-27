@@ -16,6 +16,8 @@ enum BackupStructureStatus {
 typedef BackupStructureInspection = ({
   BackupStructureStatus status,
   int? entryCount,
+  // Only fixed routing markers, never the user's directory listing.
+  ({bool manifest, bool historyManifest, bool graph})? markers,
 });
 
 class BackupImportResult {

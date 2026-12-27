@@ -1112,6 +1112,13 @@ class _Translations$dailynotesNavigation$en extends Translations$dailynotesNavig
 	@override String get backupRestorePending => 'Recoverability pending verification';
 	@override String backupCheckedFile({required Object name}) => 'File checked: ${name}';
 	@override String backupZipEntryCount({required Object count}) => 'Directory entries: ${count}';
+	@override String get backupDetails => 'Backup structure details';
+	@override String get backupOrdinaryScope => 'Ordinary ZIP check · no history markers found, only the base manifest is required';
+	@override String get backupHistoryScope => 'History marker detected · a full history ZIP requires all three entries';
+	@override String get backupUnknownScope => 'Backup type and required entries could not be verified';
+	@override String get backupMarkerFound => 'Found in the directory';
+	@override String get backupMarkerMissing => 'Missing';
+	@override String get backupMarkerUnknown => 'Unknown';
 	@override String get backupOpenFailed => 'Unable to check the backup file. Try again.';
 	@override String get syncConsistency => 'Sync consistency';
 	@override String get syncConsistencyPending => 'Consistency between local and remote data remains unverified';
