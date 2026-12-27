@@ -16,6 +16,8 @@ import '../../home/mod_period_reader.dart';
 import '../data/daily_notes_store.dart';
 import '../notes/knowledge_topic_path.dart' show topicDisplayCodes;
 
+part 'long_record_restore_batch.dart';
+
 class LongRecordRecyclePage extends StatefulWidget {
   final ModNativeMonthRepository repository;
   final DailyNotesStore archiveStore;
@@ -43,6 +45,66 @@ typedef _RecycleDay = ({
 
 // Recheck and locate a blocked entry by its original snapshot.
 typedef _BlockedEntry = ({ModTrashedAppend? native, Diary? legacy});
+
+String _failureText(String code, Translations translations) {
+  final text = translations.dailynotesNavigation;
+  return switch (code) {
+    'topic_not_available' => text.longRecycleNeedsParent,
+    'stale_revision' || 'invalid_day_selection' => text.recycleRevisionConflict,
+    _ => text.restoreFailed,
+  };
+}
+
+String _when(int occurredAtMs, String fallback) {
+  try {
+    final time = DateTime.fromMillisecondsSinceEpoch(
+      occurredAtMs,
+      isUtc: true,
+    ).toLocal();
+    return TimeFormat.listDateTime(time);
+  } on ArgumentError {
+    return fallback;
+  }
+}
+
+typedef _DayGroup = MapEntry<(String?, String?), _RecycleDay>;
+
+List<_DayGroup> _orderedDays(_LongRecycleSnapshot data) {
+  final days = <(String?, String?), _RecycleDay>{};
+  _RecycleDay group(String? topic, String? day) =>
+      days.putIfAbsent((topic, day), () => (appends: [], legacyAppends: []));
+  for (final append in data.appends) {
+    group(append.topicId, append.dayKey).appends.add(append);
+  }
+  for (final append in data.legacyAppends) {
+    group(
+      ModNativeMonthRepository.legacyAppendParentId(append),
+      ModNativeMonthRepository.legacyAppendDay(append),
+    ).legacyAppends.add(append);
+  }
+  final orderedDays = days.entries.toList()
+    ..sort((a, b) {
+      final byDay = (b.key.$2 ?? '').compareTo(a.key.$2 ?? '');
+      return byDay == 0 ? (a.key.$1 ?? '').compareTo(b.key.$1 ?? '') : byDay;
+    });
+  return orderedDays;
+}
+
+Map<String, String> _topicLabels(_LongRecycleSnapshot data, Translations t) {
+  String title(Diary topic) =>
+      topic.title.isEmpty ? t.dailynotesNavigation.untitled : topic.title;
+  // A restored namesake can leave the bin between two selections.
+  // Keep the same display codes while both records exist.
+  final codes = topicDisplayCodes({
+    for (final topic in data.topics.values) topic.id: title(topic),
+  });
+  String label(Diary topic) {
+    final code = codes[topic.id];
+    return code == null ? title(topic) : '${title(topic)} · #$code';
+  }
+
+  return {for (final topic in data.topics.values) topic.id: label(topic)};
+}
 
 class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
   late Future<_LongRecycleSnapshot> _snapshot = _load();
@@ -74,21 +136,40 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     });
   }
 
+  Future<void> _manage() async {
+    if (_restoring) return;
+    final snapshot = _snapshot;
+    final _LongRecycleSnapshot data;
+    try {
+      data = await snapshot;
+    } catch (_) {
+      return; // The bin already shows the read error and refresh action.
+    }
+    if (!mounted ||
+        _restoring ||
+        snapshot != _snapshot ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final labels = _topicLabels(data, context.l10n);
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _LongRestoreManager(
+          repository: widget.repository,
+          topics: data.topics,
+          labels: labels,
+          groups: _orderedDays(data),
+        ),
+      ),
+    );
+    if (mounted && changed == true) _refresh();
+  }
+
   void _refresh() {
     setState(() {
       _resume = null;
       _snapshot = _load();
     });
-  }
-
-  String _failureText(String code, Translations translations) {
-    final text = translations.dailynotesNavigation;
-    return switch (code) {
-      'topic_not_available' => text.longRecycleNeedsParent,
-      'stale_revision' ||
-      'invalid_day_selection' => text.recycleRevisionConflict,
-      _ => text.restoreFailed,
-    };
   }
 
   void _reloadAfterRestore({_BlockedEntry? resume}) {
@@ -368,18 +449,6 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
     );
   }
 
-  String _when(int occurredAtMs, String fallback) {
-    try {
-      final time = DateTime.fromMillisecondsSinceEpoch(
-        occurredAtMs,
-        isUtc: true,
-      ).toLocal();
-      return TimeFormat.listDateTime(time);
-    } on ArgumentError {
-      return fallback;
-    }
-  }
-
   Future<void> _restoreTopic(Diary parent, {_BlockedEntry? from}) =>
       _restore(() async {
         final repository = widget.repository;
@@ -524,12 +593,15 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
   @override
   Widget build(BuildContext context) {
     final text = context.l10n.dailynotesNavigation;
-    String title(Diary? topic) =>
-        topic == null || topic.title.isEmpty ? text.untitled : topic.title;
     return Scaffold(
       appBar: AppBar(
         title: Text(text.longRecycle),
         actions: [
+          TextButton(
+            key: const Key('long-bin-manage'),
+            onPressed: _restoring ? null : _manage,
+            child: Text(text.recycleManage),
+          ),
           IconButton(
             onPressed: _restoring ? null : _refresh,
             tooltip: text.refresh,
@@ -548,36 +620,9 @@ class _LongRecordRecyclePageState extends State<LongRecordRecyclePage> {
             return Center(child: Text(text.longRecycleLoadFailed));
           }
           final topics = data.topics.values.where((topic) => !topic.show);
-          final days = <(String?, String?), _RecycleDay>{};
-          _RecycleDay group(String? topic, String? day) => days.putIfAbsent((
-            topic,
-            day,
-          ), () => (appends: [], legacyAppends: []));
-          for (final append in data.appends) {
-            group(append.topicId, append.dayKey).appends.add(append);
-          }
-          for (final append in data.legacyAppends) {
-            group(
-              ModNativeMonthRepository.legacyAppendParentId(append),
-              ModNativeMonthRepository.legacyAppendDay(append),
-            ).legacyAppends.add(append);
-          }
-          final orderedDays = days.entries.toList()
-            ..sort((a, b) {
-              final byDay = (b.key.$2 ?? '').compareTo(a.key.$2 ?? '');
-              return byDay == 0
-                  ? (a.key.$1 ?? '').compareTo(b.key.$1 ?? '')
-                  : byDay;
-            });
-          // A restored namesake can leave the bin between two selections.
-          // Keep the same display codes while both records exist.
-          final codes = topicDisplayCodes({
-            for (final topic in data.topics.values) topic.id: title(topic),
-          });
-          String label(Diary? topic) {
-            final code = codes[topic?.id];
-            return code == null ? title(topic) : '${title(topic)} · #$code';
-          }
+          final orderedDays = _orderedDays(data);
+          final labels = _topicLabels(data, context.l10n);
+          String label(Diary? topic) => labels[topic?.id] ?? text.untitled;
 
           final rows = <ListTile>[
             if (topics.isEmpty &&
