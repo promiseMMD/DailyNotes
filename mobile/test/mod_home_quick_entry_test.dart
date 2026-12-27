@@ -219,6 +219,42 @@ void main() {
 
     final read = find.byKey(const ValueKey('long-read-committed'));
 
+    testWidgets(
+      'DN-240 draft status follows the local write without submitting',
+      (tester) async {
+        await mountHome(tester);
+        await tap(tester, find.byTooltip(l10n.month.append));
+        final input = editor(tester);
+        final composer = tester.widget<ModMonthComposer>(
+          find.byType(ModMonthComposer),
+        );
+        expect(find.byTooltip(l10n.dailynotes.unsaved), findsOneWidget);
+        await input.insertText(0, '尚未提交', path: [0]);
+        await tester.pump();
+        expect(find.byTooltip(l10n.month.draftAutosavePending), findsOneWidget);
+        await tap(tester, find.byKey(const ValueKey('long-save-status')));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is SelectableText &&
+                w.data!.contains(l10n.month.draftAutosaved),
+          ),
+          findsOneWidget,
+        );
+        await tap(tester, find.text(l10n.common.close));
+        expect(editor(tester), same(input));
+        expect(await entries(composer.monthKey), isEmpty);
+        expect(
+          modBlockText(
+            composer.draftStore!.draft(composer.draftKey!)!['body'] as String,
+          ),
+          '尚未提交',
+        );
+      },
+    );
+
     testWidgets('failed autosave keeps the editor while reading this topic', (
       tester,
     ) async {
@@ -355,6 +391,15 @@ void main() {
       final pending = composer.draftStore!.draft(composer.draftKey!)!;
       expect((pending['attempt'] as Map)['blockId'], saved.blockId);
       final before = await changes();
+      await tap(tester, find.byKey(const ValueKey('long-save-status')));
+      expect(
+        find.text((pending['attempt'] as Map)['operationId'] as String),
+        findsOneWidget,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(editor(tester), same(input));
+      expect(find.text(t.uncertain), findsOneWidget);
       final checked = (await readAppendChecks(db)).items.single;
       expect(checked.verified, isTrue);
       expect(checked.blockId, saved.blockId);
@@ -715,6 +760,19 @@ void main() {
       }
       final editor = find.byType(af.AppFlowyEditor);
       final original = tester.widget<af.AppFlowyEditor>(editor).editorState;
+      expect(original.editable, isFalse);
+      await tap(find.byKey(const ValueKey('long-save-status')));
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is SelectableText && w.data!.contains(current.revisionId),
+        ),
+        findsOneWidget,
+      );
+      await tap(find.text(l10n.common.close));
+      expect(
+        tester.widget<af.AppFlowyEditor>(editor).editorState,
+        same(original),
+      );
       expect(original.editable, isFalse);
       final editing = kind == 'entry';
       if (editing) {

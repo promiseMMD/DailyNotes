@@ -20,6 +20,7 @@ import '../dailynotes/editor/document_metadata_save_controller.dart';
 import '../dailynotes/editor/document_outline_navigation.dart';
 import '../dailynotes/editor/document_recovery_view.dart';
 import '../dailynotes/editor/document_text_safety.dart';
+import '../dailynotes/navigation/append_checks_page.dart';
 import '../dailynotes/notes/document_bookmarks.dart';
 import '../dailynotes/notes/rich_note_outline.dart';
 import '../dailynotes/recovery/emergency_document_exporter.dart';
@@ -349,6 +350,7 @@ class _ModMonthComposerState extends State<ModMonthComposer>
   bool _conflict = false;
   bool _allowExit = false;
   bool _leaving = false;
+  final _draftProgress = ValueNotifier<int>(0);
   Timer? _draftTimer;
   Future<void> _draftWrites = Future.value();
   int _draftRevision = 0;
@@ -516,6 +518,7 @@ class _ModMonthComposerState extends State<ModMonthComposer>
   void dispose() {
     _outlineNavigation.dispose();
     _draftTimer?.cancel();
+    _draftProgress.dispose();
     _documentChanges?.cancel();
     _documentScroll?.dispose();
     _documentEditor?.dispose();
@@ -549,14 +552,18 @@ class _ModMonthComposerState extends State<ModMonthComposer>
   }
 
   void _draftChanged() {
-    if (!_autoDraft || _attempt != null) return;
+    if (_attempt != null) return;
+    if (!_autoDraft) {
+      _refreshDraftStatus();
+      return;
+    }
     _draftRevision++;
     _draftTimer?.cancel();
     _draftTimer = Timer(
       const Duration(milliseconds: 500),
       () => unawaited(_flushDraftOnBackground()),
     );
-    if (mounted) setState(() {});
+    _refreshDraftStatus();
   }
 
   void _queueDraftSave() {
@@ -565,7 +572,7 @@ class _ModMonthComposerState extends State<ModMonthComposer>
     final revision = _draftRevision;
     final payload = _draftPayload();
     _draftWritesInFlight++;
-    if (mounted) setState(() {});
+    _refreshDraftStatus();
     _draftWrites = _draftWrites.then((_) async {
       var success = false;
       try {
@@ -585,7 +592,7 @@ class _ModMonthComposerState extends State<ModMonthComposer>
       } else {
         _draftWriteFailed = true;
       }
-      if (mounted) setState(() {});
+      _refreshDraftStatus();
     });
   }
 
@@ -611,6 +618,7 @@ class _ModMonthComposerState extends State<ModMonthComposer>
           _snapshotUncertain = true;
           _draftWriteFailed = true;
         });
+        _draftProgress.value++;
       }
     }
   }
@@ -644,6 +652,120 @@ class _ModMonthComposerState extends State<ModMonthComposer>
           topicId: widget.topicId,
           anchorMonth: month,
         ),
+      ),
+    );
+  }
+
+  void _refreshDraftStatus() {
+    if (!mounted) return;
+    _draftProgress.value++;
+    setState(() {});
+  }
+
+  String _label(String zh, String en) =>
+      LocaleSettings.currentLocale == AppLocale.zh ? zh : en;
+
+  ({String label, bool retained}) get _localStatus {
+    final t = context.l10n;
+    if (_busy) return (label: t.dailynotes.saving, retained: false);
+    if (_attempt != null) {
+      return (label: _error ?? t.month.uncertain, retained: false);
+    }
+    if (_snapshotUncertain || _draftWriteFailed) {
+      return (label: t.month.draftAutosaveFailed, retained: false);
+    }
+    if (_draftWritesInFlight > 0) {
+      return (label: t.month.draftAutosaving, retained: false);
+    }
+    if (_persistedDraftRevision < _draftRevision) {
+      return (label: t.month.draftAutosavePending, retained: false);
+    }
+    final block = widget.block;
+    if (block != null &&
+        _body == block.tiptapJson &&
+        _day == block.dayKey &&
+        _event.millisecondsSinceEpoch == block.occurredAtMs) {
+      return (
+        label: _label('已打开本机正式修订', 'Local revision opened'),
+        retained: true,
+      );
+    }
+    if (_draftRevision > 0 || widget.initialDraft != null) {
+      final draft = widget.draftStore?.draft(widget.draftKey ?? '');
+      if (draft != null &&
+          draft['body'] == _body &&
+          draft['blockId'] == _blockId &&
+          draft['dayKey'] == _day &&
+          draft['occurredAtMs'] == _event.millisecondsSinceEpoch) {
+        return (
+          label: _autoDraft
+              ? t.month.draftAutosaved
+              : _label('本机草稿已保留，尚未正式提交', 'Local draft retained, not submitted'),
+          retained: true,
+        );
+      }
+    }
+    return (label: t.dailynotes.unsaved, retained: false);
+  }
+
+  Future<void> _showLocalStatus() async {
+    final attempt = _attempt;
+    final key = widget.draftKey;
+    final drafts = widget.draftStore;
+    // Pin the exact write-ahead copy. The detail page rechecks the digest,
+    // topic visibility, receipt and revision, even after a draft slot is reused.
+    if (attempt != null && key != null && drafts != null) {
+      final cached = drafts.draft(key);
+      if (cached != null &&
+          cached['attempt'] != null &&
+          jsonEncode(cached['attempt']) ==
+              jsonEncode(_draftPayload()['attempt'])) {
+        final digest = sha256
+            .convert(utf8.encode(jsonEncode(cached)))
+            .toString();
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => AppendChecksPage(
+              database: drafts.database,
+              request: (key: 'draft:$key', digest: digest),
+              changes: _summary || attempt.parentRevisionId != null,
+            ),
+          ),
+        );
+        return;
+      }
+    }
+    await showDialog<void>(
+      context: context,
+      requestFocus: false,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: Text(_label('本机保存状态', 'Local save status')),
+        content: ValueListenableBuilder<int>(
+          valueListenable: _draftProgress,
+          builder: (_, _, _) => SelectableText(
+            [
+              widget.topicTitle ?? widget.topicId,
+              _day ?? widget.monthKey,
+              _localStatus.label,
+              if (_error != null && _error != _localStatus.label) _error!,
+              if (widget.block case final block?)
+                "${_label('打开时的修订', 'Revision at open')} · ${block.revisionId}",
+              if (attempt != null)
+                "${_label('无法核实本机请求', 'Cannot verify local request')} · ${attempt.operationId}",
+              _label(
+                '草稿和应急导出不代表正式提交。此处不核对云同步。',
+                'Drafts and emergency exports do not confirm submission. Cloud sync is not checked.',
+              ),
+            ].join('\n\n'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(l10n.common.close),
+          ),
+        ],
       ),
     );
   }
@@ -1315,18 +1437,10 @@ class _ModMonthComposerState extends State<ModMonthComposer>
               ? l10n.month.deleteTitle
               : l10n.diary.recycleRestore)
         : (_summary ? l10n.month.summary : l10n.month.record);
-    final showDraftStatus =
-        _autoDraft &&
-        (_draftRevision > 0 ||
-            widget.initialDraft != null ||
-            _draftWriteFailed);
-    final draftStatus = _draftWriteFailed
-        ? l10n.month.draftAutosaveFailed
-        : _draftWritesInFlight > 0
-        ? l10n.month.draftAutosaving
-        : _persistedDraftRevision < _draftRevision
-        ? l10n.month.draftAutosavePending
-        : l10n.month.draftAutosaved;
+    final status = _localStatus;
+    final risk = _draftWriteFailed || _error != null || _attempt != null;
+    final warning = _error ??
+        (_editing && _attempt != null && !_busy ? l10n.month.uncertain : null);
     return PopScope(
       canPop: _allowExit,
       onPopInvokedWithResult: (didPop, _) {
@@ -1370,17 +1484,19 @@ class _ModMonthComposerState extends State<ModMonthComposer>
                         setState(() => _documentUnlocked = !_documentUnlocked);
                       },
               ),
-            if (showDraftStatus)
-              IconButton(
-                tooltip: draftStatus,
-                onPressed: () => _details(draftStatus),
-                icon: Icon(
-                  _draftWriteFailed
-                      ? LucideIcons.circleAlert
-                      : _draftWritesInFlight > 0 ||
-                            _persistedDraftRevision < _draftRevision
-                      ? LucideIcons.clock
-                      : LucideIcons.circleCheck,
+            if (_editing)
+              SizedBox(
+                width: 40,
+                child: IconButton(
+                  key: const ValueKey('long-save-status'),
+                  tooltip: status.label,
+                  onPressed: _busy || _leaving ? null : _showLocalStatus,
+                  icon: Icon(
+                    _busy ? LucideIcons.clock
+                        : risk ? LucideIcons.circleAlert
+                        : status.retained ? LucideIcons.circleCheck
+                        : LucideIcons.clock,
+                  ),
                 ),
               ),
             if (_documentEditor case final editor?)
@@ -1427,14 +1543,14 @@ class _ModMonthComposerState extends State<ModMonthComposer>
                     ),
                   ],
                 ),
-              if (_error != null)
+              if (warning != null)
                 Padding(
                   padding: const EdgeInsets.all(12),
                   child: Row(
                     children: [
                       Expanded(
                         child: Text(
-                          _error!,
+                          warning,
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1449,7 +1565,7 @@ class _ModMonthComposerState extends State<ModMonthComposer>
                           icon: const Icon(LucideIcons.download),
                         ),
                       IconButton(
-                        onPressed: () => _details(_error!),
+                        onPressed: () => _details(warning),
                         tooltip: l10n.common.more,
                         icon: const Icon(LucideIcons.info),
                       ),
