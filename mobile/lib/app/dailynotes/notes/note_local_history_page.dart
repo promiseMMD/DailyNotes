@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_utils/moodiary_utils.dart';
@@ -7,6 +8,8 @@ import 'package:mui/mui.dart';
 
 import '../data/daily_notes_store.dart';
 import '../data/note_local_versions.dart';
+import '../data/rich_document_guard.dart';
+import '../editor/read_only_document.dart';
 
 class NoteLocalHistoryPage extends StatefulWidget {
   const NoteLocalHistoryPage({
@@ -255,6 +258,8 @@ class _VersionPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.l10n.dailynotes;
     final old = notes.first;
+    final rich =
+        notes.length == 1 && old.documentJson != null && old.body.isNotEmpty;
     final current = notes.last;
     final changes = [
       if (old.title != current.title) t.noteVersionFieldTitle,
@@ -288,7 +293,11 @@ class _VersionPreview extends StatelessWidget {
           if (diff.grouped) Text(t.noteLargeDifference),
         ],
         Text(
-          context.l10n.month.revisionPreviewScope,
+          !rich
+              ? context.l10n.month.revisionPreviewScope
+              : LocaleSettings.currentLocale == AppLocale.zh
+              ? '只读预览，显示支持的正文格式，不加载附件。'
+              : 'Read-only preview of supported formatting. Attachments are not loaded.',
           style: context.theme.typography.bodySmall.onSurfaceVariant,
         ),
         for (final (index, note) in notes.indexed) ...[
@@ -318,6 +327,24 @@ class _VersionPreview extends StatelessWidget {
                   const SizedBox(height: 8),
                   if (note.body.isEmpty)
                     Text(t.noteVersionNoText)
+                  else if (rich)
+                    ReadOnlyDocument(
+                      key: ValueKey((note.id, versions.single.eventId)),
+                      raw: note.documentJson!,
+                      // readSavedVersions verified this payload and its text.
+                      // Use the text-only block subset here. In particular a
+                      // formula has no delta and must not silently disappear.
+                      decode: (raw) =>
+                          af.Document.fromJson(validateRichDocument(raw)),
+                      selectable: false,
+                      fallback: () => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(context.l10n.month.revisionPreviewScope),
+                          Text(note.body),
+                        ],
+                      ),
+                    )
                   else if (diff == null)
                     Text(note.body)
                   else

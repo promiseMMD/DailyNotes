@@ -8,6 +8,9 @@ import 'package:moodiary_data/moodiary_data.dart';
 import 'package:moodiary_di/moodiary_di.dart';
 import 'package:moodiary_i18n/moodiary_i18n.dart';
 import 'package:moodiary_mobile/app/dailynotes/data/daily_notes_store.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_code_model.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_equation_model.dart';
+import 'package:moodiary_mobile/app/dailynotes/editor/document_toggle_model.dart';
 import 'package:moodiary_mobile/app/dailynotes/notes/notes_page.dart';
 import 'package:moodiary_storage/moodiary_storage.dart';
 import 'package:moodiary_storage/testing.dart';
@@ -93,6 +96,99 @@ void main() {
     await tap(tester, 'note-document-more');
     await tap(tester, 'note-document-history');
   }
+
+  testWidgets(
+    'DN-112 preview the verified old tree and retain the comparison selection',
+    (tester) async {
+      await openStore();
+      Future<DailyNote> snapshot(List<Node> nodes, {DailyNote? prior}) async {
+        final doc = Document(root: pageNode(children: nodes));
+        final text = NodeIterator(document: doc, startNode: doc.root)
+            .toList()
+            .map(DocumentEquation.noteText)
+            .whereType<String>()
+            .join('\n');
+        final raw = jsonEncode(doc.toJson());
+        doc.dispose();
+        return store.saveRichNote(
+          id: prior?.id,
+          expectedRevision: prior?.storageRevision,
+          title: '计划',
+          plainText: text,
+          documentJson: raw,
+          documentVersion: 1,
+        );
+      }
+
+      final first = await snapshot([
+        headingNode(level: 2, text: '早期提纲'),
+        documentToggleNode(
+          collapsed: true,
+          delta: Delta()..insert('过程'),
+          children: [
+            todoListNode(checked: true, text: '旧任务'),
+            documentCodeNode(
+              language: 'python',
+              delta: Delta()..insert('print(7)'),
+            ),
+          ],
+        ),
+      ]);
+      final middle = await snapshot([
+        paragraphNode(text: '推导'),
+        DocumentEquation.node('x^2'),
+      ], prior: first);
+      final last = await save('最新草稿之外的正文', prior: middle);
+      await save('同名但无关');
+      final before = await changes();
+      await history(tester, last);
+      await tap(tester, 'note-select-version-3');
+      await tap(tester, 'note-version-1');
+      final title = tester.widget<Text>(find.text('早期提纲'));
+      expect(
+        (title.textSpan! as TextSpan).children!.first.style?.fontWeight,
+        FontWeight.bold,
+      );
+      expect(find.text('Python'), findsNothing);
+      await tester.tap(find.byTooltip(l10n.dailynotes.toggleExpand));
+      await tester.pumpAndSettle();
+      expect(find.text('Python'), findsOneWidget);
+      expect(find.text('  [x] 旧任务'), findsOneWidget);
+      expect(find.text('print(7)'), findsOneWidget);
+      expect(find.text(last.body), findsNothing);
+      expect(find.text('同名但无关'), findsNothing);
+      expect(find.byType(EditableText), findsNothing);
+      expect(find.byType(Checkbox), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap(tester, 'note-version-2');
+      expect(find.text('推导\nx^2'), findsOneWidget);
+      expect(find.text(l10n.month.revisionPreviewScope), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap(tester, 'note-version-1');
+      expect(find.text('Python'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Checkbox>(
+              find.byKey(const ValueKey('note-select-version-3')),
+            )
+            .value,
+        isTrue,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final editor = tester
+          .widget<AppFlowyEditor>(find.byType(AppFlowyEditor))
+          .editorState;
+      expect(editor.editable, isFalse);
+      expect(jsonEncode(editor.document.toJson()), last.documentJson);
+      expect(await changes(), before);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'DN-112 narrow timeline keeps the saved date readable through preview',
