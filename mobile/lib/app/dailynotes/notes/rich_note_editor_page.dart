@@ -28,6 +28,7 @@ import '../recovery/emergency_note_export.dart';
 import 'document_bookmarks.dart';
 import 'knowledge_topic_path.dart';
 import 'note_local_history_page.dart';
+import 'note_location_page.dart';
 import 'note_reference_browser.dart';
 import 'rich_note_outline.dart';
 
@@ -70,6 +71,7 @@ class RichNoteEditorPage extends StatefulWidget {
     this.note,
     this.initialFolder,
     this.onOpenLinkedTopic,
+    this.browseLocations = false,
     this.archivedTopicsBuilder,
     this.archivedFolderBuilder,
     this.testEditor,
@@ -79,6 +81,7 @@ class RichNoteEditorPage extends StatefulWidget {
   final DailyNote? note;
   final DailyFolderPathSnapshot? initialFolder;
   final void Function(String noteId, String topicId)? onOpenLinkedTopic;
+  final bool browseLocations;
   final WidgetBuilder? archivedTopicsBuilder;
   final WidgetBuilder? archivedFolderBuilder;
   String? get folderId => initialFolder?.folderId;
@@ -132,6 +135,8 @@ enum _NoteDocumentAction {
   tags,
   linkTopics,
   archivedTopics,
+  browseFolder,
+  browseTopics,
   archivedFolder,
   archive,
   unarchive,
@@ -742,110 +747,133 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
     DocumentReadingPosition.jumpToCursor(editor, scroll, point);
   }
 
+  bool get _canBrowseLocations =>
+      widget.browseLocations &&
+      !_editing &&
+      _readingPositionSaved &&
+      widget.store.unarchivedNotes.any((note) => note.id == _id);
+
   Future<void> _showDocumentActions(EditorState editor) async {
     final action = await showDialog<_NoteDocumentAction>(
       context: context,
       requestFocus: false,
       builder: (dialog) => ListenableBuilder(
         listenable: widget.store,
-        builder: (dialog, _) => SimpleDialog(
-          title: Text(context.l10n.dailynotes.documentActions),
-          children: [
-            if (_savedCursor(editor) != null)
-              SimpleDialogOption(
-                key: const ValueKey('note-return-to-cursor'),
-                onPressed: () => Navigator.pop(dialog, _NoteDocumentAction.cursor),
-                child: Text(context.l10n.dailynotes.returnToLastEdit),
-              ),
-            SimpleDialogOption(
-              key: const ValueKey('note-document-outline'),
-              onPressed: () =>
-                  Navigator.pop(dialog, _NoteDocumentAction.outline),
-              child: Text(context.l10n.dailynotes.documentOutline),
-            ),
-            SimpleDialogOption(
-              key: const ValueKey('note-document-bookmarks'),
-              onPressed: () =>
-                  Navigator.pop(dialog, _NoteDocumentAction.bookmarks),
-              child: Text(context.l10n.dailynotes.documentBookmarks),
-            ),
-            if (_storageRevision != null && !_deletedWithDraft)
-              SimpleDialogOption(
-                key: const ValueKey('note-document-history'),
-                onPressed: () =>
-                    Navigator.pop(dialog, _NoteDocumentAction.history),
-                child: Text(context.l10n.dailynotes.noteLocalHistory),
-              ),
-            if (!_editing &&
-                widget.archivedFolderBuilder != null &&
-                _id != null &&
-                widget.store.isNoteArchived(_id!))
-              SimpleDialogOption(
-                key: const ValueKey('note-archived-folder'),
-                onPressed: () =>
-                    Navigator.pop(dialog, _NoteDocumentAction.archivedFolder),
-                child: Text(context.l10n.dailynotes.currentFolder),
-              )
-            else
-              SimpleDialogOption(
-                key: const ValueKey('note-document-folder'),
-                onPressed: _editing
-                    ? () => Navigator.pop(dialog, _NoteDocumentAction.folder)
-                    : null,
-                child: Text(context.l10n.dailynotes.chooseFolder),
-              ),
-            SimpleDialogOption(
-              key: const ValueKey('note-document-tags'),
-              onPressed: _editing
-                  ? () => Navigator.pop(dialog, _NoteDocumentAction.tags)
-                  : null,
-              child: Text(context.l10n.dailynotes.noteTags),
-            ),
-            if (!_editing &&
-                widget.archivedTopicsBuilder != null &&
-                _id != null &&
-                widget.store.isNoteArchived(_id!))
-              SimpleDialogOption(
-                key: const ValueKey('note-archived-topics'),
-                onPressed: () =>
-                    Navigator.pop(dialog, _NoteDocumentAction.archivedTopics),
-                child: Text(context.l10n.dailynotesNavigation.topics),
-              ),
-            if (_id != null && !widget.store.isNoteArchived(_id!))
-              SimpleDialogOption(
-                key: const ValueKey('note-document-link-topics'),
-                onPressed: _editing && editor.editable
-                    ? () => Navigator.pop(dialog, _NoteDocumentAction.linkTopics)
-                    : null,
-                child: Text(context.l10n.dailynotes.linkTopics),
-              ),
-            if (_id != null)
-              SimpleDialogOption(
-                key: const ValueKey('note-document-archive'),
-                onPressed: _editing && editor.editable && !_archiving
-                    ? () => Navigator.pop(
-                        dialog,
-                        widget.store.isNoteArchived(_id!)
-                            ? _NoteDocumentAction.unarchive
-                            : _NoteDocumentAction.archive,
-                      )
-                    : null,
-                child: Text(
-                  widget.store.isNoteArchived(_id!)
-                      ? context.l10n.dailynotes.unarchiveNote
-                      : context.l10n.dailynotes.archiveNote,
+        builder: (dialog, _) {
+          final browse = _canBrowseLocations;
+          return SimpleDialog(
+            title: Text(context.l10n.dailynotes.documentActions),
+            children: [
+              if (_savedCursor(editor) != null)
+                SimpleDialogOption(
+                  key: const ValueKey('note-return-to-cursor'),
+                  onPressed: () => Navigator.pop(dialog, _NoteDocumentAction.cursor),
+                  child: Text(context.l10n.dailynotes.returnToLastEdit),
                 ),
-              ),
-            if (_id != null)
               SimpleDialogOption(
-                key: const ValueKey('note-document-delete'),
-                onPressed: _editing && editor.editable
-                    ? () => Navigator.pop(dialog, _NoteDocumentAction.delete)
-                    : null,
-                child: Text(context.l10n.dailynotes.delete),
+                key: const ValueKey('note-document-outline'),
+                onPressed: () =>
+                    Navigator.pop(dialog, _NoteDocumentAction.outline),
+                child: Text(context.l10n.dailynotes.documentOutline),
               ),
-          ],
-        ),
+              SimpleDialogOption(
+                key: const ValueKey('note-document-bookmarks'),
+                onPressed: () =>
+                    Navigator.pop(dialog, _NoteDocumentAction.bookmarks),
+                child: Text(context.l10n.dailynotes.documentBookmarks),
+              ),
+              if (_storageRevision != null && !_deletedWithDraft)
+                SimpleDialogOption(
+                  key: const ValueKey('note-document-history'),
+                  onPressed: () =>
+                      Navigator.pop(dialog, _NoteDocumentAction.history),
+                  child: Text(context.l10n.dailynotes.noteLocalHistory),
+                ),
+              if (browse)
+                SimpleDialogOption(
+                  key: const ValueKey('note-current-folder'),
+                  onPressed: () =>
+                      Navigator.pop(dialog, _NoteDocumentAction.browseFolder),
+                  child: Text(context.l10n.dailynotes.currentFolder),
+                )
+              else if (!_editing &&
+                  widget.archivedFolderBuilder != null &&
+                  _id != null &&
+                  widget.store.isNoteArchived(_id!))
+                SimpleDialogOption(
+                  key: const ValueKey('note-archived-folder'),
+                  onPressed: () =>
+                      Navigator.pop(dialog, _NoteDocumentAction.archivedFolder),
+                  child: Text(context.l10n.dailynotes.currentFolder),
+                )
+              else
+                SimpleDialogOption(
+                  key: const ValueKey('note-document-folder'),
+                  onPressed: _editing
+                      ? () => Navigator.pop(dialog, _NoteDocumentAction.folder)
+                      : null,
+                  child: Text(context.l10n.dailynotes.chooseFolder),
+                ),
+              SimpleDialogOption(
+                key: const ValueKey('note-document-tags'),
+                onPressed: _editing
+                    ? () => Navigator.pop(dialog, _NoteDocumentAction.tags)
+                    : null,
+                child: Text(context.l10n.dailynotes.noteTags),
+              ),
+              if (browse)
+                SimpleDialogOption(
+                  key: const ValueKey('note-current-topics'),
+                  onPressed: () =>
+                      Navigator.pop(dialog, _NoteDocumentAction.browseTopics),
+                  child: Text(context.l10n.dailynotes.topicPath),
+                )
+              else if (!_editing &&
+                  widget.archivedTopicsBuilder != null &&
+                  _id != null &&
+                  widget.store.isNoteArchived(_id!))
+                SimpleDialogOption(
+                  key: const ValueKey('note-archived-topics'),
+                  onPressed: () =>
+                      Navigator.pop(dialog, _NoteDocumentAction.archivedTopics),
+                  child: Text(context.l10n.dailynotesNavigation.topics),
+                )
+              else if (_id != null && !widget.store.isNoteArchived(_id!))
+                SimpleDialogOption(
+                  key: const ValueKey('note-document-link-topics'),
+                  onPressed: _editing && editor.editable
+                      ? () => Navigator.pop(dialog, _NoteDocumentAction.linkTopics)
+                      : null,
+                  child: Text(context.l10n.dailynotes.linkTopics),
+                ),
+              if (_id != null)
+                SimpleDialogOption(
+                  key: const ValueKey('note-document-archive'),
+                  onPressed: _editing && editor.editable && !_archiving
+                      ? () => Navigator.pop(
+                          dialog,
+                          widget.store.isNoteArchived(_id!)
+                              ? _NoteDocumentAction.unarchive
+                              : _NoteDocumentAction.archive,
+                        )
+                      : null,
+                  child: Text(
+                    widget.store.isNoteArchived(_id!)
+                        ? context.l10n.dailynotes.unarchiveNote
+                        : context.l10n.dailynotes.archiveNote,
+                  ),
+                ),
+              if (_id != null)
+                SimpleDialogOption(
+                  key: const ValueKey('note-document-delete'),
+                  onPressed: _editing && editor.editable
+                      ? () => Navigator.pop(dialog, _NoteDocumentAction.delete)
+                      : null,
+                  child: Text(context.l10n.dailynotes.delete),
+                ),
+            ],
+          );
+        },
       ),
     );
     if (!mounted ||
@@ -881,6 +909,21 @@ class _RichNoteEditorPageState extends State<RichNoteEditorPage>
         if (_editing && editor.editable) await _editTags();
       case _NoteDocumentAction.linkTopics:
         await _linkTopics(editor);
+      case _NoteDocumentAction.browseFolder:
+      case _NoteDocumentAction.browseTopics:
+        if (!_canBrowseLocations) return;
+        final sourceId = _id!;
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => NoteLocationPage(
+              store: widget.store,
+              noteId: sourceId,
+              topics: action == _NoteDocumentAction.browseTopics,
+              buildNote: (note) =>
+                  RichNoteEditorPage(store: widget.store, note: note),
+            ),
+          ),
+        );
       case _NoteDocumentAction.archivedFolder:
       case _NoteDocumentAction.archivedTopics:
         final builder = action == _NoteDocumentAction.archivedFolder

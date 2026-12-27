@@ -151,6 +151,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     void Function(String noteId, String topicId)? onOpenLinkedTopic,
   }) => MaterialPageRoute<void>(
     builder: (_) => RichNoteEditorPage(
+      browseLocations: true,
       store: widget.store,
       note: note,
       initialFolder: initialFolder,

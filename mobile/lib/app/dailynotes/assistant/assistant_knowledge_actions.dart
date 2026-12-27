@@ -628,7 +628,11 @@ class _NoteResult extends StatelessWidget {
       }
       Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => RichNoteEditorPage(store: store, note: current),
+          builder: (_) => RichNoteEditorPage(
+            store: store,
+            note: current,
+            browseLocations: true,
+          ),
         ),
       );
     },

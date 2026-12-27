@@ -11901,6 +11901,110 @@ void main() {
     (tester) => checkAssistantPaths(tester, organize: true),
   );
 
+  testWidgets('DN-040 locked originals browse only live folder and topic peers', (
+    tester,
+  ) async {
+    final seed = DailyNotesStore(database);
+    await seed.open();
+    final east = await seed.createFolder('East');
+    final west = await seed.createFolder('West');
+    final here = await seed.createFolder('Logs', parentId: east.id);
+    final there = await seed.createFolder('Logs', parentId: west.id);
+    final root = await seed.createTopic('Fieldwork');
+    final child = await seed.createTopic('Spring', parentId: root.id);
+    Future<DailyNote> note(String body, String folderId) =>
+        seed.saveNote(title: 'Visit', body: body, folderId: folderId);
+    final folderPeer = await note('Morning', here.id);
+    final topicPeer = await note('Evening', there.id);
+    final hidden = await note('Archived', here.id);
+    final original = await note('Field notes', here.id);
+    await seed.linkNote(original.id, root.id);
+    for (final n in [original, topicPeer, hidden]) {
+      await seed.linkNote(n.id, child.id);
+    }
+    await seed.setNoteArchived(hidden.id, archived: true);
+    final pending = seed.pendingOperationCount;
+    seed.dispose();
+
+    await mount(tester, size: const Size(400, 900));
+    final t = l10n.dailynotes;
+    await tapTab(tester, t.notesTitle, 2);
+    final editor = find.byType(RichNoteEditorPage);
+    Finder card(DailyNote n) => find.byWidgetPredicate(
+      (w) => w is DailyNoteCard && w.note.id == n.id,
+    );
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    Future<void> browse(String what) async {
+      await tap(find.byKey(const ValueKey('note-document-more')));
+      await tap(find.byKey(ValueKey('note-current-$what')));
+    }
+    void locked(DailyNote n) {
+      expect(tester.widget<RichNoteEditorPage>(editor).note!.id, n.id);
+      expect(find.byTooltip(t.unlockEditing), findsOneWidget);
+    }
+
+    await tap(card(original));
+    locked(original);
+    final initial = tester.state(editor);
+    final store = tester.widget<RichNoteEditorPage>(editor).store;
+    await browse('folder');
+    expect(find.text('East / Logs'), findsOneWidget);
+    expect(card(hidden), findsNothing);
+    expect(card(topicPeer), findsNothing);
+    await tap(card(folderPeer));
+    locked(folderPeer);
+    await back();
+    await tap(card(original));
+    expect(tester.state(editor), same(initial));
+    await back();
+
+    await tap(find.widgetWithText(Tab, t.knowledgeBase));
+    await tap(find.widgetWithText(ListTile, root.title));
+    await tap(card(original));
+    locked(original);
+    final fromKnowledge = tester.state(editor);
+    await browse('topics');
+    await tap(find.text('Fieldwork / Spring'));
+    expect(card(hidden), findsNothing);
+    expect(card(folderPeer), findsNothing);
+    expect(find.text('West / Logs'), findsOneWidget);
+    await tap(card(topicPeer));
+    locked(topicPeer);
+    await back();
+    expect(store.pendingOperationCount, pending);
+    // An old painted peer must not open after the source link disappears.
+    await tester.runAsync(() => store.unlinkNote(original.id, child.id));
+    await tester.tap(card(topicPeer).hitTestable());
+    await tester.pumpAndSettle();
+    expect(editor, findsNothing);
+    expect(find.text('Fieldwork / Spring'), findsNothing);
+    await back();
+    expect(tester.state(editor), same(fromKnowledge));
+    locked(original);
+    await browse('folder');
+    await tester.runAsync(() => store.setNoteArchived(folderPeer.id, archived: true));
+    await tester.tap(card(folderPeer).hitTestable());
+    await tester.pumpAndSettle();
+    expect(editor, findsNothing);
+    expect(card(folderPeer), findsNothing);
+    await back();
+    await back();
+    expect(card(original).hitTestable(), findsOneWidget);
+    expect(card(folderPeer), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('DN-040 assistant opens the original note via its topic paths', (
     tester,
   ) async {
@@ -11939,6 +12043,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(sibling.title), findsNothing);
     expect(find.text(hidden.title), findsNothing);
+    await tap(find.widgetWithText(ListTile, original.title));
+    await tap(find.byKey(const ValueKey('note-document-more')));
+    await tap(find.byKey(const ValueKey('note-current-folder')));
+    expect(find.text(t.uncategorized), findsOneWidget);
+    expect(find.widgetWithText(DailyNoteCard, hidden.title), findsNothing);
+    await tap(find.widgetWithText(DailyNoteCard, sibling.title));
+    expect(
+      tester.widget<RichNoteEditorPage>(find.byType(RichNoteEditorPage)).note!.id,
+      sibling.id,
+    );
+    await tap(find.byIcon(LucideIcons.arrowLeft));
+    await tap(find.widgetWithText(DailyNoteCard, original.title));
+    await tap(find.byKey(const ValueKey('note-document-more')));
+    await tap(find.byKey(const ValueKey('note-current-topics')));
+    expect(find.text('东岸 / 观察'), findsOneWidget);
+    expect(find.text('西岸 / 观察'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap(find.byIcon(LucideIcons.arrowLeft));
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '白鹭');
     final paths = find.descendant(
       of: find.widgetWithText(ListTile, original.title),
       matching: find.byTooltip(t.topicPath),
