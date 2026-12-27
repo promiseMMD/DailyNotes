@@ -10803,7 +10803,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  for (final scenario in ['normal', 'stale', 'pick']) {
+  for (final scenario in ['normal', 'stale', 'pick', 'reopen']) {
     final stale = scenario == 'stale';
     final pick = scenario == 'pick';
     testWidgets(
@@ -11062,6 +11062,91 @@ void main() {
         final batch = (await store.pendingLinkBatches(topic.id, unlink: true)).entries.single;
         expect(batch.value, {kept.id: false});
         await store.recordLinkFailure(topic.id, batch.key, kept.id, conflict: false);
+        if (scenario == 'reopen') {
+          Future<DailyNotesStore> review({required bool settled}) async {
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpAndSettle();
+            final reader = DailyNotesStore(database);
+            addTearDown(reader.dispose);
+            await reader.open();
+            await mountTopic(reader);
+            await tap(find.widgetWithText(Tab, text.knowledgeBase));
+            await tap(find.widgetWithText(ListTile, topicTitle));
+            await tap(manage);
+            await tap(find.byKey(const Key('topic-unlink-pending')));
+            final dialog = find.byKey(const Key('pending-links-dialog'));
+            await tap(
+              inside(
+                dialog,
+                find.text(settled ? '已结清 · 已解决 1 个失败项' : '批次 1（1）'),
+              ),
+            );
+            final review = inside(
+              dialog,
+              find.byKey(
+                ValueKey(
+                  settled
+                      ? 'settled-unlink-batch-${batch.key}'
+                      : 'review-unlink-batch-${batch.key}',
+                ),
+              ),
+            );
+            await tester.ensureVisible(review);
+            await tester.pumpAndSettle();
+            await tap(review);
+            return reader;
+          }
+
+          final reader = await review(settled: false);
+          expectCount('success', 1);
+          expectCount('failure', 1);
+          await tap(inside(result, retry));
+          expect(inside(retryConfirm, find.text(kept.title)), findsOneWidget);
+          expect(inside(retryConfirm, find.text(unlinked.title)), findsNothing);
+          await tap(inside(retryConfirm, find.text('查看影响范围')));
+          expect(inside(retryConfirm, find.text(topicTitle)), findsOneWidget);
+          await tap(action(retryConfirm, text.cancel));
+          expect(reader.pendingOperationCount, pending + 1);
+          expect(
+            (await reader.reviewUnlinkBatch(topic.id, batch.key))!.history,
+            isEmpty,
+          );
+          await tap(inside(result, retry));
+          await tap(action(retryConfirm, text.confirm));
+          expectCount('success', 2);
+          expectCount('failure', 0);
+          await tap(inside(result, find.text('本次重试')));
+          expectCount('success', 1);
+          expect(inside(result, find.text(unlinked.title)), findsNothing);
+          expect(reader.pendingOperationCount, pending + 2);
+          expect(
+            await reader.pendingLinkBatches(topic.id, unlink: true),
+            isEmpty,
+          );
+          expect(await reader.pendingLinkBatches(topic.id), {
+            batch.key: {kept.id: false},
+          });
+          final after = await review(settled: true);
+          expectCount('success', 2);
+          expect(inside(result, retry), findsNothing);
+          expect(inside(result, find.text('第 1 次重试')), findsNothing);
+          await tap(inside(result, find.text('重试记录 (1)')));
+          await tap(inside(result, find.text('第 1 次重试')));
+          final history = find.byKey(const ValueKey('topic-unlink-history'));
+          expect(inside(history, find.text(kept.title)), findsOneWidget);
+          expect(inside(history, find.text(unlinked.title)), findsNothing);
+          expect(after.notesForTopic(topic.id).map((n) => n.id), [fixed.id]);
+          expect(
+            after.notesForTopic(other.id).map((n) => n.id).toSet(),
+            allIds,
+          );
+          expect({for (final n in after.notes) n.id: n.body}, originals);
+          expect(after.pendingOperationCount, pending + 2);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+          return;
+        }
         await tap(inside(result, retry));
         if (stale) {
           await store.unlinkNote(kept.id, topic.id);

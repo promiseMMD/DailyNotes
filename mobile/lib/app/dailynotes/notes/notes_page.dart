@@ -1302,9 +1302,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final history = () async {
       final pending = await store.pendingLinkBatches(topicId, unlink: unlink);
       final settled = await store.settledLinkBatches(topicId, unlink: unlink);
-      final reviews = unlink
-          ? const <String>{}
-          : await store.linkReviewIds(topicId);
+      final reviews = await store.linkReviewIds(topicId, unlink: unlink);
       return (pending, settled, reviews);
     }();
     return showDialog<({String id, bool settled})>(
@@ -1414,11 +1412,15 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                       ...pendingItems(entry.value, reviews.contains(entry.key)),
                       if (reviews.contains(entry.key))
                         TextButton(
-                          key: ValueKey('review-link-batch-${entry.key}'),
+                          key: ValueKey(unlink
+                              ? 'review-unlink-batch-${entry.key}'
+                              : 'review-link-batch-${entry.key}'),
                           onPressed: () => Navigator.pop(dialog, (id: entry.key, settled: false)),
-                          child: Text(t.reviewFailedLinks),
+                          child: Text(unlink
+                              ? (en ? 'Review unlinks' : '核对解除关联')
+                              : t.reviewFailedLinks),
                         )
-                      else if (!unlink)
+                      else
                         Text(t.linkHistoryReadOnly),
                     ],
                   ),
@@ -1433,7 +1435,9 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
                       for (final id in batch.ids) item(id, false, resolved: true),
                       if (reviews.contains(batch.batchId))
                         TextButton(
-                          key: ValueKey('settled-link-batch-${batch.batchId}'),
+                          key: ValueKey(unlink
+                              ? 'settled-unlink-batch-${batch.batchId}'
+                              : 'settled-link-batch-${batch.batchId}'),
                           onPressed: () => Navigator.pop(
                             dialog, (id: batch.batchId, settled: true),
                           ),
@@ -2009,6 +2013,39 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       context: context,
       builder: (_) => StatefulBuilder(
         builder: (dialog, update) {
+          Future<void> reviewPending() async {
+            if (reading) return;
+            update(() {
+              reading = true;
+              readFailed = false;
+              linkUnavailable = false;
+            });
+            try {
+              final choice = await _showPendingLinks(dialog, topic.id, unlink: true);
+              if (choice == null || !dialog.mounted || !mounted) return;
+              await store.refresh();
+              final batch = await store.reviewUnlinkBatch(topic.id, choice.id);
+              if (!mounted || !dialog.mounted ||
+                  ModalRoute.of(dialog)?.isCurrent != true) return;
+              if (batch == null || currentTopicId != topic.id ||
+                  batch.failed.isEmpty != choice.settled ||
+                  !store.topics.any((t) => t.id == topic.id)) {
+                linkUnavailable = true;
+                return;
+              }
+              await _manageTopicLinks(resumed: batch);
+            } catch (_) {
+              readFailed = true;
+            } finally {
+              if (mounted && dialog.mounted) {
+                update(() {
+                  loadRows();
+                  reading = false;
+                });
+              }
+            }
+          }
+
           Future<void> inspect(String id) async {
             if (reading) return;
             update(() {
@@ -2101,9 +2138,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             actions: [
               TextButton(
                 key: const Key('topic-unlink-pending'),
-                onPressed: reading
-                    ? null
-                    : () => _showPendingLinks(dialog, topic.id, unlink: true),
+                onPressed: reading ? null : reviewPending,
                 child: Text(
                   LocaleSettings.currentLocale == AppLocale.en
                       ? 'Pending unlinks'
@@ -2130,22 +2165,28 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     );
   }
 
-  Future<void> _manageTopicLinks() async {
+  Future<void> _manageTopicLinks({UnlinkRetryBatch? resumed}) async {
     final topicId = currentTopicId;
     if (topicId == null || !mounted) return;
     final topic = widget.store.topics.where((t) => t.id == topicId).firstOrNull;
     if (topic == null) return;
     final l10n = context.l10n.dailynotes;
-    final picked = await _chooseLinkedNotes(topic);
-    if (!mounted || currentTopicId != topicId || picked == null || picked.isEmpty) {
-      return;
-    }
+    final batchIds = resumed == null
+        ? null
+        : {...resumed.linked, ...resumed.failed};
+    final picked = batchIds == null
+        ? await _chooseLinkedNotes(topic)
+        : widget.store.unarchivedNotes.where((n) => batchIds.contains(n.id)).toList();
+    if (!mounted || currentTopicId != topicId || picked == null ||
+        (picked.isEmpty && resumed == null)) return;
     String titleOf(DailyNote n) => noteCardTitle(n, l10n.untitledNote);
     final subtitles = _linkSubtitles(picked, titleOf, showDetails: true);
     // Determine collisions across both outcomes before splitting the result.
     final resultSubtitles = _linkSubtitles(picked, titleOf);
+    final titles = {for (final note in picked) note.id: titleOf(note)};
     final selectedItems = [
-      for (final note in picked) MapEntry(note.id, titleOf(note)),
+      for (final id in batchIds ?? titles.keys)
+        MapEntry(id, titles[id] ?? l10n.linkNoteUnavailable),
     ];
 
     Future<bool?> confirmLinks(
@@ -2194,7 +2235,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       },
     );
 
-    if (await confirmLinks(selectedItems) != true) return;
+    if (resumed == null && await confirmLinks(selectedItems) != true) return;
     if (!mounted || currentTopicId != topicId) return;
 
     bool isStillLinked(String noteId) {
@@ -2209,12 +2250,16 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final originalLinks = <String, TopicUnlinkSnapshot>{};
 
     final store = widget.store;
-    final batchId = store.newLinkBatchId();
+    final batchId = resumed?.batchId ?? store.newLinkBatchId();
     var historyWriteFailed = false;
-    Future<void> remember(String id, {bool conflict = false}) async {
+    Future<void> remember(String id, {
+      bool conflict = false,
+      TopicUnlinkSnapshot? original,
+    }) async {
       try {
         await store.recordLinkFailure(
           topicId, batchId, id, conflict: conflict, unlink: true,
+          originalUnlink: original,
         );
       } catch (_) {
         historyWriteFailed = true;
@@ -2223,6 +2268,28 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
 
     for (final item in selectedItems) {
       if (!mounted || currentTopicId != topicId) return;
+
+      // A reopened review never replays the initial operation.
+      if (resumed != null) {
+        if (resumed.linked.contains(item.key)) {
+          succeeded.add(item);
+        } else {
+          final snapshot = resumed.eligible[item.key];
+          if (snapshot != null) {
+            retrySnapshots[item.key] = snapshot;
+            originalLinks[item.key] = snapshot;
+          }
+          failed.add((
+            item: item,
+            reason: snapshot == null
+                ? (LocaleSettings.currentLocale == AppLocale.en
+                    ? 'Original link or versions could not be verified. Read only.'
+                    : '无法核实首次失败时的关联和版本，仅供查看。')
+                : l10n.topicUnlinkWriteFailed,
+          ));
+        }
+        continue;
+      }
 
       bool linkedBefore;
       try {
@@ -2246,7 +2313,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       } catch (_) {
         if (snapshot != null) retrySnapshots[item.key] = snapshot;
         failed.add((item: item, reason: l10n.topicUnlinkWriteFailed));
-        await remember(item.key);
+        await remember(item.key, original: snapshot);
         continue;
       }
 
@@ -2269,10 +2336,11 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
       }
     }
 
-    if (!historyWriteFailed && failed.isNotEmpty) {
+    if (resumed == null && !historyWriteFailed && failed.isNotEmpty) {
       try {
         await store.registerLinkBatch(
           topicId, batchId, failed.map((e) => e.item.key), unlink: true,
+          initiallyUnlinked: succeeded.map((item) => item.key),
         );
       } catch (_) {
         historyWriteFailed = true;
@@ -2289,10 +2357,15 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
     final english = LocaleSettings.currentLocale == AppLocale.en;
     final retried = <String>{};
     final skipped = <String>{};
-    final history = <({int ok, int failed, int skipped})>[];
+    final history = <LinkRetryAttempt>[...?resumed?.history];
 
     Widget attemptDetails(int index) {
-      final counts = history[index];
+      final attempt = history[index];
+      final counts = (
+        ok: attempt.linked.length,
+        failed: attempt.failed.length,
+        skipped: attempt.skipped.length,
+      );
       final number = index + 1;
       return ExpansionTile(
         tilePadding: EdgeInsets.zero,
@@ -2301,6 +2374,21 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
           Text(english
               ? 'Succeeded: ${counts.ok}, failed: ${counts.failed}, skipped: ${counts.skipped}'
               : '成功 ${counts.ok}，失败 ${counts.failed}，跳过 ${counts.skipped}'),
+          for (final (ids, status) in [
+            (attempt.linked, english ? 'Unlinked' : '已解除关联'),
+            (attempt.failed, l10n.linkAttemptFailed),
+            (attempt.skipped, l10n.linkAttemptSkipped),
+          ])
+            for (final id in ids)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(titles[id] ?? l10n.linkNoteUnavailable),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [?subtitles[id], Text(status)],
+                ),
+              ),
         ],
       );
     }
@@ -2490,7 +2578,7 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         final expected = retrySnapshots[item.key];
         if (expected != null && !stillMatches(expected)) {
           retrySnapshots.remove(item.key);
-          await remember(item.key, conflict: true);
+          if (resumed == null) await remember(item.key, conflict: true);
           failed[i] = (item: item, reason: l10n.topicUnlinkLinkUnavailable);
         }
       }
@@ -2512,6 +2600,18 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (resumed != null) ...[
+                  Text('${l10n.unlink} (${chosen.length})'),
+                  ExpansionTile(
+                    title: Text(english ? 'Impact' : '查看影响范围'),
+                    children: [
+                      Text(topic.title),
+                      Text(english
+                          ? 'Only selected links to this topic will be removed. Original notes are kept.'
+                          : '仅解除所选笔记与当前主题的关联，保留原笔记。'),
+                    ],
+                  ),
+                ],
                 for (final item in items)
                   CheckboxListTile(
                     key: ValueKey('topic-links-retry-item-${item.key}'),
@@ -2557,14 +2657,16 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         final expected = retrySnapshots[item.key]!;
         retried.add(item.key);
         try {
-          final result = await store.retryTopicUnlink(expected, batchId: batchId);
+          final result = await store.retryTopicUnlink(
+            expected, batchId: batchId, fromPending: resumed != null,
+          );
           retrySnapshots.remove(item.key);
           if (result) {
             failed.removeWhere((entry) => entry.item.key == item.key);
             succeeded.add(item);
           } else {
             skipped.add(item.key);
-            await remember(item.key, conflict: true);
+            if (resumed == null) await remember(item.key, conflict: true);
             final i = failed.indexWhere((entry) => entry.item.key == item.key);
             failed[i] = (item: item, reason: l10n.topicUnlinkLinkUnavailable);
           }
@@ -2573,12 +2675,21 @@ class DailyNotesNotesPageState extends State<DailyNotesNotesPage>
         }
       }
       if (retried.isNotEmpty) {
-        final ok = succeeded.where((item) => retried.contains(item.key)).length;
-        history.add((
-          ok: ok,
-          failed: retried.length - ok - skipped.length,
-          skipped: skipped.length,
-        ));
+        final LinkRetryAttempt attempt = (
+          linked: succeeded.map((item) => item.key).where(retried.contains).toList(),
+          failed: [
+            for (final entry in failed)
+              if (retried.contains(entry.item.key) && !skipped.contains(entry.item.key))
+                entry.item.key,
+          ],
+          skipped: skipped.toList(),
+        );
+        history.add(attempt);
+        try {
+          await store.recordLinkAttempt(topicId, batchId, attempt, unlink: true);
+        } catch (_) {
+          historyWriteFailed = true;
+        }
       }
       if (mounted && currentTopicId == topicId) setState(() {});
     }

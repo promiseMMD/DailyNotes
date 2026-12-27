@@ -387,12 +387,15 @@ typedef LinkRetryAttempt = ({
   List<String> skipped,
 });
 
-/// Local review of one add operation. A previous attempt is never executable.
-typedef LinkRetryBatch = ({
+/// "linked" holds successful IDs in the batch's direction, never retry targets.
+typedef LinkRetryBatch = _RetryBatch<NoteLinkSnapshot>;
+typedef UnlinkRetryBatch = _RetryBatch<TopicUnlinkSnapshot>;
+
+typedef _RetryBatch<T> = ({
   String batchId,
   List<String> linked,
   List<String> failed,
-  Map<String, NoteLinkSnapshot> eligible,
+  Map<String, T> eligible,
   List<LinkRetryAttempt> history,
 });
 
@@ -1469,6 +1472,7 @@ class DailyNotesStore extends ChangeNotifier {
     required bool conflict,
     bool unlink = false,
     NoteLinkSnapshot? original,
+    TopicUnlinkSnapshot? originalUnlink,
   }) => _serialize(() async {
     if (!_opened) throw StateError('dailynotes_not_open');
     final key = '${_linkPrefix(topicId, unlink)}$batchId:$noteId';
@@ -1478,17 +1482,26 @@ class DailyNotesStore extends ChangeNotifier {
       "WHERE dn_metadata.value = 'failed' AND excluded.value = 'conflict'",
       [key, conflict ? 'conflict' : 'failed'],
     );
-    if (unlink ||
-        conflict ||
-        original == null ||
-        original.topicId != topicId ||
-        original.noteId != noteId ||
-        original.topicRevision == null ||
-        batchId.isEmpty ||
-        batchId.contains(':')) {
+    if (conflict || batchId.isEmpty || batchId.contains(':')) {
       return recordStatus();
     }
-    final evidence = _linkEvidence(key, original);
+    final String evidence;
+    if (unlink) {
+      if (originalUnlink == null ||
+          originalUnlink.topicId != topicId ||
+          originalUnlink.noteId != noteId) {
+        return recordStatus();
+      }
+      evidence = _unlinkEvidence(key, originalUnlink);
+    } else {
+      if (original == null ||
+          original.topicId != topicId ||
+          original.noteId != noteId ||
+          original.topicRevision == null) {
+        return recordStatus();
+      }
+      evidence = _linkEvidence(key, original);
+    }
     // Only the first insert can carry evidence. Never upgrade a legacy row.
     await database.transaction(() async {
       await database.customStatement(
@@ -1523,6 +1536,25 @@ class DailyNotesStore extends ChangeNotifier {
     }
     final key =
         '${_linkPrefix(snapshot.topicId, false)}$batchId:${snapshot.noteId}';
+    return _matchesEvidence(key, _linkEvidence(key, snapshot));
+  }
+
+  String _unlinkEvidence(String key, TopicUnlinkSnapshot snapshot) =>
+      jsonEncode([
+        key,
+        snapshot.noteRevision,
+        snapshot.topicRevision,
+        snapshot.linkId,
+        snapshot.linkRevision,
+      ]);
+
+  Future<bool> _hasUnlinkEvidence(String batchId, TopicUnlinkSnapshot snapshot) {
+    final key =
+        '${_linkPrefix(snapshot.topicId, true)}$batchId:${snapshot.noteId}';
+    return _matchesEvidence(key, _unlinkEvidence(key, snapshot));
+  }
+
+  Future<bool> _matchesEvidence(String key, String evidence) async {
     final row = await database
         .customSelect(
           'SELECT 1 FROM dn_metadata f JOIN dn_metadata s ON s.key = ? '
@@ -1530,138 +1562,178 @@ class DailyNotesStore extends ChangeNotifier {
           variables: [
             Variable.withString('snapshot-v1:$key'),
             Variable.withString(key),
-            Variable.withString(_linkEvidence(key, snapshot)),
+            Variable.withString(evidence),
           ],
         )
         .getSingleOrNull();
     return row != null;
   }
 
-  /// Expose only new add batches. Inspect item proofs and history lazily.
-  Future<Set<String>> linkReviewIds(String topicId) => _serialize(() async {
-    if (!_opened) throw StateError('dailynotes_not_open');
-    final scope = 'review-v1:${_linkPrefix(topicId, false)}';
-    final rows = await database
-        .customSelect(
-          'SELECT key FROM dn_metadata WHERE instr(key, ?) = 1',
-          variables: [Variable.withString(scope)],
-        )
-        .get();
-    return {
-      for (final row in rows)
-        if (row.read<String>('key').substring(scope.length) case final suffix
-            when RegExp(r'^[^:]+:$').hasMatch(suffix))
-          suffix.substring(0, suffix.length - 1),
-    };
-  });
+  /// Expose only new batches in this direction. Inspect proofs lazily.
+  Future<Set<String>> linkReviewIds(String topicId, {bool unlink = false}) =>
+      _serialize(() async {
+        if (!_opened) throw StateError('dailynotes_not_open');
+        final scope = 'review-v1:${_linkPrefix(topicId, unlink)}';
+        final rows = await database
+            .customSelect(
+              'SELECT key FROM dn_metadata WHERE instr(key, ?) = 1',
+              variables: [Variable.withString(scope)],
+            )
+            .get();
+        return {
+          for (final row in rows)
+            if (row.read<String>('key').substring(scope.length)
+                case final suffix when RegExp(r'^[^:]+:$').hasMatch(suffix))
+              suffix.substring(0, suffix.length - 1),
+        };
+      });
 
   Future<LinkRetryBatch?> reviewLinkBatch(String topicId, String batchId) =>
       _serialize(() async {
         if (!_opened) throw StateError('dailynotes_not_open');
-        if (batchId.isEmpty || batchId.contains(':')) return null;
         final candidates = linkCandidates(topicId, unarchivedNotes);
-        return database.transaction<LinkRetryBatch?>(() async {
-          final prefix = '${_linkPrefix(topicId, false)}$batchId:';
-          final manifest = await database
-              .customSelect(
-                'SELECT value FROM dn_metadata WHERE key = ?',
-                variables: [Variable.withString('review-v1:$prefix')],
-              )
-              .getSingleOrNull();
-          if (manifest == null) return null;
-          try {
-            final data = jsonDecode(manifest.read<String>('value'));
-            if (data
-                case [
-                  final String identity,
-                  final List successes,
-                  final List failures,
-                ]
-                when identity == prefix) {
-              final linked = List<String>.from(successes);
-              final original = List<String>.from(failures);
-              final ids = {...linked, ...original};
-              if (ids.contains('') ||
-                  ids.length != linked.length + original.length ||
-                  original.isEmpty) {
-                return null;
-              }
-              final items = await _batchItems(prefix);
-              if (items.length != original.length ||
-                  !original.every(items.containsKey) ||
-                  items.values.any(
-                    (v) =>
-                        !const {'failed', 'resolved', 'conflict'}.contains(v),
-                  )) {
-                return null;
-              }
-              final eligible = <String, NoteLinkSnapshot>{};
-              final failed = <String>[];
-              for (final id in original) {
-                if (items[id] == 'resolved') {
-                  linked.add(id);
-                } else {
-                  failed.add(id);
-                  final snapshot = candidates[id];
-                  if (items[id] == 'failed' &&
-                      snapshot != null &&
-                      await _hasLinkEvidence(batchId, snapshot)) {
-                    eligible[id] = snapshot;
-                  }
-                }
-              }
-              final attempts = await database
-                  .customSelect(
-                    'SELECT value FROM dn_metadata WHERE instr(key, ?) = 1 ORDER BY rowid',
-                    variables: [Variable.withString('attempt-v1:$prefix')],
-                  )
-                  .get();
-              final history = <LinkRetryAttempt>[];
-              for (final row in attempts) {
-                final entry = jsonDecode(row.read<String>('value'));
-                if (entry case [
-                  final List ok,
-                  final List errors,
-                  final List skipped,
-                ]) {
-                  final all = [...ok, ...errors, ...skipped];
-                  if (all.isEmpty ||
-                      all.toSet().length != all.length ||
-                      !all.every(original.contains)) {
-                    throw const FormatException();
-                  }
-                  history.add((
-                    linked: List<String>.from(ok),
-                    failed: List<String>.from(errors),
-                    skipped: List<String>.from(skipped),
-                  ));
-                } else {
-                  throw const FormatException();
-                }
-              }
-              return (
-                batchId: batchId,
-                linked: linked,
-                failed: failed,
-                eligible: eligible,
-                history: history,
-              );
-            }
-          } on FormatException {
-            return null;
-          } on TypeError {
-            return null;
-          }
-          return null;
+        return database.transaction(
+          () => _readRetryBatch<NoteLinkSnapshot>(
+            topicId,
+            batchId,
+            unlink: false,
+            eligibleFor: (id) async {
+              final snapshot = candidates[id];
+              return snapshot != null &&
+                      await _hasLinkEvidence(batchId, snapshot)
+                  ? snapshot
+                  : null;
+            },
+          ),
+        );
+      });
+
+  Future<UnlinkRetryBatch?> reviewUnlinkBatch(String topicId, String batchId) =>
+      _serialize(() async {
+        if (!_opened) throw StateError('dailynotes_not_open');
+        return database.transaction(() async {
+          final state = await _readState();
+          return _readRetryBatch<TopicUnlinkSnapshot>(
+            topicId,
+            batchId,
+            unlink: true,
+            eligibleFor: (id) async {
+              final snapshot = _topicUnlinkSnapshot(state, id, topicId);
+              return snapshot != null &&
+                      await _hasUnlinkEvidence(batchId, snapshot)
+                  ? snapshot
+                  : null;
+            },
+          );
         });
       });
+
+  // Called inside the read transaction or the guarded retry transaction.
+  Future<_RetryBatch<T>?> _readRetryBatch<T extends Object>(
+    String topicId,
+    String batchId, {
+    required bool unlink,
+    required Future<T?> Function(String) eligibleFor,
+  }) async {
+    if (batchId.isEmpty || batchId.contains(':')) return null;
+    final prefix = '${_linkPrefix(topicId, unlink)}$batchId:';
+    final manifest = await database
+        .customSelect(
+          'SELECT value FROM dn_metadata WHERE key = ?',
+          variables: [Variable.withString('review-v1:$prefix')],
+        )
+        .getSingleOrNull();
+    if (manifest == null) return null;
+    try {
+      final data = jsonDecode(manifest.read<String>('value'));
+      if (data
+          case [
+            final String identity,
+            final List successes,
+            final List failures,
+          ]
+          when identity == prefix) {
+        final linked = List<String>.from(successes);
+        final original = List<String>.from(failures);
+        final ids = {...linked, ...original};
+        if (ids.contains('') ||
+            ids.length != linked.length + original.length ||
+            original.isEmpty) {
+          return null;
+        }
+        final items = await _batchItems(prefix);
+        if (items.length != original.length ||
+            !original.every(items.containsKey) ||
+            items.values.any(
+              (v) => !const {'failed', 'resolved', 'conflict'}.contains(v),
+            )) {
+          return null;
+        }
+        final eligible = <String, T>{};
+        final failed = <String>[];
+        for (final id in original) {
+          if (items[id] == 'resolved') {
+            linked.add(id);
+          } else {
+            failed.add(id);
+            if (items[id] == 'failed') {
+              final snapshot = await eligibleFor(id);
+              if (snapshot != null) eligible[id] = snapshot;
+            }
+          }
+        }
+        final attempts = await database
+            .customSelect(
+              'SELECT value FROM dn_metadata WHERE instr(key, ?) = 1 ORDER BY rowid',
+              variables: [Variable.withString('attempt-v1:$prefix')],
+            )
+            .get();
+        final history = <LinkRetryAttempt>[];
+        for (final row in attempts) {
+          final entry = jsonDecode(row.read<String>('value'));
+          if (entry case [
+            final List ok,
+            final List errors,
+            final List skipped,
+          ]) {
+            final all = [...ok, ...errors, ...skipped];
+            if (all.isEmpty ||
+                all.toSet().length != all.length ||
+                !all.every(original.contains)) {
+              throw const FormatException();
+            }
+            history.add((
+              linked: List<String>.from(ok),
+              failed: List<String>.from(errors),
+              skipped: List<String>.from(skipped),
+            ));
+          } else {
+            throw const FormatException();
+          }
+        }
+        return (
+          batchId: batchId,
+          linked: linked,
+          failed: failed,
+          eligible: eligible,
+          history: history,
+        );
+      }
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
+    return null;
+  }
 
   Future<void> recordLinkAttempt(
     String topicId,
     String batchId,
-    LinkRetryAttempt attempt,
-  ) => _serialize(() async {
-    final prefix = '${_linkPrefix(topicId, false)}$batchId:';
+    LinkRetryAttempt attempt, {
+    bool unlink = false,
+  }) => _serialize(() async {
+    final prefix = '${_linkPrefix(topicId, unlink)}$batchId:';
     await database.customStatement(
       'INSERT INTO dn_metadata (key, value) SELECT ?, ? '
       'WHERE EXISTS (SELECT 1 FROM dn_metadata WHERE key = ?)',
@@ -1863,6 +1935,7 @@ class DailyNotesStore extends ChangeNotifier {
     String topicId, String batchId, Iterable<String> failures, {
     bool unlink = false,
     Iterable<String>? initiallyLinked,
+    Iterable<String>? initiallyUnlinked,
   }) => _serialize(() async {
     if (!_opened) throw StateError('dailynotes_not_open');
     final prefix = '${_linkPrefix(topicId, unlink)}$batchId:';
@@ -1875,10 +1948,11 @@ class DailyNotesStore extends ChangeNotifier {
       }
       // Preserve only identities. The original success count cannot be
       // inferred later from the topic's current membership.
-      if (!unlink && initiallyLinked != null) {
+      final successes = unlink ? initiallyUnlinked : initiallyLinked;
+      if (successes != null) {
         await database.customStatement(
           'INSERT INTO dn_metadata (key, value) VALUES (?, ?)',
-          ['review-v1:$prefix', jsonEncode([prefix, initiallyLinked.toList(), ids.toList()])],
+          ['review-v1:$prefix', jsonEncode([prefix, successes.toList(), ids.toList()])],
         );
       }
       // Conflict or unknown status cannot qualify this batch for expiry.
@@ -1917,26 +1991,58 @@ class DailyNotesStore extends ChangeNotifier {
   }
 
   /// Retry precisely the relation that failed, not a subsequently changed one.
-  Future<bool> retryTopicUnlink(TopicUnlinkSnapshot expected, {String? batchId}) =>
-      _commit((state, now) async {
-        if (_topicUnlinkSnapshot(state, expected.noteId, expected.topicId) !=
-            expected) {
-          return false;
-        }
-        final link = state.links[expected.linkId]!;
-        state.links[link.id] = _Link(
-          link.id,
-          link.noteId,
-          link.topicId,
-          now,
-          link.revision + 1,
+  Future<bool> retryTopicUnlink(
+    TopicUnlinkSnapshot expected, {
+    String? batchId,
+    bool fromPending = false,
+  }) => _commit((state, now) async {
+    // Recheck after confirmation, in the same transaction as the unlink.
+    if (fromPending) {
+      if (batchId == null) return false;
+      final batch = await _readRetryBatch<TopicUnlinkSnapshot>(
+        expected.topicId,
+        batchId,
+        unlink: true,
+        eligibleFor: (id) async =>
+            id == expected.noteId && await _hasUnlinkEvidence(batchId, expected)
+            ? expected
+            : null,
+      );
+      if (batch?.eligible[expected.noteId] != expected) return false;
+    }
+    if (_topicUnlinkSnapshot(state, expected.noteId, expected.topicId) !=
+        expected) {
+      // Only a verified, still pending row can become a conflict.
+      if (fromPending) {
+        final key =
+            '${_linkPrefix(expected.topicId, true)}$batchId:${expected.noteId}';
+        await database.customStatement(
+          "UPDATE dn_metadata SET value = 'conflict' WHERE key = ? AND value = 'failed'",
+          [key],
         );
-        state.linkWrites.add(link.id);
-        if (batchId != null) {
-          await _resolveLinkFailure(expected.topicId, batchId, expected.noteId, true, now);
-        }
-        return true;
-      });
+      }
+      return false;
+    }
+    final link = state.links[expected.linkId]!;
+    state.links[link.id] = _Link(
+      link.id,
+      link.noteId,
+      link.topicId,
+      now,
+      link.revision + 1,
+    );
+    state.linkWrites.add(link.id);
+    if (batchId != null) {
+      await _resolveLinkFailure(
+        expected.topicId,
+        batchId,
+        expected.noteId,
+        true,
+        now,
+      );
+    }
+    return true;
+  });
 
   Future<void> unlinkNote(String noteId, String topicId) => _commit((
     state,
