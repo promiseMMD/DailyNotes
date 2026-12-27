@@ -23,6 +23,36 @@ Iterable<DailyTask> completedTasks(
   }
 }
 
+/// The store returns facts in ascending source revision order. Never fall
+/// back to an earlier completion when the latest one cannot be verified.
+Map<String, DailyTaskCompletion> latestCompletions(List<DailyTaskCompletion> facts) =>
+    {for (final fact in facts) fact.taskId: fact};
+
+DailyTask? verifiedCompletion(
+  DailyTask task,
+  DailyTaskCompletion? fact,
+) {
+  final completedAt = task.completedAt;
+  if (!task.completed ||
+      task.deletedAt != null ||
+      completedAt == null ||
+      fact == null ||
+      fact.taskId != task.id ||
+      fact.sourceRevision <= 0 ||
+      fact.sourceRevision > (task.storageRevision ?? -1)) {
+    return null;
+  }
+  final original = fact.snapshot;
+  if (original.id != task.id ||
+      original.deletedAt != null ||
+      !original.completed ||
+      original.completedAt?.isAtSameMomentAs(completedAt) != true ||
+      (original.recurrence == null && !fact.isOrdinary)) {
+    return null;
+  }
+  return original;
+}
+
 /// The same read-only occurrence is accessible from its day and from history.
 /// Never send a historical snapshot to the live task editor.
 class WeeklyCompletionTile extends StatelessWidget {

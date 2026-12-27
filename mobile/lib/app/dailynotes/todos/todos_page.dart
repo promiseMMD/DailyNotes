@@ -31,15 +31,15 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
   final _groupScroll = ScrollController(keepScrollOffset: false);
   final _resumeTick = ValueNotifier(0);
   (DailyNotesStore, int)? _completionSource;
-  late Future<List<DailyTask>> _weekly;
+  late Future<List<DailyTaskCompletion>> _facts;
 
-  Future<List<DailyTask>> _readWeekly() {
+  Future<List<DailyTaskCompletion>> _readFacts() {
     final source = (widget.store, widget.store.completionGeneration);
     if (_completionSource != source) {
       _completionSource = source;
-      _weekly = widget.store.taskCompletions().then(weeklyCompletions);
+      _facts = widget.store.taskCompletions();
     }
-    return _weekly;
+    return _facts;
   }
 
   @override
@@ -164,17 +164,17 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
                 !task.completed &&
                 taskDateGroup(task.dueAt, today) == TaskDateGroup.overdue,
           );
-          return FutureBuilder<List<DailyTask>>(
+          return FutureBuilder<List<DailyTaskCompletion>>(
             key: ObjectKey(widget.store),
-            future: _readWeekly(),
-            builder: (context, weekly) => TabBarView(
+            future: _readFacts(),
+            builder: (context, facts) => TabBarView(
               controller: _tabs,
               children: [
                 _todayView(
                   tasks,
                   today,
                   overdue.length,
-                  weekly,
+                  facts,
                   onOverdue: () {
                     if (_groupScroll.hasClients) _groupScroll.jumpTo(0);
                     _tabs.animateTo(1);
@@ -193,7 +193,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     List<DailyTask> tasks,
     DateTime today,
     int overdueCount,
-    AsyncSnapshot<List<DailyTask>> weekly, {
+    AsyncSnapshot<List<DailyTaskCompletion>> facts, {
     required VoidCallback onOverdue,
   }) {
     final selectedDay = _pickedDay ?? today;
@@ -207,8 +207,13 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     final undated = selectedDay == today
         ? _sorted(active.where((task) => task.dueAt == null))
         : <DailyTask>[];
+    // Keep the weekly fold mounted during refresh, but never bind a live
+    // row to a previous non-weekly snapshot while its facts are reloading.
+    final records = facts.connectionState == ConnectionState.done
+        ? facts.data ?? const <DailyTaskCompletion>[]
+        : const <DailyTaskCompletion>[];
     final completed = _sorted(
-      completedTasks(tasks, weekly.data ?? const []).where(
+      completedTasks(tasks, weeklyCompletions(facts.data ?? const [])).where(
         (task) =>
             task.completedAt != null &&
             taskCalendarDay(task.completedAt!.toLocal()) == selectedDay,
@@ -305,9 +310,9 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
           ),
         if (undated.isNotEmpty)
           _section(context.l10n.dailynotes.noDate, undated, hints),
-        if (!weekly.hasData && weekly.connectionState != ConnectionState.done)
+        if (!facts.hasData && facts.connectionState != ConnectionState.done)
           const LinearProgressIndicator()
-        else if (weekly.hasError)
+        else if (facts.hasError)
           ListTile(
             title: Text(context.l10n.dailynotes.storeOpenFailed),
             trailing: TextButton(
@@ -323,7 +328,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
             (selectedDay != today || overdueCount == 0))
           _empty(),
         if (completed.isNotEmpty)
-          _completedSection(completed, hints, useWeeklyFacts: true),
+          _completedSection(completed, hints, latest: latestCompletions(records)),
       ],
     );
   }
@@ -467,7 +472,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
   Widget _completedSection(
     List<DailyTask> tasks,
     Map<String, String> hints, {
-    bool useWeeklyFacts = false,
+    Map<String, DailyTaskCompletion>? latest,
   }) => ExpansionTile(
     tilePadding: const EdgeInsets.symmetric(horizontal: 4),
     title: Text(
@@ -476,10 +481,14 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
     ),
     children: [
       for (final task in tasks)
-        if (useWeeklyFacts && task.isWeekly)
+        if (latest != null && task.isWeekly)
           WeeklyCompletionTile(task: task)
         else
-          _taskRow(task, listHint: hints[task.id]),
+          _taskRow(
+            task,
+            listHint: hints[task.id],
+            completion: verifiedCompletion(task, latest?[task.id]),
+          ),
     ],
   );
 
@@ -499,6 +508,7 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
 
   Widget _taskRow(
     DailyTask task, {
+    DailyTask? completion,
     bool canToggle = true,
     String? listHint,
   }) => Padding(
@@ -574,6 +584,16 @@ class DailyNotesTodosPageState extends State<DailyNotesTodosPage>
             ),
           ),
         ),
+        if (completion != null)
+          IconButton(
+            key: ValueKey(('completion', task.id)),
+            tooltip: context.l10n.dailynotes.todoCompletionSnapshot,
+            icon: const Icon(LucideIcons.history),
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => CompletionSnapshotDialog(snapshot: completion),
+            ),
+          ),
       ],
     ),
   );

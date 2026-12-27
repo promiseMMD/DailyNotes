@@ -188,6 +188,122 @@ void main() {
     expect(store.pendingOperationCount, pending);
   });
 
+  testWidgets('DN-314 selected completion day opens verified original snapshots', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(400, 1500));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
+    final completed = DateTime(2027, 2, 7, 12);
+    var now = completed;
+    final store = DailyNotesStore(db, clock: () => now);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await db.close();
+    });
+    await store.open();
+    const fixed = TaskRecurrence.fixedCalendar;
+    const interval = TaskRecurrence.afterCompletion;
+    final due = DateTime(2027, 2, 5);
+    Future<String> finish(String name, TaskRecurrence? type) async {
+      final task = await store.saveTask(
+        title: 'Original $name',
+        listName: 'List $name',
+        body: 'Body $name',
+        dueAt: due,
+        recurrence: type,
+        createOrdinary: type == null,
+      );
+      await store.setTaskCompleted(task.id, true);
+      await store.saveTask(
+        id: task.id,
+        title: 'Edited $name',
+        listName: 'Moved',
+        body: 'New notes',
+        recurrence: type == fixed ? interval : fixed,
+        preserveExistingCompletion: true,
+      );
+      return task.id;
+    }
+
+    final original = await finish('A', fixed);
+    final after = await finish('B', interval);
+    final ordinary = await finish('D', null);
+    await store.saveTask(title: 'Unproven', completed: true);
+    final mismatch = await finish('C', fixed);
+    now = DateTime(2027, 2, 8);
+    // Same time and type, but the payload belongs to a different task.
+    await db.customStatement(
+      'UPDATE dn_task_completions SET snapshot = '
+      '(SELECT snapshot FROM dn_task_completions WHERE task_id = ?) '
+      'WHERE task_id = ?',
+      [original, mismatch],
+    );
+    Future<int> changes() async => (await db.customSelect(
+      'SELECT total_changes() AS n',
+    ).getSingle()).read<int>('n');
+    final before = await changes();
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: buildMuiTheme(brightness: Brightness.light),
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            GlobalMuiLocalizations.delegate,
+          ],
+          home: DailyNotesTodosPage(store: store),
+        ),
+      ),
+    );
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpAndSettle();
+    final t = l10n.dailynotes;
+    final fold = find.text('${t.completed} · 5');
+    expect(fold, findsNothing);
+    await tap(find.byTooltip(t.chooseDate));
+    final picker = find.byType(CalendarDatePicker);
+    await tap(find.descendant(of: picker, matching: find.text('7')));
+    await tap(fold);
+    expect(find.byTooltip(t.todoCompletionSnapshot), findsNWidgets(3));
+    Finder button(String id) => find.byKey(ValueKey(('completion', id)));
+    expect(button(mismatch), findsNothing);
+    expect(find.text('Unproven'), findsOneWidget);
+    final dates = MaterialLocalizations.of(tester.element(picker));
+    for (final (id, name, label) in [
+      (original, 'A', t.todoHistoryFixedCalendar),
+      (after, 'B', t.todoHistoryInterval),
+      (ordinary, 'D', t.todoHistoryOrdinary),
+    ]) {
+      await tap(button(id));
+      final dialog = find.byType(AlertDialog);
+      for (final value in [
+        label,
+        'Original $name',
+        'List $name',
+        'Body $name',
+        '${t.dueDate} · ${dates.formatFullDate(due)}',
+      ]) {
+        expect(find.descendant(of: dialog, matching: find.text(value)), findsOneWidget);
+      }
+      expect(find.descendant(of: dialog, matching: find.textContaining(
+        dates.formatFullDate(completed),
+      )), findsOneWidget);
+      await tap(find.text(l10n.common.close));
+      expect(tester.widget<CalendarDatePicker>(picker).initialDate, DateTime(2027, 2, 7));
+      expect(button(id).hitTestable(), findsOneWidget);
+    }
+    await tap(find.descendant(of: picker, matching: find.text('5')));
+    expect(fold, findsNothing);
+    expect(await changes(), before);
+  });
+
   testWidgets('DN-311 repeated tasks open only their verified completion', (
     tester,
   ) async {

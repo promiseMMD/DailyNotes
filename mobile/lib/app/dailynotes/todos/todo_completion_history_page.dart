@@ -193,29 +193,15 @@ class _TodoCompletionHistoryPageState extends State<TodoCompletionHistoryPage> {
             });
           // A later edit can change recurrence. Match the current completion
           // to its frozen type without adding undone or deleted rows.
-          final latest = <String, DailyTaskCompletion>{
-            for (final fact in snapshot.requireData) fact.taskId: fact,
-          };
+          final latest = latestCompletions(snapshot.requireData);
           _HistoryType? completedType(DailyTask task) {
             if (task.isWeekly) return _HistoryType.weekly;
-            final fact = latest[task.id];
-            final completedAt = task.completedAt;
-            if (fact == null ||
-                fact.snapshot.id != task.id ||
-                fact.sourceRevision <= 0 ||
-                fact.sourceRevision > (task.storageRevision ?? -1) ||
-                fact.snapshot.deletedAt != null ||
-                !fact.snapshot.completed ||
-                completedAt == null ||
-                fact.snapshot.completedAt?.isAtSameMomentAs(completedAt) !=
-                    true) {
-              return null;
-            }
-            if (fact.isOrdinary) return _HistoryType.ordinary;
-            return switch (fact.snapshot.recurrence) {
+            final original = verifiedCompletion(task, latest[task.id]);
+            if (original == null) return null;
+            return switch (original.recurrence) {
               TaskRecurrence.fixedCalendar => _HistoryType.fixedCalendar,
               TaskRecurrence.afterCompletion => _HistoryType.interval,
-              null => null,
+              null => _HistoryType.ordinary,
             };
           }
 
