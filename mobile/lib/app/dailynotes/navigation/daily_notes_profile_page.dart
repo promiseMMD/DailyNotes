@@ -273,6 +273,8 @@ WHERE r.deleted = 0 AND d.show = 1
                 ),
                 const SizedBox(height: 12),
                 _ProfileReview(
+                  store: widget.store,
+                  onReturn: _refreshStats,
                   usage: usage,
                   trend: _trend,
                   onTrendChanged: (trend) => setState(() => _trend = trend),
@@ -409,6 +411,8 @@ String _usageTime(BuildContext context, int milliseconds) {
 }
 
 class _ProfileReview extends StatelessWidget {
+  final DailyNotesStore store;
+  final VoidCallback onReturn;
   final Map<DateTime, int>? usage;
   final _ReviewTrend trend;
   final ValueChanged<_ReviewTrend> onTrendChanged;
@@ -418,6 +422,8 @@ class _ProfileReview extends StatelessWidget {
   final List<DateTime> completionDates;
 
   const _ProfileReview({
+    required this.store,
+    required this.onReturn,
     required this.usage,
     required this.trend,
     required this.onTrendChanged,
@@ -470,6 +476,43 @@ class _ProfileReview extends StatelessWidget {
     final monthlyCounts = [for (final month in months) counts?[month] ?? 0];
     final peak = monthlyCounts.reduce((a, b) => a > b ? a : b);
 
+    Future<void> openMonth(DateTime selected, {bool annual = false}) async {
+      // Use the exact same buckets as the chart. Only the day reader resolves
+      // live record identities and checks their visibility again.
+      final range = annual
+          ? [for (var m = 1; m <= now.month; m++) DateTime(now.year, m)]
+          : months;
+      final days = <DateTime, Set<DateTime>>{};
+      for (final date in writingDates ?? const <DateTime>[]) {
+        final local = date.toLocal();
+        if (local.isBefore(range.first) || !local.isBefore(end)) continue;
+        final month = DateTime(local.year, local.month);
+        (days[month] ??= {}).add(DateTime(local.year, local.month, local.day));
+      }
+      final figures = [
+        for (final month in range)
+          (
+            month: month,
+            writing: writing == null ? null : writing[month] ?? 0,
+            knowledge: knowledge[month] ?? 0,
+            tasks: tasks[month] ?? 0,
+            days: (days[month]?.toList() ?? <DateTime>[])
+              ..sort((a, b) => b.compareTo(a)),
+          ),
+      ];
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => _MonthlyReviewPage(
+            store: store,
+            figures: figures,
+            initialIndex: range.indexOf(selected),
+            annual: annual,
+          ),
+        ),
+      );
+      if (context.mounted) onReturn();
+    }
+
     String annualTotal(Map<DateTime, int>? counts) => counts == null
         ? text.notAvailable
         : counts.entries
@@ -509,35 +552,42 @@ class _ProfileReview extends StatelessWidget {
                 ),
                 if (counts != null)
                   for (var i = 0; i < months.length; i++)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 92,
-                            child: Text(
-                              MaterialLocalizations.of(context)
-                                  .formatMonthYear(months[i]),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: ExcludeSemantics(
-                              child: LinearProgressIndicator(
-                                value: peak == 0 ? 0 : monthlyCounts[i] / peak,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          if (trend == .usage)
-                            Flexible(
+                    InkWell(
+                      key: ValueKey(('review-month', months[i])),
+                      onTap: () => openMonth(months[i]),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 92,
                               child: Text(
-                                _usageTime(context, monthlyCounts[i]),
+                                MaterialLocalizations.of(context)
+                                    .formatMonthYear(months[i]),
                               ),
-                            )
-                          else
-                            Text(monthlyCounts[i].toString()),
-                        ],
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ExcludeSemantics(
+                                child: LinearProgressIndicator(
+                                  value: peak == 0
+                                      ? 0
+                                      : monthlyCounts[i] / peak,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            if (trend == .usage)
+                              Flexible(
+                                child: Text(
+                                  _usageTime(context, monthlyCounts[i]),
+                                ),
+                              )
+                            else
+                              Text(monthlyCounts[i].toString()),
+                            const Icon(LucideIcons.chevronRight),
+                          ],
+                        ),
                       ),
                     )
                 else if (trend != .usage)
@@ -550,7 +600,11 @@ class _ProfileReview extends StatelessWidget {
         Card.filled(
           child: Column(
             children: [
-              ListTile(title: Text(text.reviewAnnual(year: now.year))),
+              ListTile(
+                title: Text(text.reviewAnnual(year: now.year)),
+                trailing: const Icon(LucideIcons.chevronRight),
+                onTap: () => openMonth(months.last, annual: true),
+              ),
               for (final (label, values) in [
                 (text.reviewWritingScope, writing),
                 (text.reviewKnowledgeScope, knowledge),
@@ -579,6 +633,120 @@ class _ProfileReview extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+typedef _MonthFigures = ({
+  DateTime month,
+  int? writing,
+  int knowledge,
+  int tasks,
+  List<DateTime> days,
+});
+
+class _MonthlyReviewPage extends StatefulWidget {
+  final DailyNotesStore store;
+  final List<_MonthFigures> figures;
+  final int initialIndex;
+  final bool annual;
+
+  const _MonthlyReviewPage({
+    required this.store,
+    required this.figures,
+    required this.initialIndex,
+    required this.annual,
+  });
+
+  @override
+  State<_MonthlyReviewPage> createState() => _MonthlyReviewPageState();
+}
+
+class _MonthlyReviewPageState extends State<_MonthlyReviewPage> {
+  late int _index = widget.initialIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = context.l10n.dailynotesNavigation;
+    final dates = MaterialLocalizations.of(context);
+    final row = widget.figures[_index];
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          widget.annual
+              ? text.reviewAnnual(year: row.month.year)
+              : text.reviewTrend,
+        ),
+      ),
+      body: ListView(
+        key: ValueKey(('review-details', row.month)),
+        padding: const EdgeInsets.all(16),
+        children: [
+          DropdownButton<int>(
+            isExpanded: true,
+            value: _index,
+            items: [
+              for (final (i, item) in widget.figures.indexed)
+                DropdownMenuItem(
+                  value: i,
+                  child: Text(dates.formatMonthYear(item.month)),
+                ),
+            ],
+            onChanged: (i) {
+              if (i != null) setState(() => _index = i);
+            },
+          ),
+          Card.filled(
+            child: Column(
+              children: [
+                for (final (label, value) in [
+                  (text.reviewWritingScope, row.writing),
+                  (text.reviewKnowledgeScope, row.knowledge),
+                  (text.reviewTasksScope, row.tasks),
+                ])
+                  ListTile(
+                    title: Text(label),
+                    trailing: Text(value?.toString() ?? text.notAvailable),
+                  ),
+                ListenableBuilder(
+                  listenable: widget.store.usage,
+                  builder: (context, _) {
+                    final usage = widget.store.usage.months;
+                    return ListTile(
+                      title: Text(text.reviewUsage),
+                      subtitle: Text(
+                        usage == null
+                            ? text.usageError
+                            : usage.isEmpty
+                            ? text.reviewUsageUnavailable
+                            : '${_usageTime(context, usage[row.month] ?? 0)}\n${text.usageScope}',
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          if (row.days.isNotEmpty) ...[
+            ListTile(
+              title: Text(text.footprint),
+              subtitle: Text(text.footprintHint),
+            ),
+            for (final day in row.days)
+              ListTile(
+                key: ValueKey(('review-day', day)),
+                title: Text(dates.formatFullDate(day)),
+                trailing: const Icon(LucideIcons.chevronRight),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        FootprintDayPage(store: widget.store, day: day),
+                  ),
+                ),
+              ),
+          ],
+        ],
+      ),
     );
   }
 }

@@ -6229,6 +6229,112 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('DN-158 review months lead to visible writing days and back', (
+    tester,
+  ) async {
+    final nav = l10n.dailynotesNavigation;
+    final now = DateTime.now();
+    final current = DateTime(now.year, now.month);
+    final previous = DateTime(now.year, now.month - 1);
+    final day = DateTime(previous.year, previous.month, 12);
+    Diary row(String title) => Diary.empty(type: DiaryType.tiptap).copyWith(
+      title: title,
+      content:
+          '{"type":"doc","attrs":{"v":2},"content":[{"type":"paragraph",'
+          '"content":[{"type":"text","text":"$title 正文"}]}]}',
+      time: day.toUtc(),
+    );
+    final archived = row('已归档');
+    await tester.runAsync(() async {
+      final setup = DailyNotesStore(database, clock: () => day);
+      await setup.open();
+      await setup.saveNote(title: '资料', body: '片段');
+      await setup.createTopic('阅读');
+      await setup.saveTask(title: '已完成', completed: true);
+      await setup.saveTask(title: '进行中');
+      await database.customStatement(
+        'INSERT INTO dn_metadata (key, value) VALUES (?, ?)',
+        ['usage:foreground:${previous.year * 100 + previous.month}', '3672000'],
+      );
+      setup.dispose();
+      await diaries.insertDiaries([row('甲'), row('乙'), archived], index: .skip);
+      await diaries.setDiaryArchived(archived.id, archived: true);
+    });
+    await mount(tester);
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> reveal(Finder finder) async {
+      await tester.scrollUntilVisible(
+        finder,
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip(l10n.diary.allCategories));
+    await tap(find.text(nav.profile));
+    final chip = find.widgetWithText(ChoiceChip, nav.reviewKnowledge);
+    await reveal(chip);
+    await tap(chip);
+    final month = find.byKey(ValueKey(('review-month', previous)));
+    await reveal(month);
+    await tap(month);
+    final days = find.byKey(ValueKey(('review-day', day)));
+    expect(find.byKey(ValueKey(('review-details', previous))), findsOneWidget);
+    for (final (scope, count) in [
+      (nav.reviewKnowledgeScope, 2),
+      (nav.reviewTasksScope, 1),
+    ]) {
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, scope),
+          matching: find.text('$count'),
+        ),
+        findsOneWidget,
+      );
+    }
+    expect(find.textContaining('1小时1分'), findsOneWidget);
+    await reveal(days);
+    await tap(days);
+    expect(find.text('已归档'), findsNothing);
+    expect(find.text('甲'), findsOneWidget);
+    await tap(find.text('乙'));
+    expect(find.text('乙 正文'), findsOneWidget);
+    await back();
+    await back();
+    expect(days, findsOneWidget);
+    final picker = find.byType(DropdownButton<int>);
+    final label = MaterialLocalizations.of(tester.element(picker))
+        .formatMonthYear(current);
+    await tap(picker);
+    await tap(find.text(label).last);
+    expect(find.byKey(ValueKey(('review-details', current))), findsOneWidget);
+    expect(days, findsNothing);
+    await back();
+    expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
+    final annual = find.text(nav.reviewAnnual(year: now.year));
+    await reveal(annual);
+    await tap(annual);
+    expect(
+      tester.widget<DropdownButton<int>>(picker).items,
+      hasLength(now.month),
+    );
+    expect(find.byKey(ValueKey(('review-details', current))), findsOneWidget);
+    await back();
+    expect(annual, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets(
     'DN-158 drawer shows local time in usage trend and annual review',
     (tester) async {
