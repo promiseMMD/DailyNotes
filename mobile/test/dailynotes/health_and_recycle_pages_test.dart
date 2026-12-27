@@ -1011,6 +1011,9 @@ void main() {
               ('visible', 'image', 2, 'not-a-file.png'),
               ('visible', 'image', 3, '../outside.png'),
               ('visible', 'video', 0, 'video-clip.mp4'),
+              for (var i = 1; i <= 10; i++)
+                ('visible', 'video', i, 'z-${i.toString().padLeft(2, '0')}.mp4'),
+              ('visible', 'audio', 0, 'unreadable.mp3'),
               ('trashed', 'image', 0, 'present.png'),
             ])
               DiaryMediaCompanion.insert(
@@ -1030,6 +1033,7 @@ void main() {
           store: store,
           attachmentPath: (kind, name) {
             resolved.add('$kind/$name');
+            if (kind == 'audio') throw const FileSystemException('private error');
             return '${directory.path}/$kind/$name';
           },
         ),
@@ -1037,8 +1041,8 @@ void main() {
       final text = l10n.dailynotesNavigation;
       final counts = text.attachmentFileCounts(
         present: 1,
-        missing: 2,
-        unverified: 2,
+        missing: 12,
+        unverified: 3,
       );
       final run = find.text(text.runAttachmentFileCheck);
       await tester.tap(find.text(text.attachments));
@@ -1069,6 +1073,9 @@ void main() {
           'image/not-a-file.png',
           'image/present.png',
           'video/video-clip.mp4',
+          'audio/unreadable.mp3',
+          for (var i = 1; i <= 10; i++)
+            'video/z-${i.toString().padLeft(2, '0')}.mp4',
         ]),
       );
       await tester.tap(find.text(text.attachments));
@@ -1078,10 +1085,49 @@ void main() {
       );
       expect(details.data, contains(text.attachmentFileScope));
       expect(details.data, contains('missing.png\nvideo-clip.mp4'));
+      expect(details.data, isNot(contains('z-10.mp4')));
+      final calls = resolved.length;
+      Future<void> tap(String label) async {
+        await tester.ensureVisible(find.text(label));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tap(text.attachmentIssues);
+      expect(find.text(text.attachmentAllIssues(count: 15)), findsOneWidget);
+      expect(find.text(counts), findsOneWidget);
+      await tap(text.attachmentUnverified(count: 3));
+      expect(find.text('missing.png'), findsNothing);
+      expect(find.text('unreadable.mp3'), findsOneWidget);
+      expect(find.text('not-a-file.png'), findsOneWidget);
+      expect(find.textContaining(text.attachmentAccessFailed), findsOneWidget);
+      expect(find.textContaining(text.attachmentNotFile), findsOneWidget);
+      expect(find.textContaining(text.attachmentInvalidName), findsOneWidget);
+      expect(find.textContaining('private error'), findsNothing);
+      expect(find.textContaining('outside.png'), findsNothing);
+      expect(find.textContaining(directory.path), findsNothing);
+
+      await tap(text.attachmentMissing(count: 12));
+      expect(find.text('unreadable.mp3'), findsNothing);
+      expect(find.text('missing.png'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('z-10.mp4'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('z-10.mp4').hitTestable(), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tap(l10n.common.close);
+      expect(find.textContaining(counts), findsOneWidget);
+      expect(resolved, hasLength(calls));
       expect(existing.readAsStringSync(), 'original contents');
       expect(store.pendingOperationCount, 0);
       await tester.runAsync(() async {
-        expect(await db.select(db.diaryMedia).get(), hasLength(6));
+        expect(await db.select(db.diaryMedia).get(), hasLength(17));
       });
     },
   );

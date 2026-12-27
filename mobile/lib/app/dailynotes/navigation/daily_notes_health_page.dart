@@ -10,6 +10,7 @@ import 'package:mui/mui.dart';
 import '../../settings/storage/recovery_inventory_panel.dart';
 import '../data/daily_notes_store.dart';
 import 'append_checks_page.dart';
+import 'attachment_issues_page.dart';
 import 'local_attachment_inspection.dart';
 import 'local_database_inspection.dart';
 
@@ -200,12 +201,21 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
     String message, {
     _CheckAction? action,
     _CheckAction? secondary,
+    Widget? detailLink,
   }) async {
     final requested = await showDialog<Future<void> Function()>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),
-        content: SingleChildScrollView(child: SelectableText(message)),
+        content: SingleChildScrollView(
+          child: detailLink == null
+              ? SelectableText(message)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [detailLink, SelectableText(message)],
+                ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -439,6 +449,25 @@ class _DailyNotesHealthPageState extends State<DailyNotesHealthPage> {
                       ...attachments.missingNames,
                     ].join('\n'),
                 ].join('\n\n'),
+                detailLink: attachments != null &&
+                        attachments.issues.isNotEmpty &&
+                        attachmentAt != null
+                    ? TextButton.icon(
+                        icon: const Icon(LucideIcons.list),
+                        label: Text(text.attachmentIssues),
+                        onPressed: () => Navigator.of(
+                          context,
+                          rootNavigator: true,
+                        ).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => AttachmentIssuesPage(
+                              result: attachments,
+                              checkedAt: checkTime(attachmentAt),
+                            ),
+                          ),
+                        ),
+                      )
+                    : null,
                 action: _checkingAttachments
                     ? null
                     : (text.runAttachmentFileCheck, _checkAttachments),

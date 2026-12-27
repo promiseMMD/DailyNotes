@@ -6560,6 +6560,66 @@ void main() {
     },
   );
 
+  testWidgets('DN-175 drawer opens unverified attachments without resolving unsafe names', (
+    tester,
+  ) async {
+    final text = l10n.dailynotesNavigation;
+    await mount(tester, size: const Size(360, 800));
+    Future<void> tap(String label) async {
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.byTooltip(l10n.diary.allCategories));
+    await tester.pumpAndSettle();
+    await tap(text.health);
+    await tester.runAsync(() async {
+      await database.customStatement('''
+        INSERT INTO diaries (id,title,content,content_text,time,last_modified,show,type)
+        VALUES ('test-diary','private-title','','private-body',0,0,1,'tiptap')
+      ''');
+      await database.customStatement('''
+        INSERT INTO diary_media (diary_id,kind,seq,file_name) VALUES
+        ('test-diary','image',0,'../private.jpg'),
+        ('test-diary','image',1,'../private.jpg'),
+        ('test-diary','unknown-kind',0,'private-data')
+      ''');
+    });
+    Future<int> writes() async => (await database
+        .customSelect('SELECT total_changes() AS n')
+        .getSingle()).read<int>('n');
+    final before = await tester.runAsync(writes);
+    await tap(text.attachments);
+    expect(find.text(text.attachmentIssues), findsNothing);
+    await tester.runAsync(() async {
+      await tester.tap(find.text(text.runAttachmentFileCheck));
+      await tester.pump();
+      await writes();
+    });
+    await tester.pumpAndSettle();
+    final counts = text.attachmentFileCounts(present: 0, missing: 0, unverified: 2);
+    expect(find.textContaining(counts), findsOneWidget);
+    await tap(text.attachments);
+    await tap(text.attachmentIssues);
+    expect(find.text(counts), findsOneWidget);
+    expect(find.textContaining(text.attachmentInvalidName), findsOneWidget);
+    expect(find.textContaining(text.attachmentUnsupportedKind), findsOneWidget);
+    expect(find.text(text.attachmentHiddenName), findsNWidgets(2));
+    expect(find.textContaining('private'), findsNothing);
+    expect(find.textContaining('unknown-kind'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tap(l10n.common.close);
+    expect(find.textContaining(counts), findsOneWidget);
+    expect(await tester.runAsync(writes), before);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await expectTabAndUnmount(tester, 0, l10n.app.homePageAddDiaryButton);
+  });
+
   testWidgets(
     'DN-220 drawer deep check finds broken links a quick check misses',
     (tester) async {

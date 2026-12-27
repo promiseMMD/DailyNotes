@@ -3081,6 +3081,45 @@ class Translations$dailynotesNavigation$zh {
 	/// zh: '以下列出 {count} 个缺失文件'
 	String attachmentMissingNames({required Object count}) => '以下列出 ${count} 个缺失文件';
 
+	/// zh: '附件异常明细'
+	String get attachmentIssues => '附件异常明细';
+
+	/// zh: '全部（{count}）'
+	String attachmentAllIssues({required Object count}) => '全部（${count}）';
+
+	/// zh: '缺失（{count}）'
+	String attachmentMissing({required Object count}) => '缺失（${count}）';
+
+	/// zh: '无法确认（{count}）'
+	String attachmentUnverified({required Object count}) => '无法确认（${count}）';
+
+	/// zh: '图片'
+	String get attachmentImage => '图片';
+
+	/// zh: '文件'
+	String get attachmentFile => '文件';
+
+	/// zh: '未知类型'
+	String get attachmentUnknownKind => '未知类型';
+
+	/// zh: '文件名已隐藏'
+	String get attachmentHiddenName => '文件名已隐藏';
+
+	/// zh: '缺失 · 本机未找到原文件'
+	String get attachmentNotFound => '缺失 · 本机未找到原文件';
+
+	/// zh: '无法确认 · 文件名无效，已跳过'
+	String get attachmentInvalidName => '无法确认 · 文件名无效，已跳过';
+
+	/// zh: '无法确认 · 不支持此附件类型，已跳过'
+	String get attachmentUnsupportedKind => '无法确认 · 不支持此附件类型，已跳过';
+
+	/// zh: '无法确认 · 读取文件状态失败'
+	String get attachmentAccessFailed => '无法确认 · 读取文件状态失败';
+
+	/// zh: '无法确认 · 目标不是普通文件'
+	String get attachmentNotFile => '无法确认 · 目标不是普通文件';
+
 	/// zh: '备份有效性'
 	String get backups => '备份有效性';
 
