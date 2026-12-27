@@ -1513,28 +1513,54 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
             null;
   }
 
-  bool _canMoveBlock(af.Selection selection, int step) {
-    if (!selection.isCollapsed || selection.start.path.length != 1) {
-      return false;
-    }
-    final index = selection.start.path.single;
-    final nodes = widget.editor.document.root.children;
-    bool standalone(int i) {
-      if (i < 0 || i >= nodes.length) return false;
-      final node = nodes[i];
-      if (node.children.isNotEmpty) return false;
-      return switch (node.type) {
-        af.ParagraphBlockKeys.type => true,
-        DocumentCodeKeys.type => node.attributes.keys.every(
-          (key) =>
-              key == DocumentCodeKeys.delta || key == DocumentCodeKeys.language,
-        ),
-        DocumentCalloutKeys.type => isSupportedCalloutData(node.attributes),
-        _ => false,
-      };
-    }
+  static const _listTypes = {
+    af.BulletedListBlockKeys.type,
+    af.NumberedListBlockKeys.type,
+    af.TodoListBlockKeys.type,
+  };
 
-    return standalone(index) && standalone(index + step);
+  // Only move complete list branches made of supported text blocks. Never
+  // cross a fold, enter a table or separate an item from its descendants.
+  bool _sortableBlock(af.Node node) {
+    if (_listTypes.contains(node.type)) {
+      return node.children.every(_sortableBlock);
+    }
+    if (node.children.isNotEmpty) return false;
+    return switch (node.type) {
+      af.ParagraphBlockKeys.type ||
+      af.QuoteBlockKeys.type ||
+      af.HeadingBlockKeys.type => true,
+      DocumentCodeKeys.type =>
+        identical(node.parent, widget.editor.document.root) &&
+            node.attributes.keys.every(
+              (key) =>
+                  key == DocumentCodeKeys.delta ||
+                  key == DocumentCodeKeys.language,
+            ),
+      DocumentCalloutKeys.type =>
+        identical(node.parent, widget.editor.document.root) &&
+            isSupportedCalloutData(node.attributes),
+      _ => false,
+    };
+  }
+
+  af.Node? _moveTarget(af.Selection selection, int step) {
+    if (!selection.isCollapsed || selection.start.path.isEmpty) return null;
+    final document = widget.editor.document;
+    final current = document.nodeAtPath(selection.start.path);
+    if (current == null) return null;
+    final neighbour = step < 0 ? current.previous : current.next;
+    if (neighbour == null || !identical(current.parent, neighbour.parent)) {
+      return null;
+    }
+    var parent = current.parent;
+    while (!identical(parent, document.root)) {
+      if (parent == null || !_listTypes.contains(parent.type)) return null;
+      parent = parent.parent;
+    }
+    return _sortableBlock(current) && _sortableBlock(neighbour)
+        ? neighbour
+        : null;
   }
 
   Future<void> _moveBlock(int step) async {
@@ -1542,24 +1568,30 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     if (session == null || _formatSession != null) return;
     await _runSession(session, (selection) async {
       final editor = widget.editor;
-      if (!_canMoveBlock(selection, step) ||
+      final target = _moveTarget(selection, step);
+      if (target == null ||
           !(_canFormatText(selection) || _codeCaret(selection)) ||
           editor.service.keyboardService?.isInputSettled != true) {
         _selectionExpired();
         return;
       }
-      final index = selection.start.path.single;
-      final destination = index + step;
-      final nodes = editor.document.root.children;
-      if (!isSafeDocumentTextRange(nodes[destination], 0, 0)) return;
+      bool safe(af.Node node) =>
+          isSafeDocumentTextRange(node, 0, 0) && node.children.every(safe);
+      if (!safe(session.startNode) || !safe(target)) {
+        _selectionExpired();
+        return;
+      }
 
-      // Always move the later node before its neighbour. Both paths then
-      // refer to the original document, even when moving the caret down.
-      final first = step < 0 ? destination : index;
+      // Always move the later sibling before the earlier one. Both paths
+      // come from the same revision and retain their entire parent prefix.
+      final destination = target.path;
       final transaction = editor.transaction
-        ..moveNode([first], nodes[first + 1])
+        ..moveNode(
+          step < 0 ? destination : selection.start.path,
+          step < 0 ? session.startNode : target,
+        )
         ..afterSelection = af.Selection.collapsed(
-          selection.start.copyWith(path: [destination]),
+          selection.start.copyWith(path: destination),
         );
       await _applyBlockTransaction(transaction);
     }, allowMovedSelection: true);
@@ -2670,12 +2702,8 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
     final node = widget.editor.document.nodeAtPath(selected.start.path);
     final isList =
         node != null &&
-        const {
-          af.TodoListBlockKeys.type,
-          af.BulletedListBlockKeys.type,
-          af.NumberedListBlockKeys.type,
-          DocumentToggleKeys.type,
-        }.contains(node.type);
+        (_listTypes.contains(node.type) ||
+            node.type == DocumentToggleKeys.type);
     final canText =
         !_busy &&
         _canFormatText(selected) &&
@@ -2820,7 +2848,7 @@ class _RichEditorToolbarState extends State<RichEditorToolbar>
         ),
       if (!hasPanel && canStructure)
         for (final step in const [-1, 1])
-          if (_canMoveBlock(selected, step))
+          if (_moveTarget(selected, step) != null)
             _ToolbarAction(
               step < 0 ? 'moveUp' : 'moveDown',
               step < 0

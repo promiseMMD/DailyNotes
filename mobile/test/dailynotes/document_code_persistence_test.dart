@@ -181,14 +181,15 @@ Future<(DiaryRepository, Diary)> _openDiary(
 Future<(DailyNotesStore, DailyNote)> _openNote(
   WidgetTester tester, {
   bool reorder = false,
+  af.Document? initial,
 }) async {
   final db = MoodiaryDatabase.forTesting(NativeDatabase.memory());
   final store = DailyNotesStore(db);
   await store.open();
-  final document = reorder ? _paragraphs() : _document();
+  final document = initial ?? (reorder ? _paragraphs() : _document());
   final note = await store.saveRichNote(
     title: '笔记',
-    plainText: reorder ? _initialText : '已有',
+    plainText: DailyNotesDocumentEnvelope.plainText(document),
     documentJson: jsonEncode(document.toJson()),
     documentVersion: 1,
   );
@@ -354,7 +355,9 @@ Future<void> _moveParagraph(WidgetTester tester, {bool down = false}) async {
   final labels = l10n.editor.toolbar;
   final action = find.text(down ? labels.moveDown : labels.moveUp);
   expect(action, findsOneWidget);
-  expect(find.text(down ? labels.moveUp : labels.moveDown), findsNothing);
+  // The second paragraph can now move past the following quote.
+  expect(find.text(labels.moveUp), down ? findsNothing : findsOneWidget);
+  expect(find.text(labels.moveDown), findsOneWidget);
   await tester.ensureVisible(action);
   await tester.tap(action);
   await tester.pumpAndSettle();
@@ -370,6 +373,100 @@ void main() {
   });
   setUp(() => getIt.registerSingleton<IKVStorage>(MemoryKVStorage()));
   tearDown(() => getIt.reset());
+
+  testWidgets(
+    'DN-256 reorder quote, heading and nested list, undo and reopen',
+    (tester) async {
+      final heading = af.headingNode(level: 2, text: '标题');
+      final quote = af.quoteNode(
+        delta: af.Delta()
+          ..insert('引文', attributes: {af.AppFlowyRichTextKeys.italic: true}),
+      );
+      final numbered = af.numberedListNode(
+        delta: af.Delta()..insert('编号'),
+        number: 3,
+      );
+      final todo = af.todoListNode(checked: true, text: '已完成');
+      final list = af.bulletedListNode(text: '父项', children: [numbered, todo]);
+      final initial = af.Document(
+        root: af.pageNode(children: [heading, quote, list, af.dividerNode()]),
+      );
+      final original = initial.root.children.map((n) => n.toJson()).toList();
+      final (store, note) = await _openNote(tester, initial: initial);
+      final more = find.byKey(const ValueKey('rich-toolbar-more'));
+      expect(more, findsNothing);
+      await tester.tap(find.byTooltip(l10n.dailynotes.unlockEditing));
+      await tester.pumpAndSettle();
+      final canvas = _canvas(tester);
+      final editor = canvas.editor;
+      Future<void> move(List<int> from, int step, {bool edge = false}) async {
+        editor.selection = af.Selection.collapsed(
+          af.Position(path: from, offset: 1),
+        );
+        canvas.focusNode.requestFocus();
+        await tester.pumpAndSettle();
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+        final labels = l10n.editor.toolbar;
+        final action = find.text(step < 0 ? labels.moveUp : labels.moveDown);
+        if (edge) {
+          expect(
+            find.text(step < 0 ? labels.moveDown : labels.moveUp),
+            findsNothing,
+          );
+        }
+        await tester.ensureVisible(action);
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        expect(editor.selection!.start.path, [...from]..last += step);
+        expect(editor.selection!.start.offset, 1);
+      }
+
+      // Quote passes the heading, then move the heading past a complete list.
+      await move([1], -1);
+      expect(editor.document.root.children.first.toJson(), original[1]);
+      await move([1], 1);
+      final nodes = editor.document.root.children;
+      expect(nodes[1].toJson(), original[2]);
+      expect(nodes[2].toJson(), original[0]);
+      // The last child cannot leave its parent. Move it up one sibling.
+      await move([1, 1], -1, edge: true);
+      final reordered = <String, dynamic>{
+        ...original[2],
+        'children': (original[2]['children'] as List).reversed.toList(),
+      };
+      final expected = [original[1], reordered, original[0], original[3]];
+      expect(editor.document.root.children.map((n) => n.toJson()), expected);
+      for (final action in ['undo', 'redo']) {
+        await tester.tap(find.byKey(ValueKey('document-top-$action')));
+        await tester.pumpAndSettle();
+        expect(
+          editor.document.root.children[1].toJson(),
+          action == 'undo' ? original[2] : reordered,
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(l10n.dailynotes.savedLocally), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      final fresh = DailyNotesStore(store.database);
+      await fresh.open();
+      final saved = fresh.notes.single;
+      expect(saved.id, note.id);
+      await tester.pumpWidget(
+        _app(RichNoteEditorPage(store: fresh, note: saved)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(l10n.dailynotes.unlockEditing), findsOneWidget);
+      expect(more, findsNothing);
+      expect(
+        _canvas(tester).editor.document.root.children.map((n) => n.toJson()),
+        expected,
+      );
+      await tester.pumpWidget(const SizedBox());
+      fresh.dispose();
+    },
+  );
 
   testWidgets('DN-260 insert after code, move with callout, undo and reopen', (
     tester,

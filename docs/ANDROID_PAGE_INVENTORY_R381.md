@@ -197,3 +197,13 @@ DN-200、256、260。沿用普通笔记、普通日记和长期记录的共享�
 公开标签所指的[手机端插入菜单源码](https://github.com/AppFlowy-IO/AppFlowy/blob/8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/mobile_toolbar_v3/add_block_menu_item_builder.dart#L439-L480)对空段落做替换，对其他位置使用选区后插入。标签源码不能证明 APK 操作一致。DailyNotes 沿用现有菜单和节点移动事务，不变更快捷键映射。双方实机待对照同一路径：在已有代码中间打开「＋」，插入提示块并输入文字，检查返回、键盘、移动、撤销重做与重开结果。未下载或运行官方 APK。
 
 本轮 Flutter 3.47.8 合成自检使用 `DAILYNOTES_PREVIEW=true`。在普通笔记解锁后选择 Python、在代码中间打开「＋」并插入提示块、输入、回到代码块下移、撤销、重做、SQLite 重开同一笔记核对锁定与内容。首次撤销重做触发 Flutter 提示层无障碍标识重复，标题栏按区块路径重新绑定后该用例通过。`document_code_persistence_test.dart` 定向 8 项通过，含三类文档原有移动与代码保存回归，以及未知提示块保护。日记和长期记录未各自复跑新组合路径。
+
+## R399 增量 · 引用、标题和列表同级排序
+
+DN-256、260。新增 0 个独立页面，接通共享编辑器已有「更多」菜单的同级排序操作。
+
+- 普通笔记、普通日记或长期记录正文 → 解锁编辑 → 光标放在引用、标题或列表项内 → 键盘工具栏「更多」→ 上移或下移。有相邻的受支持同级块时才显示对应方向。标题仅移动标题块，不把后续正文推定为子章节。
+- 项目符号、编号和待办列表可连同支持的文本子项一起移动。光标落在子项时，只与同一父项内的相邻项交换。保持原层级、勾选值、编号属性和文字格式，移动后光标跟随原项。可撤销和重做。选区、折叠块、表格等不新增移动操作。
+- DN-203 复核 [AppFlowy 官方最新正式发行](https://github.com/AppFlowy-IO/AppFlowy/releases/tag/0.16.0)，版本与 Android 资产摘要同 R398。公开标签的[移动端区块动作](https://github.com/AppFlowy-IO/AppFlowy/blob/8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93/frontend/appflowy_flutter/lib/plugins/document/presentation/editor_plugins/actions/mobile_block_action_buttons.dart#L80-L119)含上下插入、复制和删除。本轮沿用 DailyNotes 已有上移和下移，不新增上游菜单动作。双方实机待对照引用与标题换序、列表整组与子项移动、撤销、重做和重开。
+
+Flutter 3.47.8 合成入口自检见 `document_code_persistence_test.dart` 的 `DN-256 reorder quote, heading and nested list, undo and reopen`。普通笔记锁定打开 → 解锁 → 斜体引用上移 → 二级标题下移并与整组列表换序 → 已勾选子项上移，核对末项没有下移入口 → 撤销与重做 → 自动保存 → 从 SQLite 重开同一笔记核对锁定和完整区块数据。未在日记、长期记录各自重跑本次嵌套组合，真机待用户验收。
