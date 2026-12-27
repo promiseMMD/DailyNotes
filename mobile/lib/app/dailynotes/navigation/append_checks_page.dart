@@ -10,25 +10,43 @@ String _text(String zh, String en) =>
 String get appendChecksTitle =>
     _text('长期记录追加核对', 'Check long record submissions');
 
+String get changeChecksTitle =>
+    _text('修订与月总结核对', 'Check revisions and monthly summaries');
+
+String _changeType(AppendCheck item) => item.day != null
+    ? _text('追加条目修订', 'Entry revision')
+    : item.parentRevisionId == null
+    ? _text('新建月总结', 'New monthly summary')
+    : _text('月总结修订', 'Monthly summary revision');
+
 String _status(AppendCheck item) => item.verified
     ? _text('已核实本机提交', 'Local commit verified')
     : _text('提交结果未知', 'Commit unknown');
 
 class AppendChecksPage extends StatefulWidget {
-  const AppendChecksPage({super.key, required this.database, this.request});
+  const AppendChecksPage({
+    super.key,
+    required this.database,
+    this.request,
+    this.changes = false,
+  });
 
   final MoodiaryDatabase database;
   final AppendRequestRef? request;
+  final bool changes;
 
   @override
   State<AppendChecksPage> createState() => _AppendChecksPageState();
 }
 
 class _AppendChecksPageState extends State<AppendChecksPage> {
-  late Future<AppendChecks> _checks = readAppendChecks(widget.database);
+  late Future<AppendChecks> _checks = readAppendChecks(
+    widget.database,
+    changes: widget.changes,
+  );
 
   void _refresh() {
-    final next = readAppendChecks(widget.database);
+    final next = readAppendChecks(widget.database, changes: widget.changes);
     setState(() {
       _checks = next;
     });
@@ -37,8 +55,11 @@ class _AppendChecksPageState extends State<AppendChecksPage> {
   Future<void> _open(AppendCheck item) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) =>
-            AppendChecksPage(database: widget.database, request: item.ref),
+        builder: (_) => AppendChecksPage(
+          database: widget.database,
+          request: item.ref,
+          changes: widget.changes,
+        ),
       ),
     );
     if (mounted) _refresh();
@@ -48,9 +69,13 @@ class _AppendChecksPageState extends State<AppendChecksPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: Text(
-        widget.request == null
-            ? appendChecksTitle
-            : _text('追加请求详情', 'Submission details'),
+        widget.changes
+            ? (widget.request == null
+                  ? changeChecksTitle
+                  : _text('修订与月总结详情', 'Revision or summary details'))
+            : (widget.request == null
+                  ? appendChecksTitle
+                  : _text('追加请求详情', 'Submission details')),
       ),
       actions: [
         IconButton(
@@ -106,11 +131,13 @@ class _AppendChecksPageState extends State<AppendChecksPage> {
                     subtitle: Text(
                       item.verified
                           ? _text(
-                              '本机操作回执与原追加修订一致。仅证明这次提交，不代表当前版本或同步状态。',
+                              '本机操作回执与原修订一致。仅证明这次提交，不代表当前版本或同步状态。',
                               'The local receipt matches the original revision. This does not verify the current version or sync status.',
                             )
                           : _text(
-                              '未能同时核实本机操作回执和原修订。无法判断是否已提交，请勿重复追加。',
+                              widget.changes
+                                  ? '未能同时核实本机操作回执和原修订。无法判断是否已提交，请勿重复提交。'
+                                  : '未能同时核实本机操作回执和原修订。无法判断是否已提交，请勿重复追加。',
                               'The local receipt and revision could not both be verified. Do not submit a duplicate.',
                             ),
                     ),
@@ -119,18 +146,36 @@ class _AppendChecksPageState extends State<AppendChecksPage> {
                     title: Text(_title(item)),
                     subtitle: Text(item.topicId),
                   ),
+                  if (widget.changes)
+                    ListTile(
+                      title: Text(_text('请求类型', 'Request type')),
+                      subtitle: Text(_changeType(item)),
+                    ),
                   ListTile(
-                    title: Text(_text('追加日期', 'Entry date')),
-                    subtitle: Text(item.day),
+                    title: Text(
+                      item.day == null
+                          ? _text('总结月份', 'Summary month')
+                          : _text('追加日期', 'Entry date'),
+                    ),
+                    subtitle: Text(item.day ?? item.month),
                   ),
                   ListTile(
                     title: Text(_text('操作 ID', 'Operation ID')),
                     subtitle: Text(item.operationId),
                   ),
                   ListTile(
-                    title: Text(_text('追加 ID', 'Entry ID')),
+                    title: Text(
+                      item.day == null
+                          ? _text('月总结 ID', 'Summary ID')
+                          : _text('追加 ID', 'Entry ID'),
+                    ),
                     subtitle: Text(item.blockId),
                   ),
+                  if (item.parentRevisionId case final parent?)
+                    ListTile(
+                      title: Text(_text('父修订 ID', 'Parent revision ID')),
+                      subtitle: Text(parent),
+                    ),
                   ListTile(
                     title: Text(_text('请求修订 ID', 'Requested revision ID')),
                     subtitle: Text(item.revisionId),
@@ -147,10 +192,15 @@ class _AppendChecksPageState extends State<AppendChecksPage> {
             children: [
               ListTile(
                 subtitle: Text(
-                  _text(
-                    '仅核对未归档主题中本机仍保留的新追加请求。日期为追加日期。查看不会重试、清除请求或更改正文。',
-                    'Only retained new submissions in active topics are checked. Dates are entry dates. Viewing never retries, clears requests or edits records.',
-                  ),
+                  widget.changes
+                      ? _text(
+                          '仅核对未归档长期记录中本机仍保留的条目修订及月总结请求。查看不会重新提交或清理请求。',
+                          'Only retained entry revisions and monthly summary requests in active topics are checked. Viewing never retries or clears requests.',
+                        )
+                      : _text(
+                          '仅核对未归档主题中本机仍保留的新追加请求。日期为追加日期。查看不会重试、清除请求或更改正文。',
+                          'Only retained new submissions in active topics are checked. Dates are entry dates. Viewing never retries, clears requests or edits records.',
+                        ),
                 ),
               ),
               if (checks.incomplete)
@@ -165,7 +215,15 @@ class _AppendChecksPageState extends State<AppendChecksPage> {
               else if (groups.isEmpty)
                 ListTile(
                   title: Text(
-                    _text('未找到可核对的新追加请求', 'No retained new submissions found'),
+                    widget.changes
+                        ? _text(
+                            '未找到可核对的修订或月总结请求',
+                            'No retained revision or summary requests found',
+                          )
+                        : _text(
+                            '未找到可核对的新追加请求',
+                            'No retained new submissions found',
+                          ),
                   ),
                 ),
               for (final group in groups.values) ...[
@@ -176,7 +234,11 @@ class _AppendChecksPageState extends State<AppendChecksPage> {
                 for (final item in group)
                   ListTile(
                     key: ValueKey('check-append-${item.operationId}'),
-                    title: Text('${item.day} · ${_status(item)}'),
+                    title: Text(
+                      widget.changes
+                          ? '${_changeType(item)} · ${item.day ?? item.month} · ${_status(item)}'
+                          : '${item.day} · ${_status(item)}',
+                    ),
                     subtitle: Text(item.operationId),
                     trailing: const Icon(LucideIcons.chevronRight),
                     onTap: () => _open(item),

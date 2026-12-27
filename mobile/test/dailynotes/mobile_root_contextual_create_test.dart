@@ -4594,6 +4594,165 @@ void main() {
     },
   );
 
+  testWidgets(
+    'DN-248 check retained revisions and monthly summaries separately',
+    (tester) async {
+      final store = DailyNotesStore(database);
+      addTearDown(store.dispose);
+      final native = ModNativeMonthRepository(
+        store: ModMonthStore(database),
+        diaries: diaries,
+      );
+      final topic = Diary.empty(type: DiaryType.tiptap)
+          .copyWith(title: '阅读', tags: [longRecordTopicTag]);
+      ModMonthMutation request(
+        String id,
+        int month, {
+        bool summary = false,
+        ModMonthMutation? parent,
+      }) {
+        final day = DateTime(2026, month, 7, 12);
+        final doc = af.Document(
+          root: af.pageNode(children: [af.paragraphNode(text: '合成原文$id')]),
+        );
+        final body = DailyNotesDocumentEnvelope.encode(doc);
+        doc.dispose();
+        return ModMonthMutation(
+          operationId: 'operation-$id',
+          revisionId: 'revision-$id',
+          blockId: parent?.blockId ?? 'block-$id',
+          topicId: topic.id,
+          monthKey: modMonthKey(day),
+          dayKey: summary ? null : modDayKey(day),
+          kind: summary ? 'summary' : 'entry',
+          parentRevisionId: parent?.revisionId,
+          occurredAtMs: day.millisecondsSinceEpoch,
+          tiptapJson: body,
+        );
+      }
+
+      Future<void> retain(
+        ModMonthMutation m, {
+        ModMonthMutation? source,
+        String? claimedParent,
+      }) {
+        final slot =
+            source?.blockId ??
+            (m.kind == 'summary' ? 'summary' : 'append-synthetic');
+        final base = source ?? m;
+        final parent = claimedParent ?? m.parentRevisionId;
+        return store.saveDraft(
+          'long-record:${topic.id}:${base.monthKey}:$slot:edit',
+          {
+            'schemaVersion': 1,
+            'blockId': m.blockId,
+            'parentRevisionId': parent,
+            'body': m.tiptapJson,
+            'baselineBody': base.tiptapJson,
+            'baselineEventMs': base.occurredAtMs,
+            'baselineDay': base.dayKey,
+            'occurredAtMs': m.occurredAtMs,
+            'dayKey': m.dayKey,
+            'attempt': {
+              ...m.toJson(),
+              'parentRevisionId': parent,
+              'tiptapJson': m.tiptapJson,
+            },
+          },
+        );
+      }
+
+      final entry = request('original', 10);
+      final moved = request('moved', 11, parent: entry);
+      final first = request('report', 10, summary: true);
+      final edited = request('updated', 10, summary: true, parent: first);
+      final latest = request('latest', 10, summary: true, parent: edited);
+      final pending = request('pending', 11, summary: true);
+      await tester.runAsync(() async {
+        await store.open();
+        await diaries.insertDiaries([topic], index: .skip);
+        await retain(entry);
+        await native.commit(entry);
+        await retain(moved, source: entry);
+        await native.commit(moved);
+        await native.commit(first);
+        await retain(edited, source: first);
+        await native.commit(edited);
+        await native.commit(latest);
+        await retain(pending);
+      });
+      await mount(tester, size: const Size(430, 980));
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> back() async {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+
+      Future<int> writes() async =>
+          (await database
+                  .customSelect('SELECT total_changes() AS n')
+                  .getSingle())
+              .read<int>('n');
+      await tap(find.byTooltip(l10n.diary.allCategories));
+      await tap(find.text(l10n.dailynotesNavigation.health));
+      final risks = find.text('恢复风险中心');
+      await tester.scrollUntilVisible(
+        risks,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tap(risks);
+      final before = await writes();
+      await tap(find.text('修订与月总结核对'));
+      expect(find.text(entry.operationId), findsNothing);
+      expect(find.text('追加条目修订 · 2026-11-07 · 已核实本机提交'), findsOneWidget);
+      expect(find.text('月总结修订 · 2026-10 · 已核实本机提交'), findsOneWidget);
+      expect(find.text('新建月总结 · 2026-11 · 提交结果未知'), findsOneWidget);
+      await tap(find.text(moved.operationId));
+      expect(find.text('追加条目修订'), findsOneWidget);
+      expect(find.text(entry.revisionId), findsOneWidget);
+      expect(find.text(moved.revisionId), findsOneWidget);
+      await back();
+      await tap(find.text(pending.operationId));
+      expect(find.text('新建月总结'), findsOneWidget);
+      expect(find.text('提交结果未知'), findsOneWidget);
+      expect(find.text('父修订 ID'), findsNothing);
+      expect(find.text('2026-11'), findsOneWidget);
+      await back();
+      await tap(find.text(edited.operationId));
+      expect(find.text('月总结修订'), findsOneWidget);
+      expect(find.text('已核实本机提交'), findsOneWidget);
+      expect(find.text(first.revisionId), findsOneWidget);
+      expect(find.text(edited.revisionId), findsOneWidget);
+      expect(find.text(latest.revisionId), findsNothing);
+      expect(find.textContaining('合成原文'), findsNothing);
+      expect(await writes(), before);
+      // Same slot and operation, but the retained copy no longer matches its parent.
+      await tester.runAsync(
+        () => retain(edited, source: first, claimedParent: entry.revisionId),
+      );
+      await tap(find.byTooltip('重新核对'));
+      expect(find.textContaining('原请求已变化或不可用'), findsOneWidget);
+      await back();
+      expect(find.text('月总结修订 · 2026-10 · 提交结果未知'), findsOneWidget);
+      await back();
+      await tap(find.text('长期记录追加核对'));
+      expect(find.text(entry.operationId), findsOneWidget);
+      expect(find.text(moved.operationId), findsNothing);
+      expect(find.text(edited.operationId), findsNothing);
+      expect(find.text(pending.operationId), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('DN-248 recovery risks separate reports from isolated copies', (
     tester,
   ) async {

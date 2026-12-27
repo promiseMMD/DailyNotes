@@ -199,7 +199,7 @@ R268 按 DN-203 复核，最新正式版仍为 AppFlowy 0.15.3，发行日期、
 | DN-239 | 首页快捷追加确认保存后进入所属长期记录，按实际保存月份和区块 ID 定位。`mod_home_quick_entry_test.dart` 覆盖跨月补记、首屏外同文条目的区分、重开核对修订及取消不跳转。`mod_month_page_test.dart` 覆盖详情页追加后的筛选与长列表定位。Android 实机待验 | 部分实现 |
 | DN-240 | 普通日记点顶部图标可查看本机保存进度及上次确认版本的修改时间，返回后保留正文和焦点。`unified_editor_entry_test.dart` 与 `diary_document_navigation_test.dart` 覆盖排队、在途编辑、回读不一致、失败重试和锁定重开。普通笔记的保存详情随本机写入进度更新，显示编辑器已确认的本机修订号与修改时间，WebDAV 状态单独说明。`note_concurrency_test.dart` 核对弹窗打开期间的连续写入和冲突。长期记录及真机待验 | 部分实现 |
 | DN-243 | 横屏下限制 Aa 高度并允许面板内部滚动；极小屏幕、播放器及 Android 设备待验 | 部分实现 |
-| DN-248 | 数据健康检查 → 恢复风险中心 → 长期记录追加核对 → 追加请求详情。按原主题分组，只读核对本机保留的新追加请求、回执与正式修订。缺少证明时结果未知，不重试、不清理。`append_request_check.dart`、`append_checks_page.dart`，入口与提交后清理失败分别见 `mobile_root_contextual_create_test.dart`、`mod_home_quick_entry_test.dart`。全局入口、正式事件报告及 P2 独立页未覆盖。 | 部分实现 |
+| DN-248 | 数据健康检查 → 恢复风险中心 → 长期记录追加核对 → 追加请求详情。另有「修订与月总结核对 → 修订与月总结详情」。按原主题分组，区分新追加、条目修订、新建月总结和月总结修订，只读核对保留请求、回执与正式修订。已有条目的修改还核对父修订及原月份。缺少证明时结果未知，不重试、不清理。`append_request_check.dart`、`append_checks_page.dart`，入口与提交后清理失败分别见 `mobile_root_contextual_create_test.dart`、`mod_home_quick_entry_test.dart`。全局入口、正式事件报告及 P2 独立页未覆盖。 | 部分实现 |
 | DN-251 | 长期记录「历史版本」可按修订所属记录月份查找，打开只读预览后可查看同一条目的全部本机修订。`mod_month_native.dart` 先限定主题和修订月份或原区块 ID，再分页。`long_record_history_test.dart` 从长期记录菜单查找首批 50 条之外的旧版本，核对同日其他追加与其他主题隔离、逐级返回和修订数量不变。仅覆盖本机原生修订检索，永久保留、压缩归档与恢复未验。 | 部分实现 |
 | DN-256 | 手机普通笔记、普通日记和长期记录的共享工具栏 `rich_editor_toolbar.dart` 在「更多」里提供相邻顶层普通段落上移和下移，沿用编辑器节点移动事务，光标跟随原段落。`document_code_persistence_test.dart` 验证笔记撤销、重做、SQLite 重开与格式，日记自动保存，长期记录明确保存前原修订不变。复杂区块排序、拖动、PC 往返和 Android 真机待验。 | 部分实现 |
 | DN-257 | 不保存的体验页支持行列插入、复制、清空、删除及撤销；整表删除经二次确认并可撤销；清空仅支持每格一个普通段落，正式文档的 Revision/Operation 持久历史、附件及 PC 往返尚未实现 | 部分实现 |

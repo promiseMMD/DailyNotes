@@ -570,17 +570,21 @@ class _RecoveryRisksPageState extends State<_RecoveryRisksPage> {
             ),
           ),
           if (defaultTargetPlatform == TargetPlatform.android) ...[
-            SliverToBoxAdapter(
-              child: ListTile(
-                title: Text(appendChecksTitle),
-                trailing: const Icon(LucideIcons.chevronRight),
-                onTap: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    builder: (_) => AppendChecksPage(database: widget.database),
+            for (final changes in [false, true])
+              SliverToBoxAdapter(
+                child: ListTile(
+                  title: Text(changes ? changeChecksTitle : appendChecksTitle),
+                  trailing: const Icon(LucideIcons.chevronRight),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => AppendChecksPage(
+                        database: widget.database,
+                        changes: changes,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
             SliverToBoxAdapter(
               child: ListTile(
                 title: Text(_riskText('隔离副本检查', 'Isolated copy inspection')),
